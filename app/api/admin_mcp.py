@@ -38,7 +38,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
@@ -1779,6 +1779,13 @@ class PreviewIntrospectRequest(BaseModel):
     env: dict[str, str] | None = None
     auth_method: str | None = None
     auth_secret_env: str | None = None
+    # The credential the admin typed and has not saved yet. Used for this one
+    # dial only: never stored, logged, audited or echoed back. Excluded from
+    # repr so a stray log of the model cannot carry it.
+    secret_value: str | None = Field(default=None, repr=False)
+    # Edit mode: the registered source being revised, so a stored vault secret
+    # is used when no new value was typed.
+    source_id: str | None = None
 
     @field_validator("transport")
     @classmethod
@@ -1812,11 +1819,12 @@ async def preview_introspect_mcp_source(
     attached, so it takes the configuration-time url check whether or not a row
     exists yet.
 
-    The secret is NOT in this payload and never should be: ``auth_secret_env``
-    names an environment variable, and the credential resolves out of the vault
-    exactly as it does for a registered source. A connection whose secret is not
-    stored yet fails here with the reason, which is the truthful answer — store
-    it, then check.
+    The optional ``secret_value`` is the credential the admin typed and has not
+    saved yet (Save is what stores it, and Save requires this check to pass).
+    It rides in the JSON body, is attached to the one dial and then dropped —
+    never persisted, logged, audited or echoed. Without it the credential
+    resolves as for a registered source: with ``source_id`` (edit mode) from
+    that source's vault entry, else from the env var ``auth_secret_env`` names.
 
     Audited like its registered sibling above, and for the same reason rather
     than for symmetry: writing nothing is what would make this endpoint the
@@ -1842,6 +1850,13 @@ async def preview_introspect_mcp_source(
         "scope": "shared",
         "enabled": True,
     }
+    if payload.source_id:
+        stored = mcp_sources_repo().get(payload.source_id)
+        if stored:
+            row["id"] = stored["id"]
+            row["scope"] = stored.get("scope") or "shared"
+    if payload.secret_value:
+        row["_preview_secret"] = payload.secret_value
     await _check_source_url_or_400(row)
     # Audited BEFORE the dial, unlike the registered sibling, which records the
     # tool count it got back. A probe that hangs or crashes the upstream is
@@ -1863,8 +1878,13 @@ async def preview_introspect_mcp_source(
     try:
         tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
     except Exception as exc:
-        logger.warning("preview introspect failed: %s", _exc_summary(exc))
-        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
+        summary = _exc_summary(exc)
+        if payload.secret_value:
+            # An upstream that echoes the Authorization header into its error
+            # must not hand the typed secret back to the browser or the log.
+            summary = summary.replace(payload.secret_value, "[redacted]")
+        logger.warning("preview introspect failed: %s", summary)
+        raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
     return {"tools": tools}
 
 

@@ -392,7 +392,14 @@
     var probedOver = JSON.stringify(connectionPayload(), function (k, v) {
       return typeof v === 'string' ? v.trim() : v;
     });
-    postJson(SOURCES_API + '/preview-introspect', connectionPayload())
+    /* The typed secret rides this one request body so the probe can dial with
+       it before Save stores it. Kept out of connectionPayload(): that also
+       feeds the staleness key above and the create body. Edit mode names the
+       source so an untouched secret falls back to the stored one. */
+    var probeBody = connectionPayload();
+    if (draft.secret_value && draft.secret_value.trim()) probeBody.secret_value = draft.secret_value;
+    if (editing && editing.id) probeBody.source_id = editing.id;
+    postJson(SOURCES_API + '/preview-introspect', probeBody)
       .then(function (body) {
         var tools = (body && body.tools) || [];
         draft.tools = tools.map(function (t) {

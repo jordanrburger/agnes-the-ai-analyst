@@ -1,0 +1,104 @@
+"""preview-introspect dials with the secret the admin typed but has not saved.
+
+Save requires a passing check and the vault write happens on Save, so the probe
+must be able to carry the typed value — for that one dial only.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("mcp", reason="mcp SDK not installed")
+
+from connectors.mcp import client as mcp_client
+from connectors.mcp import extractor as mcp_extractor
+from src.db import get_system_db
+from src.repositories.mcp_sources import MCPSourceRepository
+
+SECRET = "typed-secret-value-123"
+URL = "https://mcp.vendor.example/mcp"
+
+
+def _post(seeded_app, **over):
+    body = {"transport": "http", "url": URL, "auth_method": "bearer"}
+    body.update(over)
+    return seeded_app["client"].post(
+        "/api/admin/mcp-sources/preview-introspect",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        json=body,
+    )
+
+
+@pytest.fixture
+def probe(monkeypatch):
+    """Capture the row and the credential the dial would use."""
+    seen = {}
+
+    async def fake(row, *, caller_user_id=None):
+        seen["row"] = dict(row)
+        seen["cred"] = mcp_client.resolve_source_credential(row, caller_user_id=caller_user_id)
+        return [{"name": "t", "description": "", "input_schema": {}, "read_only": True}]
+
+    monkeypatch.setattr(mcp_extractor, "introspect_source_async", fake)
+    return seen
+
+
+@pytest.fixture
+def audited(monkeypatch):
+    calls = []
+    import app.api.admin_mcp as mod
+
+    monkeypatch.setattr(mod, "_audit", lambda *a, **k: calls.append((a[1:], k)))
+    return calls
+
+
+def test_typed_secret_is_used_for_the_dial(seeded_app, probe, audited):
+    r = _post(seeded_app, secret_value=SECRET)
+    assert r.status_code == 200, r.text
+    assert probe["cred"] == (SECRET, "preview")
+    assert SECRET not in r.text
+
+
+def test_secret_not_in_audit_and_not_persisted(seeded_app, probe, audited):
+    r = _post(seeded_app, secret_value=SECRET)
+    assert r.status_code == 200, r.text
+    assert audited and SECRET not in json.dumps(audited, default=str)
+    conn = get_system_db()
+    try:
+        assert MCPSourceRepository(conn).list_all() == []
+    finally:
+        conn.close()
+
+
+def test_no_typed_secret_means_no_preview_credential(seeded_app, probe, audited):
+    assert _post(seeded_app).status_code == 200
+    assert probe["cred"][1] != "preview"
+
+
+def test_upstream_error_echoing_the_secret_is_redacted(seeded_app, monkeypatch, audited):
+    async def boom(row, *, caller_user_id=None):
+        raise RuntimeError(f"401 for Authorization: Bearer {SECRET}")
+
+    monkeypatch.setattr(mcp_extractor, "introspect_source_async", boom)
+    r = _post(seeded_app, secret_value=SECRET)
+    assert r.status_code == 502
+    assert SECRET not in r.text
+
+
+def test_edit_mode_source_id_uses_the_stored_vault_secret(seeded_app, probe, audited, monkeypatch):
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(id="stored_src", name="stored_src", transport="http", url=URL)
+    conn.close()
+
+    class _Vault:
+        def get(self, sid):
+            return "stored-token" if sid == "stored_src" else None
+
+    import src.repositories as repos
+
+    monkeypatch.setattr(repos, "shared_secrets_repo", lambda: _Vault())
+    r = _post(seeded_app, source_id="stored_src")
+    assert r.status_code == 200, r.text
+    assert probe["cred"] == ("stored-token", "shared")

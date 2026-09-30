@@ -172,7 +172,7 @@ def _to_call_result(
 
 #: Where a forwarded credential came from — recorded on the
 #: ``mcp.passthrough_call`` audit row (never the value itself).
-CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "none")
+CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "preview", "none")
 
 
 def _lookup_secret_for_source(
@@ -229,6 +229,12 @@ def resolve_source_credential(
     """
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
+
+    # A value the admin typed into the builder and has not saved yet, carried
+    # on the row-shaped dict of the preview probe only (never on a stored row).
+    transient = source.get("_preview_secret")
+    if transient:
+        return transient, "preview"
 
     if source_id and caller_agent_id:
         # Fails closed: a credential the agent holds but that cannot be read

@@ -5792,10 +5792,11 @@ a disabled row first and introspecting that, which puts a source in the list the
 admin never agreed to create. It builds a row-shaped dict and runs the SAME url
 guard (`_check_source_url_or_400`) and the SAME introspection the registered
 path does, because a probe dials with a credential attached whether or not a row
-exists. The secret is never in the payload: `auth_secret_env` names a variable
-and the credential resolves out of the vault exactly as it does for a registered
-source, so a connection whose secret is not stored yet fails here with that
-reason.
+exists. The optional `secret_value` is the credential the admin typed and has
+not saved yet: it travels in the JSON body, is used for that one dial and is
+never stored, logged, audited or echoed (an upstream error that repeats it is
+redacted). Without it the credential resolves as for a registered source; an
+optional `source_id` (edit mode) selects that source's stored vault secret.
 
 - /api/store/bundle.zip
 - /api/store/categories
