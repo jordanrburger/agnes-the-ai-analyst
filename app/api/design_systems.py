@@ -31,6 +31,8 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
     DesignSystemDetail,
+    DesignSystemExampleOut,
+    DesignSystemExamplesResponse,
     DesignSystemOut,
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
@@ -163,12 +165,30 @@ def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
         artifacts_repo().enqueue_blob_deletions(conn, None, keys)
 
 
+def _enrich_with_owner_and_guide_url(rows: list[dict]) -> list[dict]:
+    from app.instance_config import artifacts_config
+    from src.repositories import users_repo
+
+    cfg = artifacts_config()
+    u_repo = users_repo()
+    for row in rows:
+        owner_row = u_repo.get_by_id(row["owner_user_id"])
+        row["owner_email"] = (owner_row or {}).get("email") or row["owner_user_id"]
+        row["guide_url"] = f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") else None
+    return rows
+
+
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
     owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
+    from app.instance_config import artifacts_config
+
     owner_id = human_id(user) if owner == "me" else None
-    return {"data": repo.list(owner_user_id=owner_id)}
+    return {
+        "data": _enrich_with_owner_and_guide_url(repo.list(owner_user_id=owner_id)),
+        "reader_host_configured": bool(artifacts_config().get("host")),
+    }
 
 
 @router.post("", status_code=201, response_model=DesignSystemOut, response_model_exclude_unset=True)
@@ -354,6 +374,21 @@ admin_router = APIRouter(prefix="/api/admin/design-systems", tags=["design-syste
 class ImportExamplesResponse(BaseModel):
     imported: list[str] = Field(description="Slugs created by this call.")
     skipped: list[str] = Field(description="Slugs that already existed and were left untouched.")
+
+
+@admin_router.get("/examples", response_model=DesignSystemExamplesResponse)
+def list_example_design_systems(user: Any = Depends(require_admin)) -> DesignSystemExamplesResponse:
+    """The starter design systems shipped with the source tree — a
+    read-only listing of what ``POST .../import-examples`` would create, so
+    a caller can tell which of them are already installed without importing
+    anything."""
+    examples = load_example_design_systems()
+    return DesignSystemExamplesResponse(
+        data=[
+            DesignSystemExampleOut(slug=e["slug"], name=e["name"], description=e.get("description"))
+            for e in examples
+        ]
+    )
 
 
 @admin_router.post("/import-examples", response_model=ImportExamplesResponse)

@@ -712,6 +712,10 @@ class DesignSystemOut(_Out):
     name: str | None = None
     description: str | None = None
     owner_user_id: str | None = None
+    owner_email: str | None = None
+    guide_url: str | None = Field(
+        default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
+    )
     forked_from: dict[str, Any] | None = None
     next_version: int | None = None
     head_version: int | None = None
@@ -721,6 +725,19 @@ class DesignSystemOut(_Out):
 
 class DesignSystemsListResponse(_Out):
     data: list[DesignSystemOut]
+    reader_host_configured: bool = Field(
+        default=False, description="Whether artifacts.host is set — governs each row's guide_url."
+    )
+
+
+class DesignSystemExampleOut(_Out):
+    slug: str
+    name: str
+    description: str | None = None
+
+
+class DesignSystemExamplesResponse(_Out):
+    data: list[DesignSystemExampleOut]
 
 
 class DesignSystemVersionSummary(_Out):

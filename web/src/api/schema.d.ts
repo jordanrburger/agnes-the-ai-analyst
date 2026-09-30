@@ -3401,6 +3401,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/design-systems/examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Example Design Systems
+         * @description The starter design systems shipped with the source tree — a
+         *     read-only listing of what ``POST .../import-examples`` would create, so
+         *     a caller can tell which of them are already installed without importing
+         *     anything.
+         */
+        get: operations["list_example_design_systems_api_admin_design_systems_examples_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/design-systems/import-examples": {
         parameters: {
             query?: never;
@@ -29644,6 +29667,11 @@ export interface components {
             forked_from?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Guide Url
+             * @description Rendered style guide on the reader host; null when no reader host is configured.
+             */
+            guide_url?: string | null;
             /** Head Version */
             head_version?: number | null;
             /** Id */
@@ -29652,6 +29680,8 @@ export interface components {
             name?: string | null;
             /** Next Version */
             next_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Slug */
@@ -29660,6 +29690,20 @@ export interface components {
             updated_at?: string | null;
             /** Versions */
             versions: components["schemas"]["DesignSystemVersionSummary"][];
+        };
+        /** DesignSystemExampleOut */
+        DesignSystemExampleOut: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
+        /** DesignSystemExamplesResponse */
+        DesignSystemExamplesResponse: {
+            /** Data */
+            data: components["schemas"]["DesignSystemExampleOut"][];
         };
         /** DesignSystemOut */
         DesignSystemOut: {
@@ -29671,6 +29715,11 @@ export interface components {
             forked_from?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Guide Url
+             * @description Rendered style guide on the reader host; null when no reader host is configured.
+             */
+            guide_url?: string | null;
             /** Head Version */
             head_version?: number | null;
             /** Id */
@@ -29679,6 +29728,8 @@ export interface components {
             name?: string | null;
             /** Next Version */
             next_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Slug */
@@ -29729,6 +29780,12 @@ export interface components {
         DesignSystemsListResponse: {
             /** Data */
             data: components["schemas"]["DesignSystemOut"][];
+            /**
+             * Reader Host Configured
+             * @description Whether artifacts.host is set — governs each row's guide_url.
+             * @default false
+             */
+            reader_host_configured: boolean;
         };
         /** DetachRequest */
         DetachRequest: {
@@ -41455,6 +41512,51 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_example_design_systems_api_admin_design_systems_examples_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemExamplesResponse"];
                 };
             };
             /** @description Not authenticated */
