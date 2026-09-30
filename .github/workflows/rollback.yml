@@ -40,11 +40,11 @@ permissions:
   packages: write
   issues: write
 
-# Override any inherited cancellation policy (release.yml cancels superseded
-# runs on feature branches; on main each push runs to completion). A
-# rollback mid-flight must NOT be cancelled — the re-tag step has multiple
-# `docker push`es; a cancellation between them would leave :stable on the
-# broken image. A reusable workflow's own
+# Override the caller's `cancel-in-progress: true` concurrency policy
+# (release.yml groups by ref and cancels older runs to avoid duplicate
+# CalVer claims). A rollback mid-flight must NOT be cancelled — the
+# re-tag step has multiple `docker push`es; a cancellation between them
+# would leave :stable on the broken image. A reusable workflow's own
 # concurrency block overrides the inherited one.
 concurrency:
   group: rollback-${{ github.repository }}-${{ inputs.failed_image_tag }}

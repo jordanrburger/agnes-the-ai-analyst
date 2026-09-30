@@ -1,3 +1,3 @@
 ### Fixed
 
-- A published `:stable`/`:rapid` image can no longer skip the post-publish smoke-test gate: every push to `main` now runs its release workflow to completion instead of being cancelled by the next merge (which left the smoke-test cancelled and the auto-rollback skipped). Feature branches still cancel superseded runs.
+- A published `:stable`/`:rapid` image can no longer skip the post-publish smoke-test gate: pushes to `main` now queue in the release workflow instead of cancelling the run in progress (which left the smoke-test cancelled and the auto-rollback skipped). Queuing also keeps the floating tags moving in commit order. Feature branches still cancel superseded runs.
