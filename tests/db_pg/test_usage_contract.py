@@ -2987,9 +2987,9 @@ class TestBothBackendsCoverTheListingVocabulary:
 def _seed_turns(repo, backend, session_file, turns):
     if backend != "pg":
         return
-    from src.repositories.usage_turns_pg import UsageTurnsPgRepository
+    from src.repositories import usage_turns_repo
 
-    UsageTurnsPgRepository(repo._engine).insert_batch(
+    usage_turns_repo().insert_batch(
         [
             {
                 "session_file": session_file,
@@ -3146,6 +3146,29 @@ def test_a_chat_export_finds_its_turns_under_the_bare_file_name(usage_repo):
     bases = {g["basis"] for g in repo.sessions_priced_token_groups(filters)}
     assert bases == ({"per_model"} if backend == "pg" else {"primary_model"})
     assert bool(repo.sessions_model_split(["dir/chat-abc.jsonl"])) is (backend == "pg")
+
+
+def test_two_exports_of_one_chat_fall_back_even_when_only_one_is_in_view(usage_repo):
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo, backend, session_file="dir/chat-abc.jsonl", turn_key="chat-abc.jsonl", session_id="abc"
+    )
+    _seed_summary(
+        repo,
+        session_file="archive/chat-abc.jsonl",
+        username="a@x",
+        session_id="abc",
+        started_at=datetime.now(UTC) - timedelta(days=30),
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+        cache_read_tokens=40,
+        cache_creation_tokens=8,
+    )
+
+    assert {g["basis"] for g in repo.sessions_priced_token_groups(filters)} == {"primary_model"}
+    assert repo.sessions_model_split(["dir/chat-abc.jsonl"]) == {}
+    assert repo.sessions_cost_basis_counts(filters, [])["per_model_sessions"] == 0
 
 
 def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):

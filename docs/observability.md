@@ -240,16 +240,19 @@ Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
 are about the same field, `cost_basis`, from different angles: what a
 session's rate card IS, and which one was available.
 
-- **What `primary_model` means.** A summary row pools the whole
-  transcript's tokens into four counters and keeps one model — the one that
-  wrote the most assistant messages — so a session that switched models
-  mid-run is charged entirely at that model's rates. Exact for a
-  single-model session, an approximation for a mixed one, and the summary
-  carries nothing that would distinguish them. That is the fallback: it
-  applies only where no reconciling `usage_turns` split exists. A split
-  that does not add up to the summary is ignored rather than trusted, and a
-  chat session's live turns (keyed `chat-<id>.jsonl`) are matched to its
-  export by basename.
+- **What `primary_model` means.** It is the fallback, used only for a
+  session with no reconciling `usage_turns` split: on DuckDB, before the
+  turns were recorded, or when they do not add up. A summary row pools the
+  whole transcript's tokens into four counters and keeps one model — the
+  one that wrote the most assistant messages — so such a session, if it
+  switched models mid-run, is charged entirely at that model's rates: exact
+  for a single-model session, an approximation for a mixed one, and the
+  summary alone carries nothing that would distinguish them. A split that
+  does not add up to the summary is ignored rather than trusted. A chat
+  session's live turns (keyed `chat-<id>.jsonl`) are matched to its export
+  by basename, and only when exactly one summary row has that basename;
+  two exports of the same chat both fall back, on every page and in every
+  window.
 - **`session_coverage`** is `complete`, `partial` or `none`, with
   `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
   `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed

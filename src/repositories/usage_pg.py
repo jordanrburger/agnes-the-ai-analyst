@@ -994,12 +994,22 @@ class UsagePgRepository:
                 SELECT turn_key, SUM(i) AS i, SUM(o) AS o, SUM(cr) AS cr, SUM(cc) AS cc
                 FROM t GROUP BY turn_key
             ),
+            dup AS (
+                SELECT turn_key FROM (
+                    SELECT CASE WHEN {_CHAT_FILE_PREDICATE}
+                                THEN regexp_replace(session_file, '^.*/', '')
+                                ELSE session_file END AS turn_key
+                    FROM usage_session_summary
+                ) a
+                WHERE turn_key IN (SELECT turn_key FROM s)
+                GROUP BY turn_key HAVING COUNT(*) > 1
+            ),
             ok AS (
                 SELECT s.session_file, s.turn_key
                 FROM s JOIN tt ON tt.turn_key = s.turn_key
                 WHERE tt.i = s.i AND tt.o = s.o AND tt.cr = s.cr AND tt.cc = s.cc
                   AND s.i + s.o + s.cr + s.cc > 0
-                  AND s.turn_key IN (SELECT turn_key FROM s GROUP BY turn_key HAVING COUNT(*) = 1)
+                  AND s.turn_key NOT IN (SELECT turn_key FROM dup)
             ),
             g AS (
                 SELECT s.session_file, s.bucket, t.model, 'per_model' AS basis,

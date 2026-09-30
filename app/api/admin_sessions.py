@@ -71,14 +71,6 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: Honesty marker on every cost this module reports, in the spirit of
 #: `chat-cost`'s `cache_accounting` / `priced_as`.
 #:
-#: A summary row pools the whole transcript's tokens into four counters and
-#: keeps ONE `primary_model` — the model that wrote the most assistant
-#: messages (`services/session_processors/usage_lib.py::compute_summary`).
-#: So a session that switched models mid-run is charged entirely at its
-#: primary model's rates: exact for the overwhelmingly common single-model
-#: session, an approximation for a mixed one, and the summary carries
-#: nothing that would let this layer tell the two apart.
-#:
 #: `default_rate` is the OTHER case: the session's model is missing or not in
 #: the price table, so `cost_usd` charged it at `DEFAULT_PRICE`. That
 #: fallback is a spend-CAP guardrail — "a guardrail that must guess should
@@ -131,21 +123,24 @@ def _split_pricing(split: list[dict]) -> tuple[float, str, str | None, list[dict
     models = []
     keys: list[str] = []
     guessed = False
+    total = 0.0
     for part in split:
         counts = _token_counts(part)
         key = resolve_price_key(part.get("model"))
         guessed = guessed or key is None
         if key and key not in keys:
             keys.append(key)
+        raw = _cost_of(part.get("model"), counts)
+        total += raw
         models.append(
             {
                 "model": part.get("model"),
                 "priced_as": key,
                 "total_tokens": sum(counts.values()),
-                "cost_usd": round(_cost_of(part.get("model"), counts), 6),
+                "cost_usd": round(raw, 6),
             }
         )
-    cost = round(sum(m["cost_usd"] for m in models), 6)
+    cost = round(total, 6)
     if guessed:
         return cost, _COST_BASIS_DEFAULT, None, models
     return cost, _COST_BASIS_PER_MODEL, " + ".join(keys), models
