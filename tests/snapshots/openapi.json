@@ -14813,6 +14813,76 @@
         "title": "LintAuditBody",
         "type": "object"
       },
+      "LintAuditResult": {
+        "description": "``POST /lint-audit``'s three possible shapes, unioned: the self-guard\nskip (``skipped`` + ``last_run``), the normal completed run, and the\nfailed-to-list-skills branch (adds ``error``, counts all zero).",
+        "properties": {
+          "entities_linted": {
+            "default": 0,
+            "title": "Entities Linted",
+            "type": "integer"
+          },
+          "entities_skipped": {
+            "default": 0,
+            "title": "Entities Skipped",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LintRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "skipped": {
+            "default": false,
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
+          }
+        },
+        "title": "LintAuditResult",
+        "type": "object"
+      },
       "LintDismissBody": {
         "description": "Body for ``POST /lint-dismiss``.",
         "properties": {
@@ -14830,6 +14900,173 @@
           "rule_id"
         ],
         "title": "LintDismissBody",
+        "type": "object"
+      },
+      "LintDismissResult": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "title": "LintDismissResult",
+        "type": "object"
+      },
+      "LintFinding": {
+        "description": "One ``store_lint_findings`` row, enriched with the entity's name and\ntype so a caller (the React admin page, ``agnes admin store lint-findings``,\nthe MCP tool) never has to look the entity up separately \u2014 the legacy\nJinja route (``app/web/router.py::store_lint_admin_page``) already did\nthis join server-side before rendering, this just moves it into the API\nresponse instead of leaving it Jinja-only.",
+        "properties": {
+          "content_hash": {
+            "default": "",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "doc_url": {
+            "default": "",
+            "title": "Doc Url",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Evidence",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "entity_id",
+          "entity_name",
+          "entity_type",
+          "rule_id",
+          "severity",
+          "message"
+        ],
+        "title": "LintFinding",
+        "type": "object"
+      },
+      "LintFindingsResponse": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/LintFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LintRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "findings"
+        ],
+        "title": "LintFindingsResponse",
+        "type": "object"
+      },
+      "LintRun": {
+        "properties": {
+          "entities_linted": {
+            "default": 0,
+            "title": "Entities Linted",
+            "type": "integer"
+          },
+          "entities_skipped": {
+            "default": 0,
+            "title": "Entities Skipped",
+            "type": "integer"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger",
+          "started_at"
+        ],
+        "title": "LintRun",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -54713,9 +54950,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Lint Audit Api Admin Store Lint Audit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintAuditResult"
                 }
               }
             },
@@ -54781,9 +55016,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Dismiss Lint Finding Api Admin Store Lint Dismiss Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintDismissResult"
                 }
               }
             },
@@ -54849,9 +55082,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Lint Findings Api Admin Store Lint Findings Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintFindingsResponse"
                 }
               }
             },

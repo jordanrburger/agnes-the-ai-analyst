@@ -26,13 +26,22 @@ export interface Column<T> {
       has to reach its header as well as its cells. */
   headClassName?: string
   headTitle?: string
+  /** Accessible name for the header cell when `header` renders no visible
+      text — a table whose rows already carry their own labelled badges
+      (severity, entity name/type) can leave the printed column caption out
+      without leaving assistive tech with a nameless header cell. */
+  headAriaLabel?: string
   /** A `<col>` for this column. Any column carrying one renders the
       `<colgroup>`, which `table-layout: fixed` needs to bind widths. */
   col?: { className?: string; width?: string }
 }
 
 /** The trailing Actions column's own hooks, for the same reasons. */
-export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' | 'col'>
+export type ActionsColumn = Pick<
+  Column<unknown>,
+  'className' | 'headClassName' | 'headAriaLabel' | 'col'
+> &
+  Partial<Pick<Column<unknown>, 'header'>>
 
 export interface IndexBodyProps<T> {
   columns: Column<T>[]
@@ -117,11 +126,23 @@ export function IndexBody<T>({
         <thead>
           <tr>
             {columns.map((col) => (
-              <th key={col.id} className={col.headClassName} title={col.headTitle}>
+              <th
+                key={col.id}
+                className={col.headClassName}
+                title={col.headTitle}
+                aria-label={col.headAriaLabel}
+              >
                 {col.header}
               </th>
             ))}
-            {rowActions && <th className={actionsColumn?.headClassName ?? 'num'}>Actions</th>}
+            {rowActions && (
+              <th
+                className={actionsColumn?.headClassName ?? 'num'}
+                aria-label={actionsColumn?.headAriaLabel}
+              >
+                {actionsColumn?.header ?? 'Actions'}
+              </th>
+            )}
           </tr>
         </thead>
         <Table.Body>
