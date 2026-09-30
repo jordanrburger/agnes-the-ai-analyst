@@ -4202,6 +4202,10 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/catalog/profile/{table_name}
 - /api/catalog/profile/{table_name}/refresh
 - /api/catalog/tables
+- /api/catalog/tables/{table_id} — typed JSON sibling of the `/catalog/t/{id}`
+  Jinja/SPA page (#3132); same RBAC as the page (admin, a grant on any parent
+  data package, or a direct table grant), 404 on no access or an unknown id.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/chat` — Chat sessions
 
@@ -5098,6 +5102,10 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 ### `/api/data-packages` — Public data packages
 
 - /api/data-packages/{slug}
+- /api/data-packages/{slug}/detail — typed JSON sibling of the
+  `/catalog/p/{slug}` Jinja/SPA page (#3132); mirrors `GET /api/data-packages/{slug}`'s
+  RBAC gate, hiding a draft package behind 404 rather than 403.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/data` — Table data access
 

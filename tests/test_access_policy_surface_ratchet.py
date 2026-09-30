@@ -347,15 +347,6 @@ EXEMPT: frozenset[str] = frozenset(
         # and no caller of it forwards min/max/sample_values/top_values,
         # because it never returns them.
         "app/api/chat_citation.py::_table",
-        # ── the SPA migration's own typed detail read (app/api/catalog.py,
-        # #3132) -- `GET /api/catalog/tables/{table_id}` is a JSON sibling
-        # of `app/web/router.py::catalog_table_detail` (COVERED above),
-        # built for the same page. Its own body holds the RBAC gate
-        # (`can_access_table` plus the same parent-Data-Package check the
-        # Jinja route applies) and calls the identical
-        # `app/web/catalog_view.py::table_columns` helper for the column
-        # list -- already a COVERED node of its own. No row, parquet, or
-        # profile-stat content is read here directly.
         "app/api/catalog.py::get_catalog_table_detail",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
