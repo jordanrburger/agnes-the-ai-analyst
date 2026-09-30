@@ -141,7 +141,59 @@ describe('MyIssuesPage', () => {
     const link = within(rowOf('Export button does nothing')).getByRole('link', {
       name: 'Export button does nothing',
     })
-    expect(link).toHaveAttribute('href', '/_legacy/me/issues?report=%2342')
+    expect(link).toHaveAttribute('href', '/_legacy/me/issues?report=i1')
+  })
+
+  it('links each report by its row id even when tracker keys collide', async () => {
+    mount({
+      'GET /api/issues/mine': () =>
+        json({
+          data: [
+            { ...RESOLVED_ONE, id: 'i2', title: 'First' },
+            { ...RESOLVED_ONE, id: 'i3', number: 44, title: 'Second' },
+          ],
+          count: 2,
+        }),
+    })
+    await screen.findByText('First')
+    expect(within(rowOf('First')).getByRole('link', { name: 'First' })).toHaveAttribute(
+      'href',
+      '/_legacy/me/issues?report=i2',
+    )
+    expect(within(rowOf('Second')).getByRole('link', { name: 'Second' })).toHaveAttribute(
+      'href',
+      '/_legacy/me/issues?report=i3',
+    )
+  })
+
+  it('keeps the Category column on every tab when any report carries a category', async () => {
+    mount()
+    await screen.findByText('Export button does nothing')
+    expect(await screen.findByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
+    await screen.findByText('Dashboard is slow')
+    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+  })
+
+  it('uses the envelope categorizes flag when the server sends one', async () => {
+    mount({
+      'GET /api/issues/mine': () => json({ data: [OPEN_ONE], count: 1, categorizes: true }),
+    })
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+    expect(calls.some((c) => c.query.get('status') === 'all')).toBe(false)
+  })
+
+  it('refetches the list after the report dialog files a report', async () => {
+    mount()
+    await screen.findByText('Export button does nothing')
+    const before = calls.filter((c) => c.query.get('status') === 'active').length
+    window.dispatchEvent(new CustomEvent('agnes:issue-reported', { detail: { id: 'i9' } }))
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.query.get('status') === 'active').length).toBeGreaterThan(
+        before,
+      ),
+    )
   })
 
   it('shows the empty-tab message matching the Jinja copy', async () => {

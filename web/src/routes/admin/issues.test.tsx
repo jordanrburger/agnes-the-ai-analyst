@@ -140,7 +140,7 @@ describe('AdminIssuesPage', () => {
     const link = within(rowOf('Export button does nothing')).getByRole('link', {
       name: 'Export button does nothing',
     })
-    expect(link).toHaveAttribute('href', '/_legacy/admin/issues?report=%2342')
+    expect(link).toHaveAttribute('href', '/_legacy/admin/issues?report=i1')
   })
 
   it('shows the empty-tab message for a status with no rows', async () => {

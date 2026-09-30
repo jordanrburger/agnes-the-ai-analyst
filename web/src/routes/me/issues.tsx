@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
 import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../patterns'
 import { issuesApi } from '../../features/issues/api'
@@ -28,6 +28,8 @@ const STATUS_FACET: ExclusiveFacet = {
 
 const QUERY_BASE = ['my-issues'] as const
 
+const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
+
 export const Route = createFileRoute('/me/issues')({
   component: MyIssuesRoute,
 })
@@ -36,6 +38,7 @@ function MyIssuesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
   const toast = useAppToast()
+  const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
 
   const issues = useQuery({
@@ -43,13 +46,26 @@ function MyIssuesRoute() {
     queryFn: () => client.mine(status),
   })
 
+  const categorizes = issues.data?.categorizes
+  const everything = useQuery({
+    queryKey: [...QUERY_BASE, 'all'],
+    queryFn: () => client.mine('all'),
+    enabled: issues.isSuccess && categorizes == null,
+  })
+
+  useEffect(() => {
+    const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
+    window.addEventListener(ISSUE_REPORTED_EVENT, refresh)
+    return () => window.removeEventListener(ISSUE_REPORTED_EVENT, refresh)
+  }, [queryClient])
+
   useEffect(() => {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
   }, [issues.error, toast])
 
   const rows = issues.data?.rows
   const showCategory =
-    issues.data?.categorizes ?? (rows ?? []).some((r) => Boolean(r.external_category))
+    categorizes ?? (everything.data?.rows ?? rows ?? []).some((r) => Boolean(r.external_category))
 
   return (
     <IndexPage

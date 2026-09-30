@@ -15,7 +15,7 @@ export function issueRef(row: IssueQueueRow): string {
 }
 
 export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
-  return basePath + '?report=' + encodeURIComponent(issueRef(row))
+  return basePath + '?report=' + encodeURIComponent(row.id)
 }
 
 function statusBadge(row: IssueQueueRow) {
