@@ -1772,6 +1772,13 @@ export interface paths {
          *     Admin-only. No create form here (admins mint their own PATs via /me/profile).
          *     URL param ?user=<email> pre-fills the owner filter (deep-link from
          *     /admin/users "Tokens" action).
+         *
+         *     A React build exists for this page (``web/src/routes/admin/tokens.tsx``)
+         *     but its ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja
+         *     handler is still what answers ``/admin/tokens`` in production; the
+         *     ``/_legacy`` mirror above is the pre-flip parity target every manifest
+         *     entry carries (``test_spa_role_parity.py`` forces every entry to
+         *     ``spa: True`` and diffs it against this same handler).
          */
         get: operations["admin_tokens_page_admin_tokens_get"];
         put?: never;

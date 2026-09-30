@@ -31109,7 +31109,7 @@
     },
     "/admin/tokens": {
       "get": {
-        "description": "Admin \u2014 list of ALL tokens for incident response + offboarding.\n\nAdmin-only. No create form here (admins mint their own PATs via /me/profile).\nURL param ?user=<email> pre-fills the owner filter (deep-link from\n/admin/users \"Tokens\" action).",
+        "description": "Admin \u2014 list of ALL tokens for incident response + offboarding.\n\nAdmin-only. No create form here (admins mint their own PATs via /me/profile).\nURL param ?user=<email> pre-fills the owner filter (deep-link from\n/admin/users \"Tokens\" action).\n\nA React build exists for this page (``web/src/routes/admin/tokens.tsx``)\nbut its ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja\nhandler is still what answers ``/admin/tokens`` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every manifest\nentry carries (``test_spa_role_parity.py`` forces every entry to\n``spa: True`` and diffs it against this same handler).",
         "operationId": "admin_tokens_page_admin_tokens_get",
         "parameters": [
           {
