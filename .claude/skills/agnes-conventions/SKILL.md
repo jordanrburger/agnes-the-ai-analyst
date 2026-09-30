@@ -23,7 +23,10 @@ Three rules apply whatever the playbook — each is blocking in review, and the
 full text is in `CLAUDE.md` → *Rules every code change follows*:
 
 - **On-prem parity** — no new dependency on a cloud provider's own service
-  without explicit approval; the same code path runs in the cloud and on-prem.
+  without explicit approval, and the PR names the on-prem outcome: the same
+  code path through a portable seam (the default), an on-prem alternative
+  behind the same interface, or deliberately unavailable on-prem with a clean
+  failure.
 - **No comments in code** — added or changed lines carry none; the why goes
   in the PR description.
 - **Configuration and secrets** — a setting is an `instance.yaml` overlay key

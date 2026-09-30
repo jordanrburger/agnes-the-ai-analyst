@@ -198,11 +198,13 @@ comments in any language, tests included; the why belongs in the PR body.
 
     git diff -U0 <base>...HEAD -- '*.py' '*.ts' '*.tsx' '*.js' '*.mjs' '*.sh' '*.sql' '*.tf' '*.yml' '*.yaml' '*.toml' '*.css' '*.html' 'Dockerfile*' \
         | grep '^+' | grep -v '^+++' \
-        | grep -E '^\+\s*(#|//|/\*|\*|<!--|\{#)|\S\s+(#|//)\s' \
+        | grep -E '^\+[[:space:]]*(#|//|/\*|\*|--[[:space:]]|<!--|\{#)|[^[:space:]][[:space:]]+(#|//|--)[[:space:]]' \
         | grep -vE '#!|noqa|type: ignore|pragma: no cover|nosec|eslint-(disable|enable)|@ts-expect-error|SPDX-License-Identifier'
 
-Read every hit — the trailing-comment alternative also matches `#` or `//`
-inside a string or URL, which is not a finding. Also read each added
+Read every hit — the trailing-comment alternative also matches `#`, `//` or
+`--` inside a string, URL or command line, which is not a finding. The
+pattern is POSIX ERE on purpose (`[[:space:]]`, never `\s`/`\S`), so it
+behaves the same under GNU and BSD grep. Also read each added
 docstring: one on a FastAPI route or model, an MCP tool, or a Typer/Click
 command is runtime text and allowed; any other is a comment. A new `TODO`,
 `FIXME` or commented-out block is always a finding. Report each as Missing
@@ -234,14 +236,28 @@ document's Appendix A is a Warning.
         | grep '^+' | grep -v '^+++' \
         | grep -nE 'os\.environ|os\.getenv|runtime_secret_env|_env"?\s*[:=]|\$\{[A-Z_]+\}|^\+[A-Z][A-Z0-9_]+=|variable "'
 
-Each hit that introduces a new setting or secret — an env read, a
-`config/.env.template` line, a Terraform variable or `runtime_secret_env`
-entry, a `${VAR}` or `*_env` field in `instance.yaml` — is Missing unless it
-is one of the tier-0 values listed in that section and the PR body says why.
+Each hit that introduces a NEW setting, secret or source for one — an env
+read of a name nothing read before, a `config/.env.template` line, a
+Terraform variable or `runtime_secret_env` entry, a `${VAR}` or `*_env` field
+in `instance.yaml`, an env override added to a value that had none — is
+Missing unless it is one of the tier-0 values listed in that section and the
+PR body says why. An added reader of an EXISTING value that keeps exactly the
+sources it already has is Done: the rule does not oblige migrating it, only
+forbids adding a second source (`git grep` the name on the base ref to tell
+the two apart).
 Also Missing: a `get_value(...)` or vault read hoisted to import time, a
 module-level constant, `create_app()` or an `lru_cache`. A new non-secret key
 must be declared in `app/api/admin.py` `_KNOWN_FIELDS`; a new secret needs a
 `system_secrets` row name `<feature>/<name>` and a write-only admin endpoint.
+Find those candidates too, then confirm each against the rule:
+
+    git diff -U0 <base>...HEAD -- app src services connectors \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE 'get_value\(|system_secrets_repo\(|Switch\(|_KNOWN_FIELDS|_STATIC_EDITABLE_SECTIONS|lru_cache'
+
+A new `get_value(...)` key missing from `_KNOWN_FIELDS`, a vault name without
+a write-only endpoint, or an on/off/mode knob read through `get_value(...)`
+instead of a `Switch` in `app/switches.py` is Missing.
 
 ## Output format
 
