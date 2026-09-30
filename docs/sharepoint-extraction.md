@@ -429,7 +429,7 @@ fresh on every sweep tick.
 |---|---|---|---|
 | LLM name detection | `extraction.anonymization.detector: "llm"` | recall on names regex can't pattern-match | ~$5 / 1 000 docs (Haiku) |
 | Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
-| Facts extraction | `extraction.facts.enabled` (+ `facts.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
+| Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
 **Scan OCR triages a document before paying to transcribe all of it**
 (`extraction.scan_ocr.triage`, on by default once `scan_ocr.enabled` is —
@@ -697,7 +697,7 @@ generation's self-continuation — goes through the same fan-out
 extraction` fleet table, and `agnes admin sharepoint runs` all gain an
 additive throughput line once more than one partition is involved — "3/4
 passes running, 1,400 docs/h, ETA ~40m" — computed from documents ingested
-in the trailing 10 minutes (`facts_ingest_runs`) for the connection's own
+in the trailing 10 minutes (`graph_ingest_runs`) for the connection's own
 collections. A connection whose backlog never needs more than one partition
 shows nothing extra.
 
@@ -988,7 +988,9 @@ reads `stalled`) offer a **Cancel run** button behind a confirm dialog —
 terminal. Unlike Stop, cancel does not wait on the crawl: it force-finalizes
 the owning job (`status: failed`, `error: cancelled_by_admin`, its lease
 released — this is also what stops the worker's own lease-renewal loop) and
-closes the run row `interrupted` immediately, while still setting the same
+closes the run row `interrupted` immediately — for a sharded run, together
+with every queued or running shard job and child run of that run, so a shard
+stuck in one file cannot keep blocking the next crawl — while still setting the same
 cooperative flag Stop does in case the loop is merely slow and can still
 exit cleanly on its own. Whatever the run had ingested up to its last
 checkpoint is kept and counted resumable, exactly like a normal stop.

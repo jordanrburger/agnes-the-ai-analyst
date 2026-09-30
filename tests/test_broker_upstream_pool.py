@@ -44,13 +44,16 @@ def _no_redial_wait(monkeypatch):
 
 class _Upstream:
     """Swaps the transport of every client the broker builds for its outbound
-    leg (built without ``transport=``) and records what happened to them."""
+    leg (built without ``transport=``; its ``_UpstreamTransport`` mount is
+    dropped) and records what happened to them."""
 
     def __init__(self, monkeypatch, handler):
         self.handler = handler
         self.created: list[httpx.AsyncClient] = []
         self.closed: list[httpx.AsyncClient] = []
         self.limits: list[object] = []
+        self.http2: list[object] = []
+        self.mounts: list[object] = []
         self.sends = 0
         real_cls = httpx.AsyncClient
         upstream = self
@@ -59,6 +62,8 @@ class _Upstream:
             def __init__(self, *a, **k):
                 if "transport" not in k:
                     upstream.limits.append(k.get("limits"))
+                    upstream.http2.append(k.get("http2"))
+                    upstream.mounts.append(k.pop("mounts", None))
                     k["transport"] = httpx.MockTransport(upstream._handle)
                     upstream.created.append(self)
                 super().__init__(*a, **k)
@@ -118,6 +123,8 @@ def test_every_forward_on_a_loop_shares_one_client(broker_app, monkeypatch):
     assert len(up.created) == 1, "one keep-alive pool, not a new connection per call"
     assert up.closed == [], "a request path must never close the shared client"
     assert up.limits == [broker_mod._UPSTREAM_LIMITS]
+    assert up.http2 == [True]
+    assert [type(m["all://"]) for m in up.mounts] == [broker_mod._UpstreamTransport]
     # Must outlive the ~2 min a NAT holds a closed connection's port, or the
     # pool gives connections up while their ports are still reserved.
     assert broker_mod._UPSTREAM_LIMITS.keepalive_expiry > 120

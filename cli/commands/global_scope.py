@@ -25,6 +25,8 @@ from cli.client import api_get
 from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
 from cli.lib.user_scope import (
+    GLOBAL_CONTEXT_HOOK_CMD,
+    GLOBAL_UPDATE_HOOK_CMD,
     install_user_session_hook,
     load_global_rails,
     rails_block_state,
@@ -495,7 +497,7 @@ def run_convergence(*, want_hook: bool, force: bool, report: list[dict]) -> None
             {
                 "stage": "hook",
                 "status": install_user_session_hook(),
-                "detail": "SessionStart -> detached `agnes update --quiet`",
+                "detail": "SessionStart -> detached `agnes update --quiet` + update-problem context",
             }
         )
     else:
@@ -820,10 +822,14 @@ def status(
             "detail": str(user_claude_md_path()),
         }
     )
-    hook_state = user_session_hook_state()
-    if not cfg.get("global_hook", False) and hook_state == "missing":
-        hook_state = "disabled"
-    artifacts.append({"artifact": "hook", "state": hook_state, "detail": "user-level SessionStart"})
+    for artifact, command, detail in (
+        ("hook", GLOBAL_UPDATE_HOOK_CMD, "user-level SessionStart"),
+        ("context", GLOBAL_CONTEXT_HOOK_CMD, "user-level SessionStart update-problem context"),
+    ):
+        hook_state = user_session_hook_state(command)
+        if not cfg.get("global_hook", False) and hook_state == "missing":
+            hook_state = "disabled"
+        artifacts.append({"artifact": artifact, "state": hook_state, "detail": detail})
     artifacts.append(
         {
             "artifact": "flag",

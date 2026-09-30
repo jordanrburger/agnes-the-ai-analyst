@@ -669,7 +669,7 @@ class TestUsagePruneJob:
         jobs = {name: (schedule, endpoint) for name, schedule, endpoint, *_ in build_jobs()}
         assert "usage-prune" in jobs, "usage-prune job must be registered in build_jobs()"
         _, endpoint = jobs["usage-prune"]
-        assert endpoint == "/api/admin/usage/prune"
+        assert endpoint == "/api/admin/telemetry/prune"
 
     def test_usage_prune_default_cadence_is_daily(self, monkeypatch) -> None:
         _clear_scheduler_env(monkeypatch)
@@ -1007,12 +1007,88 @@ class TestNextDueAtDaily:
         assert next_due_at("daily 03:00,15:00,20:00", NOW.isoformat(), now=NOW) == expected
 
 
-class TestNextDueAtUnsupported:
-    def test_cron_returns_none(self) -> None:
-        """No general next-occurrence solver for cron — display degrades to
-        "no estimate" rather than a wrong guess; is_table_due is unaffected."""
-        assert next_due_at("cron 0 5 * * 1", None, now=NOW) is None
+class TestNextDueAtCron:
+    """Cron now resolves a real next occurrence.
 
+    It used to return None — "no estimate rather than a wrong guess", which was
+    the right call while nothing rendered it. The agent Activity view renders
+    "Next run" for every schedule, and `cron` is the form the agent builder's
+    own placeholder suggests, so the most common shape of scheduled agent would
+    have been the one with a blank in that column.
+
+    Built from the same `_parse_cron_fields` / `_cron_date_matches` the
+    dispatcher uses, so an estimate can never name a day `is_table_due` would
+    not actually fire on.
+    """
+
+    def test_later_today_when_a_slot_is_still_ahead(self) -> None:
+        # NOW is Sunday 2026-03-15 12:00 UTC.
+        assert next_due_at("cron 0 18 * * *", NOW.isoformat(), now=NOW) == NOW.replace(hour=18, minute=0)
+
+    def test_rolls_to_tomorrow_when_todays_slots_have_passed(self) -> None:
+        expected = (NOW + timedelta(days=1)).replace(hour=3, minute=0)
+        assert next_due_at("cron 0 3 * * *", NOW.isoformat(), now=NOW) == expected
+
+    def test_picks_the_earliest_upcoming_slot_not_just_the_first_listed(self) -> None:
+        """Hours are walked in ascending order, so a multi-hour expression
+        answers with the next one rather than the smallest."""
+        assert next_due_at("cron 0 3,15,20 * * *", NOW.isoformat(), now=NOW) == NOW.replace(hour=15, minute=0)
+
+    def test_weekday_only_schedule_skips_the_weekend(self) -> None:
+        """`cron 0 7 * * 1-5` on a Sunday is Monday, not tomorrow-as-a-rule."""
+        expected = (NOW + timedelta(days=1)).replace(hour=7, minute=0)
+        assert expected.weekday() == 0, "guard: NOW+1d must be the Monday"
+        assert next_due_at("cron 0 7 * * 1-5", NOW.isoformat(), now=NOW) == expected
+
+    def test_a_weekday_schedule_on_a_friday_lands_on_monday(self) -> None:
+        friday = datetime(2026, 3, 20, 18, 0, 0, tzinfo=timezone.utc)
+        assert friday.weekday() == 4, "guard: this date must be a Friday"
+        monday = datetime(2026, 3, 23, 7, 0, 0, tzinfo=timezone.utc)
+        assert next_due_at("cron 0 7 * * 1-5", friday.isoformat(), now=friday) == monday
+
+    def test_day_of_month_schedule_crosses_a_short_month(self) -> None:
+        """The 31st does not exist in April — the walk keeps going rather than
+        answering with a date the dispatcher would never match."""
+        march31 = datetime(2026, 3, 31, 23, 0, 0, tzinfo=timezone.utc)
+        assert next_due_at("cron 0 9 31 * *", march31.isoformat(), now=march31) == datetime(
+            2026, 5, 31, 9, 0, 0, tzinfo=timezone.utc
+        )
+
+    def test_the_occurrence_is_strictly_after_now(self) -> None:
+        """A schedule due exactly now has already been claimed by this tick, so
+        "next" must mean the one after it — otherwise the column reads 'in 0m'
+        forever on a running schedule."""
+        noon = NOW.replace(hour=12, minute=0)
+        assert next_due_at("cron 0 12 * * *", noon.isoformat(), now=noon) == noon + timedelta(days=1)
+
+    def test_an_unparseable_cron_body_still_degrades_to_none(self) -> None:
+        assert next_due_at("cron 99 99 * * *", None, now=NOW) is None
+
+
+
+class TestNextDueAtPendingSlot:
+    """A daily or cron slot the dispatcher would take on its next sweep is due
+    NOW, as `is_table_due` has it: never run, or missed since the last run.
+    Estimating the next FUTURE slot said "in 20h" of a run about to fire."""
+
+    def test_a_cron_that_never_ran_is_due_now(self) -> None:
+        assert next_due_at("cron 0 7 * * *", None, now=NOW) == NOW
+
+    def test_a_missed_cron_slot_is_due_now(self) -> None:
+        # Last ran yesterday 07:00; today's 07:00 has passed without a run.
+        last = (NOW - timedelta(days=1)).replace(hour=7, minute=0).isoformat()
+        assert next_due_at("cron 0 7 * * *", last, now=NOW) == NOW
+
+    def test_a_missed_daily_slot_is_due_now(self) -> None:
+        last = (NOW - timedelta(days=1)).replace(hour=7, minute=0).isoformat()
+        assert next_due_at("daily 07:00", last, now=NOW) == NOW
+
+    def test_a_slot_already_taken_today_is_not_pending(self) -> None:
+        last = NOW.replace(hour=7, minute=0, second=30).isoformat()
+        assert next_due_at("cron 0 7 * * *", last, now=NOW) == (NOW + timedelta(days=1)).replace(hour=7, minute=0)
+
+
+class TestNextDueAtUnsupported:
     def test_invalid_schedule_returns_none(self) -> None:
         assert next_due_at("not-a-schedule", None, now=NOW) is None
 

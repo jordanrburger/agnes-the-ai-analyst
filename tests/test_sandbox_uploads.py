@@ -59,6 +59,20 @@ def _write(directory, name: str, payload: bytes, *, age_seconds: int = 0):
     return path
 
 
+def _all(directory) -> frozenset[str]:
+    """Every top-level filename in ``directory`` — the TEAG-212 scoping gate
+    stands ASIDE for this file: these tests exercise listing/budget/packing
+    mechanics, not which chat may see what (that is
+    ``tests/test_sandbox_uploads_visibility.py``), so callers here simply pass
+    "everything currently on disk is visible"."""
+    if directory is None:
+        return frozenset()
+    try:
+        return frozenset(p.name for p in directory.iterdir())
+    except OSError:
+        return frozenset()
+
+
 # ---------------------------------------------------------------------------
 # what is deliverable at all
 # ---------------------------------------------------------------------------
@@ -68,14 +82,14 @@ def test_lists_top_level_files_newest_first(uploads):
     _write(uploads, "old.csv", b"a,b\n", age_seconds=600)
     _write(uploads, "new.txt", b"hello")
 
-    assert [e.name for e in list_uploads(uploads)] == ["new.txt", "old.csv"]
+    assert [e.name for e in list_uploads(uploads, visible_names=_all(uploads))] == ["new.txt", "old.csv"]
 
 
 def test_missing_or_unreadable_uploads_dir_is_not_an_error(tmp_path):
     """No uploads directory is the ordinary state of a workspace nobody has
     attached to — never a reason to fail a turn."""
-    assert list_uploads(None) == []
-    assert list_uploads(tmp_path / "never-created") == []
+    assert list_uploads(None, visible_names=frozenset()) == []
+    assert list_uploads(tmp_path / "never-created", visible_names=_all(tmp_path)) == []
 
 
 def test_skips_the_derived_table_registration(uploads):
@@ -87,7 +101,7 @@ def test_skips_the_derived_table_registration(uploads):
     _write(uploads, "extract.duckdb", b"\x00" * 4096)
     _write(uploads, "extract.duckdb.wal", b"\x00" * 128)
 
-    assert [e.name for e in list_uploads(uploads)] == ["sales.csv"]
+    assert [e.name for e in list_uploads(uploads, visible_names=_all(uploads))] == ["sales.csv"]
 
 
 def test_skips_symlinks_and_subdirectories(uploads, tmp_path):
@@ -100,7 +114,7 @@ def test_skips_symlinks_and_subdirectories(uploads, tmp_path):
     target = _write(tmp_path, "outside.txt", b"x")
     (uploads / "link.txt").symlink_to(target)
 
-    assert [e.name for e in list_uploads(uploads)] == ["real.txt"]
+    assert [e.name for e in list_uploads(uploads, visible_names=_all(uploads))] == ["real.txt"]
 
 
 def test_stamp_changes_when_a_file_is_replaced(uploads):
@@ -108,11 +122,11 @@ def test_stamp_changes_when_a_file_is_replaced(uploads):
     delivery path that remembered names alone would leave the sandbox holding
     the superseded one."""
     path = _write(uploads, "deck.txt", b"first")
-    before = list_uploads(uploads)[0].stamp
+    before = list_uploads(uploads, visible_names=_all(uploads))[0].stamp
     os.utime(path, (path.stat().st_atime, path.stat().st_mtime + 5))
     path.write_bytes(b"second draft")
 
-    assert list_uploads(uploads)[0].stamp != before
+    assert list_uploads(uploads, visible_names=_all(uploads))[0].stamp != before
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +139,7 @@ def test_budget_keeps_the_newest_and_reports_the_rest(uploads):
     _write(uploads, "middle.bin", b"m" * 40, age_seconds=60)
     _write(uploads, "oldest.bin", b"o" * 40, age_seconds=120)
 
-    fits, dropped = within_budget(list_uploads(uploads), 90)
+    fits, dropped = within_budget(list_uploads(uploads, visible_names=_all(uploads)), 90)
 
     assert [e.name for e in fits] == ["newest.bin", "middle.bin"]
     assert [e.name for e in dropped] == ["oldest.bin"]
@@ -137,7 +151,7 @@ def test_one_oversized_file_does_not_shadow_the_small_ones_behind_it(uploads):
     _write(uploads, "huge.bin", b"h" * 500, age_seconds=0)
     _write(uploads, "tiny.txt", b"t" * 10, age_seconds=60)
 
-    fits, dropped = within_budget(list_uploads(uploads), 100)
+    fits, dropped = within_budget(list_uploads(uploads, visible_names=_all(uploads)), 100)
 
     assert [e.name for e in fits] == ["tiny.txt"]
     assert [e.name for e in dropped] == ["huge.bin"]
@@ -161,7 +175,7 @@ def test_archive_members_use_the_path_the_composer_promises(uploads):
     the docker provider and the composer names in the user's own message."""
     _write(uploads, "report.pptx", b"deck")
 
-    assert archive_members(uploads) == {"uploads/report.pptx": uploads / "report.pptx"}
+    assert archive_members(uploads, visible_names=_all(uploads)) == {"uploads/report.pptx": uploads / "report.pptx"}
 
 
 def test_the_archive_selection_takes_the_budget_the_rest_of_the_tree_leaves(uploads):
@@ -172,12 +186,12 @@ def test_the_archive_selection_takes_the_budget_the_rest_of_the_tree_leaves(uplo
     _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
     _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
 
-    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50)] == ["newest.bin"]
-    assert selected_archive_uploads(uploads, budget_bytes=0) == []
+    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50, visible_names=_all(uploads))] == ["newest.bin"]
+    assert selected_archive_uploads(uploads, budget_bytes=0, visible_names=_all(uploads)) == []
 
 
 def test_archive_members_are_empty_without_a_workspace():
-    assert archive_members(None) == {}
+    assert archive_members(None, visible_names=frozenset()) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -188,9 +202,9 @@ def test_archive_members_are_empty_without_a_workspace():
 def test_only_files_the_sandbox_lacks_ride_a_turn(uploads):
     _write(uploads, "already.txt", b"old", age_seconds=60)
     _write(uploads, "fresh.txt", b"new")
-    delivered = {e.name: e.stamp for e in list_uploads(uploads) if e.name == "already.txt"}
+    delivered = {e.name: e.stamp for e in list_uploads(uploads, visible_names=_all(uploads)) if e.name == "already.txt"}
 
-    ship, too_big = pending_turn_uploads(uploads, delivered)
+    ship, too_big = pending_turn_uploads(uploads, delivered, visible_names=_all(uploads))
 
     assert [e.name for e in ship] == ["fresh.txt"]
     assert too_big == []
@@ -202,14 +216,14 @@ def test_a_file_merely_deferred_by_this_turn_is_not_called_undeliverable(uploads
     _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
     _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
 
-    ship, too_big = pending_turn_uploads(uploads, {}, budget_bytes=50)
+    ship, too_big = pending_turn_uploads(uploads, {}, budget_bytes=50, visible_names=_all(uploads))
 
     assert [e.name for e in ship] == ["newest.bin"]
     assert too_big == [], "deferred by the aggregate budget, not over the channel ceiling"
 
     # And on the next turn, with the first one delivered, it goes.
-    delivered = {e.name: e.stamp for e in list_uploads(uploads) if e.name == "newest.bin"}
-    ship, too_big = pending_turn_uploads(uploads, delivered, budget_bytes=50)
+    delivered = {e.name: e.stamp for e in list_uploads(uploads, visible_names=_all(uploads)) if e.name == "newest.bin"}
+    ship, too_big = pending_turn_uploads(uploads, delivered, budget_bytes=50, visible_names=_all(uploads))
     assert [e.name for e in ship] == ["older.bin"]
 
 
@@ -220,14 +234,14 @@ def test_a_short_message_does_not_make_a_big_file_undeliverable_and_a_long_one_d
     _write(uploads, "mid.bin", b"m" * (MAX_TURN_UPLOAD_BYTES - 1024))
 
     for budget in (MAX_TURN_UPLOAD_BYTES, 1024, 0):
-        _, too_big = pending_turn_uploads(uploads, {}, budget_bytes=budget)
+        _, too_big = pending_turn_uploads(uploads, {}, budget_bytes=budget, visible_names=_all(uploads))
         assert too_big == []
 
 
 def test_a_file_too_big_for_a_turn_is_named_rather_than_sent(uploads):
     _write(uploads, "big.bin", b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
 
-    ship, too_big = pending_turn_uploads(uploads, {})
+    ship, too_big = pending_turn_uploads(uploads, {}, visible_names=_all(uploads))
 
     assert ship == []
     assert [e.name for e in too_big] == ["big.bin"]
@@ -241,7 +255,7 @@ def test_file_part_is_the_shape_the_engine_writes_to_disk(uploads):
     import base64
 
     _write(uploads, "shot.png", b"\x89PNG\r\n\x1a\nbody")
-    (entry,) = list_uploads(uploads)
+    (entry,) = list_uploads(uploads, visible_names=_all(uploads))
 
     part = file_part(entry)
 
@@ -263,7 +277,7 @@ def test_the_archive_record_round_trips_what_the_payload_carried(uploads):
     turn materializes a payload or reconnects to a process that already read
     one. So the side that builds the payload records it."""
     _write(uploads, "deck.pptx", b"slides")
-    (entry,) = selected_archive_uploads(uploads)
+    (entry,) = selected_archive_uploads(uploads, visible_names=_all(uploads))
 
     record_archive_uploads("chat-1", [entry])
 
@@ -276,7 +290,7 @@ def test_a_file_replaced_mid_pack_is_left_out_of_the_record(uploads):
     matches disk is omitted — one idempotent re-send instead of a file the
     sandbox never gets."""
     _write(uploads, "deck.pptx", b"slides")
-    (entry,) = selected_archive_uploads(uploads)
+    (entry,) = selected_archive_uploads(uploads, visible_names=_all(uploads))
     (uploads / "deck.pptx").unlink()
     _write(uploads, "deck.pptx", b"slides v2")
 
@@ -303,7 +317,7 @@ def test_a_user_file_named_after_the_derived_database_still_ships(uploads):
     _write(uploads, "extract.duckdb.wal", b"\x00" * 8)
     _write(uploads, "extract.duckdb.csv", b"a,b\n")
 
-    assert [e.name for e in list_uploads(uploads)] == ["extract.duckdb.csv"]
+    assert [e.name for e in list_uploads(uploads, visible_names=_all(uploads))] == ["extract.duckdb.csv"]
 
 
 def test_the_turn_budget_leaves_room_for_the_message_itself(uploads):

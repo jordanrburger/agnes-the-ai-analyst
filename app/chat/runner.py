@@ -31,9 +31,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import traceback
 import uuid
-import time
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -57,13 +57,13 @@ if TYPE_CHECKING:  # names for annotations only — no runtime import (see below
 # manager over stdin (see ``_dispatch_frame``). Stays ``None`` in fake-agent
 # test mode (AGNES_RUNNER_FAKE_AGENT=1), where there is no real CLI/MCP
 # subprocess to broker credentials for.
-_relay: "Relay | None" = None
+_relay: Relay | None = None
 
 # The latest ``ticket_push`` frame seen while ``_relay`` was still ``None``.
 # Only ever populated in fake-agent mode (the real loop starts its relay
 # before stdin is read), and only held in memory, like the relay's own copy.
 # ``_fake_ensure_relay`` hands it to a lazily started relay.
-_fake_pending_tickets: "dict | None" = None
+_fake_pending_tickets: dict | None = None
 
 # Directory the agnes CLI wheel is staged in by ChatManager at spawn
 # (sandbox_staging.stage_agnes_wheel keeps the wheel's PEP 427 filename).
@@ -174,7 +174,7 @@ def _emit(frame: dict) -> None:
 _background_tasks: set = set()
 
 
-def _spawn(coro) -> "asyncio.Task":
+def _spawn(coro) -> asyncio.Task:
     task = asyncio.create_task(coro)
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
@@ -620,25 +620,51 @@ def _plan_summary(plan: str) -> str:
 #: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
 MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 
-#: What the USER is shown when a turn is cut because nobody answered. Their
-#: words, near enough: "no answer provided, type continue for the agent to
-#: ask again" — the thing they asked for instead of the agent guessing.
-TURN_STOPPED_NO_ANSWER = (
-    "No answer provided, so Agnes stopped here. "
-    'Reply with your answer — or type "continue" — and it will pick up from this point.'
-)
 
-#: Same moment, but the stop did not land. Both runtimes reach for the stop
-#: through a channel that can fail (an SDK control request; an HTTP POST to
-#: the engine), and both swallow that failure so a recovery path cannot be
-#: killed by it. What must NOT be swallowed is the claim to the reader: a
-#: turn still running while the transcript says "Agnes stopped here" is worse
-#: than no notice at all, because the next thing they see is work they think
-#: was cancelled (Devin Review on #2484).
-TURN_STOP_FAILED_NO_ANSWER = (
-    "No answer provided. Agnes tried to stop this turn and could not, so it may keep going — "
-    "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
-)
+def turn_stopped_no_answer_message() -> str:
+    """What the USER is shown when a turn is cut because nobody answered.
+
+    Their words, near enough: "no answer provided, type continue for the
+    agent to ask again" — the thing they asked for instead of the agent
+    guessing.
+
+    Resolved at call time (not a module-level constant) so a white-labeled
+    instance's configured brand shows up here rather than the literal
+    "Agnes" — see ``get_instance_brand_short()``, which already falls back
+    to "Agnes" on its own when unconfigured. Imported lazily like
+    ``app.chat.relay`` above: this module also runs standalone inside the
+    sandbox before the ``app`` package is pip-installed.
+    """
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short()
+    return (
+        f"No answer provided, so {brand} stopped here. "
+        'Reply with your answer — or type "continue" — and it will pick up from this point.'
+    )
+
+
+def turn_stop_failed_no_answer_message() -> str:
+    """Same moment, but the stop did not land.
+
+    Both runtimes reach for the stop through a channel that can fail (an SDK
+    control request; an HTTP POST to the engine), and both swallow that
+    failure so a recovery path cannot be killed by it. What must NOT be
+    swallowed is the claim to the reader: a turn still running while the
+    transcript says "{brand} stopped here" is worse than no notice at all,
+    because the next thing they see is work they think was cancelled (Devin
+    Review on #2484).
+
+    Resolved at call time — see ``turn_stopped_no_answer_message()``.
+    """
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short()
+    return (
+        f"No answer provided. {brand} tried to stop this turn and could not, so it may keep going — "
+        "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
+    )
+
 
 # Both notices ride the same ``human_input_timeout`` kind, so the frame also
 # carries a ``resumable`` boolean and the two are told apart structurally
@@ -874,6 +900,12 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
+    #: The call's raw arguments (MCP and unknown-builtin classes; a Bash
+    #: command has none beyond `command`). The manager derives the card's
+    #: readable preview from them server-side (app/chat/approval_preview.py)
+    #: and drops the key before the fan-out — `command` stays the truncated
+    #: text every older client renders.
+    arguments: dict | None = None
 
 
 class ApprovalGate:
@@ -887,12 +919,6 @@ class ApprovalGate:
     ``approval_request`` frame, suspend the tool call on a future, and
     resolve to allow/deny when the user's ``approval_decision`` frame
     arrives on stdin (or the timeout / a cancel fires — both deny).
-
-    Why here and not in the CLI: under ``permission_mode=
-    "bypassPermissions"`` the CLI executes a file-hook ``ask`` without
-    prompting anyone (verified empirically — the bundled hook's ask rules
-    were silently inert in cloud chat). An SDK-level PreToolUse hook runs
-    in-process, so it CAN block the call while a human answers.
 
     MCP tools take the same round-trip, routed from their own behaviour
     annotations rather than from a per-tool policy rule: a tool the
@@ -930,11 +956,11 @@ class ApprovalGate:
     def __init__(
         self,
         emit,
-        hook_path: "Path | str",
+        hook_path: Path | str,
         *,
         enabled: bool = True,
         timeout_seconds: float = 300.0,
-        stop_signal: "TurnStopSignal | None" = None,
+        stop_signal: TurnStopSignal | None = None,
     ) -> None:
         self._emit = emit
         self._hook_path = Path(hook_path)
@@ -942,7 +968,7 @@ class ApprovalGate:
         self._disabled_reason = ""
         self.timeout_seconds = timeout_seconds
         self.stop_signal = stop_signal
-        self._pending: "dict[str, asyncio.Future[str]]" = {}
+        self._pending: dict[str, asyncio.Future[str]] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
 
@@ -962,11 +988,6 @@ class ApprovalGate:
             out = json.loads(proc.stdout or "{}")
             if not isinstance(out, dict):
                 return {}
-            # Claude Code allows the verdict either at the top level or
-            # nested under hookSpecificOutput. The bundled hook emits the
-            # flat shape, but an operator override written against the
-            # nested spec shape would otherwise read as "no opinion" and
-            # have its ask/deny rules silently ignored (review on #1145).
             if "permissionDecision" not in out:
                 nested = out.get("hookSpecificOutput")
                 if isinstance(nested, dict) and "permissionDecision" in nested:
@@ -1244,6 +1265,7 @@ class ApprovalGate:
                 session_key=f"{tool_name} {arguments}",
                 copy=_UNKNOWN_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1275,6 +1297,7 @@ class ApprovalGate:
                 session_key=f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1347,8 +1370,13 @@ class ApprovalGate:
             # id have none, and a null would make the manager's "did this
             # pair with a tool row" check meaningless.
             "tool_use_id": req.tool_use_id,
+            # The raw arguments, for the manager's server-side preview of an
+            # artifact write (app/chat/approval_preview.py) — same literal-
+            # then-delete shape; the manager removes the key before any
+            # sink sees the frame.
+            "arguments": req.arguments,
         }
-        for optional in ("plan", "tool_use_id"):
+        for optional in ("plan", "tool_use_id", "arguments"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
@@ -1362,7 +1390,7 @@ class ApprovalGate:
         # silently and the only symptom would be a turn parked until timeout.
         # A failing emit unregisters, so a request nobody will ever see cannot
         # keep `awaiting_approval()` true.
-        fut: "asyncio.Future[str]" = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
         try:
             self._emit(frame)
@@ -1371,7 +1399,7 @@ class ApprovalGate:
             raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             outcome = "timeout"
         except asyncio.CancelledError:
             # Announce the outcome before unwinding. The emission below is
@@ -1422,7 +1450,7 @@ class ApprovalGate:
         return _hook_output("deny", req.copy.denied.format(**fields))
 
 
-def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
+def _build_pretool_matchers(gate: ApprovalGate, HookMatcher) -> list:
     """Build the PreToolUse matcher that arms ``gate``.
 
     ONE catch-all (``matcher=None``, which the installed SDK means as
@@ -1530,7 +1558,7 @@ def question_timeout_message(seconds: float) -> str:
     )
 
 
-def clean_question_answers(raw) -> "dict[str, str]":
+def clean_question_answers(raw) -> dict[str, str]:
     """Coerce an inbound answers payload to a bounded str→str dict.
 
     Anything non-conforming is dropped rather than raising: the frame
@@ -1592,12 +1620,12 @@ class QuestionGate:
         emit,
         *,
         timeout_seconds: float = 1800.0,
-        stop_signal: "TurnStopSignal | None" = None,
+        stop_signal: TurnStopSignal | None = None,
     ) -> None:
         self._emit = emit
         self.timeout_seconds = timeout_seconds
         self.stop_signal = stop_signal
-        self._pending: "dict[str, asyncio.Future]" = {}
+        self._pending: dict[str, asyncio.Future] = {}
         self._counter = 0
 
     def resolve(self, request_id: str, outcome) -> bool:
@@ -1631,7 +1659,7 @@ class QuestionGate:
         ``ApprovalGate.awaiting_approval``)."""
         return any(not fut.done() for fut in self._pending.values())
 
-    async def ask(self, tool_input: dict) -> "tuple[str, dict[str, str] | None]":
+    async def ask(self, tool_input: dict) -> tuple[str, dict[str, str] | None]:
         """Run one question round-trip.
 
         Returns ``(outcome, answers)`` where outcome is ``"answered"``
@@ -1653,7 +1681,7 @@ class QuestionGate:
         # frame is what makes this request answerable, and an answer that
         # arrives before the future exists is dropped by `resolve()` and the
         # question parks until its own timeout (Devin review round 3).
-        fut: "asyncio.Future" = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
         try:
             self._emit(
@@ -1669,7 +1697,7 @@ class QuestionGate:
             raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             outcome = "__timeout__"
         except asyncio.CancelledError:
             # Announce the outcome before unwinding — the manager retires the
@@ -2229,7 +2257,7 @@ def _warmup_skill_dependencies(workdir: Path, enabled_names: list[str]) -> None:
     _spawn(_run_dependency_warmup(req_files))
 
 
-async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
+async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
     """Route one parsed inbound stdin frame.
 
     ``ticket_push`` frames (``{"type": "ticket_push", "main": ..., "mcp":
@@ -2254,7 +2282,7 @@ async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
     await queue.put(frame)
 
 
-async def _stdin_lines() -> "asyncio.Queue[dict]":
+async def _stdin_lines() -> asyncio.Queue[dict]:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     async def reader() -> None:
@@ -2283,7 +2311,7 @@ async def _stdin_lines() -> "asyncio.Queue[dict]":
 _FAKE_MCP_CALL_MARKER = "__mcp_call__:"
 
 
-def _parse_fake_mcp_call(text: str) -> "tuple[str, dict] | None":
+def _parse_fake_mcp_call(text: str) -> tuple[str, dict] | None:
     """``(sandbox tool name, arguments)`` for a ``__mcp_call__`` message.
 
     The tool may be given in its sandbox-facing form
@@ -2454,7 +2482,7 @@ async def _fake_run_bash(command: str, *, cwd: str, timeout: float) -> dict:
         )
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             proc.kill()
             await proc.wait()
             return {"ok": False, "exit_code": None, "text": f"timed out after {timeout:.0f}s"}
@@ -2465,13 +2493,13 @@ async def _fake_run_bash(command: str, *, cwd: str, timeout: float) -> dict:
 
 
 async def _fake_agent_loop(
-    queue: "asyncio.Queue[dict]",
+    queue: asyncio.Queue[dict],
     *,
     per_tool_seconds: float = 90.0,
     tool_calls_per_turn: int = 50,
-    gate: "ApprovalGate | None" = None,
-    question_gate: "QuestionGate | None" = None,
-    stop_signal: "TurnStopSignal | None" = None,
+    gate: ApprovalGate | None = None,
+    question_gate: QuestionGate | None = None,
+    stop_signal: TurnStopSignal | None = None,
 ) -> None:
     """Used by tests via AGNES_RUNNER_FAKE_AGENT=1. Echoes user_msg back.
 
@@ -2527,7 +2555,7 @@ async def _fake_agent_loop(
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": TURN_STOPPED_NO_ANSWER,
+                "message": turn_stopped_no_answer_message(),
                 "resumable": True,
             }
         )
@@ -2735,7 +2763,7 @@ async def _fake_agent_loop(
                         asyncio.sleep(per_tool_seconds + 5),
                         timeout=per_tool_seconds,
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     _emit(
                         {
                             "type": "tool_result",
@@ -2805,13 +2833,13 @@ def _max_turns_from_env() -> int | None:
 
 
 async def _real_agent_loop(
-    queue: "asyncio.Queue[dict]",
+    queue: asyncio.Queue[dict],
     workdir: Path,
     *,
     tool_calls_per_turn: int = 50,
-    gate: "ApprovalGate | None" = None,
-    question_gate: "QuestionGate | None" = None,
-    stop_signal: "TurnStopSignal | None" = None,
+    gate: ApprovalGate | None = None,
+    question_gate: QuestionGate | None = None,
+    stop_signal: TurnStopSignal | None = None,
 ) -> None:
     """Real claude-agent-sdk-backed loop.
 
@@ -2935,18 +2963,6 @@ async def _real_agent_loop(
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
-    # Question gate (SDK can_use_tool callback). The AskUserQuestion tool's
-    # permission check is unconditionally "ask" — bypassPermissions does NOT
-    # swallow it the way it swallows ordinary tools' prompts, so every
-    # AskUserQuestion call routes to this callback (and with no callback
-    # registered the SDK raises "canUseTool callback is not provided" and the
-    # tool call dies — the pre-gate behavior). Ordinary tools never reach the
-    # callback under bypassPermissions; the passthrough allow below only
-    # covers a hypothetical future unconditional-ask tool, preserving bypass
-    # semantics for it. Registering can_use_tool makes the SDK pass
-    # ``--permission-prompt-tool stdio`` to the CLI, which requires streaming
-    # mode — ClaudeSDKClient always is. Same degrade-not-crash posture as the
-    # hooks probe above for older sandbox-template SDKs.
     _can_use_tool_supported = "can_use_tool" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {})
     if question_gate is not None:
         try:
@@ -2969,10 +2985,6 @@ async def _real_agent_loop(
 
             async def _can_use_tool(tool_name, tool_input, context):
                 if tool_name != "AskUserQuestion":
-                    # Never reached for ordinary tools under bypassPermissions;
-                    # keep bypass semantics if some other unconditional-ask
-                    # tool ever lands here. No updated_input → the SDK echoes
-                    # the original input.
                     return PermissionResultAllow()
                 outcome, answers = await question_gate.ask(tool_input)
                 if outcome == "answered":
@@ -3078,6 +3090,35 @@ async def _real_agent_loop(
         # user_msg, an _eof) — processed in order before the queue is read
         # again, preserving the pre-concurrency single-consumer semantics.
         pending_frames: list[dict] = []
+        # Whether a turn is executing, the manager's id for it (the
+        # ``turn_id`` its ``user_msg`` carried; ``None`` from a manager that
+        # sends none), and the ids of queued turns a turn-targeted cancel
+        # already dropped.
+        turn_active = False
+        running_turn_id: str | None = None
+        dropped_turn_ids: set[str] = set()
+
+        def _cancel_action(cancel: dict) -> str:
+            """What a ``cancel`` frame does: ``interrupt`` the executing turn,
+            ``drop`` a queued one before it starts, or ``ignore`` it.
+
+            An untargeted cancel (the Stop button, an older manager) — or one
+            arriving while the running turn carries no id — interrupts
+            whatever runs, as before. A targeted one never touches ANOTHER
+            turn: a cancel meant for a message still waiting in
+            ``pending_frames`` used to interrupt the turn ahead of it, which
+            then let the cancelled one run to completion anyway; and one for
+            a turn that already sent its ``done`` is ignored.
+            """
+            target = cancel.get("turn_id")
+            if not target:
+                return "interrupt"
+            if turn_active and (running_turn_id is None or target == running_turn_id):
+                return "interrupt"
+            if any(f.get("type") == "user_msg" and f.get("turn_id") == target for f in pending_frames):
+                return "drop"
+            return "ignore"  # that turn already finished
+
         # Persistent queue.get() task. NEVER cancelled — cancelling a
         # Queue.get() that has already been handed an item loses the frame;
         # instead the outstanding task is carried across turns and awaited by
@@ -3102,6 +3143,12 @@ async def _real_agent_loop(
                 return
 
             if t == "cancel":
+                action = _cancel_action(frame)
+                if action == "drop":
+                    dropped_turn_ids.add(frame["turn_id"])
+                    continue
+                if action == "ignore":
+                    continue
                 # Between turns: nothing is running, but the interrupt may
                 # still race a just-finished turn — best-effort.
                 if gate is not None:
@@ -3128,7 +3175,17 @@ async def _real_agent_loop(
             if t != "user_msg":
                 continue
 
+            if frame.get("turn_id") in dropped_turn_ids:
+                # Cancelled while it waited: never started, but still answered
+                # with its own `done` so the manager's in-order count of
+                # outstanding turns stays exact.
+                dropped_turn_ids.discard(frame["turn_id"])
+                _emit({"type": "done"})
+                continue
+
             text = frame.get("text", "")
+            running_turn_id = frame.get("turn_id")
+            turn_active = True
 
             await client.query(text)
 
@@ -3186,14 +3243,23 @@ async def _real_agent_loop(
                             {
                                 "type": "error",
                                 "kind": "human_input_timeout",
-                                "message": TURN_STOPPED_NO_ANSWER if stopped else TURN_STOP_FAILED_NO_ANSWER,
+                                "message": (
+                                    turn_stopped_no_answer_message()
+                                    if stopped
+                                    else turn_stop_failed_no_answer_message()
+                                ),
                                 "resumable": stopped,
                             }
                         )
                     if ft.done():
                         next_frame_task = None
                         mid = ft.result()
-                        if mid.get("type") == "cancel":
+                        mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
+                        if mid_action == "drop":
+                            dropped_turn_ids.add(mid["turn_id"])
+                        elif mid_action == "ignore":
+                            pass
+                        elif mid.get("type") == "cancel":
                             # Interrupt the LIVE turn; receive_response() then
                             # winds down and turn_task completes. Pending
                             # approvals/questions must resolve too — the SDK
@@ -3252,14 +3318,17 @@ async def _real_agent_loop(
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
             _emit({"type": "done"})
+            # Between turns: a late cancel for the turn just finished is moot.
+            turn_active = False
+            running_turn_id = None
 
 
 async def _consume_turn(
     client,
     *,
     tool_calls_per_turn: int = 50,
-    gate: "ApprovalGate | None" = None,
-    question_gate: "QuestionGate | None" = None,
+    gate: ApprovalGate | None = None,
+    question_gate: QuestionGate | None = None,
 ) -> None:
     """Drain one turn's ``receive_response()`` stream into outbound frames.
 
@@ -3370,7 +3439,7 @@ async def _consume_turn(
     # silently, which is exactly what the approval path above would have
     # triggered (review finding on #1145; verified against a plain async
     # generator).
-    pending: "asyncio.Future | None" = None
+    pending: asyncio.Future | None = None
     deadline = time.monotonic() + idle_seconds
     while True:
         if pending is None:
@@ -3382,7 +3451,7 @@ async def _consume_turn(
         except StopAsyncIteration:
             pending = None
             break
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # A tool call suspended on a human approval or question produces
             # no stream activity by design — that is NOT a wedged tool, and
             # the time spent deciding must not eat the budget the approved
@@ -3471,7 +3540,7 @@ async def _consume_turn(
                         pending = asyncio.ensure_future(stream.__anext__())
                     await asyncio.wait_for(asyncio.shield(pending), timeout=left)
                     pending = None
-            except (StopAsyncIteration, asyncio.TimeoutError):
+            except (TimeoutError, StopAsyncIteration):
                 pass
             except Exception as exc:  # noqa: BLE001 — drain is best-effort
                 print(f"idle-watchdog drain ended with: {exc}", file=sys.stderr, flush=True)
@@ -3703,7 +3772,7 @@ def _harness_registry() -> dict:
     return {"claude-code": _real_agent_loop}
 
 
-def _select_harness(requested: "str | None"):
+def _select_harness(requested: str | None):
     """Resolve ``AGNES_HARNESS`` to a session loop.
 
     Unknown ids degrade to the default with a stderr warning (an

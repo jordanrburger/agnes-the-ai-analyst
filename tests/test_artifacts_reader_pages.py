@@ -132,8 +132,11 @@ def test_review_page_embeds_the_sandboxed_frame_and_nothing_else():
     # `allow-scripts` WITHOUT `allow-same-origin` is what makes the frame an
     # opaque origin (spec §8.4); adding the latter would hand author script
     # the review page's DOM and the reader's session with it.
-    assert 'sandbox="allow-scripts"' in body
+    # `allow-popups-to-escape-sandbox` makes a link the helper sends to a new
+    # tab an ordinary tab rather than a second opaque-origin sandbox.
+    assert 'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"' in body
     assert "allow-same-origin" not in body
+    assert "allow-top-navigation" not in body
     assert 'src="/_static/review.js"' in body
     assert f'data-origin="{BASE_URL}"' in body
 
@@ -142,6 +145,8 @@ def test_visual_diff_embeds_frames_not_author_html():
     body = pages.visual_diff_page(SHARE, 1, 2)
     assert body.count(f'src="/p/{SHARE}/review/frame?v=') == 2
     assert "srcdoc" not in body
+    assert body.count('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"') == 2
+    assert "allow-same-origin" not in body
 
 
 def test_pages_escape_author_controlled_text():
@@ -171,8 +176,59 @@ def test_reader_menu_tag_is_one_script_with_its_data_attributes():
     tag = pages.reader_menu_script_tag(SHARE)
     assert tag == (
         '<script src="/_static/reader-menu.js" data-share="sharE1" data-readership="0"'
-        ' data-signed-in="0" data-view-as="0" data-may-comment="0"></script>'
+        ' data-signed-in="0" data-view-as="0" data-may-comment="0"'
+        ' data-presentation="available"></script>'
     )
+
+
+def test_present_tag_is_two_scripts_slide_model_then_present():
+    tag = pages.present_script_tag(SHARE)
+    model_pos = tag.find('<script src="/_static/slide-model.js"')
+    present_pos = tag.find('<script src="/_static/present.js"')
+    assert model_pos != -1
+    assert present_pos != -1
+    assert model_pos < present_pos
+    assert f'data-share="{SHARE}"' in tag
+    assert 'data-presentation="available"' in tag
+
+
+def test_present_tag_carries_the_presentation_mode():
+    tag = pages.present_script_tag(SHARE, presentation="start")
+    assert 'data-presentation="start"' in tag
+
+
+def test_reader_menu_tag_carries_the_presentation_mode():
+    tag = pages.reader_menu_script_tag(SHARE, presentation="off")
+    assert 'data-presentation="off"' in tag
+
+
+def test_reader_menu_tag_carries_version_when_given():
+    """Spec §8.5 v2: the status block always names a version -- omitted from
+    the tag entirely (not just the attribute empty) when unknown."""
+    tag = pages.reader_menu_script_tag(SHARE, version=3)
+    assert 'data-version="3"' in tag
+    assert "data-version" not in pages.reader_menu_script_tag(SHARE)
+    assert "data-version" not in pages.reader_menu_script_tag(SHARE, version=None)
+
+
+def test_reader_menu_tag_carries_the_hide_list_space_joined():
+    """The tag renders whatever order the caller passes -- ordering the
+    stored deny-list is ``normalize_reader_menu_hidden``'s job, not this
+    plain rendering function's."""
+    tag = pages.reader_menu_script_tag(SHARE, hidden=["comment", "chat"])
+    assert 'data-hide="comment chat"' in tag
+
+
+def test_reader_menu_tag_omits_data_hide_when_empty():
+    assert "data-hide" not in pages.reader_menu_script_tag(SHARE)
+    assert "data-hide" not in pages.reader_menu_script_tag(SHARE, hidden=[])
+
+
+def test_reader_menu_tag_carries_manage_url_only_when_given():
+    tag = pages.reader_menu_script_tag(SHARE, manage_url="https://agnes.example.com/artifacts/pub_1")
+    assert 'data-manage="https://agnes.example.com/artifacts/pub_1"' in tag
+    assert "data-manage" not in pages.reader_menu_script_tag(SHARE, manage_url=None)
+    assert "data-manage" not in pages.reader_menu_script_tag(SHARE)
 
 
 def test_reader_menu_tag_discloses_readership_when_enabled():
@@ -220,6 +276,661 @@ def test_menu_css_and_the_reader_menu_js_copy_are_identical():
     assert embedded.strip() == css.strip(), "menu.css and reader-menu.js's CSS constant have drifted"
 
 
+def test_present_css_byte_identical():
+    """The duplication is deliberate (a content document's CSP forbids a
+    stylesheet ``<link>``) and this is what keeps it from drifting.
+
+    If this fails: copy ``present.css`` into the ``CSS`` template literal in
+    ``present.js`` verbatim, or change both.
+    """
+    css = (STATIC / "present.css").read_text()
+    js = (STATIC / "present.js").read_text()
+    embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
+    assert embedded.strip() == css.strip(), "present.css and present.js's CSS constant have drifted"
+
+
+def test_menu_has_present_item():
+    js = _code(STATIC / "reader-menu.js")
+    assert "agnes:present" in js
+    assert "Present" in js
+    assert "data-agnes-chrome" in js
+
+
+def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_present():
+    """Redesign (spec §8.5 v2): the menu shows ONE chat row, never the old
+    two near-identical entries. When only ``data-discuss`` is offered (no
+    ``data-ask``), its label is "Open in Agnes chat" -- the old "Discuss in
+    Agnes" wording is gone."""
+    js = _code(STATIC / "reader-menu.js")
+    assert '"Open in " + brand + " chat"' in js
+    assert "Discuss in Agnes" not in js
+    assert "data-discuss" in js
+    # Defence in depth: only an http(s) URL from the attribute is ever used.
+    assert 'discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0' in js
+
+
+def test_menu_js_discuss_link_has_no_target_blank():
+    """"Open in Agnes chat" navigates the top document rather than opening a
+    new tab (spec §5.7, PM decision). It was also the workaround for a tab
+    opened from the sandboxed document inheriting origin null, which
+    ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab
+    behaviour stays as the product choice."""
+    js = _code(STATIC / "reader-menu.js")
+    discuss_section = js[js.index('"Open in " + brand + " chat"') :]
+    end = discuss_section.index("groupRow(aiGroup, discussLink")
+    discuss_section = discuss_section[:end]
+    assert "_blank" not in discuss_section
+    assert ".target" not in discuss_section
+
+
+def test_menu_js_offers_ask_agnes_only_when_the_attribute_is_present():
+    js = _code(STATIC / "reader-menu.js")
+    assert '"Ask " + brand' in js
+    assert "data-ask" in js
+    # Same defence in depth as the discuss link: only an http(s) URL is used.
+    assert 'askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0' in js
+    # Ask wins over Discuss (one chat row, never two): the branch that builds
+    # "Ask Agnes" is the `if`, "Open in Agnes chat" is its `else if`.
+    assert js.index('"Ask " + brand') < js.index('"Open in " + brand + " chat"')
+    assert "if (askUrl) {" in js
+    assert "} else if (discussUrl) {" in js
+
+
+def test_menu_js_ask_link_has_no_target_blank():
+    """Same lesson as ``test_menu_js_discuss_link_has_no_target_blank``: a
+    tab opened from the sandboxed document inherits origin null, so "Ask
+    Agnes" navigates the top document (spec §5.7, PM decision)."""
+    js = _code(STATIC / "reader-menu.js")
+    ask_section = js[js.index('"Ask " + brand') :]
+    ask_section = ask_section[: ask_section.index("groupRow(aiGroup, askLink")]
+    assert "_blank" not in ask_section
+    assert ".target" not in ask_section
+
+
+# -- the redesign (information hierarchy + first-time reader, spec §8.5 v2) -
+
+
+def test_menu_trigger_is_a_hamburger_not_a_question_mark():
+    """The trigger used to be a "?" glyph, which implies help. It is now a
+    hamburger (three plain bars, drawn with ``createElement`` -- no SVG
+    parsed from a string) with an unambiguous label."""
+    js = _code(STATIC / "reader-menu.js")
+    assert 'btn.setAttribute("aria-label", "Open document menu")' in js
+    assert 'btn.title = "Document menu"' in js
+    assert 'el("button", "pubmenu-btn", null)' in js
+    assert js.count('el("span", "pubmenu-bar", null)') == 3
+
+
+def test_menu_panel_header_is_document_menu_not_a_faq_question():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'panel.setAttribute("aria-label", "Document menu")' in js
+    assert 'el("h2", null, "Document menu")' in js
+    assert "What can I do with this document?" not in js
+
+
+def test_menu_panel_has_a_close_button():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'el("button", "pubmenu-close", "×")' in js
+    assert 'closeBtn.setAttribute("aria-label", "Close document menu")' in js
+    assert 'closeBtn.addEventListener("click"' in js
+
+
+def test_menu_has_a_status_block_that_is_never_hideable():
+    """The status block (version/draft-final, expiry, readership, view-as,
+    live-data freshness) has no `isHidden` guard anywhere in it -- an author
+    may hide shortcuts, never these disclosures."""
+    js = _code(STATIC / "reader-menu.js")
+    start = js.index('var status = el("div", "pubmenu-status")')
+    end = js.index("var actions = el(")
+    status_section = js[start:end]
+    assert "isHidden(" not in status_section
+    assert "Reads are recorded" in status_section
+    assert "Viewing as another person" in status_section
+    assert '"Version " + version' in status_section
+
+
+def test_menu_groups_are_read_and_ai():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'group("Read")' in js
+    assert 'group("AI")' in js
+    assert "Version history" in js
+    assert "Versions and history" not in js
+    assert "Download Markdown" in js
+    assert "Read as Markdown" not in js
+    assert "Copy for an AI assistant" in js
+    assert "Share with an AI assistant" not in js
+
+
+def test_menu_removed_items_are_gone():
+    """Retired outright by the redesign: "Suggest changes" (developer
+    jargon, `agnes artifact comment --file`), the owner-facing "Hidden by
+    the owner?" footer, and the sign-out row (`/_signout` itself remains
+    reachable, just not linked from inside a document a reader might not
+    trust)."""
+    js = _code(STATIC / "reader-menu.js")
+    assert "Suggest changes" not in js
+    assert "agnes artifact comment" not in js
+    assert "Hidden by the owner" not in js
+    assert "Sign out of the reader host" not in js
+    assert "_signout" not in js
+    assert "Mark slides explicitly" not in js
+    assert "`slide` class" not in js
+
+
+def test_menu_hide_list_is_parsed_from_the_data_hide_attribute():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'script.getAttribute("data-hide")' in js
+    assert "function isHidden(key)" in js
+    assert "hidden.indexOf(key) !== -1" in js
+
+
+def test_menu_primary_actions_row_uses_copy_link_and_comment_hide_keys():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'isHidden("copy_link")' in js
+    assert 'isHidden("comment")' in js
+    assert 'el("button", "pubmenu-action", "Copy link")' in js
+    assert 'el("a", "pubmenu-action", "Comment")' in js
+
+
+def test_menu_read_group_rows_use_their_hide_keys():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'isHidden("present")' in js
+    assert 'isHidden("versions")' in js
+    assert 'isHidden("markdown")' in js
+
+
+def test_menu_ai_group_rows_use_their_hide_keys():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'isHidden("chat")' in js
+    assert 'isHidden("copy_for_ai")' in js
+
+
+def test_menu_manage_row_is_never_in_the_hide_vocabulary():
+    """ "Manage document" is gated purely on ``data-manage`` being present --
+    an author cannot hide their own manage entry point from themselves."""
+    js = _code(STATIC / "reader-menu.js")
+    manage_section = js[js.index("var footItems = []") : js.index("if (footItems.length)")]
+    assert 'isHidden("manage")' not in manage_section
+    assert "manageUrl" in manage_section
+    assert "Manage document" in manage_section
+
+
+def test_menu_manage_url_has_an_http_s_only_guard():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0' in js
+
+
+def test_menu_has_a_tab_focus_loop():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'panel.addEventListener("keydown"' in js
+    assert 'ev.key !== "Tab"' in js
+
+
+def test_ask_page_path_is_one_shape_for_every_surface():
+    """The reader menu (main-origin URL) and the detail page (same-origin
+    href) build the companion page link through ONE helper, so the route
+    that serves it has one shape to match. Keyed by the ref the caller
+    addresses the artifact with — the share id from the reader host, like
+    "Discuss in Agnes" — and percent-encoded, so no ref can add a segment."""
+    assert pages.ask_page_path("sharE1") == "/artifacts/sharE1/ask"
+    assert pages.ask_page_path("a/b?c") == "/artifacts/a%2Fb%3Fc/ask"
+
+
+def test_status_bar_tag_draft_attrs_name_owner():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email="ada@example.com",
+        may_finalize=True,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert tag.startswith('<script src="/_static/status-bar.js"')
+    assert 'data-status="draft"' in tag
+    assert 'data-owner-name="Ada Lovelace"' in tag
+    assert 'data-owner-email="ada@example.com"' in tag
+    assert 'data-may-finalize="1"' in tag
+    assert 'data-detail-url="https://agnes.example.com/artifacts/pub_1"' in tag
+    assert "data-expires-at" not in tag
+    assert "data-hold-state" not in tag
+
+
+def test_status_bar_tag_final_without_expiry_tag_present_but_inert():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-status="final"' in tag
+    assert "data-expires-at" not in tag
+
+
+def test_status_bar_tag_held_attrs():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email="ada@example.com",
+        may_finalize=False,
+        detail_url="https://agnes.example.com/artifacts/pub_1",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state="pending",
+        hold_message="Live data appears after the automatic security check of this version.",
+        support_url="https://agnes.example.com/",
+    )
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+    assert 'data-hold-state="pending"' in tag
+    assert 'data-hold-message="Live data appears after the automatic security check of this version."' in tag
+    assert 'data-support-url="https://agnes.example.com/"' in tag
+
+
+def test_status_bar_tag_anonymous_gets_no_owner_email_no_finalize():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="the owner",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert "data-owner-email" not in tag
+    assert 'data-may-finalize="0"' in tag
+    assert "data-detail-url" not in tag
+
+
+def test_status_bar_tag_escapes_attributes():
+    nasty = '"><script>alert(1)</script>'
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name=nasty,
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=nasty,
+        support_url=None,
+    )
+    assert "<script>alert(1)" not in tag
+    assert "&lt;script&gt;" in tag
+
+
+def test_status_bar_css_byte_identical():
+    """Mirrors the ``menu.css`` / ``present.css`` pins above.
+
+    If this fails: copy ``status-bar.css`` into the ``CSS`` template literal
+    in ``status-bar.js`` verbatim, or change both.
+    """
+    css = (STATIC / "status-bar.css").read_text()
+    js = (STATIC / "status-bar.js").read_text()
+    embedded = js.split("var CSS = `", 1)[1].split("`", 1)[0]
+    assert embedded.strip() == css.strip(), "status-bar.css and status-bar.js's CSS constant have drifted"
+
+
+def test_present_js_skips_never_rendered_tags_when_building_slide_descriptors():
+    """A trailing ``<hr>`` followed by an appended ``<script>`` (or a
+    ``<style>``/``<template>``/``<noscript>`` anywhere in the document) must
+    not read as one more slide-model node — those elements never render
+    content (final-review finding B4). Not expressible through the DOM-free
+    ``slide-model.js`` node harness (it consumes descriptors, not a live
+    DOM), so pinned here as a grep on the DOM-walking code that builds them."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*script:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*style:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*template:\s*true", js)
+    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*noscript:\s*true", js)
+    assert "if (SKIP_TAGS[tag0]) { return; }" in js
+
+
+def test_read_notice_button_is_marked_as_agnes_chrome():
+    """The readership disclosure button must be excluded from the
+    presenter's slide-model walk (``isChromeNode`` gates on
+    ``data-agnes-chrome``), same as the reader menu and status bars
+    (final-review finding B4)."""
+    js = (STATIC / "read-notice.js").read_text()
+    assert 'note.setAttribute("data-agnes-chrome", "");' in js
+
+
+def test_present_js_reenters_on_hashchange():
+    """Setting ``#present``/``#present=N`` on an already-open page must
+    (re-)enter presentation mode, not just at initial load (final-review
+    finding B10)."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
+
+
+def test_present_js_keeps_the_documents_history_state():
+    """Every URL change the presenter makes (slide change, exit) passes the
+    current ``history.state`` through, so a document that stores its own
+    state there does not lose it to presentation mode (PR #2961 review)."""
+    js = _code(STATIC / "present.js")
+    calls = re.findall(r"history\.replaceState\(([^,]+),", js)
+    assert calls, "present.js no longer changes the URL — update this test"
+    assert all(arg.strip() == "history.state" for arg in calls), calls
+    assert "pushState" not in js
+
+
+def test_present_js_auto_starts_only_at_initial_load():
+    """``presentation="start"`` (fix round 2, spec §3 Entry) enters on load
+    exactly like ``#present``, but only the initial-load check -- never the
+    ``hashchange`` listener -- may act on it, so leaving the presentation
+    (which clears the hash via ``replaceState``, not a ``hashchange``) does
+    not re-enter until the page is reloaded."""
+    js = _code(STATIC / "present.js")
+    assert "data-presentation" in js
+    assert 'presentationMode === "start"' in js
+    initial = js.split("function tryInitialEntry() {", 1)[1].split("\n  }", 1)[0]
+    assert 'presentationMode === "start"' in initial
+    hash_only = js.split("function tryHashEntry() {", 1)[1].split("\n  }", 1)[0]
+    assert "presentationMode" not in hash_only
+
+
+def test_menu_present_item_absent_when_presentation_is_off():
+    js = _code(STATIC / "reader-menu.js")
+    assert "data-presentation" in js
+    assert "presentationOff" in js
+    guarded = js.split('if (!presentationOff && !isHidden("present")) {', 1)[1]
+    assert 'var presentBtn = el("button"' in guarded.split("\n  }", 1)[0]
+
+
+def test_status_badge_moves_to_the_top_right_corner_while_presenting():
+    """The collapsed status badge is the forced "Draft/Expired" signal
+    (spec §2) and must stay visible even during a presentation, but it used
+    to sit at the same bottom-left corner the presenter toolbar overlays. It
+    now moves to a small badge in the top-right corner while
+    ``html.agnes-presenting`` is set, clear of both the toolbar and the
+    reader-menu button (which hides outright, see the test below) — a real
+    demo-deck regression (v3)."""
+    status_css = (STATIC / "status-bar.css").read_text()
+    rule = re.search(r"html\.agnes-presenting\s+\.pubstatus-badge\s*\{([^}]*)\}", status_css)
+    assert rule, "expected a presenting rule for .pubstatus-badge"
+    body = rule.group(1)
+    assert re.search(r"top:\s*\.6rem", body)
+    assert re.search(r"right:\s*\.6rem", body)
+    assert "bottom: auto" in body
+    assert "left: auto" in body
+    assert re.search(r"font-size:\s*\.62rem", body)
+
+
+def test_reader_menu_button_and_panel_hide_while_presenting():
+    """The reader-menu "?" button (and its panel) used to be lifted above
+    the presenter toolbar, but the toolbar's own controls already cover that
+    corner and offer their own way out — so the menu button and panel simply
+    hide while ``html.agnes-presenting`` is set (pure CSS, so both return on
+    exit with no JS bookkeeping) rather than staying reachable over slide
+    content (a real demo-deck regression, v3)."""
+    menu_css = (STATIC / "menu.css").read_text()
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu-btn\s*\{\s*display:\s*none;\s*\}", menu_css)
+    assert re.search(r"html\.agnes-presenting\s+\.pubmenu\s*\{\s*display:\s*none;\s*\}", menu_css)
+
+
+def test_present_toolbar_overlays_rather_than_reserving_body_padding():
+    """A slide sized to exactly fill the viewport (e.g. every panel at
+    ``min-height: 100vh``) must render full-bleed: the toolbar now overlays
+    the slide instead of reserving space via a bottom body padding, which
+    used to force every full-viewport slide into an unwanted, top-left
+    anchored scale-down (a real demo-deck regression, v3)."""
+    css = (STATIC / "present.css").read_text()
+    assert "padding-bottom" not in css
+
+
+def test_present_fit_scales_against_the_full_viewport_and_centers():
+    """``fitElements`` used to reserve ``chromeEl.offsetHeight`` out of the
+    available height (so the toolbar shrank every slide that would otherwise
+    fit) and always anchored the scaled result at its own top-left corner,
+    leaving a blank strip at the bottom/right of a full-bleed slide (v3).
+    The fix fits against the whole viewport in both dimensions and computes a
+    shared translate that centers the scaled union instead."""
+    js = _code(STATIC / "present.js")
+    assert "chromeEl.offsetHeight" not in js
+    assert "window.innerHeight" in js
+    assert "window.innerWidth" in js
+    assert "--agnes-present-tx" in js
+    assert "--agnes-present-ty" in js
+
+
+def test_present_toolbar_auto_hides_and_reappears_on_activity():
+    """The toolbar auto-hides after ~2.5s of inactivity and reappears on
+    pointer movement, a key press, or focus landing on one of its own
+    controls — but never while it (or its open slide list) holds focus, and
+    never while the slide list is open (v3, real demo-deck regression)."""
+    js = _code(STATIC / "present.js")
+    assert re.search(r"HIDE_DELAY_MS\s*=\s*2500", js)
+    assert 'addEventListener("mousemove", onPointerActivity)' in js
+    assert 'addEventListener("pointermove", onPointerActivity)' in js
+    assert 'addEventListener("focusin", onChromeFocusIn)' in js
+    assert "function chromeHasFocus" in js
+    assert "if (chromeHasFocus()) { return; }" in js
+    assert "if (listEl && !listEl.hidden) { return; }" in js
+
+
+def test_present_keydown_shows_toolbar_before_the_tab_trap_runs():
+    """A hidden toolbar must still be reachable by Tab: any key press shows
+    it again before ``trapTab`` looks for focusable controls, so an
+    auto-hidden toolbar never strands keyboard focus (v3)."""
+    js = _code(STATIC / "present.js")
+    keydown = js.split("function onKeydown(ev) {", 1)[1].split("\n  }", 1)[0]
+    assert "showToolbar();" in keydown.split('if (ev.key === "Tab")')[0]
+
+
+def test_status_bar_static_file_registered():
+    from app.api.artifacts_reader import _STATIC_FILES
+
+    assert _STATIC_FILES["status-bar.js"] == ("artifacts/status-bar.js", "application/javascript; charset=utf-8")
+    assert _STATIC_FILES["status-bar.css"] == ("artifacts/status-bar.css", "text/css; charset=utf-8")
+
+
+def test_status_bar_root_carries_agnes_chrome_and_the_window_global():
+    js = _code(STATIC / "status-bar.js")
+    assert "data-agnes-chrome" in js
+    assert "window.AgnesStatusBar" in js
+    assert "collapse:" in js
+    assert "refresh:" in js
+
+
+def test_status_bar_restores_the_original_body_padding_rather_than_clearing_it():
+    """A fixed stack never appears without SOME height, so the naive form
+    (``body.style.paddingTop = height + "px"`` / ``""`` when empty) always
+    overrides whatever padding the author's own document declared. The fix
+    keeps the author's original inline value (or removes the property if
+    there was none) once no bar is showing, and adds the bar's height on top
+    of the author's own COMPUTED padding rather than replacing it."""
+    js = _code(STATIC / "status-bar.js")
+    assert "originalPaddingTopInline" in js
+    assert "basePaddingTop" in js
+    assert "removeProperty" in js
+    assert 'bodyEl.style.paddingTop = ""' not in js
+
+
+def test_status_bar_expiry_date_reads_in_utc_off_by_the_exclusive_instant():
+    """``expires_at`` is the EXCLUSIVE boundary (a date-only expiry of the
+    26th is stored as the 27th 00:00:00Z); showing that instant directly, or
+    in local time, both misdate the "Valid until"/"Expired on" day for a
+    reader east of UTC."""
+    js = _code(STATIC / "status-bar.js")
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_mailto_is_percent_encoded_but_keeps_the_at_sign():
+    js = _code(STATIC / "status-bar.js")
+    assert "encodeURIComponent(address)" in js
+    assert '.replace(/%40/g, "@")' in js
+
+
+def test_status_bar_tag_carries_expiry_warning_days_and_draft_mode():
+    tag = pages.status_bar_script_tag(
+        status="final",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at="2027-01-01T00:00:00+00:00",
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+        expiry_warning_days=7,
+        draft_mode="full",
+    )
+    assert 'data-expiry-warning-days="7"' in tag
+    assert 'data-draft-mode="full"' in tag
+
+
+def test_status_bar_tag_expiry_warning_days_and_draft_mode_default():
+    tag = pages.status_bar_script_tag(
+        status="draft",
+        owner_name="Ada Lovelace",
+        owner_email=None,
+        may_finalize=False,
+        detail_url="",
+        expires_at=None,
+        hold_state=None,
+        hold_message=None,
+        support_url=None,
+    )
+    assert 'data-expiry-warning-days="14"' in tag
+    assert 'data-draft-mode="badge"' in tag
+
+
+def test_reader_menu_tag_carries_status_and_expires_at_when_present():
+    tag = pages.reader_menu_script_tag(SHARE, status="final", expires_at="2027-01-01T00:00:00+00:00")
+    assert 'data-status="final"' in tag
+    assert 'data-expires-at="2027-01-01T00:00:00+00:00"' in tag
+
+
+def test_reader_menu_tag_default_still_matches_the_exact_string():
+    """Guards the default-args exact-string test above: omitted `status` /
+    `expires_at` must add NOTHING to the tag."""
+    tag = pages.reader_menu_script_tag(SHARE)
+    assert "data-status" not in tag
+    assert "data-expires-at" not in tag
+
+
+def test_menu_tag_carries_discuss_url_for_a_signed_in_reader():
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url="https://agnes.example.com/chat?artifact=pub_1")
+    assert 'data-discuss="https://agnes.example.com/chat?artifact=pub_1"' in tag
+
+
+def test_menu_tag_has_no_discuss_url_for_an_anonymous_reader():
+    """``_menu_tail`` passes ``discuss_url=None`` for an anonymous reader
+    (``ctx.actor is None``) -- the tag then carries no attribute at all."""
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url=None)
+    assert "data-discuss" not in tag
+
+
+def test_menu_tag_carries_ask_url_only_when_given():
+    tag = pages.reader_menu_script_tag(SHARE, ask_url="https://agnes.example.com/artifacts/sharE1/ask")
+    assert 'data-ask="https://agnes.example.com/artifacts/sharE1/ask"' in tag
+    assert "data-ask" not in pages.reader_menu_script_tag(SHARE, ask_url=None)
+    assert "data-ask" not in pages.reader_menu_script_tag(SHARE)
+
+
+def test_menu_tag_has_no_discuss_url_in_view_as():
+    """``_menu_tail`` passes ``discuss_url=None`` for a view-as (read-only)
+    reader session, same as the anonymous case."""
+    tag = pages.reader_menu_script_tag(SHARE, view_as=True, discuss_url=None)
+    assert "data-discuss" not in tag
+
+
+def test_discuss_url_is_attribute_escaped():
+    nasty = 'https://agnes.example.com/chat?artifact=x" onload="alert(1)'
+    tag = pages.reader_menu_script_tag(SHARE, discuss_url=nasty)
+    assert 'onload="alert(1)' not in tag
+    assert "&quot;" in tag
+
+
+def test_status_bar_pure_rule_is_exported_before_touching_the_dom():
+    """`AgnesStatusBarRules.classify` (the "which bars apply at time T" rule,
+    tests/test_artifacts_status_bar_rules.py) must be assigned to the global
+    BEFORE the script reads `document.currentScript` -- otherwise loading the
+    file in a document-less runtime (node) would throw instead of just
+    exporting the rule and returning."""
+    js = _code(STATIC / "status-bar.js")
+    export_pos = js.find("globalThis.AgnesStatusBarRules")
+    doc_pos = js.find("document.currentScript")
+    assert export_pos != -1 and doc_pos != -1
+    assert export_pos < doc_pos
+
+
+def test_status_bar_draft_badge_is_an_accessible_toggle_button():
+    js = _code(STATIC / "status-bar.js")
+    assert 'pubstatus-draft-toggle", "Draft")' in js
+    assert 'draftToggle.setAttribute("aria-expanded", "false")' in js
+    assert 'draftToggle.setAttribute("aria-label", "Draft — show details")' in js
+    assert 'draftToggle.addEventListener("click"' in js
+
+
+def test_status_bar_reacts_to_the_tab_becoming_visible_again():
+    js = _code(STATIC / "status-bar.js")
+    assert 'addEventListener("visibilitychange"' in js
+    assert "!document.hidden" in js
+
+
+def test_status_bar_has_a_polite_live_region_for_later_changes():
+    js = _code(STATIC / "status-bar.js")
+    assert 'aria-live", "polite"' in js
+    assert "function announce(" in js
+
+
+def test_reader_menu_status_block_shows_available_until_for_a_final_artifact_with_expiry():
+    """The ONE place an artifact's expiry date is shown outside the status
+    bar's own warning/expired window (design 2026-09-25 §2). Redesign (spec
+    §8.5 v2): this now lives in the status block, worded "Available until
+    {date}" -- the old About-row "Valid until" wording is gone."""
+    js = _code(STATIC / "reader-menu.js")
+    assert 'pubStatus === "final" && expiresAt' in js
+    assert '"Available until "' in js
+    assert "Valid until" not in js
+    assert 'timeZone: "UTC"' in js
+    assert "deadline.getTime() - 1" in js
+
+
+def test_status_bar_held_bar_stays_visible_while_collapsed_and_presenting():
+    """Fix round 1: a viewer-mode hold is a security condition, not merely
+    informational, so ``collapse(true)`` (entering presentation mode) must
+    NOT fold it into the corner text badge the way draft/expiry do -- it
+    stays a full bar, placed above the collapsible draft/expiry group, and
+    is never touched by the code that hides that group."""
+    js = _code(STATIC / "status-bar.js")
+    # The held bar is created OUTSIDE the collapsible group and inserted
+    # BEFORE it (i.e. above it), not appended into it like draft/expiry.
+    assert "stack.insertBefore(heldBar, collapsibleGroup)" in js
+    # `collapse`/`updateBadge` only ever toggle the collapsible group's
+    # display, never the held bar's.
+    assert "collapsibleGroup.style.display = collapsed && !badgeOpen" in js
+    assert "heldBar.style.display" not in js
+    assert "heldBar.hidden = " in js  # still hidden/shown by its OWN state
+    # The corner text badge itself never mentions "Data held" anymore.
+    badge_text_fn = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "Data held" not in badge_text_fn
+    # resize() must account for the held bar's height even while collapsed
+    # (the presenter's body padding logic), so it may not special-case
+    # `collapsed` to zero out the stack height.
+    assert "collapsed ? 0 : stack.getBoundingClientRect().height" not in js
+    assert "stack.getBoundingClientRect().height" in js
+
+
+def test_status_bar_css_has_a_print_rule_for_a_plain_text_summary():
+    css = (STATIC / "status-bar.css").read_text()
+    assert "@media print" in css
+    assert ".pubstatus-print-line" in css
+    # Interactive controls are pointless on paper.
+    rule = css.split("@media print", 1)[1]
+    assert ".pubstatus-badge" in rule
+    assert ".pubstatus-draft-toggle" in rule
+
+
 def test_review_helper_posts_only_to_its_data_origin():
     """A ``postMessage`` target of ``"*"`` in the frame would let any page
     that managed to embed it receive the reader's selections."""
@@ -229,6 +940,24 @@ def test_review_helper_posts_only_to_its_data_origin():
     assert 'postMessage(message, "*")' not in js
     # No origin attribute means the script stays silent rather than broadcast.
     assert "if (!ORIGIN) { return; }" in js
+
+
+def test_review_helper_opens_document_links_in_a_new_tab():
+    """A link that navigated the review frame landed on a page that refuses
+    to be framed ("refused to connect"). The helper sends every http(s) link
+    that is not a same-document fragment to a new tab; fragments still
+    scroll in place."""
+    js = _code(STATIC / "review-helper.js")
+    assert 'link.setAttribute("target", "_blank")' in js
+    assert 'raw.charAt(0) === "#"' in js
+    assert 'url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0' in js
+    # SVG anchors (lower-case nodeName, SVGAnimatedString `href`) count too.
+    assert "String(node.nodeName).toLowerCase()" in js
+    assert '"xlink:href"' in js
+    # A link inside a highlighted quote is rewritten BEFORE the highlight
+    # branch returns, or it would still navigate the frame.
+    click = js[js.index('document.addEventListener("click"') :]
+    assert click.index("linkOf(event.target)") < click.index('post({ type: "pub-open"')
 
 
 def test_review_helper_never_reads_a_credential():
@@ -288,7 +1017,7 @@ def test_reader_menu_js_builds_its_dom_without_parsing_markup():
     assert "/api/" not in js  # the menu calls nothing
 
 
-def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
+def test_the_artifact_assets_exist_and_are_the_static_allowlist():
     from app.api.artifacts_reader import _STATIC_FILES
 
     ours = {name for name, (rel, _ct) in _STATIC_FILES.items() if rel.startswith("artifacts/")}
@@ -300,9 +1029,15 @@ def test_the_six_artifact_assets_exist_and_are_the_static_allowlist():
         "embed-gate.js",
         "embed-diff.js",
         "review-helper.js",
+        "ask-helper.js",
         "review.js",
         "review.css",
         "menu.css",
+        "present.js",
+        "slide-model.js",
+        "present.css",
+        "status-bar.js",
+        "status-bar.css",
     }
     for relative, _ct in _STATIC_FILES.values():
         assert (Path("app/web/static") / relative).is_file(), relative
@@ -390,6 +1125,44 @@ def test_download_redirects_to_a_presigned_url(reader_client):
     assert response.headers["location"].startswith("https://signed.example/")
 
 
+def test_present_tag_on_head_and_version_only(reader_client, reader_state):
+    """The presenter script is appended to the head document and to a live
+    version page, never to ``/raw``, ``?raw=1`` or ``/review/frame`` (spec
+    §3 route matrix)."""
+    head = reader_client.get(f"/p/{SHARE}")
+    assert "/_static/present.js" in head.text
+
+    version = reader_client.get(f"/p/{SHARE}/v/1")
+    assert "/_static/present.js" in version.text
+
+    raw_version = reader_client.get(f"/p/{SHARE}/v/1?raw=1")
+    assert "/_static/present.js" not in raw_version.text
+
+    raw = reader_client.get(f"/p/{SHARE}/raw")
+    assert "/_static/present.js" not in raw.text
+
+    frame = reader_client.get(f"/p/{SHARE}/review/frame")
+    assert "/_static/present.js" not in frame.text
+
+
+def test_presentation_off_hides_the_menu_present_item_but_keeps_present_js(reader_client, reader_state):
+    """Fix round 2 (spec §3 Entry): ``off`` drops the reader-menu "Present"
+    row, but ``present.js`` still loads — the ``#present`` fragment must
+    keep working even with the menu item gone."""
+    reader_state["repo"].artifact["presentation"] = "off"
+    response = reader_client.get(f"/p/{SHARE}")
+    assert "/_static/present.js" in response.text
+    assert 'data-presentation="off"' in response.text
+
+
+def test_presentation_start_marks_the_present_tag_and_menu(reader_client, reader_state):
+    reader_state["repo"].artifact["presentation"] = "start"
+    response = reader_client.get(f"/p/{SHARE}")
+    text = response.text
+    present_tag = text[text.find('src="/_static/present.js"') - 40 :]
+    assert 'data-presentation="start"' in present_tag
+
+
 def test_a_reserved_version_is_not_readable(reader_client, reader_state):
     """Only a live version is served; an upload still in flight is a 404."""
     reader_state["repo"].versions.append(_fx.make_version(2, state="reserved"))
@@ -399,3 +1172,655 @@ def test_a_reserved_version_is_not_readable(reader_client, reader_state):
     listed = reader_client.get(f"/p/{SHARE}/versions").json()["versions"]
     assert [row["number"] for row in listed] == [1]
     assert reader_client.get(f"/p/{SHARE}/source").status_code == 200
+
+
+def test_mark_user_grant_seen_skips_an_admin_view_as_open(monkeypatch):
+    """``ctx.read_only`` means an admin "view as" open, not the grantee's
+    own read — it must never clear the grantee's "New" badge on the
+    grantee's behalf (final-review finding B5)."""
+    from app.api.artifacts_reader import _mark_user_grant_seen
+    from app.artifacts.reader_auth import ReaderContext
+
+    # _mark_user_grant_seen swallows any exception from the repo call (a
+    # repo failure must never fail the document response), so a plain call
+    # counter -- not an exception -- is what proves the repo was never
+    # reached.
+    calls = []
+
+    class _FakeRepo:
+        def mark_user_grant_seen(self, artifact_id, user_id):
+            calls.append((artifact_id, user_id))
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _FakeRepo())
+    ctx = ReaderContext(
+        artifact={"id": "pub_1"},
+        actor={"id": "grantee1", "level": "read"},
+        level="read",
+        read_only=True,
+    )
+    _mark_user_grant_seen(ctx)
+    assert calls == []
+
+
+def test_present_js_explicit_path_hides_bare_sibling_text():
+    """Rule "explicit": a bare text node that is a sibling somewhere along the
+    path from the slide mark to the content root (``<body>Introduction<section
+    class="slide">A</section>...``) cannot be hidden by CSS, so it used to
+    stay visible on every slide (PR #2961 review). ``showExplicitPath`` wraps
+    each non-whitespace sibling text node in ``<span data-agnes-slide-text>``
+    and hides it like an element; ``unwrapBareDepthZeroText`` unwraps every
+    such span on exit, so the DOM is restored."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function showExplicitPath(markEl) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "parent.childNodes" in body
+    assert "nodeType === 3" in body
+    assert "wrapTextNode(" in body
+    wrap = js.split("function wrapTextNode(textNode) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'setAttribute("data-agnes-slide-text", "")' in wrap
+    # whitespace-only text is left alone (it renders nothing)
+    assert re.search(r"/\\S/\.test\(", body)
+
+
+def test_present_js_exit_restores_the_original_hash():
+    """Entering from ``/p/abc#methodology`` and exiting must leave the reader
+    at ``#methodology``, not at a bare URL (PR #2961 review) — unless the
+    original hash was itself a ``#present`` fragment."""
+    js = _code(STATIC / "present.js")
+    enter_body = js.split("function enter(startAt) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "originalHash = window.location.hash" in enter_body
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "HASH_RE.test(originalHash)" in exit_body
+    assert re.search(r"window\.location\.search \+ restoredHash", exit_body)
+
+
+def test_present_js_content_root_uses_the_model_and_descends_wrappers():
+    """``<main><article>…</article></main>`` used to count two candidates
+    and fall back to ``<body>`` — one slide (PR #2961 review, round 2). The
+    choice now goes through the DOM-free ``pickRootTag`` (article, then
+    main, then body) and then descends through single container wrappers
+    via ``singleContainerChild`` — both unit-tested in
+    tests/test_artifacts_slide_model.py."""
+    js = _code(STATIC / "present.js")
+    body = js.split("function pickContentRoot() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.pickRootTag(" in body
+    assert "AgnesSlideModel.singleContainerChild(" in body
+    assert "isChromeNode(" in body
+    assert re.search(r"while\s*\(", body)
+
+
+def test_present_js_exit_removes_only_what_the_presenter_added():
+    """Exit used to overwrite ``<html class>`` and each scaled element's
+    ``style`` with entry-time snapshots, discarding whatever the author's
+    own script changed while presenting (PR #2961 review, round 2). It now
+    strips only the presenter's own class tokens (``classAttrWithout``) and
+    CSS custom properties (``removeProperty``), restoring the exact original
+    string only when nothing else changed."""
+    js = _code(STATIC / "present.js")
+    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "AgnesSlideModel.classAttrWithout(" in exit_body
+    assert 'setAttribute("class", htmlOriginalClass)' not in exit_body
+    fit = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    for prop in ("--agnes-present-scale", "--agnes-present-tx", "--agnes-present-ty"):
+        assert f'removeProperty("{prop}")' in fit
+    # the snapshot is put back only when the author left the style alone
+    assert "t.cssText" in fit
+    apply = js.split("function applyHtmlClasses(scrolling) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "htmlOriginalClass" not in apply
+
+
+def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
+    """The collapsed badge's text comes from the DOM-free
+    ``AgnesStatusBarRules.badgeLabel`` (node-tested in
+    tests/test_artifacts_status_bar_rules.py), fed the latest expiry
+    classification — so the pre-expiry warning survives presenting
+    (PR #2961 review, round 2)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function badgeText() {", 1)[1].split("\n  }", 1)[0]
+    assert "badgeLabel(status, lastExpiryResult)" in body
+    assert "lastExpiryResult = result;" in js
+
+
+def test_present_fit_anchors_an_overflowing_slide_to_the_top():
+    """A slide that still overflows at the scale floor is anchored to the top
+    (and scrolls), never centered — a centered overflow has a negative
+    vertical offset, which puts its top out of reach (PR #2961 review,
+    round 3). Horizontal centering is kept."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var targetTop = height * scale > availableHeight ? 0 :" in fit
+    assert "var targetLeft = width * scale > availableWidth ? 0 :" in fit
+
+
+def test_status_expiry_render_recomputes_the_body_padding():
+    """The expiry timer can show, restyle or hide the warning bar long after
+    load; ``renderExpiry`` re-measures the stack itself so the bar never
+    overlaps the document until a window resize (PR #2961 review, round 3)."""
+    js = _code(STATIC / "status-bar.js")
+    body = js.split("function renderExpiry() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "resize();" in body
+
+
+def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
+    """An author's inline ``transform`` (or ``transform-origin``) on a slide
+    element beats the presenter's ``[data-agnes-slide-scale]`` stylesheet
+    rule, so an oversized slide stayed unscaled and, since nothing reported
+    it, unscrollable (PR #2961 review, round 4). ``fitElements`` now writes
+    its own transform inline with ``!important`` on such an element,
+    remembering the author's value; ``restoreFit`` puts that value back only
+    while the inline value is still the one the presenter wrote, so a live
+    author change made during the presentation survives."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "OVERRIDABLE_PROPS" in fit
+    assert "getPropertyValue(prop)" in fit
+    assert "writeTransform(entry, 0, 0, 1);" in fit
+    write = js.split("function writeTransform(entry, tx, ty, scale) {", 1)[1].split("\n  }\n", 1)[0]
+    assert 'el.style.setProperty(o.prop, own[o.prop], "important");' in write
+    assert "o.own = el.style.getPropertyValue(o.prop);" in write
+    restore = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "getPropertyValue(o.prop) === o.own" in restore
+    assert "setProperty(o.prop, o.authorValue, o.authorPriority)" in restore
+    assert re.search(r'OVERRIDABLE_PROPS\s*=\s*\["transform",\s*"transform-origin"\]', js)
+
+
+def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
+    """If scaling cannot be applied for any reason (an author animation,
+    a stylesheet the presenter cannot outrank), the slide is re-measured after
+    the scale is written and scrolling is enabled instead of leaving the
+    content clipped (PR #2961 review, round 4)."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert fit.rstrip().endswith("return unionOverflows(elsArray);")
+    assert "function unionOverflows(elsArray) {" in js
+
+
+def test_present_show_applies_layout_before_measuring_the_slide():
+    """On first entry ``show()`` used to fit the slide BEFORE the
+    ``agnes-presenting`` class landed, so the hidden siblings (collapsed only
+    by that class) still took space and the page was still scrolled: the
+    slide was measured at its old position, then moved, keeping a stale
+    offset -- measured in Chromium at top -1200px (PR #2961 review, round 5).
+    The hidden markers, the class and the scroll reset now come first, and
+    the fit runs after them, through the same ``refitCurrent`` a resize uses."""
+    js = _code(STATIC / "present.js")
+    show = js.split("function show(i) {", 1)[1].split("\n  }\n", 1)[0]
+    order = [
+        show.index("showExplicitPath("),
+        show.index("applyHtmlClasses(false);"),
+        show.index("window.scrollTo(0, 0);"),
+        show.index("refitCurrent();"),
+    ]
+    assert order == sorted(order)
+    assert "fitElements(" not in show
+    refit = js.split("function refitCurrent() {", 1)[1].split("\n  }\n", 1)[0]
+    assert refit.index("applyHtmlClasses(false);") < refit.index("fitElements(")
+
+
+def test_present_fit_scales_the_union_as_one_picture():
+    """Every kept element scales about its OWN top-left corner, so a single
+    shared translate left the gaps between stacked elements unscaled: a
+    heading-rule slide fitted at 0.58 rendered 820px tall in a 600px
+    viewport (PR #2961 review, round 5). Each element now gets its own
+    translate ``t_i = T - s*U - (1 - s)*o_i``, measured from its layout box
+    with the presenter's identity transform applied."""
+    js = _code(STATIC / "present.js")
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;" in fit
+    assert "var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;" in fit
+    assert fit.index("writeTransform(entry, 0, 0, 1);") < fit.index("var origins =")
+
+
+def test_present_overflow_checks_position_not_just_size():
+    """A slide that fits in size but sits partly off-screen (an offset
+    layout, an author ``translate``) is clipped all the same, so the
+    overflow check tests every edge against the viewport, and a union that
+    overflows that way is fitted rather than left alone (PR #2961 review,
+    round 5)."""
+    js = _code(STATIC / "present.js")
+    over = js.split("function unionOverflows(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    for edge in (
+        "box.top < -1",
+        "box.left < -1",
+        "box.bottom > window.innerHeight + 1",
+        "box.right > window.innerWidth + 1",
+    ):
+        assert edge in over
+    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "if (!unionOverflows(elsArray)) { return false; }" in fit
+
+
+@pytest.mark.parametrize(("password", "offered"), [(None, True), ("hashed", False)])
+def test_menu_tail_offers_discuss_only_where_the_agent_can_read(monkeypatch, password, offered):
+    """A signed-in public-link reader with no grant gets "Discuss in Agnes"
+    — the chat it opens resolves through the same ``agent_read_level`` — but
+    not on a password-protected link, where the chat would 404."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "public",
+        "status": "live",
+        "reader_menu": True,
+        "password_hash": password,
+    }
+    ctx = ReaderContext(
+        artifact=pub,
+        actor={"id": "reader1", "level": "read"},
+        level="read",
+        user={"id": "reader1", "email": "r@test.com"},
+    )
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert ("data-discuss" in tag) is offered
+    if offered:
+        # The share id, never the internal id: only the share id opens a
+        # public link, and a rotation must cut the chat off with the link.
+        assert f"/chat?artifact={SHARE}" in tag
+        assert "pub_1" not in tag
+
+
+def _chat_request(*, enabled: bool = True, started: bool = True):
+    """A request whose app has chat on (or off) — what `_menu_tail` reads the
+    chat-enabled check from."""
+    from types import SimpleNamespace
+
+    state = SimpleNamespace(
+        chat_config=SimpleNamespace(enabled=enabled),
+        chat_manager=object() if started else None,
+    )
+    return SimpleNamespace(app=SimpleNamespace(state=state))
+
+
+def _granted_reader_ctx():
+    from app.artifacts.reader_auth import ReaderContext
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    return ReaderContext(
+        artifact=pub,
+        actor={"id": "reader1", "level": "read"},
+        level="read",
+        user={"id": "reader1", "email": "r@test.com"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("chat_grant", "enabled", "started", "offered"),
+    [
+        (True, True, True, True),
+        # No `chat` grant: the link would land on a no-access page.
+        (False, True, True, False),
+        # Chat is off on this instance.
+        (True, False, True, False),
+    ],
+)
+def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, chat_grant, enabled, started, offered):
+    """ "Discuss in Agnes" is offered only where the reader could actually
+    start the chat it opens: chat on for the instance, and the reader holding
+    the `chat` grant through the SAME `can_access` predicate the chat API's
+    `require_chat_access` gates on."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    seen = []
+
+    def _can_access(user_id, resource_type, resource_id, *a, **k):
+        seen.append((user_id, resource_type, resource_id))
+        return chat_grant
+
+    monkeypatch.setattr("app.auth.access.can_access", _can_access)
+
+    tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request(enabled=enabled, started=started)).decode()
+
+    assert ("data-discuss" in tag) is offered
+    if enabled:
+        assert seen == [("reader1", "chat", "chat")]
+
+
+@pytest.mark.parametrize(
+    ("switch", "chat_enabled", "chat_grant", "offered"),
+    [
+        (True, True, True, True),
+        # The instance switch is off: the companion page would refuse.
+        (False, True, True, False),
+        # The artifact has not opted in.
+        (True, False, True, False),
+        # Everything Discuss needs still applies (here: no `chat` grant).
+        (True, True, False, False),
+    ],
+)
+def test_menu_tail_offers_ask_agnes_under_the_discuss_guard_plus_the_chat_gates(
+    monkeypatch, switch, chat_enabled, chat_grant, offered
+):
+    """ "Ask Agnes" (spec §5.7) is offered under the SAME guard as "Discuss in
+    Agnes" — a signed-in, non-view-as reader the agent could read for who may
+    start a chat — AND the two chat gates: the instance switch
+    ``artifacts.chat.enabled`` (read per call) and the artifact's own
+    ``chat_enabled``. It links the main-origin companion page by the share id
+    the reader addressed the artifact with, like Discuss does."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: chat_grant)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: switch)
+    ctx = _granted_reader_ctx()
+    ctx.artifact["chat_enabled"] = chat_enabled
+
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+
+    assert ("data-ask" in tag) is offered
+    if offered:
+        assert f'data-ask="https://agnes.example.com/artifacts/{SHARE}/ask"' in tag
+        assert "pub_1" not in tag
+    # Discuss keeps its own, wider rule: the chat gates never hide it.
+    assert ("data-discuss" in tag) is chat_grant
+
+
+def test_menu_tail_offers_ask_agnes_to_no_anonymous_or_view_as_reader(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    granted = _granted_reader_ctx()
+    granted.artifact["chat_enabled"] = True
+    anonymous = ReaderContext(artifact=granted.artifact, actor=None, level="read", user=None)
+    view_as = ReaderContext(
+        artifact=granted.artifact, actor=granted.actor, level="read", user=granted.user, read_only=True
+    )
+    for ctx in (anonymous, view_as):
+        tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+        assert "data-ask" not in tag and "data-discuss" not in tag
+
+
+# -- _menu_tail: version / hidden / manage_url (spec §8.5 v2) ---------------
+
+
+def test_menu_tail_passes_the_shown_version_falling_back_to_head(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["head_version"] = 4
+    # No `number` given (the head route): falls back to head_version.
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert 'data-version="4"' in tag
+    # A numbered route passes its own `number` through, not the head.
+    tag2 = artifacts_reader._menu_tail(ctx, _chat_request(), 2).decode()
+    assert 'data-version="2"' in tag2
+
+
+def test_menu_tail_reads_the_stored_hide_list_tolerantly(monkeypatch):
+    """An unknown key in the stored deny-list (a row retired since it was
+    saved, or a stray value) is dropped, not a reason to fail the response."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["reader_menu_hidden"] = ["comment", "not-a-real-item", "chat"]
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert "data-hide" in tag
+    assert "not-a-real-item" not in tag
+    assert "comment" in tag
+    assert "chat" in tag
+
+
+def test_menu_tail_omits_data_hide_when_the_column_is_absent_or_empty(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    ctx = _granted_reader_ctx()
+    # `reader_menu_hidden` simply absent from the row (pre-migration state).
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert "data-hide" not in tag
+    ctx.artifact["reader_menu_hidden"] = []
+    tag2 = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert "data-hide" not in tag2
+
+
+def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    # Discuss/Ask's own gate (`_agent_may_read`) also reads `effective_level`;
+    # pin it so this test exercises only the manage-url wiring.
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "manage")
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    manager = ReaderContext(
+        artifact=pub, actor={"id": "owner", "level": "manage"}, level="manage", user={"id": "owner"}
+    )
+    tag = artifacts_reader._menu_tail(manager, _chat_request()).decode()
+    assert f'data-manage="{origin}/artifacts/pub_1"' in tag
+
+    reader_only = ReaderContext(artifact=pub, actor={"id": "r", "level": "read"}, level="read", user={"id": "r"})
+    assert "data-manage" not in artifacts_reader._menu_tail(reader_only, _chat_request()).decode()
+
+    view_as_manager = ReaderContext(
+        artifact=pub, actor=manager.actor, level="manage", user=manager.user, read_only=True
+    )
+    assert "data-manage" not in artifacts_reader._menu_tail(view_as_manager, _chat_request()).decode()
+
+
+def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):
+    """A reader whose Google Workspace groups just changed sees a first
+    `can_access` miss — `user_may_start_chat` must retry after a resync, the
+    SAME "check, resync, check again" every other chat route runs through
+    `require_chat_access`, instead of taking the miss as final and hiding the
+    link from someone who could actually chat."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+
+    calls = {"n": 0}
+
+    def _can_access(user_id, resource_type, resource_id, *a, **k):
+        calls["n"] += 1
+        return calls["n"] > 1  # miss, then hit after the resync
+
+    monkeypatch.setattr("app.auth.access.can_access", _can_access)
+    monkeypatch.setattr("app.auth.access._maybe_resync_google_groups", lambda user_id, email: True)
+
+    tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request()).decode()
+
+    assert "data-discuss" in tag
+    assert calls["n"] == 2
+
+
+def test_menu_tail_offers_discuss_when_chat_runs_on_another_role(monkeypatch):
+    """A role-split deployment: this process has no chat manager because the
+    gateway role runs chat elsewhere — chat is still available."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    monkeypatch.setattr("app.roles.role_enabled", lambda role: False)
+
+    tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request(started=False)).decode()
+    assert "data-discuss" in tag
+
+
+# ---------------------------------------------------------------------------
+# ask-helper.js — the selection helper the companion page's frame carries
+# ---------------------------------------------------------------------------
+
+
+def _function_body(js: str, name: str) -> str:
+    """The source of ``function <name>(...) { ... }`` (brace-balanced)."""
+    start = js.index(f"function {name}(")
+    depth = 0
+    for i in range(start, len(js)):
+        if js[i] == "{":
+            depth += 1
+        elif js[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[start : i + 1]
+    raise AssertionError(f"unterminated function {name}")
+
+
+def test_ask_helper_posts_only_to_its_data_origin():
+    js = _code(STATIC / "ask-helper.js")
+    assert 'getAttribute("data-origin")' in js
+    assert "parent.postMessage(message, ORIGIN)" in js
+    assert 'postMessage(message, "*")' not in js
+    assert "if (!ORIGIN) { return; }" in js
+
+
+def test_ask_helper_never_reads_a_credential_or_parses_markup():
+    js = _code(STATIC / "ask-helper.js")
+    for forbidden in (
+        "document.cookie",
+        "localStorage",
+        "sessionStorage",
+        "fetch(",
+        "XMLHttpRequest",
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+    ):
+        assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
+
+
+# Mode gating (Off posts nothing; a click posts only in Pick, a drag only in
+# Region; an unknown mode is Off; the overlay exists only in Region) and the
+# blank/tainted image errors are behaviour tests under node —
+# tests/test_ask_helper_behaviour_js.py.
+
+
+def test_ask_helper_bounds_every_field_it_posts():
+    js = _code(STATIC / "ask-helper.js")
+    assert "var MAX_EXACT = 2000;" in js
+    assert "var CTX = 64;" in js
+    assert "var MAX_PICK_TEXT = 2000;" in js
+    assert "var MAX_REGION_TEXT = 4000;" in js
+    assert "var MAX_QUERY = 64;" in js
+    assert "var MAX_KEYS = 20;" in js
+    assert "var MAX_KEY = 200;" in js
+    assert "var MAX_QUERIES = 10;" in js
+    assert "var MAX_SECTION = 200;" in js
+    assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
+    assert "post(pickMessage({" in js
+    assert "post(regionMessage({" in js
+    assert 'post({ type: "ask-ready" });' in js
+    assert 'post({ type: "ask-capture-start", id: id });' in js
+    # Nothing else goes out: ready, the capture announcement, and the three
+    # selection kinds — every one of the latter through a capping builder.
+    assert js.count("post(") == 5 + 1  # the five sends + the function itself
+    assert "ask-error" not in js and "spike" not in js
+
+
+def test_ask_helper_makes_no_image_of_any_kind():
+    """Chart picks carry the chart's series, label and value and the bound
+    data — never a picture: no canvas read-back, no serialiser, no `data:`
+    image. The overlay is a fixed div in this frame; Escape abandons a
+    drag."""
+    js = _code(STATIC / "ask-helper.js")
+    for forbidden in (
+        "toDataURL",
+        "getImageData",
+        "XMLSerializer",
+        "data:image/",
+        "cloneNode(true)",
+        "new Image(",
+        "image_error",
+        "images",
+    ):
+        assert forbidden not in js, forbidden
+    assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
+    assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
+
+
+def test_ask_helper_shares_the_flatten_logic_with_review_helper():
+    """The quote is a slice of the same flattened text the review helper
+    builds, so the server's anchor check (``exact in text_of_html``) sees the
+    same string from both. The two copies must not drift."""
+    ask = _code(STATIC / "ask-helper.js")
+    review = _code(STATIC / "review-helper.js")
+    for name in ("flatten", "offsetOf", "post"):
+        assert _function_body(ask, name) == _function_body(review, name), name
+
+
+def test_ask_helper_script_tag_escapes_the_origin():
+    tag = pages.ask_helper_script_tag('https://agnes.example.com"><script>')
+    assert tag == (
+        '<script src="/_static/ask-helper.js" data-origin="https://agnes.example.com&quot;&gt;&lt;script&gt;"></script>'
+    )
+    assert pages.ask_helper_script_tag("") == '<script src="/_static/ask-helper.js" data-origin=""></script>'
+
+
+def test_reader_menu_tag_carries_the_instance_brand():
+    """Devin review on #3022: the chat row and the AI hand-off text used to
+    say "Agnes" on a branded instance. The tag now carries the short brand
+    (escaped, omitted when empty) and the script reads it for both."""
+    tag = pages.reader_menu_script_tag("sharE1", brand='Acme "Data"')
+    assert 'data-brand="Acme &quot;Data&quot;"' in tag
+    assert "data-brand" not in pages.reader_menu_script_tag("sharE1")
+    js = _code(STATIC / "reader-menu.js")
+    assert 'script.getAttribute("data-brand")' in js
+    assert '" artifact. Read "' in js and 'brand + " artifact' in js
+    assert '"Ask " + brand' in js
+    assert '"Open in " + brand + " chat"' in js
+
+
+def test_menu_focus_loop_skips_controls_that_are_not_rendered():
+    """Devin review on #3022: a control kept in the DOM with ``hidden``
+    (Refresh data, the copy fallbacks) must not be a Tab-loop stop, and
+    Shift-Tab from the panel itself (where focus starts) must wrap."""
+    js = _code(STATIC / "reader-menu.js")
+    focusable = js[js.index("function focusable()") :]
+    focusable = focusable[: focusable.index("function setOpen")]
+    assert "getClientRects().length > 0" in focusable
+    assert "document.activeElement === panel" in js
+
+
+def test_menu_live_data_line_keeps_the_exact_refresh_time():
+    """Devin review on #3022: ``stale_seconds`` is as of the last manifest,
+    so the status line also shows the exact ``refreshed_at``."""
+    js = _code(STATIC / "reader-menu.js")
+    assert "info.oldest_refreshed_at || info.refreshed_at" in js
+    # ...the refresh time of the stalest query, so it never contradicts the
+    # age beside it when several queries refreshed at different times.
+    helper = _code(STATIC / "agnes-artifact.js")
+    assert "oldest_refreshed_at: stalest" in helper
+    assert "stalest = q.refreshed_at || null;" in helper

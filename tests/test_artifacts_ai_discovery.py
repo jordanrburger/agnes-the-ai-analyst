@@ -197,7 +197,7 @@ def test_html_fetcher_gets_a_sign_in_page(reader_client, instance_only):
     assert text.count("<script") == 1
     assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in="{MAIN_URL}/artifacts/handoff' in text
     # The button works: the nonce the handoff checks is set by this response.
-    assert reader_client.cookies.get("pub_hs")
+    assert reader_client.cookies.get("__Host-pub_hs")
     _assert_no_leak(text)
 
 
@@ -217,7 +217,7 @@ def test_browser_navigation_gets_the_gate_that_continues_into_sign_in(reader_cli
     assert response.status_code == 401
     assert 'src="/_static/gate.js"' in response.text
     assert "data-sign-in=" in response.text and "/artifacts/handoff?share=" in response.text
-    assert reader_client.cookies.get("pub_hs")
+    assert reader_client.cookies.get("__Host-pub_hs")
 
 
 def test_unknown_share_is_still_a_plain_404(reader_client, instance_only):
@@ -316,6 +316,19 @@ def test_skill_is_generated_from_the_three_plugin_skills(reader_client):
         assert f"<!-- skill: {name} -->" in text
     # One frontmatter only: the skills' own were stripped.
     assert "\nname: artifact-" not in text
+
+
+def test_skill_folds_in_each_skills_reference_files(reader_client):
+    from app.artifacts import know_how
+
+    text = reader_client.get("/skill").text
+    refs = sorted((know_how.PLUGIN_DIR / "skills").glob("*/references/*.md"))
+    assert refs, "the visualization recipes are expected under a skill's references/"
+    for ref in refs:
+        assert f"<!-- reference: {ref.parent.parent.name}/references/{ref.name} -->" in text
+    # The recipes' script tags survive the fold, so a runtime reading only
+    # /skill learns the vendored library paths.
+    assert "/_static/chart.umd.min.js" in text
 
 
 def test_skill_demotes_headings_but_not_code_comments():

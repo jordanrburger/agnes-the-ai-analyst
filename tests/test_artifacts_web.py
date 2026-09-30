@@ -22,7 +22,7 @@ import pytest
 from app.api import artifacts
 from app.artifacts.access import human_id
 from tests.artifacts.fakes import FakeObjectStore
-from tests.test_artifacts_api import FakeCommentsRepo, FakeArtifactsRepo, _fake_require_level
+from tests.test_artifacts_api import FakeArtifactsRepo, FakeCommentsRepo, _fake_require_level
 
 
 class FakeDesignSystemsRepo:
@@ -705,6 +705,107 @@ def test_list_page_groups_shared_rows(web_client, owner_headers, fake_service):
     assert 'data-art-group="owner"' in by_owner
 
 
+def test_grouping_bucket_not_everyone(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """A row reachable ONLY through a direct grant (`via_group_ids == []`)
+    is bucketed under "Shared with you directly" — before Task 7 it fell
+    through to the Everyone bucket for lack of any group id at all."""
+    pub = _make_pub(fake_service, "Direct doc", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["shared_directly"] = True
+                r["via_group_ids"] = []
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert "Direct doc" in text
+    assert "Shared with you directly" in text
+    band = text.split('data-art-group-key="__direct__"', 1)[1]
+    assert "Everyone (workspace)" not in band.split("</section>", 1)[0]
+
+
+def test_direct_and_group_listed_once(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The same artifact reachable both directly AND through a group
+    (Review Focus 2) is listed exactly once — under the direct bucket, not
+    duplicated into the group bucket as well."""
+    pub = _make_pub(fake_service, "Both ways", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["shared_directly"] = True
+                r["via_group_ids"] = ["team-a"]
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    # The title itself shows up more than once per row (dialog templates
+    # carry it in a `data-*` attribute too) — the row's own table cell,
+    # keyed on the artifact id, is the part that must not be duplicated.
+    assert text.count(f'data-artifact-id="{pub["id"]}"') == 1
+    assert "Shared with you directly" in text
+
+
+def test_new_badge_shown_for_a_fresh_direct_grant(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    pub = _make_pub(fake_service, "Fresh share", actor_id="someone-else")
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            r["new_for_me"] = r["id"] == pub["id"]
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=shared", headers=owner_headers).text
+    assert ">New<" in text
+
+
+def test_list_page_upgrades_private_badge_for_a_people_only_share(
+    web_client, owner_headers, fake_service, fake_repo, monkeypatch
+):
+    """The owner's list badge (fix round 1, IMPORTANT 2) must not read
+    "Private" for an artifact shared with people only, no group — the same
+    upgrade `visibility_for` makes for the sharing API, from
+    `has_user_grants` (batched with the rest of `list_view`, not a per-row
+    lookup)."""
+    # NOT `_make_pub` — its `instance_audience="everyone"` default makes the
+    # reach chip read "workspace" regardless of `share_visibility`, masking
+    # exactly the private/shared distinction this test is about.
+    pub = fake_service.create(
+        actor={"id": "analyst1"},
+        title="People only",
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="shared",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    original = fake_repo.list_view
+
+    def list_view(user_id, **kw):
+        rows, total = original(user_id, **kw)
+        for r in rows:
+            if r["id"] == pub["id"]:
+                r["has_user_grants"] = True
+        return rows, total
+
+    monkeypatch.setattr(fake_repo, "list_view", list_view)
+    text = web_client.get("/artifacts?view=mine", headers=owner_headers).text
+    # Scope the check to THIS row — "Specific groups" also appears in an
+    # unrelated CSS-sizing comment elsewhere on the page.
+    row = text.split(f'data-artifact-id="{pub["id"]}"', 1)[1].split("</tr>", 1)[0]
+    assert "detail-vis--shared" in row and "Specific groups" in row
+    assert "detail-vis--private" not in row
+
+
 def test_list_page_unknown_params_fall_back_instead_of_422(web_client, owner_headers):
     r = web_client.get("/artifacts?view=bogus&sort=nope&offset=abc&status=zzz&tag=%20", headers=owner_headers)
     assert r.status_code == 200
@@ -715,6 +816,156 @@ def test_list_page_filtered_empty_state_offers_clear(web_client, owner_headers):
     text = web_client.get("/artifacts?q=nothing-matches-this", headers=owner_headers).text
     assert "No artifacts match these filters." in text
     assert "Clear all" in text
+
+
+def test_list_page_owner_cell_links_to_the_exact_owner_filter(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert f'href="/artifacts?view=all&amp;owner={pub["owner_user_id"]}"' in text
+
+
+def test_list_page_owner_filter_shows_a_removable_chip(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Owned doc")
+    text = web_client.get(f"/artifacts?owner={pub['owner_user_id']}", headers=owner_headers).text
+    assert 'fbar-chip__label">Owner:' in text
+    # The chip's own clear link ("×") drops `owner` and nothing else invents it.
+    assert 'href="/artifacts?view=all" aria-label="Clear owner filter"' in text
+
+
+def test_list_page_owner_filtered_empty_state_clear_drops_owner(web_client, owner_headers):
+    text = web_client.get("/artifacts?owner=nobody-visible", headers=owner_headers).text
+    assert "No artifacts match these filters." in text
+    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
+
+
+def test_list_page_owner_and_watching_empty_state_is_the_filtered_one(web_client, owner_headers):
+    text = web_client.get("/artifacts?owner=nobody-visible&watching=1", headers=owner_headers).text
+    assert "You are not watching anything here." not in text
+    assert "No artifacts match these filters." in text
+    assert '<a href="/artifacts?view=all">Clear the filters</a>' in text
+
+
+def test_list_page_owner_filter_and_q_clear_each_other_on_the_owner_link(web_client, owner_headers, fake_service):
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?q=owned", headers=owner_headers).text
+    # The owner link in a row must clear `q`, never carry it forward.
+    import re
+
+    m = re.search(r'href="(/artifacts\?[^"]*owner=[^"]*)"', text)
+    assert m, "expected an owner link in the rendered list"
+    assert "q=" not in m.group(1)
+
+
+# ---------------------------------------------------------------------------
+# Owner typeahead — the scoped owner set, the no-JS fallback, the chip label
+# ---------------------------------------------------------------------------
+
+_RENAT = {"owner_user_id": "u-renat", "owner_name": "Renat Mašek", "owner_email": "renat.masek@example.com"}
+_ROSA = {"owner_user_id": "u-rosa", "owner_name": "Rosa Nováková", "owner_email": "rosa@example.com"}
+
+
+@pytest.fixture
+def owner_set(fake_repo, monkeypatch):
+    """Pin the scoped owner set and record how the page asked for it."""
+    calls: list[dict] = []
+    owners = [_RENAT, _ROSA]
+
+    def fake_owners(user_id, **kwargs):
+        calls.append(kwargs)
+        return list(owners), False
+
+    monkeypatch.setattr(fake_repo, "list_view_owners", fake_owners, raising=False)
+    return {"calls": calls, "owners": owners}
+
+
+def test_list_page_embeds_the_scoped_owner_set_for_the_typeahead(web_client, owner_headers, fake_service, owner_set):
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?view=all&status=draft&q=owned&owner=u-renat", headers=owner_headers).text
+    # The owner set is asked for with the page's structured filters but
+    # WITHOUT q/owner/paging — so neither a zero-result search nor an owner
+    # filter already in place can block switching to another owner.
+    kwargs = owner_set["calls"][-1]
+    assert kwargs["view"] == "all" and kwargs["status"] == "draft"
+    assert not {"q", "owner", "offset"} & set(kwargs)
+    assert '<script type="application/json" id="art-owner-options">' in text
+    assert '"id": "u-renat"' in text and '"email": "renat.masek@example.com"' in text
+    # The select URL keeps view/status, drops q and offset, carries the placeholder.
+    assert 'data-owner-url="/artifacts?view=all&amp;owner=__OWNER__&amp;status=draft"' in text
+    # The search box is a WAI-ARIA combobox bound to a listbox.
+    assert 'role="combobox"' in text and 'aria-controls="art-owner-suggest"' in text
+    assert 'id="art-owner-suggest" role="listbox"' in text
+    assert "Search artifacts or owners" in text
+    assert "js/artifacts_owner_suggest.js" in text
+
+
+def test_list_page_owner_set_json_is_html_safe(web_client, owner_headers, fake_service, owner_set):
+    owner_set["owners"].append({"owner_user_id": "u-evil", "owner_name": "</script><b>x", "owner_email": None})
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert "</script><b>x" not in text
+    assert "\\u003c/script\\u003e\\u003cb\\u003ex" in text
+
+
+def test_list_page_q_offers_owner_links_without_reinterpreting_q(web_client, owner_headers, fake_service, owner_set):
+    _make_pub(fake_service, "Owned doc")
+    # "rena" matches no artifact here, yet the owner link is still offered
+    # (zero-result page) — and the search itself is NOT turned into an owner filter.
+    text = web_client.get("/artifacts?q=rena", headers=owner_headers).text
+    assert "No artifacts match these filters." in text
+    assert "Show only artifacts owned by" in text
+    assert 'href="/artifacts?view=all&amp;owner=u-renat"' in text
+    assert "owner=u-rosa" not in text
+    assert 'fbar-chip__label">Search: rena' in text
+
+
+def test_list_page_owner_links_match_accent_and_case_insensitive_word_prefix(
+    web_client, owner_headers, fake_service, owner_set
+):
+    _make_pub(fake_service, "Owned doc")
+    for q in ("MASEK", "mašek", "renat ma", "renat.m"):
+        text = web_client.get(f"/artifacts?q={q}", headers=owner_headers).text
+        assert 'href="/artifacts?view=all&amp;owner=u-renat"' in text, q
+    # A mid-word substring is not a word prefix, and a domain part is not a name.
+    for q in ("enat", "example"):
+        text = web_client.get(f"/artifacts?q={q}", headers=owner_headers).text
+        assert "Show only artifacts owned by" not in text, q
+
+
+def test_list_page_owner_links_are_capped_at_three(web_client, owner_headers, fake_service, owner_set):
+    owner_set["owners"][:] = [
+        {"owner_user_id": f"u-r{i}", "owner_name": f"Rena {i}", "owner_email": None} for i in range(5)
+    ]
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?q=rena", headers=owner_headers).text
+    assert text.count("Show only artifacts owned by") == 3
+
+
+def test_list_page_owner_chip_label_comes_from_the_scoped_owner_set(web_client, owner_headers, fake_service, owner_set):
+    _make_pub(fake_service, "Owned doc")
+    # No row of u-renat is on the page, but the owner is in the visible set.
+    text = web_client.get("/artifacts?owner=u-renat", headers=owner_headers).text
+    assert 'fbar-chip__label">Owner: Renat Mašek<' in text
+    unknown = web_client.get("/artifacts?owner=u-nobody", headers=owner_headers).text
+    assert 'fbar-chip__label">Owner: Owner filter<' in unknown
+
+
+def test_list_page_owner_cell_shows_the_full_name(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    _make_pub(fake_service, "Owned doc", actor_id="someone-else")
+    real = fake_repo.list_view
+
+    def named(*args, **kwargs):
+        rows, total = real(*args, **kwargs)
+        return [{**r, "owner_name": "Renat Mašek Longsurname"} for r in rows], total
+
+    monkeypatch.setattr(fake_repo, "list_view", named)
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert ">Renat Mašek Longsurname</a></td>" in text
+    import re
+
+    rule = re.search(r"\.art-owner \{([^}]*)\}", text)
+    assert rule, "expected the .art-owner rule"
+    assert "ellipsis" not in rule.group(1) and "nowrap" not in rule.group(1)
+    assert re.search(r"\.art-col-owner\s*\{ width: 160px; \}", text)
 
 
 # ---------------------------------------------------------------------------
@@ -872,7 +1123,8 @@ def test_list_row_shows_the_head_summary_as_one_muted_line(web_client, owner_hea
         "Revenue by region &amp; the &#34;board&#34; view.</p>"
     ) in r.text
     assert ".art-summary {" in r.text and "text-overflow: ellipsis" in r.text
-    assert "Search title, summary, keywords, owner or your tags" in r.text
+    assert 'placeholder="Search artifacts or owners"' in r.text
+    assert 'title="Searches title, summary, keywords, owner or your tags"' in r.text
 
 
 def test_list_row_without_a_summary_has_no_summary_line(web_client, owner_headers, fake_service):
@@ -1128,8 +1380,10 @@ def test_owner_webhooks_offer_every_event_each_explained(web_client, owner_heade
     pub = _make_pub(fake_service, "Travel policy")
     body = _notifications(web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text)
     events = body.split('id="pd-webhook-events"', 1)[1].split("</fieldset>", 1)[0]
-    for value in ("version", "comment", "read"):
+    for value in ("version", "comment", "read", "expiry"):
         assert f'value="{value}"' in events, value
+    # Expiry reminders are opt-in for a URL webhook (spec 2026-09-26 §1).
+    assert '<input type="checkbox" value="expiry">' in events and "Expiry" in events
     for gone in ("feedback", "proposal"):
         assert f'value="{gone}"' not in events, gone
     assert "Someone commented — on a passage or on the whole document." in events
@@ -1292,14 +1546,32 @@ def test_owner_edits_people_and_access_on_the_page(web_client, owner_headers, fa
     assert 'id="pd-access-comments-open"' in text and "Anyone who can open it may comment" in text
     assert 'id="pd-access-comments-visible"' in text
     assert "Comments are visible to everyone who can open it" in text
-    # The reader menu is about what readers see, so it lives here now.
-    assert 'id="pd-reader-menu"' in text
+    # The reader menu is about what readers see, not who has access —
+    # it lives in the For readers panel, not here.
+    access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-reader-menu"' not in access
     for gone in ("New versions from others", "may propose", "Comments &amp; feedback", "guests you invite"):
         assert gone not in text
     assert 'id="pd-access-save"' in text
     # Header Share is a shortcut to the section, not a second editing path.
     assert 'href="#pd-access"' in text
     assert "js/components/share_dialog.js" not in text
+
+
+def test_owner_access_panel_marks_a_foreign_group_server_side(web_client, owner_headers, fake_service, monkeypatch):
+    """A group the owner cannot share into (an admin's or a previous
+    owner's share) is stamped `data-foreign="true"` at render time, not
+    discovered later by the `/api/sharing/groups` fetch (PR #2969 review:
+    the fetch race let a Remove click that landed first silently no-op).
+    Only Finance is in the caller's own shareable set here; Sales is not."""
+    _with_groups(monkeypatch, _ACCESS_GROUPS)
+    monkeypatch.setattr("app.services.library_sharing.shareable_group_ids", lambda *a, **k: {"grp-finance"})
+    pub = _make_pub(fake_service, "Foreign group doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    sales_row = text.split('data-access-group="grp-sales"', 1)[1].split("</tr>", 1)[0]
+    finance_row = text.split('data-access-group="grp-finance"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-foreign="true"' in sales_row
+    assert 'data-foreign="true"' not in finance_row
 
 
 def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client, owner_headers, fake_service):
@@ -1310,6 +1582,8 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     for gone in ('id="pd-visibility"', 'id="pd-accept-versions"', 'id="pd-comments-mode"'):
         assert gone not in text
     assert 'id="pd-status"' in lifecycle and 'id="pd-reader-menu"' not in lifecycle
+    # Presentation moved out to its own "For readers" panel.
+    assert 'id="pd-presentation"' not in lifecycle
     assert "Draft — work in progress" in lifecycle and "readers see a Final badge" in lifecycle
     # A non-functional teaser; its link is only revealed by JS when the
     # "Report a problem" dialog exists on the instance.
@@ -1318,23 +1592,339 @@ def test_lifecycle_panel_keeps_only_draft_final_and_a_library_teaser(web_client,
     assert "Contributors+" not in text and "Accept versions" not in text
 
 
+def test_lifecycle_panel_has_the_reminder_controls_and_anchor(web_client, owner_headers, fake_service):
+    """Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    remind-days field, the editor checkbox, the agent field, the "Expiry
+    marks…" sentence, and the `#lifecycle` anchor."""
+    pub = _make_pub(fake_service, "Reminder doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-remind-days"' in lifecycle
+    assert 'id="pd-remind-editors"' in lifecycle
+    assert 'id="pd-remind-agent"' in lifecycle
+    assert "checked" not in lifecycle.split('id="pd-remind-editors"', 1)[1].split(">", 1)[0]
+    assert 'id="lifecycle"' in lifecycle
+    assert "Expiry marks the content as out of date; it does not remove" in lifecycle
+    assert "does not remove" in lifecycle and "access or stop live data" in lifecycle
+    # Not enforced by default: the field is not disabled.
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" not in remind_days_field
+
+
+def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The stored reference is the agent's internal id; the field shows the
+    slug a person typed (the API accepts either), falling back to the id
+    when the agent can't be resolved."""
+    pub = _make_pub(fake_service, "Agent doc")
+    fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_internal1")
+
+    class _Agents:
+        def get_by_id(self, agent_id):
+            return {"id": agent_id, "slug": "reminder-bot"} if agent_id == "agt_internal1" else None
+
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _Agents())
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    field = lifecycle.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
+    assert 'value="reminder-bot"' in field
+    assert "agt_internal1" not in field
+
+    fake_repo.update_settings(pub["id"], expiry_reminder_agent_id="agt_unknown")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    field = text.split('id="pd-remind-agent"', 1)[1].split(">", 1)[0]
+    assert 'value="agt_unknown"' in field
+
+
+# -- Ask Agnes (spec §5.2 / §5.7): the Chat block and the Ask button ----------
+
+
+class _Agents:
+    """Just enough of the agents repo for the picker and the name lookup."""
+
+    def __init__(self, rows):
+        self.rows = {r["id"]: r for r in rows}
+
+    def get_by_id(self, agent_id):
+        return self.rows.get(agent_id)
+
+    def list_for_user(self, owner_user_id):
+        return [r for r in self.rows.values() if r["owner_user_id"] == owner_user_id]
+
+
+@pytest.fixture
+def chat_on(monkeypatch):
+    """The instance switch on, chat startable for the viewer, and two agents
+    on the instance — one the owner's, one another editor's."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    agents = _Agents(
+        [
+            {"id": "agt_mine", "owner_user_id": "analyst1", "name": "My Companion", "slug": "my-companion"},
+            {"id": "agt_theirs", "owner_user_id": "editor2", "name": "Their Companion", "slug": "their-companion"},
+        ]
+    )
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
+    return agents
+
+
+def _chat_section(text: str) -> str:
+    return text.split('id="pd-chat"', 1)[1].split("</section>", 1)[0]
+
+
+def test_chat_block_is_absent_while_the_instance_switch_is_off(web_client, owner_headers, fake_service, monkeypatch):
+    """Rendered only when `artifacts.chat.enabled` is on — absent from the
+    markup, never hidden with CSS — so an instance with the feature dark
+    shows no control that would only answer `artifact_chat_disabled`."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    pub = _make_pub(fake_service, "Dark doc")
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-chat"' not in text and 'id="pd-chat-enabled"' not in text
+    assert 'id="pd-ask"' not in text
+
+
+def test_chat_block_lists_only_the_viewers_own_agents_plus_none(web_client, owner_headers, fake_service, chat_on):
+    pub = _make_pub(fake_service, "Chat doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    assert 'id="pd-chat-enabled"' in section
+    assert "checked" not in section.split('id="pd-chat-enabled"', 1)[1].split(">", 1)[0]
+    select = section.split('id="pd-chat-agent"', 1)[1].split("</select>", 1)[0]
+    assert '<option value="" selected>None</option>' in select
+    assert 'value="agt_mine"' in select and "My Companion" in select
+    assert "agt_theirs" not in select and "Their Companion" not in select
+    # The copy says what a pin means: instructions only, the reader's access.
+    assert "instructions" in section and "own access" in section
+    assert 'id="pd-save-chat"' in section
+
+
+def test_chat_block_shows_another_editors_pin_without_offering_their_agents(
+    web_client, owner_headers, fake_service, chat_on
+):
+    """An Editor sees the current pin by name even when it is not theirs
+    (the name comes from the artifact, `chat_agent_name`), selected, so a
+    save that does not touch it re-sends nothing and never trips
+    `chat_agent_not_owned`."""
+    pub = _make_pub(fake_service, "Pinned doc")
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True, chat_agent_id="agt_theirs")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    assert "checked" in section.split('id="pd-chat-enabled"', 1)[1].split(">", 1)[0]
+    select = section.split('id="pd-chat-agent"', 1)[1].split("</select>", 1)[0]
+    assert 'value="agt_theirs" selected' in select and "Their Companion" in select
+    assert "another editor" in select
+    assert select.count("agt_theirs") == 1
+
+
+@pytest.mark.parametrize(
+    ("chat_enabled", "may_chat", "shown"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+)
+def test_ask_button_follows_the_reader_menu_guard(
+    web_client, owner_headers, fake_service, chat_on, monkeypatch, chat_enabled, may_chat, shown
+):
+    """The header's "Ask" button links the same companion page the reader
+    menu's "Ask Agnes" does (`pages.ask_page_path`, by share id), under the
+    same conditions: switch on, the artifact opted in, the viewer may start
+    a chat. Same tab: no target."""
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: may_chat)
+    pub = _make_pub(fake_service, "Ask doc")
+    fake_service.repo.update_settings(pub["id"], chat_enabled=chat_enabled)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert ('id="pd-ask"' in text) is shown
+    if shown:
+        button = text.split('id="pd-ask"', 1)[1].split(">", 1)[0]
+        assert f'href="/artifacts/{pub["share_id"]}/ask"' in button
+        assert "target=" not in button
+        # ...and once more in the sticky bar.
+        assert text.count(f'href="/artifacts/{pub["share_id"]}/ask"') == 2
+
+
+def test_chat_block_carries_the_suggested_questions_one_per_line(web_client, owner_headers, fake_service, chat_on):
+    """Issue #2983: the Ask Agnes panel has a textarea with the stored
+    questions one per line (autoescaped — author text), its caps from the
+    service, and nothing of it while the switch is off (the whole block is
+    absent then, covered above)."""
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    pub = _make_pub(fake_service, "Questions doc")
+    fake_service.repo.update_settings(
+        pub["id"], chat_enabled=True, chat_suggested_questions=["Why <b>this</b>?", "How much?"]
+    )
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    textarea = section.split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
+    assert "Why &lt;b&gt;this&lt;/b&gt;?\nHow much?" in textarea
+    assert "<b>this</b>" not in textarea
+    assert f'data-max="{CHAT_QUESTIONS_MAX}"' in textarea and f'data-max-chars="{CHAT_QUESTION_MAX_CHARS}"' in textarea
+    assert f"up to {CHAT_QUESTIONS_MAX}" in section and f"{CHAT_QUESTION_MAX_CHARS} characters" in section
+    # The Save button is the panel's existing one: one PATCH for all three fields.
+    assert 'id="pd-save-chat"' in section
+
+
+def test_chat_block_textarea_is_empty_without_questions(web_client, owner_headers, fake_service, chat_on):
+    pub = _make_pub(fake_service, "No questions")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    textarea = _chat_section(text).split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
+    assert textarea.endswith(">"), textarea  # nothing between the tags
+
+
+def test_a_reader_gets_the_ask_button_but_no_chat_block(web_client, viewer_headers, fake_service, chat_on):
+    pub = fake_service.create(
+        actor={"id": "analyst1"},
+        title="Shared doc",
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True, chat_agent_id="agt_mine")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-ask"' in text
+    assert 'id="pd-chat"' not in text and "agt_mine" not in text
+
+
+def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(web_client, owner_headers, fake_service):
+    """Lifecycle reuses the drawer's two-column row; in a page card the
+    select's label must stack above it like the date field beside it, or
+    the Status control sits lower than Valid until."""
+    pub = _make_pub(fake_service, "Grid doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    assert lifecycle.count('class="ds-drawer__row"') == 2 and "pd-grid2" not in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select { display: block; }" in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }" in text
+    assert ".detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }" in text
+
+
+def test_lifecycle_agent_field_is_owner_only(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
+    """The reminder agent runs as the owner, so an Editor sees the field
+    disabled with the reason; the owner can edit it (PR #2972 review)."""
+    pub = _make_pub(fake_service, "Agent owner doc")
+    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    owner_field = owner_text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" not in owner_field and "Only the owner" not in owner_field
+    _as_level(monkeypatch, fake_repo, "manage")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    field = text.split('id="pd-remind-agent"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" in field
+    assert "Only the owner can choose the agent" in field
+
+
+def test_lifecycle_reminder_days_disabled_when_enforced(web_client, owner_headers, fake_service, fake_config):
+    fake_config["expiry_reminders_enforce"] = True
+    fake_config["expiry_reminders_default_days"] = 21
+    pub = _make_pub(fake_service, "Enforced doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert "disabled" in remind_days_field
+    assert "An admin enforces one reminder lead time" in remind_days_field
+    assert "Default (21)" in remind_days_field
+
+
+def test_lifecycle_reminder_days_field_constrains_to_whole_days(web_client, owner_headers, fake_service):
+    """Devin 4113437190: the input itself hints the accepted range so a
+    browser's native number-stepper and validation UI reject a fraction
+    before the save handler ever sees it."""
+    pub = _make_pub(fake_service, "Range doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    lifecycle = text.split('id="pd-settings"', 1)[1].split("</section>", 1)[0]
+    remind_days_field = lifecycle.split('id="pd-remind-days"', 1)[1].split("</div>", 1)[0]
+    assert 'min="0"' in remind_days_field
+    assert 'max="365"' in remind_days_field
+    assert 'step="1"' in remind_days_field
+
+
+def test_save_settings_js_rejects_fractional_reminder_days(monkeypatch):
+    """Devin 4113437190: ``parseInt`` truncates "1.5" to 1 instead of
+    rejecting it — the save handler must validate the whole string, not
+    coerce it."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    handler = js[js.index('$("pd-save-settings")') : js.index('$("pd-save-readers")')]
+    assert "parseInt(raw, 10)" not in handler
+    assert "/^\\d+$/.test(raw)" in handler
+
+
+def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_headers, fake_service):
+    """Presentation (fix round 2, spec §3 Entry) and the reader menu are
+    both about what a reader sees, not lifecycle or access control, so they
+    share one "For readers" panel (PO, 2026-09-26)."""
+    pub = _make_pub(fake_service, "Deck doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert "For readers" in text
+    readers = text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-presentation"' in readers
+    assert 'value="off">Off</option>' in readers
+    assert 'value="available" selected>Available from the menu</option>' in readers
+    assert 'value="start">Open as a presentation</option>' in readers
+    assert 'id="pd-reader-menu"' in readers
+    assert 'id="pd-save-readers"' in readers
+
+
+def test_other_links_offer_the_presentation_link(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Linked deck")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    links = text.split('id="pd-links"', 1)[1].split("</section>", 1)[0]
+    assert "Presentation</span>" in links
+    assert '#present"' in links
+
+
+def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Pinned title")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
+    assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-access-jump" in bar
+    assert "data-pd-restore" not in bar  # only on a trashed artifact
+
+
+def test_for_readers_says_whether_the_author_built_the_slides(web_client, owner_headers, fake_service):
+    doc = _make_pub(fake_service, "Plain doc")
+    text = web_client.get(f"/artifacts/{doc['id']}", headers=owner_headers).text
+    assert "Not built as slides." in text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+
+    deck = fake_service.create(
+        actor={"id": "analyst1"},
+        title="Author deck",
+        content={"html": '<section class="slide">A</section><section class="slide">B</section>'},
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    text = web_client.get(f"/artifacts/{deck['id']}", headers=owner_headers).text
+    readers = text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+    assert "Slides by the author." in readers and "2 slides" in readers
+    assert 'value="start" selected>Open as a presentation</option>' in readers
+
+
 def test_editor_edits_the_comment_toggles_but_not_groups(
     web_client, owner_headers, fake_service, fake_repo, monkeypatch
 ):
     """Sharing and the link are the owner's (the API refuses an Editor); the
-    two comment toggles and the reader menu are an Editor's to change."""
+    two comment toggles are an Editor's to change, and so is the For readers
+    panel (presentation, reader menu) since it shares Lifecycle's gate."""
     _with_groups(monkeypatch, _ACCESS_GROUPS)
     pub = _make_pub(fake_service, "Managed doc")
     _as_level(monkeypatch, fake_repo, "manage")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     access = text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
     assert 'id="pd-access-comments-open"' in access and 'id="pd-access-comments-visible"' in access
-    assert 'id="pd-reader-menu"' in access and 'id="pd-access-versions"' not in access
+    assert 'id="pd-reader-menu"' not in access and 'id="pd-access-versions"' not in access
     assert 'id="pd-access-save"' in access
     assert "data-access-level" not in access and "data-access-remove" not in access
     assert 'id="pd-access-add"' not in access
     assert 'name="pd-access-reach"' not in access
     assert "Everyone signed in" in access  # the current choice, as text
+    readers = text.split('id="pd-readers"', 1)[1].split("</section>", 1)[0]
+    assert 'id="pd-reader-menu"' in readers and 'id="pd-presentation"' in readers
+    assert 'id="pd-save-readers"' in readers
 
 
 def test_reader_sees_a_read_only_people_and_access(web_client, viewer_headers, fake_service, monkeypatch):
@@ -1347,6 +1937,37 @@ def test_reader_sees_a_read_only_people_and_access(web_client, viewer_headers, f
     assert 'id="pd-access-save"' not in access
     assert "Everyone signed in" in access
     assert "Anyone who can open it may comment" in access  # comments, as text
+
+
+def test_detail_page_has_people_section(web_client, owner_headers, viewer_headers, fake_service, fake_repo):
+    """People & access adds a people list next to the groups: an "Add
+    person" type-ahead and the rows, owner-only like the group edit
+    controls — no group's row is a proxy for a named individual."""
+    pub = _make_pub(fake_service, "People doc")
+    fake_repo.set_user_grant(pub["id"], "user-viewer", "viewer@example.com", "Viewer One", "read")
+
+    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-people-add-input"' in owner_text
+    assert 'id="pd-people-list"' in owner_text
+    assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
+
+    reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-people-add-input"' not in reader_text
+    assert 'id="pd-people-list"' not in reader_text
+
+
+def test_people_picker_js_reads_the_data_envelope():
+    """``GET /api/artifacts/people`` answers ``{"data": [...]}`` (see
+    ``ArtifactPeopleSearchResponse``); the picker must unwrap that envelope,
+    not treat the body itself as the array, or the picker never finds
+    anyone (final-review finding B1)."""
+    import re
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text()
+    assert "/api/artifacts/people?q=" in js
+    assert "body.data" in js
+    assert re.search(r"peopleResults\s*=\s*list", js)
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):
@@ -1368,6 +1989,56 @@ def test_access_panel_js_never_uses_innerhtml():
     assert "/api/sharing/artifact/" in panel and "/api/sharing/groups" in panel
     # Refusals are explained in plain words, not as error codes.
     assert "audience_exceeded" in panel and "group_not_shareable" in panel
+
+
+def test_save_sends_groups_and_people_in_one_put():
+    """A Save that changed both groups and people must not fire two
+    sequential PUTs to /api/sharing/artifact/<id> — a failed second request
+    would leave the first side's change applied and the other not. One PUT
+    carries group_ids/levels only if groups changed and users only if
+    people changed (review finding on PR #2961)."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    panel = js[js.index("(function accessPanel()") :]
+    panel = panel[: panel.index("\n    })();") + 10]
+    save = panel[panel.index('saveBtn.addEventListener("click"') :]
+    save = save[: save.index("\n      });") + 10]
+    # Only one PUT to the sharing endpoint inside the whole save handler.
+    assert save.count('putJSON("/api/sharing/artifact/') == 1
+    assert "groupsDirty || peopleDirty" in save
+    assert "if (groupsDirty) Object.assign(payload, sharePayload());" in save
+    assert "if (peopleDirty) Object.assign(payload, peoplePayload());" in save
+
+
+def test_removing_a_data_foreign_row_always_queues_remove_group_ids():
+    """Foreign rows are marked from the server-rendered `data-foreign`
+    attribute at setup time, not from the async `/api/sharing/groups`
+    fetch — so Remove always knows, even if that fetch is still pending or
+    has failed (PR #2969 review: the old fetch-driven lock left a Remove
+    click a no-op in that window)."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    panel = js[js.index("(function accessPanel()") :]
+    panel = panel[: panel.index("\n    })();") + 10]
+    # Locking reads `data-foreign` directly and runs unconditionally at
+    # setup, before any fetch resolves.
+    lock = panel[panel.index("function lockForeignRows()") :]
+    lock = lock[: lock.index("\n      }") + 8]
+    assert 'tr.dataset.foreign !== "true"' in lock
+    assert "lockForeignRows();" in panel
+    # The fetch to /api/sharing/groups only feeds the picker now — it no
+    # longer calls lockForeignRows.
+    fetch_block = panel[panel.index('fetch("/api/sharing/groups"') :]
+    fetch_block = fetch_block[: fetch_block.index(".catch(") + 200]
+    assert "lockForeignRows(" not in fetch_block
+    assert "refreshOptions();" in fetch_block
+    # The Remove handler still keys off `accessLocked`, which
+    # `lockForeignRows` now sets from `data-foreign`.
+    wire = panel[panel.index("function wireRow(tr)") :]
+    wire = wire[: wire.index("\n      }") + 8]
+    assert 'if (tr.dataset.accessLocked === "true") removedForeign.add(tr.dataset.accessGroup);' in wire
 
 
 # ---------------------------------------------------------------------------
@@ -1468,3 +2139,114 @@ def test_my_watches_is_reachable_from_the_list_and_the_user_menu(web_client, own
     _make_pub(fake_service, "Board pack")  # the filter bar renders once the list has rows
     body = web_client.get("/artifacts", headers=owner_headers).text
     assert body.count('href="/me/artifact-watches"') >= 2  # list toolbar + user menu
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle "Valid until" — a timed expiry must survive an unrelated save
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        (None, ""),
+        # a date-only expiry is stored as the exclusive midnight AFTER the last valid day
+        ("2026-10-16T00:00:00+00:00", "2026-10-15"),
+        # a timed ISO expiry: the date of the instant itself, not the day before
+        ("2026-10-16T15:30:00+00:00", "2026-10-16"),
+        ("2026-10-16T00:00:01+00:00", "2026-10-16"),
+    ],
+)
+def test_expiry_date_input_distinguishes_midnight_boundary_from_timed_expiry(stored, shown):
+    from app.web.router import _expiry_date_input
+
+    assert _expiry_date_input(stored) == shown
+
+
+def test_lifecycle_save_sends_the_agent_only_when_the_field_changed():
+    """The field shows the agent's slug while the row stores its id; re-
+    sending an untouched field would re-resolve (and could fail) on every
+    save, so it is compared against its value at page load."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    assert 'const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";' in js
+    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
+    save = save[: save.index("\n    });") + 8]
+    assert "raw !== remindAgentInitial" in save
+
+
+def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
+    """Re-sending the rendered date would rewrite a timed expiry to a
+    midnight boundary on every Lifecycle save (PR #2961 review), so the
+    field is compared against its value at page load."""
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
+    assert 'const expiresInitial = expiresInput ? expiresInput.value : "";' in js
+    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
+    save = save[: save.index("\n    });") + 8]
+    assert "expiresInput.value !== expiresInitial" in save
+    assert "body.expires_at = expiresInput.value || null;" in save
+
+
+def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo):
+    """A group holding only a Commenter/Editor row in `artifact_grants`, with
+    no plain read row in `resource_grants`, still gets a row here — otherwise
+    the detail page has nothing to render a Remove button against and the
+    owner can never take the grant back (Devin review, PR #2969)."""
+    from app.web import router as web_router
+
+    monkeypatch.setattr("app.services.library_sharing.current_share_group_ids", lambda *a, **k: set())
+    monkeypatch.setattr(
+        "src.repositories.user_groups_repo",
+        lambda: type("R", (), {"list_all": staticmethod(lambda: [{"id": "grp-admins", "name": "Admins"}])})(),
+    )
+    fake_repo.set_grant("pub-1", "grp-admins", "manage")
+
+    rows = web_router._artifact_shared_with(fake_repo, "pub-1")
+
+    assert rows == [{"id": "grp-admins", "name": "Admins", "level": "manage", "is_everyone": False}]
+
+
+def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
+    """The no-JS fallback links (`_owner_matches`) and the typeahead
+    (`artifacts_owner_suggest.js`) must agree on what a word-prefix match is."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from app.web.router import _owner_matches
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    cases = [
+        ("rena", "Renat Mašek", "renat.masek@example.com"),
+        ("MASEK", "Renat Mašek", "renat.masek@example.com"),
+        ("renat ma", "Renat Mašek", "renat.masek@example.com"),
+        ("renat.m", "Renat Mašek", ""),
+        ("renat.m", "Renat Mašek", "renat.masek@example.com"),
+        ("enat", "Renat Mašek", "renat.masek@example.com"),
+        ("example", "Renat Mašek", "renat.masek@example.com"),
+        ("nov", "Rosa Nováková", "rosa@example.com"),
+        ("", "Rosa Nováková", "rosa@example.com"),
+        ("ro zz", "Rosa Nováková", "rosa@example.com"),
+        ("strasse", "Hans Straße", ""),
+        ("STRASSE", "Hans Straße", ""),
+        ("ali", "Alı Yılmaz", ""),
+        ("yil", "Alı Yılmaz", ""),
+        ("strasse", "Hans Straẞe", ""),
+        ("straß", "Hans Strasse", ""),
+    ]
+    js = Path("app/web/static/js/artifacts_owner_suggest.js").resolve()
+    script = (
+        f"const m = require({json.dumps(str(js))}).matches;"
+        f"const cases = {json.dumps(cases)};"
+        "console.log(JSON.stringify(cases.map(([q, n, e]) => m(q, n, e))));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(out.stdout) == [_owner_matches(q, n, e) for q, n, e in cases]
+    assert [_owner_matches(q, n, e) for q, n, e in cases] == [
+        True, True, True, True, True, False, False, True, False, False, True, True, True, True, True, True,
+    ]  # fmt: skip

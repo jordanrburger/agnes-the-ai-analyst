@@ -54,6 +54,7 @@ from pydantic import BaseModel, field_validator
 
 from app.api.agent_sessions import SessionRuntimePrincipal, require_session_principal
 from app.auth.access import require_agent_profiles_enabled
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
@@ -175,6 +176,23 @@ async def remember(
         )
 
     agent = principal.agent
+    # An `artifact-companion` session runs as the reader's default agent
+    # (Ask Agnes phase 2, B1) — whose mode is `propose`/`auto` unless the
+    # reader changed it — so without this a companion turn could write into
+    # the reader's own notebook on the strength of what the artifact's
+    # author or its pinned agent said. A companion has no notebook, on any
+    # agent. Before the mode branching, so `off` and `auto` refuse alike.
+    # An artifact-bound Discuss conversation (#2983) is steered by the same
+    # pin and refuses alike.
+    if is_artifact_bound(principal.session):
+        _audit(
+            action="agent.memory.write",
+            result="denied:companion_session",
+            user_id=principal.user["id"],
+            agent_id=agent["id"],
+            session_id=session_id,
+        )
+        raise _err(403, "companion_memory_writes_disabled")
     mode = agent.get("memory_write_mode") or "propose"
     if mode == "off":
         _audit(

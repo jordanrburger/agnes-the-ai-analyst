@@ -36,7 +36,7 @@ def _node_run(script: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -341,6 +341,28 @@ def test_a_none_kind_shows_the_servers_own_sentence_verbatim() -> None:
     assert msg["text"] == "No preview for '.parquet' files — download it."
 
 
+def test_the_event_form_opens_the_same_modal() -> None:
+    """A React island may not call page globals (ADR-FE-7 rule 2); the deck
+    pane asks for a deck's text with `agnes:file-preview-open` instead, and
+    the modal must open exactly as `openFilePreview(detail)` would."""
+    script = (
+        _HARNESS
+        + "const _listeners = {};\n"
+        + "document.addEventListener = (t, f) => { (_listeners[t] = _listeners[t] || []).push(f); };\n"
+        + PREVIEW_JS.read_text(encoding="utf-8")
+        + "\n_payload = "
+        + json.dumps({"kind": "none", "name": "deck.pptx", "reason": "Asked for by event."})
+        + ";\n"
+        + "(_listeners['agnes:file-preview-open'] || []).forEach((f) => f({ detail: "
+        + json.dumps({"previewUrl": "/api/chat/sessions/c1/files/preview?path=outputs/deck.pptx"})
+        + " }));\n"
+        + "setTimeout(() => { console.log(JSON.stringify(dump(document.body))); }, 0);\n"
+    )
+    tree = json.loads(_node_run(script))
+    msg = next(n for n in _flatten(tree) if n["cls"] == "fp-msg")
+    assert msg["text"] == "Asked for by event."
+
+
 def test_the_foot_offers_a_download_when_the_caller_passes_one() -> None:
     """Previewing is a step on the way to taking the file: the modal opens ON
     the row, so "give me it" must not require closing and finding the row."""
@@ -385,3 +407,152 @@ def test_the_slide_card_styles_use_only_design_system_tokens() -> None:
     assert "--ds-" in slide_block
     for rule in re.findall(r"\.fp-slide[^{]*\{[^}]*\}", css, re.DOTALL):
         assert "#" not in rule, f"raw hex colour in a slide-card rule: {rule}"
+
+
+def test_chat_page_hosts_the_deck_preview_island() -> None:
+    """The mount + entry that let chat.js hand a deck off to the React
+    widget (ADR-FE-7). A missing mount or entry means the island never
+    ships, and the eye button silently falls back to the text modal for
+    everyone."""
+    html = CHAT_HTML.read_text(encoding="utf-8")
+    assert 'data-agnes-island="deck-preview"' in html
+    assert "data-agnes-spa-portal" in html
+    assert "spa_island_tags('src/islands/deck-preview/main.tsx')" in html
+
+
+def test_chat_js_only_hands_decks_to_a_ready_island() -> None:
+    """chat.js must gate on the island's own `data-ready` flag, never merely
+    on the mount's presence — a mounted-but-not-yet-rendered island would
+    otherwise swallow the open event and show nothing."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert '[data-agnes-island="deck-preview"][data-ready]' in js
+    assert '"agnes:deck-preview-open"' in js
+    assert '"agnes:deck-preview-close"' in js
+
+
+def test_deleting_the_open_chat_closes_the_deck_pane() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    body = js[js.index("async function archiveSession(") : js.index("function markActiveSidebar(")]
+    assert 'new CustomEvent("agnes:deck-preview-close")' in body
+
+
+def test_opening_a_deck_keeps_the_shared_grid_track() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert "_teardownPreviewPane({ keepGrid: true })" in js
+
+
+def test_every_app_preview_activation_closes_the_deck_pane() -> None:
+    """A reused app pane must still close the deck, so the latest directive wins
+    the slot — the close is dispatched before the existing-pane return."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    body = js[js.index("function _ensurePreviewPane(") : js.index("function _teardownPreviewPane(")]
+    assert body.index('"agnes:deck-preview-close"') < body.index("if (previewPaneEl) return previewPaneEl;")
+
+
+def test_app_preview_teardown_keeps_the_track_while_the_deck_holds_it() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    teardown = js[js.index("function _teardownPreviewPane(") :]
+    teardown = teardown[: teardown.index("\n}\n")]
+    assert "_deckPaneOpen()" in teardown
+    close = js[js.index("function closeDataAppPreview(") :]
+    close = close[: close.index("\n}\n")]
+    # A late close directive after a deck took the slot is a no-op.
+    assert "if (!previewPaneEl) return;" in close
+    render = js[js.index("async function renderDataAppPreview(") :]
+    render = render[: render.index("\n}\n")]
+    # A render that awaited the cookie gives up if the pane was replaced meanwhile.
+    assert "if (previewPaneEl !== pane) return;" in render
+
+
+def test_the_page_owns_the_deck_panes_grid_track() -> None:
+    """The island only reports what it shows (`agnes:deck-preview-shown`);
+    chat.js opens the shared track for it and closes it again unless the app
+    pane still holds it (ADR-FE-7 rule 2: no island touches host classes)."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    fn = js[js.index("function _syncDeckPaneTrack(") :]
+    fn = fn[: fn.index("\n}\n") + 3]
+    script = (
+        "const classes = new Set();\n"
+        "const shell = { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };\n"
+        "const document = { querySelector: (s) => (s === '.cloud-chat-shell' ? shell : null) };\n"
+        "let previewPaneEl = null;\n"
+        + fn
+        + "const seen = [];\n"
+        "_syncDeckPaneTrack(true); seen.push(classes.has('has-preview-pane'));\n"
+        "_syncDeckPaneTrack(false); seen.push(classes.has('has-preview-pane'));\n"
+        "_syncDeckPaneTrack(true); previewPaneEl = {}; _syncDeckPaneTrack(false);\n"
+        "seen.push(classes.has('has-preview-pane'));\n"
+        "console.log(JSON.stringify(seen));\n"
+    )
+    assert json.loads(_node_run(script)) == [True, False, True]
+    shown = js[js.index('document.addEventListener("agnes:deck-preview-shown"') :]
+    shown = shown[: shown.index("});")]
+    assert "_syncDeckPaneTrack(!!_previewing)" in shown
+    island = Path("web/src/islands/deck-preview/DeckPreviewIsland.tsx").read_text(encoding="utf-8")
+    pane = Path("web/src/islands/deck-preview/DeckPreviewPane.tsx").read_text(encoding="utf-8")
+    assert "has-preview-pane" not in island
+    assert "openFilePreview" not in island + pane
+
+
+def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
+    """The transcript is redrawn without chips, so openSession announces the
+    redraw and the files module re-attaches each deliverable to the FIRST
+    answer that names it."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    # Announced by the redraw itself, so an open, a reconcile and a
+    # `full_refresh` (all three redraw through it) each bring the chips back.
+    render = js[js.index("async function loadAndRenderHistory(") :]
+    render = render[: render.index("\n}\n")]
+    assert 'new CustomEvent("agnes:history-rendered"' in render
+    assert js.count('new CustomEvent("agnes:history-rendered"') == 1
+    assert 'document.addEventListener("agnes:history-rendered"' in js
+    # The open-time listing is reused only while in flight, never as a stale
+    # snapshot after a reconnect.
+    assert "if (_openListing === entry) _openListing = null;" in js
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    start = js.index("  function restoreFileChips(")
+    fn = js[start : js.index("\n  }\n", start) + 4]
+    start = js.index("  function mentionPattern(")
+    fn += js[start : js.index("\n  }\n", start) + 4]
+    script = (
+        "const bubbles = [{textContent: 'Here is the plan, like old-q3.pptx last year.'},"
+        " {textContent: 'Saved as outputs/q3.pptx and outputs/notes.md.'},"
+        " {textContent: 'I updated q3.pptx again.'}];\n"
+        "const document = { querySelectorAll: () => bubbles };\n"
+        "function isDeliverable(f) { return f.path.startsWith('outputs/'); }\n"
+        "const attached = [];\n"
+        "function attachFileChips(b, chatId, files) {"
+        " attached.push([bubbles.indexOf(b), files.map((f) => f.path)]); }\n"
+        + fn
+        + "\nrestoreFileChips('c1', ["
+        "{path: 'outputs/q3.pptx', name: 'q3.pptx'},"
+        "{path: 'outputs/notes.md', name: 'notes.md'},"
+        "{path: 'outputs/never-named.csv', name: 'never-named.csv'},"
+        "{path: 'scratch/tmp.pptx', name: 'tmp.pptx'}]);\n"
+        "console.log(JSON.stringify(attached));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    # Both files on the answer that delivered them, q3 again on the answer that
+    # saved it again (live delivery chips both); `old-q3.pptx` is not q3, the
+    # file nobody named gets nothing, and a non-deliverable is never chipped.
+    assert json.loads(out.stdout) == [
+        [1, ["outputs/q3.pptx", "outputs/notes.md"]],
+        [2, ["outputs/q3.pptx"]],
+    ]
+
+
+def test_deck_chips_open_the_preview_from_their_name_and_mark_the_open_deck() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    chip = js[js.index("  function buildFileChip(") :]
+    chip = chip[: chip.index("\n  }\n")]
+    assert 'document.createElement(isDeck(f) ? "button" : "span")' in chip
+    assert 'label.addEventListener("click", () => openPreview(chatId, f))' in chip
+    assert 'document.addEventListener("agnes:deck-preview-shown"' in js
+    assert 'chip.classList.toggle("is-previewing", on)' in js
+    assert 'open.setAttribute("aria-current", "true")' in js
+    # An open pane's switcher hears about decks a turn wrote.
+    assert 'new CustomEvent("agnes:deck-list"' in js

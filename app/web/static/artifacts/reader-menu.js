@@ -18,11 +18,28 @@
  * download are byte-exact; this tag is appended to the RESPONSE only. An
  * author whose own script hides the menu has made a choice Agnes honours —
  * the `Link` response headers, `/review` and `/versions` all remain.
+ *
+ * REDESIGN (information hierarchy + first-time reader, spec §8.5 v2). The
+ * trigger is now a hamburger, drawn with three plain `<span>` bars (no SVG
+ * parsing, no markup — `createElement`/`className` only), never a "?" that
+ * implies help. The panel opens with a plain-language header, a status block
+ * that discloses version/draft-final/expiry/readership/view-as and is NEVER
+ * hideable by the author, one primary-actions row (Copy link / Comment),
+ * and two small groups — "Read" (Present as slides / Version history /
+ * Download Markdown) and "AI" (one chat row, plus Copy for an AI assistant)
+ * — each row at most one heading line and one short secondary line. A
+ * per-artifact deny-list (`data-hide`, space-separated item keys from
+ * `src/artifacts/reader_menu.py::READER_MENU_ITEMS`) skips the matching
+ * rows; an empty group (every one of its rows hidden or unavailable) is
+ * omitted entirely, group label included, and the primary-actions row is
+ * omitted the same way when both its rows are hidden/unavailable. Never
+ * hideable: the status block, "Manage document" (`data-manage`, presence
+ * alone decides it — no key in the vocabulary covers it) and sign-out (the
+ * row was retired outright; `/_signout` itself still works, just no longer
+ * from inside a document a reader might not trust).
  */
 (function () {
   "use strict";
-
-  var LABEL = "What can I do with this document?";
 
   /* --- begin menu.css (see the header comment; keep byte-identical) --- */
   var CSS = `
@@ -48,6 +65,15 @@
  * Class prefix 'pubmenu-' and a z-index just under the 32-bit ceiling: the
  * document this is injected into is author-controlled and may itself stack
  * things high.
+ *
+ * REDESIGN (information hierarchy + first-time reader, spec §8.5 v2): the
+ * trigger is a hamburger (three '.pubmenu-bar' spans, not a glyph -- no
+ * markup parsing needed to draw it) rather than a "?", the panel opens with
+ * a plain-language header + close button, a status block that is NEVER
+ * hideable, one primary-actions row (Copy link / Comment), and two small
+ * groups ("Read", "AI") whose rows are each one line plus at most one short
+ * secondary line -- built to fit without scrolling on a normal viewport;
+ * 'max-height' + 'overflow: auto' below stay only as a safety net.
  */
 
 .pubmenu-btn {
@@ -63,25 +89,40 @@
   background: var(--pubmenu-accent, #1442e0);
   color: var(--pubmenu-on-accent, #ffffff);
   cursor: pointer;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 1.1rem;
-  line-height: 1;
-  font-weight: 600;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
 }
 .pubmenu-btn:hover { opacity: .9; }
 .pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+.pubmenu-bar {
+  display: block;
+  width: 18px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--pubmenu-on-accent, #ffffff);
+}
+
+/* Presenting (spec §3): the presenter toolbar's own controls (including its
+   Exit button) cover this corner, and the toolbar itself already offers a
+   "Present" exit path — so the reader-menu button (and its panel, in case
+   it was already open) simply hides while 'html.agnes-presenting' is set,
+   rather than being lifted above the toolbar. Pure CSS, so it returns on
+   exit with no JS bookkeeping. */
+html.agnes-presenting .pubmenu-btn { display: none; }
+html.agnes-presenting .pubmenu { display: none; }
 
 .pubmenu {
   position: fixed;
+  box-sizing: border-box;
   right: 1rem;
   bottom: 4.2rem;
   z-index: 2147483099;
   width: min(23rem, calc(100vw - 2rem));
-  max-height: min(32rem, calc(100vh - 6rem));
+  max-height: min(34rem, calc(100dvh - 6rem));
   overflow: auto;
   border: 1px solid var(--pubmenu-line, #d8e0ea);
   border-radius: 10px;
@@ -94,33 +135,90 @@
   padding: .85rem .95rem 0;
 }
 .pubmenu[hidden] { display: none; }
-.pubmenu h2 {
-  margin: 0 0 .5rem;
+
+.pubmenu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin: 0 0 .6rem;
+}
+.pubmenu-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--pubmenu-ink, #0d1622);
+}
+.pubmenu-close {
+  flex: none;
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  padding: .2rem .45rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pubmenu-muted, #697687);
+  cursor: pointer;
+}
+.pubmenu-close:hover { color: var(--pubmenu-ink, #0d1622); }
+.pubmenu-close:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 1px; }
+
+.pubmenu-status { padding-bottom: .6rem; border-bottom: 1px solid var(--pubmenu-grid, #e6ecf3); }
+.pubmenu-status p { margin: .18rem 0; color: var(--pubmenu-ink-2, #38455a); }
+.pubmenu-status p[hidden] { display: none; }
+
+.pubmenu-actions { display: flex; gap: .5rem; margin: .7rem 0; }
+.pubmenu-action {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  text-align: center;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: .45rem .55rem;
+  border-radius: 6px;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-ink, #0d1622);
+  text-decoration: none;
+}
+.pubmenu-action:hover { border-color: var(--pubmenu-accent, #1442e0); }
+
+.pubmenu-group { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid, #e6ecf3); }
+.pubmenu-group-label {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: .74rem;
+  font-size: .66rem;
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--pubmenu-muted, #697687);
+  margin-bottom: .3rem;
 }
-.pubmenu-item { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid, #e6ecf3); }
-.pubmenu-item:first-of-type { border-top: 0; }
-.pubmenu-item a { color: var(--pubmenu-accent-ink, #1442e0); font-weight: 600; text-decoration: none; }
-.pubmenu-item a:hover { text-decoration: underline; }
-.pubmenu-item p { margin: .2rem 0 0; color: var(--pubmenu-ink-2, #38455a); }
-.pubmenu-item code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: .92em;
-  background: var(--pubmenu-accent-soft, #e7ecfd);
+.pubmenu-row { padding: .3rem 0; }
+.pubmenu-row-title {
+  display: inline-block;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  border: 0;
+  padding: 0;
+  background: transparent;
   color: var(--pubmenu-accent-ink, #1442e0);
-  padding: .05rem .25rem;
-  border-radius: 4px;
+  text-decoration: none;
+  cursor: pointer;
 }
+.pubmenu-row-title:hover { text-decoration: underline; }
+.pubmenu-row-note { margin: .1rem 0 0; color: var(--pubmenu-ink-2, #38455a); font-size: .74rem; }
+
 .pubmenu-copy {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
-  margin-top: .35rem;
+  margin-top: .3rem;
   padding: .25rem .55rem;
   border-radius: 6px;
   border: 1px solid var(--pubmenu-line, #d8e0ea);
@@ -128,6 +226,7 @@
   color: var(--pubmenu-ink, #0d1622);
 }
 .pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-copy[hidden] { display: none; }
 .pubmenu-url {
   display: block;
   width: 100%;
@@ -143,13 +242,36 @@
 }
 .pubmenu-url[hidden] { display: none; }
 .pubmenu-foot {
-  margin: .2rem -.95rem 0;
+  margin: .3rem -.95rem 0;
   padding: .55rem .95rem;
   border-top: 1px solid var(--pubmenu-grid, #e6ecf3);
   background: var(--pubmenu-paper, #f6f8fb);
   color: var(--pubmenu-muted, #697687);
   font-size: .72rem;
   border-radius: 0 0 9px 9px;
+}
+.pubmenu-foot a { color: var(--pubmenu-muted, #697687); text-decoration: underline; }
+
+/* Mobile (spec §8.5 v2): a bottom sheet rather than a floating card, full
+   width, anchored to the viewport's bottom edge, with 44px minimum touch
+   targets on every interactive row. */
+@media (max-width: 600px) {
+  .pubmenu {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    border-radius: 14px 14px 0 0;
+    border-width: 1px 0 0 0;
+  }
+  .pubmenu-action { min-height: 44px; }
+  .pubmenu-row-title { min-height: 44px; display: flex; align-items: center; }
+  .pubmenu-close { min-width: 44px; min-height: 44px; }
+  /* The sheet spans the whole width and has its own Close button, so the
+     floating trigger would only sit on top of its last rows. */
+  .pubmenu-btn[aria-expanded="true"] { display: none; }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -160,21 +282,30 @@
     box-shadow: 0 6px 22px rgba(0, 0, 0, .55);
   }
   .pubmenu-btn:focus-visible { outline-color: #e7edf5; }
+  .pubmenu-bar { background: #0b1119; }
   .pubmenu {
     border-color: #22303f;
     background: #111a25;
     color: #e7edf5;
     box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
   }
-  .pubmenu h2 { color: #8e9cae; }
-  .pubmenu-item { border-top-color: #141e2b; }
-  .pubmenu-item a { color: #9dbaff; }
-  .pubmenu-item p { color: #b3c0d1; }
-  .pubmenu-item code { background: #16233d; color: #9dbaff; }
+  .pubmenu-head h2 { color: #e7edf5; }
+  .pubmenu-close { color: #8e9cae; }
+  .pubmenu-close:hover { color: #e7edf5; }
+  .pubmenu-close:focus-visible { outline-color: #e7edf5; }
+  .pubmenu-status { border-top-color: #141e2b; border-bottom-color: #141e2b; }
+  .pubmenu-status p { color: #b3c0d1; }
+  .pubmenu-action { border-color: #22303f; background: #0b1119; color: #e7edf5; }
+  .pubmenu-action:hover { border-color: #7aa2ff; }
+  .pubmenu-group { border-top-color: #141e2b; }
+  .pubmenu-group-label { color: #8e9cae; }
+  .pubmenu-row-title { color: #9dbaff; }
+  .pubmenu-row-note { color: #b3c0d1; }
   .pubmenu-copy { border-color: #22303f; background: #0b1119; color: #e7edf5; }
   .pubmenu-copy:hover { border-color: #7aa2ff; }
   .pubmenu-url { border-color: #22303f; background: #0b1119; color: #b3c0d1; }
   .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
+  .pubmenu-foot a { color: #8e9cae; }
 }
 `;
   /* --- end menu.css --- */
@@ -183,17 +314,95 @@
   if (!script) { return; }
   var share = String(script.getAttribute("data-share") || "");
   var readershipOn = script.getAttribute("data-readership") === "1";
-  var signedIn = script.getAttribute("data-signed-in") === "1";
+  /* `data-signed-in` itself is still emitted (other chrome, and a reader
+     inspecting the DOM, may care) but this script no longer branches on it:
+     the sign-out row it used to gate was retired outright (product
+     decision — `/_signout` remains reachable directly, just not from
+     inside a document a reader might not trust), and the chat/manage rows
+     are already gated server side by whether `data-ask`/`data-discuss`/
+     `data-manage` carry a URL at all. */
   var viewAs = script.getAttribute("data-view-as") === "1";
   /* Offer commenting only to a reader the review page would let comment
      (Reader role with comments closed, a Final artifact and a read-only
      view-as session all may not). */
   var mayComment = script.getAttribute("data-may-comment") === "1";
+  /* Fix round 2 (spec §3 Entry): 'off' drops the "Present as slides" row --
+     the `#present` URL fragment still works, this is only the menu offer. */
+  var presentationOff = script.getAttribute("data-presentation") === "off";
+  var pubStatus = script.getAttribute("data-status") || "";
+  /* The instance's short brand ("Agnes" unless configured otherwise), so
+     the chat row and the AI hand-off text name the product the reader
+     actually uses. Text only -- always set via textContent. */
+  var brand = String(script.getAttribute("data-brand") || "").trim() || "Agnes";
+  var expiresAt = script.getAttribute("data-expires-at") || "";
+  /* The version number shown in the status block (never hideable) --
+     `_menu_tail` passes the version being read, or the head version. */
+  var version = script.getAttribute("data-version") || "";
+  /* The per-artifact deny-list (spec §8.5 v2): space-separated item keys
+     from `src/artifacts/reader_menu.py::READER_MENU_ITEMS`. Hiding a row is
+     discoverability, never access control -- the routes it would have
+     linked stay reachable by URL. An unknown key is simply never matched by
+     `isHidden`, the same tolerant read `_menu_tail` already does server
+     side. */
+  var hidden = String(script.getAttribute("data-hide") || "").split(/\s+/).filter(function (key) {
+    return key.length > 0;
+  });
+  function isHidden(key) {
+    return hidden.indexOf(key) !== -1;
+  }
+  /* Task 6: opens `<main origin>/chat?artifact=<id>` in a new tab, offered
+     only when the server decided this reader may have it (signed in, not a
+     view-as session) -- see `_menu_tail` in app/api/artifacts_reader.py.
+     Defence in depth even so: only an http(s) URL from the attribute is
+     ever used, and it is set via `a.href`, never innerHTML. */
+  var discussUrl = script.getAttribute("data-discuss") || "";
+  if (discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0) {
+    discussUrl = "";
+  }
+  /* Ask Agnes (phase 2): the main-origin companion page, offered only when
+     the server decided this reader may have it (the Discuss guard plus the
+     instance switch and the artifact's own opt-in) -- same http(s)-only
+     rule, same `a.href` assignment. */
+  var askUrl = script.getAttribute("data-ask") || "";
+  if (askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0) {
+    askUrl = "";
+  }
+  /* "Manage document": offered only to someone who could actually manage
+     this artifact from the main origin -- `_menu_tail` decides that, never
+     this script. Not in the deny-list vocabulary: an author cannot hide
+     their own manage entry point from themselves. Same http(s)-only,
+     `a.href`-only rule as Discuss/Ask above. */
+  var manageUrl = script.getAttribute("data-manage") || "";
+  if (manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0) {
+    manageUrl = "";
+  }
   if (!share) { return; }
+
+  /* "Available until {date}" (status bars design 2026-09-25 §2): the ONE
+     place an artifact's expiry date is always shown, regardless of the
+     status bar's own warning/expired window -- the bar itself stays silent
+     outside the last N days, so a reader who wants to know earlier looks
+     here. */
+  function formatExpiryDate(iso) {
+    var deadline = new Date(iso);
+    if (isNaN(deadline.getTime())) { return ""; }
+    /* Same rule as status-bar.js `formatExpiry`: `expires_at` is exclusive;
+       at exactly 00:00:00Z the day shown is the one before (the date-only
+       form), any other instant is shown with its UTC time. */
+    var opts = { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" };
+    if (deadline.getTime() % 86400000 === 0) {
+      return new Date(deadline.getTime() - 1).toLocaleDateString(undefined, opts);
+    }
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    return deadline.toLocaleDateString(undefined, opts) + ", " +
+      pad(deadline.getUTCHours()) + ":" + pad(deadline.getUTCMinutes()) + " UTC";
+  }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
      the share id arrives from the URL, and this script runs in a document
-     that is author-controlled to begin with. Nothing here parses markup. */
+     that is author-controlled to begin with. Nothing here parses markup --
+     the trigger's hamburger glyph is three plain `<span>` bars, not an SVG
+     parsed from a string. */
   function el(tag, cls, text) {
     var node = document.createElement(tag);
     if (cls) { node.className = cls; }
@@ -208,36 +417,64 @@
   style.textContent = CSS;
   (document.head || document.documentElement).appendChild(style);
 
-  var btn = el("button", "pubmenu-btn", "?");
+  /* --- trigger: a hamburger, never a "?" (that implies help) ------------- */
+  var btn = el("button", "pubmenu-btn", null);
   btn.type = "button";
   btn.id = "pubmenu-btn";
   btn.setAttribute("aria-haspopup", "dialog");
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", "pubmenu-panel");
-  btn.setAttribute("aria-label", LABEL);
-  btn.title = LABEL;
+  btn.setAttribute("aria-label", "Open document menu");
+  btn.title = "Document menu";
+  /* Agnes-injected chrome, not the author's document — the presenter
+     (present.js) excludes any node carrying this attribute when it builds
+     its slide model, so the menu button/panel never become slide content. */
+  btn.setAttribute("data-agnes-chrome", "");
+  btn.appendChild(el("span", "pubmenu-bar", null));
+  btn.appendChild(el("span", "pubmenu-bar", null));
+  btn.appendChild(el("span", "pubmenu-bar", null));
 
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", LABEL);
+  panel.setAttribute("aria-label", "Document menu");
+  panel.setAttribute("data-agnes-chrome", "");
   panel.hidden = true;
-  panel.appendChild(el("h2", null, LABEL));
 
-  /* One row: a heading line (link or plain text), a one-line how-to, and
-     whatever extra node the row needs. */
-  function item(headingNode, note, extra) {
-    var row = el("div", "pubmenu-item");
-    row.appendChild(headingNode);
-    row.appendChild(el("p", null, note));
-    if (extra) { row.appendChild(extra); }
-    panel.appendChild(row);
+  var head = el("div", "pubmenu-head");
+  head.appendChild(el("h2", null, "Document menu"));
+  var closeBtn = el("button", "pubmenu-close", "×");
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "Close document menu");
+  head.appendChild(closeBtn);
+  panel.appendChild(head);
+
+  /* --- status block: never hideable by the author ------------------------ */
+  var status = el("div", "pubmenu-status");
+  panel.appendChild(status);
+
+  function statusLine(text) {
+    status.appendChild(el("p", null, text));
   }
 
-  function link(href, text) {
-    var a = el("a", null, text);
-    a.href = href;
-    return a;
+  var statusWord = pubStatus === "final" ? "Final" : "Draft";
+  statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+
+  if (pubStatus === "final" && expiresAt) {
+    var expiryDate = formatExpiryDate(expiresAt);
+    if (expiryDate) {
+      statusLine("Available until " + expiryDate);
+    }
+  }
+
+  if (readershipOn) {
+    statusLine("Reads are recorded");
+  }
+
+  /* Never a name or email -- the document around this tag is the author's,
+     and a view-as session is not the viewed-as person's own read. */
+  if (viewAs) {
+    statusLine("Viewing as another person · read-only");
   }
 
   /* --- live data: freshness in the TRUSTED chrome (wave 2 §2.4, §2.5) ---
@@ -248,19 +485,15 @@
      Everything is read from `window.Agnes` (agnes-artifact.js, injected on
      the same document for signed-in readers) and nothing is fetched here. */
   var freshLine = el("p", null, "");
+  freshLine.hidden = true;
   var freshNote = el("p", null, "");
+  freshNote.hidden = true;
   var refreshBtn = el("button", "pubmenu-copy", "Refresh data");
   refreshBtn.type = "button";
   refreshBtn.hidden = true;
-  var freshExtra = document.createElement("span");
-  freshExtra.appendChild(freshNote);
-  freshExtra.appendChild(refreshBtn);
-  var freshRow = el("div", "pubmenu-item");
-  freshRow.appendChild(el("strong", null, "Live data"));
-  freshRow.appendChild(freshLine);
-  freshRow.appendChild(freshExtra);
-  freshRow.hidden = true;
-  panel.appendChild(freshRow);
+  status.appendChild(freshLine);
+  status.appendChild(freshNote);
+  status.appendChild(refreshBtn);
 
   function state() {
     return (window.Agnes && typeof window.Agnes.freshness === "function") ? window.Agnes.freshness() : null;
@@ -276,18 +509,42 @@
 
   function renderFreshness() {
     var info = state();
-    if (!info || info.mode === "none") { freshRow.hidden = true; return; }
-    freshRow.hidden = false;
+    if (info && info.disconnected) {
+      /* The data token could not be renewed: nothing more will load. The
+         status bar (always present, unlike this menu) carries the "reload"
+         instruction; the menu only stops claiming the data is current. */
+      freshLine.hidden = false;
+      freshLine.textContent = "Live data disconnected";
+      freshNote.hidden = true;
+      freshNote.textContent = "";
+      refreshBtn.hidden = true;
+      return;
+    }
+    if (!info || info.mode === "none") {
+      freshLine.hidden = true;
+      freshNote.hidden = true;
+      refreshBtn.hidden = true;
+      return;
+    }
     if (info.held) {
       /* Per-reader data is held for this version (security check pending or
          flagged, or its author not approved) — say why, offer nothing. */
+      freshLine.hidden = false;
       freshLine.textContent = "Live data is not shown yet";
+      freshNote.hidden = false;
       freshNote.textContent = info.held.message || "Live data is held for this version.";
       refreshBtn.hidden = true;
       return;
     }
-    freshLine.textContent = "Data as of " + ago(info.stale_seconds) +
-      (info.refreshed_at ? " (" + info.refreshed_at + ")" : "") +
+    freshLine.hidden = false;
+    /* `stale_seconds` is as of the last manifest, so on a document left
+       open the relative age can lag; the exact refresh time next to it
+       never does. Both describe the SAME (stalest) query --
+       `oldest_refreshed_at`, not `refreshed_at`, which is the newest of
+       several and would contradict the age beside it. */
+    var shownAt = info.oldest_refreshed_at || info.refreshed_at;
+    freshLine.textContent = "Data updated " + ago(info.stale_seconds) +
+      (shownAt ? " (" + shownAt + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");
     var notes = [];
     if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
@@ -295,6 +552,7 @@
     if (!info.can_refresh && info.next_allowed_at) {
       notes.push("The author set a refresh interval; next refresh allowed at " + info.next_allowed_at + ".");
     }
+    freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
     refreshBtn.hidden = !info.can_refresh;
   }
@@ -318,79 +576,203 @@
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
      exist yet; its first manifest arrives as this event. */
   document.addEventListener("agnes:data", renderFreshness);
+  document.addEventListener("agnes:data-disconnected", renderFreshness);
 
-  if (mayComment) {
-    item(
-      link(base + "/review", "Comment on this document"),
-      "Select a passage and write a note, or leave a comment on the whole " +
-        "document."
-    );
+  /* --- primary actions: Copy link, Comment -------------------------------
+     Two real buttons/links side by side, the loudest affordances in the
+     menu -- everything else is a compact text row below. Omitted entirely
+     when both are hidden/unavailable. */
+  var actions = el("div", "pubmenu-actions");
+  var copy = null;
+  var field = null;
+  if (!isHidden("copy_link")) {
+    copy = el("button", "pubmenu-action", "Copy link");
+    copy.type = "button";
+    actions.appendChild(copy);
+    field = document.createElement("input");
+    field.className = "pubmenu-url";
+    field.readOnly = true;
+    field.hidden = true;
+    field.setAttribute("aria-label", "Link to this document");
+    field.value = window.location.origin + base;
   }
-  item(
-    link(base + "/versions?format=html", "Versions and history"),
-    "Every version this artifact has had, who submitted it and what changed."
-  );
-  item(
-    el("strong", null, "Suggest changes"),
-    "Leave a document comment — your assistant can send one with " +
-      "`agnes artifact comment --file`. The author folds it into a new version."
-  );
-  item(
-    link(base + "/export/markdown", "Read as Markdown"),
-    "Downloads the document as a plain Markdown file, for reading somewhere " +
-      "else or for reuse."
-  );
-
-  var copy = el("button", "pubmenu-copy", "Copy link");
-  copy.type = "button";
-  var field = document.createElement("input");
-  field.className = "pubmenu-url";
-  field.readOnly = true;
-  field.hidden = true;
-  field.setAttribute("aria-label", "Link to this document");
-  field.value = window.location.origin + base;
-  var share_extra = document.createElement("span");
-  share_extra.appendChild(copy);
-  share_extra.appendChild(field);
-  item(
-    el("strong", null, "Share with an AI assistant"),
-    "Paste this link to your assistant; it reads /context (" + origin +
-      "/context) to learn how to read it and leave comments, or start " +
-      "from /llms.txt (" + origin + "/llms.txt) for a plain-language " +
-      "orientation.",
-    share_extra
-  );
-  var aboutNote = "One web address for a document, governed by the Agnes account you " +
-      "already have.";
-  if (readershipOn) {
-    aboutNote += " Reads are recorded.";
+  if (mayComment && !isHidden("comment")) {
+    var commentLink = el("a", "pubmenu-action", "Comment");
+    commentLink.href = base + "/review";
+    actions.appendChild(commentLink);
   }
-  item(
-    link("/llms.txt", "About artifacts"),
-    aboutNote
-  );
-
-  /* This host keeps its own sign-in, apart from the main site's. Say so, and
-     offer the way out: without it a browser that was ever signed in here
-     (or signed in while an admin was viewing as someone) cannot read a
-     public link as an anonymous visitor again. */
-  if (signedIn) {
-    item(
-      link("/_signout?next=" + encodeURIComponent(base), "Sign out of the reader host"),
-      viewAs
-        ? "You are reading as the person an admin is viewing as, read-only. " +
-          "Signing out here ends this reader session only."
-        : "You are signed in on this reader host. Signing out ends this " +
-          "reader session only, not your Agnes session."
-    );
+  if (actions.childNodes.length) {
+    panel.appendChild(actions);
+    if (field) { panel.appendChild(field); }
   }
 
-  var foot = el("p", "pubmenu-foot", "Hidden by the owner? Toggle the reader menu in the artifact's settings.");
-  panel.appendChild(foot);
+  if (copy) {
+    copy.addEventListener("click", function () {
+      var url = field.value;
+      function fallback() {
+        /* Clipboard denied (or absent): show the link to copy by hand rather
+           than reporting a success that did not happen. */
+        field.hidden = false;
+        field.focus();
+        field.select();
+        copy.textContent = "Copy it from here";
+      }
+      if (!navigator.clipboard || !navigator.clipboard.writeText) { fallback(); return; }
+      navigator.clipboard.writeText(url).then(function () {
+        copy.textContent = "Link copied";
+        window.setTimeout(function () { copy.textContent = "Copy link"; }, 2000);
+      }, fallback);
+    });
+  }
+
+  function group(labelText) {
+    var g = el("div", "pubmenu-group");
+    g.appendChild(el("div", "pubmenu-group-label", labelText));
+    return g;
+  }
+
+  function groupRow(container, headingNode, note) {
+    var r = el("div", "pubmenu-row");
+    r.appendChild(headingNode);
+    if (note) { r.appendChild(el("p", "pubmenu-row-note", note)); }
+    container.appendChild(r);
+  }
+
+  /* --- group: Read --------------------------------------------------------
+     Omitted entirely (label included) when every row in it is hidden or
+     unavailable. */
+  var readGroup = group("Read");
+  var readRows = 0;
+
+  /* Presentation mode (design spec §3): present.js listens for this event
+     rather than a link, since entering fills the window in place — there is
+     nothing to navigate to. Omitted entirely when the artifact's
+     presentation setting is 'off' -- the `#present` URL fragment still
+     enters, this is only the menu's own offer. */
+  if (!presentationOff && !isHidden("present")) {
+    var presentBtn = el("button", "pubmenu-row-title", "Present as slides");
+    presentBtn.type = "button";
+    presentBtn.addEventListener("click", function () {
+      setOpen(false);
+      document.dispatchEvent(new CustomEvent("agnes:present"));
+    });
+    groupRow(readGroup, presentBtn);
+    readRows += 1;
+  }
+  if (!isHidden("versions")) {
+    var versionsLink = el("a", "pubmenu-row-title", "Version history");
+    versionsLink.href = base + "/versions?format=html";
+    groupRow(readGroup, versionsLink);
+    readRows += 1;
+  }
+  if (!isHidden("markdown")) {
+    var markdownLink = el("a", "pubmenu-row-title", "Download Markdown");
+    markdownLink.href = base + "/export/markdown";
+    groupRow(readGroup, markdownLink);
+    readRows += 1;
+  }
+  if (readRows) { panel.appendChild(readGroup); }
+
+  /* --- group: AI -----------------------------------------------------------
+     ONE chat row rather than two near-identical ones: "Ask Agnes" when the
+     grounded companion page is offered, else "Open in Agnes chat" when only
+     the wider chat is, else neither. Both are same-tab navigations (never
+     `target="_blank"`): a tab opened from this sandboxed document (CSP
+     `sandbox allow-scripts allow-popups` without
+     `allow-popups-to-escape-sandbox`) inherits the sandbox — origin null —
+     and the page it points at would load nothing. Same-tab navigation gives
+     the new document its own headers, so it navigates the top-level document
+     instead. */
+  var aiGroup = group("AI");
+  var aiRows = 0;
+
+  if (!isHidden("chat")) {
+    if (askUrl) {
+      var askLink = el("a", "pubmenu-row-title", "Ask " + brand);
+      askLink.href = askUrl;
+      groupRow(aiGroup, askLink, "Chat alongside this document");
+      aiRows += 1;
+    } else if (discussUrl) {
+      var discussLink = el("a", "pubmenu-row-title", "Open in " + brand + " chat");
+      discussLink.href = discussUrl;
+      groupRow(aiGroup, discussLink, "Ask about it or have " + brand + " act on it");
+      aiRows += 1;
+    }
+  }
+
+  if (!isHidden("copy_for_ai")) {
+    var aiField = document.createElement("textarea");
+    aiField.className = "pubmenu-url";
+    aiField.readOnly = true;
+    aiField.hidden = true;
+    aiField.setAttribute("aria-label", "Text to copy for an AI assistant");
+    var copyAiBtn = el("button", "pubmenu-row-title", "Copy for an AI assistant");
+    copyAiBtn.type = "button";
+    groupRow(aiGroup, copyAiBtn, "Copies the link with instructions for your assistant");
+    aiGroup.appendChild(aiField);
+    aiRows += 1;
+    copyAiBtn.addEventListener("click", function () {
+      var docTitle = document.title || "";
+      var url = window.location.origin + base;
+      var text = (docTitle ? docTitle + "\n" : "") + url + "\n\n" +
+        "This is " + (/^[aeiou]/i.test(brand) ? "an " : "a ") + brand + " artifact. Read " + origin + "/context first to learn how to read it and " +
+        "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
+      function fallback() {
+        /* Clipboard denied (or absent): reveal the text to copy by hand. */
+        aiField.value = text;
+        aiField.hidden = false;
+        aiField.focus();
+        aiField.select();
+      }
+      if (!navigator.clipboard || !navigator.clipboard.writeText) { fallback(); return; }
+      navigator.clipboard.writeText(text).then(function () {
+        copyAiBtn.textContent = "Copied";
+        window.setTimeout(function () { copyAiBtn.textContent = "Copy for an AI assistant"; }, 2000);
+      }, fallback);
+    });
+  }
+
+  if (aiRows) { panel.appendChild(aiGroup); }
+
+  /* --- footer: Manage document, About artifacts ---------------------------
+     "Manage document" is never in the deny-list vocabulary (an author
+     cannot hide their own manage entry point from themselves) -- its
+     presence is decided entirely server side by `data-manage`. "About
+     artifacts" is the one remaining hideable item here. */
+  var footItems = [];
+  if (manageUrl) {
+    var manageLink = el("a", null, "Manage document");
+    manageLink.href = manageUrl;
+    footItems.push(manageLink);
+  }
+  if (!isHidden("about")) {
+    var aboutLink = el("a", null, "About artifacts");
+    aboutLink.href = "/llms.txt";
+    footItems.push(aboutLink);
+  }
+  if (footItems.length) {
+    var foot = el("div", "pubmenu-foot");
+    for (var i = 0; i < footItems.length; i += 1) {
+      if (i > 0) { foot.appendChild(document.createTextNode(" · ")); }
+      foot.appendChild(footItems[i]);
+    }
+    panel.appendChild(foot);
+  }
 
   var root = document.body || document.documentElement;
   root.appendChild(panel);
   root.appendChild(btn);
+
+  function focusable() {
+    var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');
+    /* Only what is actually rendered: a control kept in the DOM with
+       `hidden` (Refresh data before a refresh is allowed, the copy
+       fallbacks) has no client rects, and treating it as the first/last
+       stop would let Tab leave the dialog. */
+    return Array.prototype.slice.call(nodes).filter(function (node) {
+      return node.getClientRects().length > 0;
+    });
+  }
 
   function setOpen(open) {
     panel.hidden = !open;
@@ -404,6 +786,7 @@
   }
 
   btn.addEventListener("click", function () { renderFreshness(); setOpen(panel.hidden); });
+  closeBtn.addEventListener("click", function () { setOpen(false); btn.focus(); });
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); }
   });
@@ -413,20 +796,22 @@
     setOpen(false);
   });
 
-  copy.addEventListener("click", function () {
-    var url = field.value;
-    function fallback() {
-      /* Clipboard denied (or absent): show the link to copy by hand rather
-         than reporting a success that did not happen. */
-      field.hidden = false;
-      field.focus();
-      field.select();
-      copy.textContent = "Copy it from here";
+  /* A simple Tab loop while the panel is open: it is a dialog, and nothing
+     outside it should be reachable by keyboard until it closes. */
+  panel.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Tab") { return; }
+    var nodes = focusable();
+    if (!nodes.length) { return; }
+    var first = nodes[0];
+    var last = nodes[nodes.length - 1];
+    /* Focus starts on the panel itself (tabIndex -1), so Shift-Tab from
+       there wraps to the last control as well. */
+    if (ev.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
     }
-    if (!navigator.clipboard || !navigator.clipboard.writeText) { fallback(); return; }
-    navigator.clipboard.writeText(url).then(function () {
-      copy.textContent = "Link copied";
-      window.setTimeout(function () { copy.textContent = "Copy link"; }, 2000);
-    }, fallback);
   });
 })();

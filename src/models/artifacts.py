@@ -129,6 +129,41 @@ class Artifact(Base):
     #: the snapshots servable — the audience rule guards who may read them.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     public_snapshot_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # -- migration 0167 -- status-bar expiry: non-null only while status is
+    # 'final' (enforced by ArtifactService, not here); cleared on every
+    # transition away from 'final'.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # -- migration 0167 (fix round 2) -- per-artifact presentation-mode
+    # setting: 'off' (no reader-menu Present item; #present still works),
+    # 'available' (today's behaviour, the default), 'start' (the reader head
+    # opens straight into presentation mode).
+    presentation: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
+    # -- migration 0168 -- expiry-reminder settings. ``expiry_reminder_days``
+    # NULL means the instance default applies, 0 turns the reminder off; ``expiry_revision`` is bumped by
+    # ArtifactService whenever ``expires_at`` or ``expiry_reminder_days``
+    # moves, which is what makes a stale ``artifact_expiry_notices`` row for
+    # the OLD revision moot rather than a duplicate to suppress.
+    expiry_reminder_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expiry_remind_editors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    expiry_reminder_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # -- migration 0170 -- "Ask Agnes" companion chat settings (spec §5.2):
+    # ``chat_enabled`` is the per-artifact opt-in (behind the instance switch
+    # ``artifacts.chat.enabled``); ``chat_agent_id`` optionally pins an agent
+    # the SETTING user owns, FK-less like ``expiry_reminder_agent_id`` and
+    # cleared by the agent-delete cascade rather than a constraint.
+    chat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    chat_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- migration 0173 -- per-item reader-menu deny-list (``src/artifacts/
+    # reader_menu.py``): the item keys the author hides. Empty list (the
+    # default) is today's full menu. Hiding a shortcut is discoverability,
+    # never access control.
+    reader_menu_hidden: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    # -- migration 0176 -- an Editor's suggested questions for the companion
+    # chat (issue #2983): a JSON list of short strings, NULL when none.
+    # Validated by ``ArtifactsService.update_settings``, offered as one-click
+    # chips on the Ask page and in a Discuss conversation.
+    chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -139,6 +174,11 @@ class Artifact(Base):
     __table_args__ = (
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
+        CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint(
+            "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
+            name="ck_artifacts_expiry_reminder_days",
+        ),
     )
 
 
@@ -222,6 +262,39 @@ class ArtifactGrant(Base):
     assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class ArtifactUserGrant(Base):
+    """A direct, per-user sharing grant (migration ``0167``, spec §1 Data).
+
+    Unlike :class:`ArtifactGrant`, which only carries the levels above plain
+    read for a GROUP (plain read is an ordinary ``resource_grants`` row so
+    ``/admin/access`` keeps working), a direct user grant needs no matching
+    ``resource_grants`` row: all three stored levels (``read`` /
+    ``contribute`` / ``manage``) live in this one table.
+
+    ``seen_at`` (fix round 1), not ``assigned_at``, drives the "New" badge:
+    it is NULL for a brand-new grant, set the first time the grantee opens
+    the artifact through a reader route (independent of the
+    ``readership_enabled`` switch — see ``app/api/artifacts_reader.py``'s
+    ``_record_read``), and left untouched by a level change.
+    """
+
+    __tablename__ = "artifact_user_grants"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    level: Mapped[str] = mapped_column(String, nullable=False)
+    assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_artifact_user_grants_user", "user_id"),
+        CheckConstraint("level IN ('read', 'contribute', 'manage')", name="ck_artifact_user_grants_level"),
     )
 
 
@@ -539,4 +612,92 @@ class ArtifactWatch(Base):
         UniqueConstraint("artifact_id", "channel_id", name="uq_artifact_watches_pub_channel"),
         Index("ix_artifact_watches_pub", "artifact_id"),
         Index("ix_artifact_watches_user", "user_id"),
+    )
+
+
+#: Phase of an expiry reminder (migration ``0168``): ``expiring`` fires
+#: ``expiry_reminder_days`` before ``expires_at``, ``expired`` fires once the
+#: artifact has actually expired.
+EXPIRY_NOTICE_PHASES: tuple[str, ...] = ("expiring", "expired")
+
+
+class ArtifactExpiryNotice(Base):
+    """One committed-to-send expiry reminder (migration ``0168``).
+
+    Keyed ``(artifact_id, expiry_revision, phase)`` — the UNIQUE constraint
+    is the idempotency gate a worker inserts through
+    (``ArtifactsPgRepository.insert_expiry_notice``): a conflict means this
+    exact reminder is already claimed, not an error. Cascades with its
+    artifact — a deleted artifact's reminder history is moot.
+    """
+
+    __tablename__ = "artifact_expiry_notices"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    phase: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "artifact_id", "expiry_revision", "phase", name="uq_artifact_expiry_notices_artifact_rev_phase"
+        ),
+        CheckConstraint("phase IN ('expiring', 'expired')", name="ck_artifact_expiry_notices_phase"),
+    )
+
+
+class ArtifactUsageEvent(Base):
+    """One workspace-usage telemetry event, durably queued (migration ``0168``).
+
+    ``artifact_id`` carries NO foreign key on purpose: an event must outlive
+    the artifact it names, so deleting an artifact never cascades into
+    erasing what its usage already showed. The delivery worker resolves it
+    best-effort against the live ``artifacts`` table when it exists.
+    """
+
+    __tablename__ = "artifact_usage_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_name: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    data_mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attributes: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_artifact_usage_events_sent_next", "sent_at", "next_attempt_at"),
+        Index("ix_artifact_usage_events_artifact_occurred", "artifact_id", "occurred_at"),
+    )
+
+
+class ArtifactUsageTelemetryState(Base):
+    """Singleton delivery-health row for workspace usage telemetry
+    (migration ``0169``) — one row, ``id = 'default'``.
+
+    Read by ``GET /api/admin/artifacts/usage-telemetry/status`` (Task 4) and
+    written by the "Send test" endpoint and the
+    ``artifacts-usage-telemetry-flush`` worker (Task 5). See the migration's
+    docstring for why this is a dedicated table rather than an existing
+    key-value store.
+    """
+
+    __tablename__ = "artifact_usage_telemetry_state"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    consecutive_exhausted_batches: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    rejected_records: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

@@ -16,7 +16,7 @@ Idempotently converges five user-scope artifacts:
 | Stack plugins | `claude plugin install <p>@agnes --scope user` | skills/commands from your stack load in every repo |
 | MCP server | `claude mcp add --scope user agnes -- <agnes> mcp` | catalog/schema/query/query_local tools everywhere (first tools appear a few seconds into a fresh session — the stdio server has a short cold start) |
 | Rails block | `~/.claude/CLAUDE.md` (marker-fenced) | the data-querying protocol in every session |
-| SessionStart hook | `~/.claude/settings.json` | a detached `agnes update --quiet` keeps data + plugins fresh from any repo (skip with `--no-hook`) |
+| SessionStart hooks | `~/.claude/settings.json` | a detached `agnes update --quiet` keeps data + plugins fresh from any repo, and `agnes statusline --session-start --user-scope` tells Claude when the last update failed (e.g. an expired token → `agnes auth login`), so it can tell you (skip both with `--no-hook`) |
 | Config flag | `global_scope` in the CLI config | `agnes update` re-converges the layer on every run |
 
 > The stdio server (`agnes mcp`) is internal wiring: `agnes global enable`
@@ -25,7 +25,15 @@ Idempotently converges five user-scope artifacts:
 > without the CLI should use the remote HTTP transport below, which carries the
 > full server-side tool set.
 
-Check with `agnes global status` (add `--json` for scripting); remove with
+The second hook is the user-level copy of the workspace's own context hook.
+It reads the report the background `agnes update` wrote in the analyst
+workspace and prints nothing when that run was clean. In a session opened
+inside the workspace both copies would run, so the user-level one stays silent
+wherever the directory's own `.claude/settings.json` already carries the
+workspace copy, and Claude gets the message once.
+
+Check with `agnes global status` (add `--json` for scripting; the two hooks
+are the `hook` and `context` rows); remove with
 `agnes global disable` — it reverts exactly what enable wrote and never
 touches your other marketplaces, MCP servers, or hooks.
 

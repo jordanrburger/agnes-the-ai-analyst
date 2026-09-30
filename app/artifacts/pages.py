@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Sequence
+from urllib.parse import quote
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -674,6 +676,15 @@ def reader_menu_script_tag(
     signed_in: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    presentation: str = "available",
+    status: str | None = None,
+    expires_at: str | None = None,
+    discuss_url: str | None = None,
+    ask_url: str | None = None,
+    version: int | None = None,
+    hidden: Sequence[str] = (),
+    manage_url: str | None = None,
+    brand: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -688,23 +699,209 @@ def reader_menu_script_tag(
     a read without saying so somewhere a reader can find it.
 
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
-    session this is and offer to end it (``/_signout``). Neither names the
-    person: the document around this tag is the author's.
+    session this is. ``data-signed-in`` no longer gates a sign-out row (that
+    row was retired outright — ``/_signout`` itself still works, just not
+    from inside a document a reader might not trust); ``data-view-as`` still
+    drives the status block's "Viewing as another person · read-only" line.
+    Neither names the person: the document around this tag is the author's.
 
-    ``data-may-comment`` gates the "Comment on this document" row: it comes
+    ``data-may-comment`` gates the primary-actions "Comment" row: it comes
     from the same rule as the review page's composer (``_may_comment_now``
     in ``app/api/artifacts_reader.py``), so the menu never offers what the
     review page would then refuse.
+
+    ``data-presentation`` (fix round 2) is ``off`` / ``available`` / ``start``
+    (spec §3 Entry): ``reader-menu.js`` drops the "Present as slides" row
+    only for ``off`` — the ``#present`` URL fragment still works either way,
+    and ``start`` still shows the row so a reader who left the presentation
+    can return to it.
+
+    ``status``/``expires_at`` (status bars design §2) let the status block
+    show "Available until {date}" for a `final` artifact with an expiry —
+    the ONE place that date is always shown outside the status bars' own
+    warning/expired window, so a reader can find it, not only inside the
+    last 14 days. Both are omitted from the tag (and the block says nothing
+    extra) when there is no expiry to report.
+
+    ``discuss_url`` (Task 6) is the ``<main origin>/chat?artifact=<id>`` link
+    the menu's chat row opens (as "Open in Agnes chat" when ``ask_url`` is
+    not also given), passed only for a signed-in, non-view-as reader
+    (``_menu_tail`` in ``app/api/artifacts_reader.py``) — an anonymous or
+    view-as reader has no Agnes session to open a chat under. Omitted
+    entirely (no attribute) when there is no URL to offer.
+
+    ``ask_url`` (Ask Agnes phase 2, spec §5.7) is the main-origin companion
+    page (:func:`ask_page_path`) the menu's chat row opens as "Ask Agnes"
+    when given — SAME tab, like Discuss — passed under Discuss's guard plus
+    the two chat gates (the instance switch and the artifact's
+    ``chat_enabled``), again by ``_menu_tail``. Omitted entirely when there
+    is nothing to offer. The two are mutually exclusive in the rendered
+    menu (one chat row, never two): ``ask_url`` wins when both are given.
+
+    ``version`` (spec §8.5 v2) is the version number the status block shows
+    ("Version {n} · Draft/Final") — the version being read, or the
+    artifact's head version, resolved by ``_menu_tail``. Omitted from the
+    tag (the status line drops the "Version {n} ·" prefix) when unknown.
+
+    ``hidden`` (spec §8.5 v2) is the artifact's reader-menu deny-list
+    (``src/artifacts/reader_menu.py::READER_MENU_ITEMS``) — the item keys an
+    author chose to hide, space-joined into ``data-hide``. Hiding a row is
+    discoverability, never access control: the route it would have linked
+    stays reachable by URL. Omitted from the tag when empty (the default:
+    show every row the reader is otherwise entitled to).
+
+    ``manage_url`` (spec §8.5 v2) is the main-origin artifact-detail link
+    the footer's "Manage document" row opens, passed only for a caller who
+    may actually manage this artifact right now (``_menu_tail``) — never
+    hideable via ``hidden``, since an author cannot hide their own manage
+    entry point from themselves. Omitted entirely when there is nothing to
+    offer.
+
+    ``brand`` is the instance's short brand (``get_instance_brand_short``),
+    so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
+    "Copy for an AI assistant" hands over name the product the reader uses.
+    Omitted when empty; the script then falls back to "Agnes".
     """
-    return (
+    attrs = (
         '<script src="/_static/reader-menu.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
-        "></script>"
+        f' data-presentation="{html.escape(presentation, quote=True)}"'
     )
+    if status:
+        attrs += f' data-status="{html.escape(status, quote=True)}"'
+    if expires_at:
+        attrs += f' data-expires-at="{html.escape(expires_at, quote=True)}"'
+    if discuss_url:
+        attrs += f' data-discuss="{html.escape(discuss_url, quote=True)}"'
+    if ask_url:
+        attrs += f' data-ask="{html.escape(ask_url, quote=True)}"'
+    if version is not None:
+        version_text = str(int(version))
+        attrs += f' data-version="{html.escape(version_text, quote=True)}"'
+    hidden_str = " ".join(str(key) for key in hidden)
+    if hidden_str:
+        attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
+    if manage_url:
+        attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if brand:
+        attrs += f' data-brand="{html.escape(brand, quote=True)}"'
+    return attrs + "></script>"
+
+
+def ask_page_path(ref: str) -> str:
+    """The main-origin path of the "Ask Agnes" companion page for the
+    artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
+
+    The ONE builder of that shape: the reader menu (prefixed with the main
+    origin) and the artifact detail page (same-origin href) both call it, so
+    the page route that serves it has a single URL to match. ``ref`` is
+    whatever the caller addresses the artifact by — from the reader host
+    the CURRENT share id, exactly as "Discuss in Agnes" does, so a rotated
+    link cuts the companion off with the link — percent-encoded so no ref
+    can add a path segment.
+    """
+    return f"/artifacts/{quote(str(ref), safe='')}/ask"
+
+
+def _html_attr(name: str, value: str) -> str:
+    """`` name="value"`` with the value escaped for the attribute context
+    (leading space included, ready to append inside a tag)."""
+    return " " + name + '="' + html.escape(value, quote=True) + '"'
+
+
+def status_bar_script_tag(
+    *,
+    status: str,
+    owner_name: str,
+    owner_email: str | None,
+    may_finalize: bool,
+    detail_url: str,
+    expires_at: str | None,
+    hold_state: str | None,
+    hold_message: str | None,
+    support_url: str | None,
+    expiry_warning_days: int = 14,
+    draft_mode: str = "badge",
+) -> str:
+    """The status-bar tag (design spec §2), appended like the reader menu.
+
+    Every value rides in an escaped ``data-*`` attribute -- ``owner_name``
+    and ``hold_message`` in particular are text a person chose (a display
+    name, a security-check finding), never markup, and ``status-bar.js``
+    renders everything with ``textContent``.
+
+    ``owner_email`` is included only for a SIGNED-IN reader (an anonymous
+    link holder is not entitled to it, even to *contact* the owner).
+    ``hold_state``/``hold_message`` are included only when the artifact's
+    data is ``viewer``-mode, the reader is signed in, and the rendered
+    version is currently held (``src/artifacts/code_review.py::viewer_hold``)
+    -- an anonymous reader has no viewer-mode data to hold in the first
+    place, so the bar never appears for one.
+
+    ``expiry_warning_days``/``draft_mode`` come from the instance's
+    ``artifacts.status_bars.*`` (``app/instance_config.py::artifacts_config``),
+    read per request so an admin's save applies without a restart.
+    """
+    attrs = [
+        ("data-status", status),
+        ("data-owner-name", owner_name),
+        ("data-may-finalize", "1" if may_finalize else "0"),
+        ("data-expiry-warning-days", str(max(0, int(expiry_warning_days)))),
+        ("data-draft-mode", draft_mode if draft_mode in ("badge", "full") else "badge"),
+    ]
+    if detail_url:
+        attrs.append(("data-detail-url", detail_url))
+    if owner_email:
+        attrs.append(("data-owner-email", owner_email))
+    if expires_at:
+        attrs.append(("data-expires-at", expires_at))
+    if hold_state:
+        attrs.append(("data-hold-state", hold_state))
+    if hold_message:
+        attrs.append(("data-hold-message", hold_message))
+    if support_url:
+        attrs.append(("data-support-url", support_url))
+    rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
+    return f'<script src="/_static/status-bar.js"{rendered}></script>'
+
+
+def present_script_tag(share_id: str, *, presentation: str = "available") -> str:
+    """The presenter tags (design spec §3), appended like the menu above.
+
+    Two ``<script src>`` tags, slide-model.js before present.js: the model
+    is the DOM-free half present.js calls into, loaded first so it is ready
+    by the time present.js's own top-level code runs. Appended on ``/p/{s}``
+    and ``/v/{n}`` only (never ``/raw``, ``?raw=1`` or ``/review/frame`` —
+    the route matrix in the spec), independent of the reader-menu setting:
+    entry is also possible via the ``#present`` URL fragment, which never
+    reaches the server.
+
+    ``data-presentation`` (fix round 2) rides only on ``present.js`` — the
+    only one of the two that reads it. ``start`` makes ``present.js`` enter
+    presentation mode on load, exactly like the ``#present`` fragment; the
+    other two values change nothing about this tag's own behaviour.
+    """
+    share_attr = _html_attr("data-share", share_id)
+    return (
+        f'<script src="/_static/slide-model.js"{share_attr}></script>'
+        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}></script>'
+    )
+
+
+def ask_helper_script_tag(origin: str) -> str:
+    """The selection helper the companion page's frame carries
+    (``/v/{n}/embed?ask=1`` with a code minted for ``ask``), appended like
+    the menu above.
+
+    ``origin`` is the MAIN Agnes origin, the only parent the helper posts
+    selections to — an empty origin (no public URL) leaves the helper silent
+    rather than broadcasting, the same rule as ``review-helper.js``.
+    """
+    return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
 def read_notice_script_tag() -> str:
@@ -718,7 +915,7 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
-def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False) -> str:
+def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False, ttl_s: int | None = None) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
     The token rides on the ELEMENT, not in a cookie and not in the URL: it is
@@ -729,11 +926,17 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
     ``public_snapshot`` marks an anonymous reader of an artifact that
     publishes its stored snapshot: no token, and the helper reads without
     one (the read routes answer it; refresh stays refused).
+
+    ``ttl_s`` is how many seconds the token has left, relative rather than an
+    absolute time so the helper's renewal schedule does not depend on the
+    reader's clock agreeing with the server's.
     """
+    ttl_text = str(int(ttl_s)) if ttl_s else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-token="{html.escape(token, quote=True)}"'
+        + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + "></script>"
     )
@@ -919,6 +1122,16 @@ def versions_page(
 # ---------------------------------------------------------------------------
 
 
+#: The iframe ``sandbox`` of the two reader-host pages that embed
+#: ``/review/frame`` (review, visual diff). ``allow-popups`` +
+#: ``allow-popups-to-escape-sandbox`` let a link in the document open as an
+#: ordinary new tab (``review-helper.js`` sends every non-fragment link
+#: there): a link navigating the frame itself lands on a page that refuses
+#: to be framed. Never ``allow-same-origin`` — that would hand author script
+#: this page's DOM and the reader's session.
+REVIEW_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+
+
 def review_page(
     share_id: str,
     title: str,
@@ -962,7 +1175,7 @@ def review_page(
 <div class="rv-body">
 <div class="rv-doc">
 <iframe id="rv-frame" title="{html.escape(title, quote=True)}"
-  sandbox="allow-scripts" src="{frame_src}"></iframe>
+  sandbox="{REVIEW_FRAME_SANDBOX}" src="{frame_src}"></iframe>
 </div>
 <aside class="rv-side" id="rv-side">
 <h2>who you are</h2>
@@ -1053,7 +1266,7 @@ def visual_diff_page(
             '<section class="vd-pane">'
             f'<div class="vd-head">{_badge(f"v{number}", "version")}'
             f'<span class="vd-title">{html.escape(title or "untitled")}</span></div>'
-            f'<iframe id="vd-{side}" name="{side}" sandbox="allow-scripts" '
+            f'<iframe id="vd-{side}" name="{side}" sandbox="{REVIEW_FRAME_SANDBOX}" '
             f'title="{html.escape(f"v{number} — {title}", quote=True)}" '
             f'src="/p/{safe_id}/review/frame?v={int(number)}"></iframe>'
             "</section>"
@@ -1220,6 +1433,7 @@ __all__ = [
     "design_system_page",
     "design_systems_page",
     "embed_gate_page",
+    "present_script_tag",
     "read_notice_script_tag",
     "reader_menu_script_tag",
     "review_page",

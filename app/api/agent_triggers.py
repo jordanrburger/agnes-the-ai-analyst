@@ -800,6 +800,24 @@ async def fire_trigger(trigger_id: str, request: Request):
     if persisted is not None:
         return _accept_persisted_job(agent, trigger_id, delivery.delivery_id, persisted, now)
 
+    # Fence the enqueue against our own claim: `now` is the exact
+    # `received_at` this attempt wrote when it won (or took over) the claim
+    # above. If our lease then expired while we were stalled (a GC pause, a
+    # starved replica) and a later attempt took the claim over, that
+    # takeover has since overwritten `received_at` with ITS OWN timestamp —
+    # so this guard, evaluated in the SAME statement as the job INSERT,
+    # fails and the insert never happens. Without it, `enqueue`'s own
+    # idempotency guard (queued/running only) would not stop us from
+    # duplicating work the new holder already ran to completion.
+    #
+    # `lock_key` closes a narrower window the guard alone cannot: it holds
+    # the SAME per-trigger advisory lock a takeover
+    # (`claim_accepted_within_limit`) takes, so a takeover cannot be
+    # concurrently mid-transaction (its update to `received_at` uncommitted)
+    # while our guard's snapshot is taken — it is either fully committed
+    # (and our guard correctly sees it) or blocked until we release the
+    # lock at commit.
+    guard_sql, guard_params, guard_lock_key = repo.claim_guard_sql(trigger_id, delivery.delivery_id, claimed_at=now)
     try:
         job = jobs_repo().enqueue(
             _JOB_KIND,
@@ -818,12 +836,31 @@ async def fire_trigger(trigger_id: str, request: Request):
                 "response_format": None,
             },
             idempotency_key=_job_key(trigger_id, delivery.delivery_id),
+            require_sql=guard_sql,
+            require_params=guard_params,
+            lock_key=guard_lock_key,
         )
     except Exception:
         logger.exception("agent_trigger %s: enqueue failed", trigger_id)
         repo.set_delivery_status(trigger_id, delivery.delivery_id, "failed")
         repo.record_fire(trigger_id, "failed_enqueue", at=now)
         raise _err(503, "enqueue_failed", "the run could not be queued; retry the delivery")
+
+    if job is None:
+        # The guard failed: a later attempt took our claim over (and may
+        # already have enqueued and finished the job) while we were stalled.
+        # Look at what the new holder produced instead of racing them; never
+        # a 500, and no orphan run row (we never call `_open_run` here).
+        existing_run = _existing_run(run_id)
+        if existing_run is not None and existing_run.get("job_id"):
+            repo.set_delivery_status(trigger_id, delivery.delivery_id, "accepted")
+            return JSONResponse({"status": "accepted", "run_id": run_id}, status_code=202)
+        persisted = _lookup_persisted_job_or_503(trigger_id, delivery.delivery_id)
+        if persisted is not None:
+            return _accept_persisted_job(agent, trigger_id, delivery.delivery_id, persisted, now)
+        # The new holder hasn't enqueued yet either; ask the sender to retry
+        # rather than racing them for the claim.
+        raise _dispatch_in_progress()
 
     # The job exists now — a concurrent or later redelivery can find it via
     # `_repair_missing_run` even if the run-row write just below fails, so

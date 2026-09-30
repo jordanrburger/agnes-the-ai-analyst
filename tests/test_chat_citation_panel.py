@@ -1076,8 +1076,8 @@ def test_deleting_the_open_conversation_takes_its_panel_with_it():
     active session ends. It left the panel standing beside a new-chat empty
     state with every door carrying the deleted chat's id. (Devin Review.)"""
     js = _read(CHAT_JS)
-    body = js[js.index("async function deleteSession(") :]
-    body = body[: body.index("Conversation deleted")]
+    body = js[js.index("async function archiveSession(") :]
+    body = body[: body.index("Conversation archived")]
     assert "closeCitationPanel(false);" in body and "setCitationReturn(null);" in body
 
 

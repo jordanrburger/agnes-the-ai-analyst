@@ -12,7 +12,6 @@ import time
 
 import pytest
 
-
 # --- F5: ReDoS in the internal-query SQL sanitizer -------------------------
 
 
@@ -32,6 +31,46 @@ def test_f5_escape_string_literal_still_stripped():
 
     out = _strip_sql_noise(r"select e'ab\'cd' from t")
     assert "ab" not in out and "cd" not in out
+
+
+def test_f5_strip_sql_noise_block_comment_no_catastrophic_backtracking():
+    """An unterminated block-comment opener repeated many times must not hang. Full
+    timing/oracle/fuzz coverage: tests/test_strip_sql_noise_is_linear.py."""
+    from connectors.internal.access import _strip_sql_noise
+
+    evil = "/*a" * 33_000
+    start = time.monotonic()
+    _strip_sql_noise(evil)
+    assert time.monotonic() - start < 2.0, "regex took too long — ReDoS not fixed"
+
+
+def test_f5_block_comment_still_stripped():
+    """The fix must keep correctly stripping a real block comment."""
+    from connectors.internal.access import _strip_sql_noise
+
+    out = _strip_sql_noise("select 1 /* a comment */ from t")
+    assert "a comment" not in out
+
+
+def test_f5_strip_sql_noise_dollar_quote_no_catastrophic_backtracking():
+    """Many distinct dollar-quote tags that never close must not hang. Full
+    timing/oracle/fuzz coverage: tests/test_strip_sql_noise_is_linear.py."""
+    from connectors.internal.access import _strip_sql_noise
+
+    evil = " ".join(f"$t{i}$" for i in range(12_000))
+    start = time.monotonic()
+    _strip_sql_noise(evil)
+    assert time.monotonic() - start < 2.0, "regex took too long — ReDoS not fixed"
+
+
+def test_f5_dollar_quoted_literal_still_stripped():
+    """The fix must keep correctly stripping a real dollar-quoted literal, including one
+    whose body contains a single quote (the reason this pass must run before the
+    single-quote scanner)."""
+    from connectors.internal.access import _strip_sql_noise
+
+    out = _strip_sql_noise("select $tag$it's fine$tag$ from t")
+    assert "it's fine" not in out
 
 
 # --- F1: profiler identifier quoting ---------------------------------------

@@ -301,3 +301,32 @@ def test_hybrid_merges_partial_llm_node_facts_onto_every_gliner_node():
         "merged node keeps GLiNER's own evidence, never the LLM's cited span"
     )
     assert by_id["person:mo-diaz"] == base_nodes[1], "uncited node is returned completely unchanged"
+
+
+def test_every_quote_on_a_node_gets_its_own_span_not_just_the_first():
+    """Devin review: GlinerArm dedupes nodes by id and appends EVERY
+    occurrence to that node's evidence, so a node routinely carries several
+    quotes. The catalogue exposed only evidence[0], so when the one sentence
+    stating an edge or attribute was a later quote, the LLM never saw it and
+    could not cite it -- and the arm was blamed for a limit of its catalogue."""
+    nodes = [
+        {
+            "id": "client:acme",
+            "type": "client",
+            "evidence": [
+                {"doc_id": "d1", "quote": "Acme Corp"},
+                {"doc_id": "d1", "quote": "Acme retained us in Q3."},
+            ],
+        }
+    ]
+
+    catalogue = render_span_catalogue(nodes)
+    assert "Acme retained us in Q3." in catalogue, "the later quote must reach the model"
+
+    # Rendering and resolution must agree on ids, or a valid citation drops.
+    span_ids = [line.split("\t")[0] for line in catalogue.splitlines()]
+    resolved = resolve_span_citations(
+        [{"type": "engagement", "evidence": [{"span_id": span_ids[1]}]}], nodes
+    )
+    assert len(resolved) == 1
+    assert resolved[0]["evidence"][0]["quote"] == "Acme retained us in Q3."

@@ -12,7 +12,6 @@ GET /api/admin/adoption/users/{user_id}/kpis
 GET /api/admin/adoption/users/{user_id}/series
 GET /api/admin/adoption/users/{user_id}/top-skills
 GET /api/admin/adoption/users/{user_id}/top-tools
-GET /api/admin/authoring-suggestions
 GET /api/admin/cache-warmup/status
 GET /api/admin/cache-warmup/stream
 GET /api/admin/contributed-skills
@@ -28,9 +27,7 @@ GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
-GET /api/admin/issues
 GET /api/admin/knowledge-packaging/status
-GET /api/admin/mcp-sources
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools
 GET /api/admin/mcp-tools/{tool_id}
@@ -105,8 +102,6 @@ GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
 GET /api/admin/sso/config
 GET /api/admin/sso/identities
-GET /api/admin/store/lint-findings
-GET /api/admin/store/submissions
 GET /api/admin/store/submissions/{submission_id}
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost
@@ -119,6 +114,7 @@ GET /api/admin/telemetry/llm-cost
 GET /api/admin/telemetry/next-actions
 GET /api/admin/telemetry/query
 GET /api/admin/telemetry/summary
+GET /api/admin/telemetry/web-journeys
 GET /api/admin/users/{user_id}/activity
 GET /api/admin/users/{user_id}/sessions
 GET /api/admin/users/{user_id}/sessions/download-all
@@ -155,14 +151,14 @@ GET /api/data-packages/{slug}
 GET /api/data/{table_id}/check-access
 GET /api/data/{table_id}/download
 GET /api/debug/throw
-GET /api/facts/corrections
-GET /api/facts/facets
-GET /api/facts/ingest-runs
-GET /api/facts/type-map
-GET /api/facts/{subject_id}/claims
 GET /api/glossary
 GET /api/glossary/search
 GET /api/glossary/{glossary_id}
+GET /api/graph/corrections
+GET /api/graph/facets
+GET /api/graph/ingest-runs
+GET /api/graph/type-map
+GET /api/graph/{subject_id}/claims
 GET /api/health
 GET /api/health/detailed
 GET /api/initial-workspace.zip
@@ -265,8 +261,6 @@ PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
 PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
 POST /api/admin/agents/{agent_id}/revoke-tokens
 POST /api/admin/analytics/migrate
-POST /api/admin/authoring-suggestions/{sid}/approve
-POST /api/admin/authoring-suggestions/{sid}/reject
 POST /api/admin/bigquery/test-connection
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
@@ -280,8 +274,8 @@ POST /api/admin/db/cancel/{job_id}
 POST /api/admin/db/migrate
 POST /api/admin/discover-and-register
 POST /api/admin/doctor/new-instance
-POST /api/admin/facts/stats/rebuild
 POST /api/admin/grants/reconcile-everyone-scope
+POST /api/admin/graph/stats/rebuild
 POST /api/admin/initial-workspace/sync
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
@@ -303,7 +297,6 @@ POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
 POST /api/admin/memory-domains/{domain_id}/items
 POST /api/admin/memory-domains/{domain_id}/restore
-POST /api/admin/memory-mining/run
 POST /api/admin/metadata/{table_id}
 POST /api/admin/metadata/{table_id}/push
 POST /api/admin/metrics
@@ -380,8 +373,6 @@ POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
 POST /api/admin/source-connections/{connection_id}/test
 POST /api/admin/sso/test-config
-POST /api/admin/store/lint-audit
-POST /api/admin/store/lint-dismiss
 POST /api/admin/store/submissions/{submission_id}/override
 POST /api/admin/store/submissions/{submission_id}/rescan
 POST /api/admin/store/submissions/{submission_id}/retry
@@ -425,10 +416,10 @@ POST /api/data-apps/{slug}/git-credential
 POST /api/data-apps/{slug}/preview-grant
 POST /api/data-apps/{slug}/stop
 POST /api/data-apps/{slug}/tables/{table}/rows
-POST /api/facts/edges
-POST /api/facts/ingest
-POST /api/facts/neighbors
-POST /api/facts/search
+POST /api/graph/edges
+POST /api/graph/ingest
+POST /api/graph/neighbors
+POST /api/graph/search
 POST /api/initial-workspace/applied
 POST /api/issues
 POST /api/issues/{issue_id}/comments
@@ -511,7 +502,6 @@ POST /api/v2/scan
 POST /api/v2/scan/estimate
 POST /api/webhooks/sharepoint/{connection_id}
 PUT /api/admin/data-packages/{pkg_id}
-PUT /api/admin/mcp-sources/{source_id}
 PUT /api/admin/mcp-sources/{source_id}/oauth/client
 PUT /api/admin/mcp-tools/{tool_id}
 PUT /api/admin/mcp-tools/{tool_id}/projection-map
@@ -534,7 +524,7 @@ PUT /api/chat/sessions/{chat_id}/pin
 PUT /api/chat/sessions/{chat_id}/title
 PUT /api/data-apps/{slug}/secrets
 PUT /api/data-apps/{slug}/tables/{table}
-PUT /api/facts/corrections/{subject_kind}/{subject_id}
+PUT /api/graph/corrections/{subject_kind}/{subject_id}
 PUT /api/settings/dataset
 PUT /api/v1/agents/{agent_id}
 PUT /api/v1/agents/{agent_id}/scope

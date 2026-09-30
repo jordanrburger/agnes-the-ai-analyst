@@ -101,7 +101,16 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     c = seeded_app["client"]
     body = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
+    # In the `?` menu's product-help group, not the account dropdown. A
+    # changelog is a fact about the PRODUCT, not about the caller — filing it
+    # beside Profile and Change password is part of what made that menu a shelf
+    # for four unrelated jobs. The property this test defends is unchanged:
+    # wherever the page exists, a NON-ADMIN can reach it.
     assert 'href="/news">News</a>' in body
+    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+    help_panel = rail[rail.index('id="railHelpPanel"') : rail.index('id="userMenu"')]
+    assert 'href="/news"' in help_panel
+    assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') :]
 
 
 def test_command_palette_is_admin_only_so_it_cannot_be_the_entry_point(seeded_app, monkeypatch):

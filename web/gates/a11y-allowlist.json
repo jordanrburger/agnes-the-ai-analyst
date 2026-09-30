@@ -8,48 +8,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".aov-bar > .btn-primary.btn[href=\"/admin/data-sources?add=1\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".aov-step__go[href=\"/admin/access?lens=simulate\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".aov-step__go[href=\"/admin/data-sources?add=1\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".aov-step__go[href$=\"users\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-sm",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "li[data-step=\"package\"] > .aov-step__go[href$=\"data-packages\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "li[data-step=\"share\"] > .aov-step__go[href$=\"data-packages\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/access": [
@@ -60,18 +20,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".ax-glist__label",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".ax-newrow__label",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -87,11 +37,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"adoption\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
@@ -101,11 +46,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -156,16 +96,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -183,11 +113,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -195,11 +120,6 @@
         "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"corporate-memory\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".tab-actions > .btn-primary.btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/data-packages": [
@@ -207,31 +127,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".adp-section:nth-child(5) > .data-table-wrap[data-cue-bound=\"1\"] > table > thead > tr > th:nth-child(1)",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".adp-section:nth-child(5) > .data-table-wrap[data-cue-bound=\"1\"] > table > thead > tr > th:nth-child(2)",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".adp-section:nth-child(5) > .data-table-wrap[data-cue-bound=\"1\"] > table > thead > tr > th:nth-child(3)",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -246,6 +141,21 @@
       {
         "id": "color-contrast",
         "target": ".devsw-now",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": ".index-section.adp-section:nth-child(4) > .data-table-wrap[data-cue-bound=\"1\"] > table > thead > tr > th:nth-child(1)",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": ".index-section.adp-section:nth-child(4) > .data-table-wrap[data-cue-bound=\"1\"] > table > thead > tr > th:nth-child(2)",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": ".index-section.adp-section:nth-child(4) > .data-table-wrap[data-cue-bound=\"1\"] > table > thead > tr > th:nth-child(3)",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -272,8 +182,15 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
+        "target": ".devsw-now",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      }
+    ],
+    "/admin/data-packages/{package_id}": [
+      {
+        "id": "color-contrast",
+        "target": ".admin-nav__instance",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -289,18 +206,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#ds-add-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/database": [
@@ -311,23 +218,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-target=\"cloud\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-target=\"side_car\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/datasource-credentials": [
@@ -338,38 +230,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".dc-callout > div > a[href$=\"data-sources\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".dc-readonly-value > a[href$=\"server-config\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"datasource-credentials\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#bq-save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#gws-save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "summary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/extraction": [
@@ -377,11 +239,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -457,11 +314,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -472,18 +324,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".kd-pointer > a[href$=\"access\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".num",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#open-create-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -529,11 +371,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -546,11 +383,6 @@
         "id": "color-contrast",
         "target": ".num",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#open-create-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -593,16 +425,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -658,11 +480,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
@@ -675,18 +492,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"news\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/ontology": [
@@ -694,11 +501,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -711,11 +513,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -831,28 +628,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".sl-empty:nth-child(7) > a[href$=\"data-sources\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#sl-refresh-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"database\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/semantic-sources": [
@@ -863,11 +640,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -875,11 +647,6 @@
         "id": "color-contrast",
         "target": ".num",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#open-create-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -920,141 +687,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-action=\"save-section\"][data-section=\"corporate_memory\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-action=\"save-section\"][data-section=\"data_source\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"access_policies\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"acl_sync\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"artifacts\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"ai\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"auth\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"chat\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"connectors\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"email\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"extraction\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"facts\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"features\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"guardrails\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"instance\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"library\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"marketplace\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"materialize\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"mcp\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"server\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"session_analysis\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"sharepoint\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"studio\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"support\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"telegram\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary[data-section=\"theme\"][data-action=\"save-section\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1062,11 +694,6 @@
         "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"server-config\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#asum-save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1085,16 +712,6 @@
       },
       {
         "id": "color-contrast",
-        "target": "#chat-save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#slack-secrets-save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "#slack-secrets-status > ul > li:nth-child(1) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1110,31 +727,6 @@
       },
       {
         "id": "color-contrast",
-        "target": "#sso-section > header > div > .section-help > details > summary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#support-secrets-save-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "details:nth-child(6) > summary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "details:nth-child(7) > summary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "span:nth-child(2) > a[href$=\"datasource-credentials\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "tr:nth-child(1) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
@@ -1145,13 +737,8 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(10) > td:nth-child(2) > span",
+        "target": "tr:nth-child(11) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(10) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1171,16 +758,11 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(13) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(13) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(14) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1201,7 +783,7 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(16) > td:nth-child(2) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1211,7 +793,7 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(17) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
@@ -1240,6 +822,16 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(20) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(20) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(2) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
@@ -1250,23 +842,18 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(20) > td:nth-child(2) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(20) > td:nth-child(3) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
         "target": "tr:nth-child(21) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(21) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(22) > td:nth-child(2) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
@@ -1276,6 +863,11 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(23) > td:nth-child(2) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(23) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1290,28 +882,18 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(25) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "tr:nth-child(25) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(26) > td:nth-child(2) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(26) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(27) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
@@ -1330,7 +912,22 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(29) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(29) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(30) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(30) > td:nth-child(3) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
@@ -1345,27 +942,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(30) > td:nth-child(2) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(30) > td:nth-child(3) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
         "target": "tr:nth-child(31) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(31) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(32) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
@@ -1376,7 +958,7 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(33) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
@@ -1405,6 +987,11 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(36) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(36) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1420,17 +1007,27 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(38) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(38) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(39) > td:nth-child(2) > span",
+        "target": "tr:nth-child(39) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(39) > td:nth-child(3) > span",
+        "target": "tr:nth-child(40) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(40) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1445,17 +1042,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(40) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(40) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "tr:nth-child(41) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(42) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1465,12 +1057,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(43) > td:nth-child(3) > span",
+        "target": "tr:nth-child(43) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(44) > td:nth-child(2) > span",
+        "target": "tr:nth-child(43) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1481,6 +1073,26 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(45) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(46) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(47) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(47) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(48) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1501,7 +1113,7 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(6) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
@@ -1531,6 +1143,16 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(9) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(10) > td:nth-child(2) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(10) > td:nth-child(3) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
@@ -1547,11 +1169,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1559,11 +1176,6 @@
         "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"session-analysis\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#m-run",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/sessions": [
@@ -1571,11 +1183,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1588,11 +1195,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1613,18 +1215,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#lint-audit",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1640,16 +1232,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1660,16 +1242,6 @@
       }
     ],
     "/admin/studio": [
-      {
-        "id": "button-name",
-        "target": "#userMenuTrigger",
-        "reason": "the rail's icon-only user-menu button has no accessible name — same shared nav-rail markup as the collapsed rail links, and the same one-place fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -1704,11 +1276,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1716,11 +1283,6 @@
         "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"suggestions\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-status=\"pending\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/sync": [
@@ -1731,18 +1293,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#trigger-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1808,23 +1360,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".footer > a[href$=\"dashboard\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#registerNewTableBtn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1870,11 +1407,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1882,11 +1414,6 @@
         "id": "color-contrast",
         "target": ".is-active.admin-nav__link--glossed[href$=\"telemetry\"] > .admin-nav__gloss",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".obs-subtitle > a[href$=\"activity\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/admin/tokens": [
@@ -1894,11 +1421,6 @@
         "id": "color-contrast",
         "target": ".admin-nav__instance",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1919,23 +1441,8 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#open-create-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#sa-open-create-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2011,14 +1518,11 @@
     "/agents": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".cc-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
+        "target": ".devsw-now",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      }
+    ],
+    "/agents/schedules": [
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2026,11 +1530,6 @@
       }
     ],
     "/apps": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2055,16 +1554,6 @@
     "/auth/logout": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -2082,36 +1571,11 @@
     "/chat": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".cld-act-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
     ],
     "/chats": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".ch-empty > .cc-btn.cc-btn--primary[href$=\"chat\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".ch-new > span",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2121,9 +1585,16 @@
     "/data-packages": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
+        "target": ".devsw-now",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
+      {
+        "id": "color-contrast",
+        "target": ".fbar-card__status > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      }
+    ],
+    "/documentation": [
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2131,24 +1602,7 @@
       },
       {
         "id": "color-contrast",
-        "target": "#lib-new-btn > span",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"data-sources\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      }
-    ],
-    "/documentation/api": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".devsw-now",
+        "target": ".page-header__subtitle",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -2158,39 +1612,11 @@
       },
       {
         "id": "color-contrast",
-        "target": "a[href=\"initial-workspace-override.md\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"docs\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "a[href$=\"privacy\"]",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"redoc\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "li:nth-child(3) > p > a",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "p:nth-child(213) > a[href$=\"feature-flags.md\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "p:nth-child(539) > a[href$=\"feature-flags.md\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
+      }
+    ],
+    "/documentation/api": [
       {
         "id": "scrollable-region-focusable",
         "target": "pre:nth-child(48)",
@@ -2210,26 +1636,6 @@
     "/home": [
       {
         "id": "color-contrast",
-        "target": ".agent-setup-header > .eyebrow",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".ai-name",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".badge",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -2237,16 +1643,6 @@
         "id": "color-contrast",
         "target": ".feature > .steps > .steps-eyebrow",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".manual-setup-disclosure > summary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#agentPromptCopy",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2274,11 +1670,6 @@
         "id": "color-contrast",
         "target": ".aic-hero-lead > .aic-eyebrow",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2339,36 +1730,11 @@
     "/library": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".cc-btn--primary.cc-btn[data-new-upload=\"\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#lib-new-btn > span",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/login/email": [
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".features-subtitle",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": "a[href$=\"privacy\"]",
@@ -2378,11 +1744,6 @@
     "/login/password": [
       {
         "id": "color-contrast",
-        "target": ".btn-ghost",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".site-footer__build",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -2390,24 +1751,9 @@
         "id": "color-contrast",
         "target": "a[href$=\"privacy\"]",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-tab=\"signin\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "form[action=\"/auth/password/login/web\"] > .btn-primary.btn-block[type=\"submit\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/marketplace": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2417,19 +1763,9 @@
         "id": "color-contrast",
         "target": ".fbar-card__status > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#lib-new-btn > span",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/marketplace/format-guide": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2449,23 +1785,8 @@
     "/marketplace/guide/curated": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".fastpath-cta",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2491,16 +1812,6 @@
     "/marketplace/guide/flea": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -2521,11 +1832,6 @@
       }
     ],
     "/mcp-connect": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2570,11 +1876,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -2592,16 +1893,6 @@
         "id": "color-contrast",
         "target": "#panel-sessions > div[data-state=\"ready\"] > .act-tablewrap > table > thead > tr > th:nth-child(2)",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#tab-sessions",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[aria-current=\"true\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2625,11 +1916,6 @@
       }
     ],
     "/me/artifact-watches": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".aw-cards--stack > .aw-note",
@@ -2667,21 +1953,6 @@
       },
       {
         "id": "color-contrast",
-        "target": "a[target=\"_blank\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-aw-create-agent=\"\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-aw-submit=\"\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "ul[data-aw-channels=\"\"] > .aw-err",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
@@ -2694,21 +1965,11 @@
     "/me/connections": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
     ],
     "/me/memory-mining": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2721,11 +1982,6 @@
       },
       {
         "id": "color-contrast",
-        "target": "#mm-toggle",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "a[href$=\"privacy\"]",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
@@ -2733,23 +1989,8 @@
     "/me/profile": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".tokens-section-subtitle > a[href$=\"activity\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#new-token-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "nested-interactive",
@@ -2760,26 +2001,11 @@
     "/memory": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"corporate-memory\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       }
     ],
     "/news": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -2806,11 +2032,6 @@
     "/semantic-layer": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
@@ -2823,11 +2044,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
@@ -2835,33 +2051,13 @@
     "/setup": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".btn-cta",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": ".footer-link > a[href$=\"profile\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".site-footer__build",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "#setupClaudeBtn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -2872,123 +2068,8 @@
     "/setup-advanced": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href=\"/marketplace?tab=flea\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#claude-app\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#first-task\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#plugins\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#projects\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#second-opinions\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#skills-rules-hooks\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#tips\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#vscode\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"#workspace\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href$=\"setup\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-atlassian\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-code-simplifier\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-context7\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-figma\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-github\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-playground\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-playwright\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-ralph-loop\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "button[data-copy-target=\"cmd-superpowers\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "p:nth-child(7) > a[href$=\"connections\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "p:nth-child(7) > a[href$=\"library\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "scrollable-region-focusable",
@@ -3024,11 +2105,6 @@
     "/slack/bind": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -3046,11 +2122,6 @@
     "/store/examples": [
       {
         "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -3061,26 +2132,11 @@
       },
       {
         "id": "color-contrast",
-        "target": ".top-actions:nth-child(1) > a[href$=\"new\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": ".top-actions:nth-child(9) > a[href$=\"new\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "a[href$=\"privacy\"]",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
     ],
     "/store/new": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -3098,21 +2154,11 @@
       },
       {
         "id": "color-contrast",
-        "target": "#next-btn",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "a[href$=\"privacy\"]",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       }
     ],
     "/whats-new": [
-      {
-        "id": "color-contrast",
-        "target": ".app-avatar",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
       {
         "id": "color-contrast",
         "target": ".devsw-now",
@@ -3132,11 +2178,6 @@
         "id": "color-contrast",
         "target": ".wn-running",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
-        "target": "a[href=\"/whats-new?page=2\"]",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",

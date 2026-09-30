@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.artifacts import pages
 from app.artifacts.headers import CONTENT_CSP, FRAME_CSP
 from tests.artifacts import reader_fixtures as _fx
 
@@ -51,7 +52,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
-    assert csp.startswith("sandbox allow-scripts allow-popups allow-downloads;")
+    assert csp.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads;")
     # The absence of allow-same-origin is the whole mechanism: without it
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
@@ -123,13 +124,14 @@ def test_every_content_route_is_covered_by_the_header_test():
     assert marked == expected
 
 
-def test_static_assets_are_immutable_and_not_sandboxed(reader_client):
+def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
     """``/_static/`` is Agnes's own bytes: cacheable, and never CSP-sandboxed
-    (a sandboxed script response would be pointless, and these are the two
-    vendored libraries the content CSP's ``script-src 'self'`` exists for)."""
+    (a sandboxed script response would be pointless, and these are the
+    vendored libraries the content CSP's ``script-src 'self'`` exists for).
+    Not ``immutable``: a release upgrades a library behind the same name."""
     response = reader_client.get("/_static/menu.css")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert response.headers["cache-control"] == "public, max-age=86400"
     assert response.headers["x-robots-tag"].startswith("noindex")
 
 
@@ -145,6 +147,40 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         "sw.js",
     ):
         assert reader_client.get(f"/_static/{name}").status_code == 404, name
+
+
+def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
+    """The bundled stylesheet and one representative woff2 answer 200, with
+    caching, CORS (the sandboxed document's origin is opaque, so a font
+    fetch from it is cross-origin) and the right content type."""
+    css = reader_client.get("/_static/fonts/fonts.css")
+    assert css.status_code == 200
+    assert css.headers["content-type"].startswith("text/css")
+    assert css.headers["cache-control"] == "public, max-age=86400"
+    assert css.headers["access-control-allow-origin"] == "*"
+
+    woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
+    assert woff2.status_code == 200
+    assert woff2.headers["content-type"] == "font/woff2"
+    assert woff2.headers["cache-control"] == "public, max-age=86400"
+    assert woff2.headers["access-control-allow-origin"] == "*"
+
+
+def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
+    """Only ``fonts.css`` and ``family/file.woff2`` names resolve; anything
+    else — traversal, an unlisted family, a non-woff2 extension, a name
+    escaping the family/file shape — is a plain 404."""
+    for path in (
+        "../../../../etc/passwd",
+        "..%2f..%2fmain.py",
+        "inter/..%2f..%2fmain.py",
+        "nonexistent-family/whatever.woff2",
+        "inter/inter-normal-400-800-latin.woff",
+        "inter/nonexistent-file.woff2",
+        "fonts.CSS",
+        "",
+    ):
+        assert reader_client.get(f"/_static/fonts/{path}").status_code == 404, path
 
 
 def _without_ai_snippet(body: bytes) -> bytes:
@@ -169,9 +205,18 @@ def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_st
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
+    """The reader menu is gone, but the presenter and status-bar tags stay:
+    entry via the ``#present`` fragment (design spec §3) never reaches the
+    server and a status bar (design spec §2) can apply after load, so both
+    must be on the page whether or not the menu is (route matrix,
+    independent of ``reader_menu``)."""
     reader_state["artifact"]["reader_menu"] = False
     head = reader_client.get(f"/p/{SHARE}").content
-    assert _without_ai_snippet(head) == reader_state["service"].html
+    assert b'src="/_static/reader-menu.js"' not in head
+    body_without_present = _without_ai_snippet(head).replace(("\n" + pages.present_script_tag(SHARE)).encode(), b"")
+    stored = reader_state["service"].html
+    assert body_without_present.startswith(stored)
+    assert b'src="/_static/status-bar.js"' in body_without_present[len(stored) :]
 
 
 def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_client, reader_state):
@@ -225,6 +270,9 @@ def test_content_csp_names_the_reader_host_as_script_and_style_source(reader_cli
     csp = reader_client.get(f"/p/{SHARE}").headers["content-security-policy"]
     assert "script-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
     assert "style-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
+    # The bundled fonts (`/_static/fonts/*.woff2`) load from this same host;
+    # `data:` stays for an author's own inlined font.
+    assert "font-src data: https://hub.agnes.example.com" in csp
 
 
 def test_the_bare_policy_still_connects_nowhere():
@@ -240,6 +288,7 @@ def test_content_csp_helper_without_origin_is_the_bare_policy():
     assert content_csp(None, frame=True) == FRAME_CSP
     assert "script-src 'self' http://hub.localhost:8010 'unsafe-inline'" in content_csp("http://hub.localhost:8010")
     assert "connect-src http://hub.localhost:8010" in content_csp("http://hub.localhost:8010")
+    assert "font-src data: http://hub.localhost:8010" in content_csp("http://hub.localhost:8010")
 
 
 # -- the main-origin embed (compare modal, side by side) ----------------------
@@ -271,7 +320,7 @@ def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
-    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
+    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
     reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
@@ -325,7 +374,7 @@ def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_clie
     assert 'data-reason="sign_in"' in body
     # No handoff is started from inside a frame: the main origin's handoff
     # page cannot be framed, so a nonce cookie here would be a dead end.
-    assert "pub_hs" not in (response.headers.get("set-cookie") or "")
+    assert "pub_hs=" not in (response.headers.get("set-cookie") or "")
     assert reader_state["service"].closed == []
 
 
@@ -433,3 +482,68 @@ def test_embed_diff_script_is_allowlisted(reader_client):
     response = reader_client.get("/_static/embed-diff.js")
     assert response.status_code == 200
     assert "agnes-embed-diff" in response.text
+
+
+# ---------------------------------------------------------------------------
+# ask mode (``?ask=1`` with a code minted for it) — the CSP half
+# ---------------------------------------------------------------------------
+#
+# The full redemption flow (a code minted on the main origin with
+# ``purpose="ask"``) is in ``tests/test_artifacts_embed_codes.py``; what is
+# pinned here is the policy itself and that the plain embed did not move.
+
+
+def test_embed_csp_ask_mode_keeps_the_reader_host_channel_and_the_parent():
+    from app.artifacts.headers import embed_csp
+
+    origin = "https://hub.localhost:8010"
+    plain = embed_csp(origin, _fx.MAIN_URL)
+    ask = embed_csp(origin, _fx.MAIN_URL, ask=True)
+    assert "connect-src 'none'" in plain
+    assert f"connect-src {origin}" in ask
+    assert "connect-src 'none'" not in ask
+    # Ask mode differs from the plain embed in that ONE directive: the
+    # sandbox, the parent and everything else are the same policy.
+    assert ask.replace(f"connect-src {origin}", "connect-src 'none'") == plain
+    assert _frame_ancestors(ask) == f"frame-ancestors {_fx.MAIN_URL}"
+    assert ask.startswith("sandbox allow-scripts")
+    assert "allow-same-origin" not in ask
+    # ...and it is exactly the reading page's policy with the parent named.
+    from app.artifacts.headers import content_csp
+
+    assert ask == content_csp(origin).replace("frame-ancestors 'none'", f"frame-ancestors {_fx.MAIN_URL}")
+
+
+def test_embed_csp_default_is_the_plain_embed():
+    from app.artifacts.headers import embed_csp
+
+    origin = "https://hub.localhost:8010"
+    assert embed_csp(origin, _fx.MAIN_URL) == embed_csp(origin, _fx.MAIN_URL, ask=False)
+
+
+def test_embed_csp_ask_mode_without_a_public_url_is_still_unframable():
+    from app.artifacts.headers import embed_csp
+
+    assert _frame_ancestors(embed_csp("https://hub.localhost:8010", "", ask=True)) == "frame-ancestors 'none'"
+
+
+def test_plain_embed_is_unchanged_by_the_ask_flag(reader_client, reader_state):
+    """Without a code minted for ask mode, ``?ask=1`` changes nothing: the
+    response is byte-for-byte the plain embed, headers included."""
+    plain = reader_client.get(f"/p/{SHARE}/v/1/embed")
+    flagged = reader_client.get(f"/p/{SHARE}/v/1/embed?ask=1")
+    assert plain.status_code == flagged.status_code == 200
+    assert plain.content == flagged.content
+    assert plain.headers["content-security-policy"] == flagged.headers["content-security-policy"]
+    assert "connect-src 'none'" in plain.headers["content-security-policy"]
+    assert b"ask-helper.js" not in flagged.content
+    assert b"data-token" not in flagged.content
+    for name in ("x-frame-options", "referrer-policy", "cache-control", "permissions-policy", "x-robots-tag"):
+        assert plain.headers.get(name) == flagged.headers.get(name), name
+
+
+def test_ask_helper_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/ask-helper.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert "ask-select" in response.text

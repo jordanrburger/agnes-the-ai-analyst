@@ -80,6 +80,8 @@ from src.artifacts.secrets import (
 
 #: The viewer cookie the handoff mints. Host-only (no ``Domain=``), so it
 #: cannot travel to the main origin even if the two share a parent domain.
+#: This and the other cookie constants below are BASE names: over HTTPS they
+#: travel as ``__Host-<base>`` (see :func:`cookie_name`).
 VIEWER_COOKIE = "pub_session"
 
 #: The one-time handoff nonce, set by the reader host before the redirect and
@@ -173,7 +175,36 @@ EMBED_CODE_TTL_SECONDS = 120
 
 
 def unlock_cookie_name(share_id: str) -> str:
+    """The BASE name of a share's unlock cookie; wrap it in :func:`cookie_name`."""
     return f"{UNLOCK_COOKIE_PREFIX}{share_id}"
+
+
+def is_https(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def cookie_name(request: Request, base: str) -> str:
+    """The name a reader-host cookie travels under on this request.
+
+    Over HTTPS every reader-host cookie is ``__Host-`` prefixed: the browser then
+    refuses it unless it is ``Secure``, ``Path=/`` and has no ``Domain``, so a
+    sibling subdomain (a hosted data app) sharing the parent domain cannot plant
+    ``pub_hs`` / ``pub_session`` here (session fixation) with a ``Domain=`` cookie.
+    The prefix is only possible over HTTPS (browsers reject it on plain http), so
+    local dev and tests keep the bare name. The bare name is deliberately NOT
+    read on HTTPS: honouring it would keep the planting hole open.
+    """
+    return f"__Host-{base}" if is_https(request) else base
+
+
+def set_reader_cookie(response, request: Request, base: str, value: str, **kwargs) -> None:
+    """``set_cookie`` under :func:`cookie_name`, always ``Secure`` on HTTPS, ``Path=/``, host-only."""
+    response.set_cookie(cookie_name(request, base), value, secure=is_https(request), path="/", **kwargs)
+
+
+def delete_reader_cookie(response, request: Request, base: str) -> None:
+    """Expire a reader-host cookie; a ``__Host-`` one is ignored unless the delete is Secure + ``Path=/``."""
+    response.delete_cookie(cookie_name(request, base), path="/", secure=is_https(request), httponly=True)
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +233,10 @@ class ReaderContext:
     #: session (or PAT) that authenticated the request. See
     #: :func:`mint_data_token`.
     binding: dict | None = None
+    #: The signed-in user row behind ``actor`` (``None`` for an anonymous
+    #: reader) — for the few decisions that need the full row, e.g. the
+    #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
+    user: Any = field(default=None, repr=False)
 
     @property
     def share_id(self) -> str:
@@ -604,7 +639,7 @@ def session_is_stale(session: Any) -> bool:
 
 def _current_session(request: Request, host: str) -> Any:
     """The valid ``pub_session`` claims, or ``None`` (no cookie, a bad one)."""
-    token = request.cookies.get(VIEWER_COOKIE)
+    token = request.cookies.get(cookie_name(request, VIEWER_COOKIE))
     return read_viewer_claims(token, host) if token else None
 
 
@@ -829,7 +864,7 @@ def _password_satisfied(request: Request, artifact: dict) -> bool:
     from src.artifacts.secrets import verify_secret
 
     epoch = int(artifact.get("password_epoch") or 0)
-    cookie = request.cookies.get(unlock_cookie_name(artifact["share_id"]))
+    cookie = request.cookies.get(cookie_name(request, unlock_cookie_name(artifact["share_id"])))
     if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
     supplied = request.headers.get(PASSWORD_HEADER) or ""
@@ -859,7 +894,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     from src.repositories import artifacts_repo
 
     if request.method in _MUTATING:
-        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(VIEWER_COOKIE)))
+        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
@@ -913,6 +948,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
         unlocked=unlocked,
         read_only=credentials.read_only,
         binding=credentials.binding,
+        user=credentials.user,
     )
 
 
@@ -920,10 +956,24 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
 # the data token (wave 2, spec §2.3)
 # ---------------------------------------------------------------------------
 
-#: A data token lives 15 minutes. It is minted per document RESPONSE, so a
-#: reader who keeps a tab open re-loads (or the helper stops) rather than
-#: holding a credential that outlives the decision that issued it.
+#: A data token lives 15 minutes. It is minted per document RESPONSE; a page
+#: left open keeps its data only by trading a still-valid token for a fresh
+#: one (:func:`renew_data_token`), which re-takes the decision that issued it
+#: rather than extending it.
 DATA_TOKEN_TTL_SECONDS = 15 * 60
+
+
+def data_token_ttl(binding: dict | None, ttl_s: int = DATA_TOKEN_TTL_SECONDS) -> int:
+    """How long a data token minted now under ``binding`` lives, in seconds:
+    ``ttl_s``, capped by the reader session's own expiry (``sexp``) so a
+    cookie-bound token never outlives its cookie. Shared by
+    :func:`mint_data_token` and the helper tag's ``data-token-ttl``."""
+    import time as _time
+
+    session_exp = int((binding or {}).get("sexp") or 0)
+    if session_exp:
+        return max(1, min(int(ttl_s), session_exp - int(_time.time())))
+    return int(ttl_s)
 
 
 @dataclass
@@ -988,9 +1038,11 @@ def mint_data_token(
     change, a logout, a deactivation or a revoked PAT ends the token with the
     session instead of 15 minutes later; and a cookie-bound token never
     outlives its cookie. A token without a binding is refused.
-    """
-    import time as _time
 
+    ``pep`` is the artifact's password epoch at mint time. Setting a password
+    moves the epoch but not ``share_generation``, so :func:`renew_data_token`
+    compares it to tell "minted behind this lock" from "minted before it".
+    """
     from app.auth.jwt import create_access_token
 
     claims: dict[str, Any] = {
@@ -998,14 +1050,13 @@ def mint_data_token(
         "ver": int(version_number) if version_number is not None else None,
         "qh": str(queries_hash or ""),
         "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
     }
     if read_only:
         claims["vas"] = True
     if binding:
         claims["bnd"] = dict(binding)
-        session_exp = int(binding.get("sexp") or 0)
-        if session_exp:
-            ttl_s = max(1, min(int(ttl_s), session_exp - int(_time.time())))
+        ttl_s = data_token_ttl(binding, ttl_s)
     return create_access_token(
         str(user_id or ""),
         "",
@@ -1027,7 +1078,7 @@ def _head_queries_hash(artifact: dict) -> str:
     return str((version or {}).get("queries_hash") or "")
 
 
-def verify_data_token(request: Request, share_id: str) -> DataContext:
+def verify_data_token(request: Request, share_id: str, *, renewal: bool = False) -> DataContext:
     """Re-answer, from scratch, "may this token read this artifact's data?".
 
     Nothing is taken on the token's word except WHO is asking: the artifact
@@ -1045,6 +1096,10 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
     no cookie at all — the bearer data token is the whole authority, which
     a cross-site request cannot forge. The CORS half lives in
     :mod:`app.artifacts.data_cors`.
+
+    ``renewal`` is the token-renewal POST (:func:`renew_data_token`): it is
+    not a refresh, so the view-as refresh refusal does not apply to it (the
+    renewed token stays read-only and is refused a refresh as before).
     """
     from app.artifacts.access import at_least
     from src.artifacts.errors import ArtifactError
@@ -1105,13 +1160,69 @@ def verify_data_token(request: Request, share_id: str) -> DataContext:
     level = reader_level(user, artifact)
     if not at_least(level, "read"):
         raise NotFound("no such artifact")
-    if request.method in _MUTATING and view_as_refresh_refused(artifact, claims):
+    if request.method in _MUTATING and not renewal and view_as_refresh_refused(artifact, claims):
         raise view_as_read_only_error()
 
     from src.artifacts.audience import require_audience
 
     require_audience(artifact, status_code=403)
     return DataContext(artifact=artifact, user=dict(user), level=str(level), claims=claims)
+
+
+def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
+    """Trade a STILL-VALID data token for a fresh one: ``(token, expires_in)``.
+
+    Every check a data call makes runs first (:func:`verify_data_token`):
+    signature and expiry -- an expired token is refused, never resurrected --
+    artifact exists and is not trashed, same artifact, same share generation
+    (a visibility, sharing or data-settings change moves it), same head query
+    set, the reader's account still active, the credential the page was
+    opened under still live (``bnd``), the reader's current level, and the
+    backing account's audience. On top of those, the one gate a page render
+    applies that a data call does not: a password now active on the link must
+    be one this token was minted behind (same epoch), unless the reader
+    manages the artifact and bypasses it anyway.
+
+    The new token carries the SAME binding: subject, artifact, version
+    (``ver``), query set, generation, view-as flag and session binding.
+
+    No absolute cap is added here, deliberately: the chain is already bounded
+    by the credential it is bound to. A cookie-bound token's lifetime is
+    capped by the reader session's own expiry (:func:`data_token_ttl`), and a
+    signed-out, revoked or view-as-changed session -- or a revoked PAT --
+    fails ``bnd`` on the next renewal. A page kept open therefore keeps data
+    exactly as long as its reader could reload it and get a token anyway.
+    """
+    from app.artifacts.access import at_least
+    from src.artifacts.errors import ArtifactError
+
+    ctx = verify_data_token(request, share_id, renewal=True)
+    artifact, claims = ctx.artifact, ctx.claims
+    if (artifact.get("data_mode") or "none") == "none":
+        raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
+    if (
+        password_active(artifact)
+        and not at_least(ctx.level, "manage")
+        and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0)
+    ):
+        raise ArtifactError(
+            "password_required",
+            403,
+            "this artifact's link is now protected by a password",
+            hint="reload the document and enter the password",
+        )
+    binding = claims.get("bnd") if isinstance(claims.get("bnd"), dict) else None
+    ttl_s = data_token_ttl(binding)
+    token = mint_data_token(
+        artifact,
+        user_id=ctx.user_id,
+        version_number=claims.get("ver"),
+        queries_hash=str(claims.get("qh") or ""),
+        ttl_s=ttl_s,
+        read_only=bool(claims.get("vas")),
+        binding=binding,
+    )
+    return token, ttl_s
 
 
 def _binding_holds(claims: dict, subject: str) -> bool:
@@ -1121,7 +1232,12 @@ def _binding_holds(claims: dict, subject: str) -> bool:
     account usable, sessions not revoked since, no view-as change since, the
     originating main-origin credential still live — plus the session's
     expiry and its not having been signed out (:func:`reader_session_ended`). ``pat``: the PAT row still exists for this
-    subject, unrevoked and unexpired. Anything else, including no binding at
+    subject, unrevoked and unexpired. ``code``: an embed code minted for
+    ``ask`` mode — exactly :func:`code_binding_user`'s rule on the claims
+    copy (``cms`` the code's issue time, ``cadm`` whose view-as governs it,
+    ``org`` the main-origin credential it was minted under), so the token
+    dies with the same logout, deactivation or view-as change that would
+    have refused the code itself. Anything else, including no binding at
     all, fails closed.
     """
     import time as _time
@@ -1148,6 +1264,16 @@ def _binding_holds(claims: dict, subject: str) -> bool:
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     if kind == "pat":
         return _pat_live(str(binding.get("pjti") or ""), subject)
+    if kind == "code":
+        try:
+            issued_ms = int(binding.get("cms") or 0)
+        except (TypeError, ValueError):
+            return False
+        origin = binding.get("org")
+        if not issued_ms or not isinstance(origin, dict):
+            return False
+        admin = str(binding.get("cadm") or "") or None
+        return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     return False
 
 
@@ -1212,24 +1338,17 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
 def mint_csrf(request: Request) -> str:
     """Reuse the caller's ``pub_csrf`` value or mint one, so several open
     tabs keep working (same shape as ``app/web/router.py``'s ``web_csrf``)."""
-    return request.cookies.get(CSRF_COOKIE) or _secrets.token_urlsafe(32)
+    return request.cookies.get(cookie_name(request, CSRF_COOKIE)) or _secrets.token_urlsafe(32)
 
 
 def set_csrf_cookie(response, request: Request, token: str) -> None:
-    response.set_cookie(
-        CSRF_COOKIE,
-        token,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="strict",
-        path="/",
-    )
+    set_reader_cookie(response, request, CSRF_COOKIE, token, httponly=True, samesite="strict")
 
 
 def csrf_ok(request: Request, supplied: str) -> bool:
     """Timing-safe double-submit check. A cross-site page cannot read the
     ``SameSite=Strict`` cookie, so it cannot forge a matching field."""
-    cookie = request.cookies.get(CSRF_COOKIE, "")
+    cookie = request.cookies.get(cookie_name(request, CSRF_COOKIE), "")
     return bool(supplied) and bool(cookie) and _secrets.compare_digest(supplied.encode(), cookie.encode())
 
 
@@ -1255,8 +1374,12 @@ __all__ = [
     "account_usable",
     "charge_password_attempt",
     "code_binding_user",
+    "cookie_name",
     "csrf_ok",
+    "data_token_ttl",
+    "delete_reader_cookie",
     "end_reader_session",
+    "is_https",
     "live_session_user",
     "mint_csrf",
     "mint_data_token",
@@ -1265,10 +1388,12 @@ __all__ = [
     "origin_binding",
     "reader_level",
     "reader_session_ended",
+    "renew_data_token",
     "require_own_origin",
     "resolve_reader_context",
     "session_is_stale",
     "set_csrf_cookie",
+    "set_reader_cookie",
     "unlock_cookie_name",
     "verify_data_token",
     "view_as_read_only_error",

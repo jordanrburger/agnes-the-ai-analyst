@@ -140,11 +140,11 @@ def _template_entries_for() -> frozenset[str]:
     linked entries, so there a top-level ``docs/`` can only be the turn's own
     work, while here it is the template's.
 
-    ``uploads`` stays IN this set — see the matching comment in
-    ``app/api/chat_session_files.py``: it is one shared per-user directory
-    with no chat id recorded, so listing it here would surface an upload from
-    one conversation inside every other one until TEAG-212 scopes uploads per
-    chat (TEAG-211).
+    ``uploads`` stays IN this set through the shipped floor: the sandbox's
+    ``uploads/`` is the archive's copy of the chat's attachments, and the
+    host lists a chat's uploads from the upload pool itself
+    (``app/api/chat_session_files.py``, #2869), so walking it here would
+    only list them twice.
 
     A template that cannot be resolved keeps the static shipped set rather
     than guessing, which shows more, never less.

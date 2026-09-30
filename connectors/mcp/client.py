@@ -48,6 +48,8 @@ from mcp.client.stdio import stdio_client
 # what keeps this callable, and `test_mcp_client_transport.py` guards both ends.
 from mcp.client.streamable_http import streamablehttp_client
 
+from connectors.mcp.bounded_session import BoundedClientSession
+
 logger = logging.getLogger(__name__)
 
 
@@ -170,7 +172,7 @@ def _to_call_result(
 
 #: Where a forwarded credential came from — recorded on the
 #: ``mcp.passthrough_call`` audit row (never the value itself).
-CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "none")
+CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "preview", "none")
 
 
 def _lookup_secret_for_source(
@@ -227,6 +229,10 @@ def resolve_source_credential(
     """
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
+
+    transient = source.get("_preview_secret")
+    if transient:
+        return transient, "preview"
 
     if source_id and caller_agent_id:
         # Fails closed: a credential the agent holds but that cannot be read
@@ -860,7 +866,7 @@ async def _open_session(
                 yield session
             return
         async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
+            async with BoundedClientSession(read, write) as session:
                 await session.initialize()
                 yield session
         return
@@ -877,12 +883,12 @@ async def _open_session(
             # streamablehttp_client yields (read, write, get_session_id) — we
             # ignore the session-id callable for now (no resume support yet).
             async with streamablehttp_client(url, headers=headers or None) as (read, write, _get_session_id):
-                async with ClientSession(read, write) as session:
+                async with BoundedClientSession(read, write) as session:
                     await session.initialize()
                     yield session
         else:  # sse
             async with sse_client(url, headers=headers or None) as (read, write):
-                async with ClientSession(read, write) as session:
+                async with BoundedClientSession(read, write) as session:
                     await session.initialize()
                     yield session
         return

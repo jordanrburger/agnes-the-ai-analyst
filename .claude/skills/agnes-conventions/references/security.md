@@ -80,6 +80,48 @@ alternation branches **disjoint** (e.g. `[^'\\]` first, then `\\.`), bound the
 match length, or use a real tokenizer. Anything applying a regex to
 analyst-supplied SQL or free text is in scope.
 
+When the **pattern itself** is caller-supplied (a `pattern` in a `response_format` JSON
+Schema) you cannot make it disjoint, and a thread does not help: `re` holds the GIL for the
+whole match. Evaluate the untrusted schema in a killable child under a bound on its CPU time
+and a memory cap (`src/schema_evaluation.py` -> `src/_schema_eval_worker.py`, through
+`src/_subprocess_runner.py`: `RLIMIT_CPU` set from the payload so the kernel stops it, which a
+`re` match holding the GIL cannot prevent; `RLIMIT_AS` as headroom above the child's own address
+space; a wall-clock backstop only for a starved child; a small pool of its own), and never let
+jsonschema fetch a `$ref` from a URL. Bound CPU time, not the wall clock: a wall-clock bound
+moves with the host's load, so a legitimate value that fits on an idle host is refused on a busy
+one (2.6 MB of JSON took 0.7 s idle and 4.1 s beside one busy process per CPU). Do not
+answer with a hand-rolled "safe regex" check: `^(a+)+$` and its relatives are not the only
+way a schema costs unbounded time (a `$ref` chain over `anyOf` needs no regex at all).
+Keep the two failure classes apart: what the child says about the input (it does not match,
+it ran too long, it ran out of memory) is a verdict on that input, but the child failing
+itself (it cannot start, it crashes) is a retryable service error, never a verdict. A
+verdict about input that was never checked is false, and replayed under an `Idempotency-Key`
+it is permanent (`EvaluatorUnavailable`, `503 evaluator_unavailable`).
+
+Whose schema it is does not matter, only that it is not ours. The two callers today are a
+`response_format` schema (`app/chat/structured_output.py`) and an upstream MCP server's tool
+`outputSchema`, which the MCP SDK checks with `jsonschema.validate` in the calling process
+unless told otherwise (`mcp/client/session.py::_validate_tool_result`, default registry, on the
+event loop): every session the connector opens is a
+`connectors/mcp/bounded_session.py::BoundedClientSession`, whose one override hands that check
+to `src/schema_evaluation.py`, and `tests/test_mcp_output_schema_bound.py` fails on a module that
+builds the SDK's `ClientSession` itself. A new caller of a schema it did not write goes through
+`src.schema_evaluation.evaluate` / `evaluate_async` and does not import `jsonschema` for it, and
+decides for itself what both failure classes mean to it: the MCP caller refuses the tool result in
+both (each tool call is its own attempt, so there is no replay to protect) and says the check failed.
+Bounding each evaluation is not the same as bounding how many are outstanding: the pool's own work
+queue has no limit of its own, so `src.schema_evaluation.submit` (the one door both callers reach
+it through) also holds an aggregate admission limit, running plus waiting, across every caller —
+not per caller, since a caller who never shares its own count with the others (which is exactly how
+an unbounded MCP tool-result check once grew the queue past whatever `response_format`'s own
+guard held itself to) can otherwise exhaust memory just as effectively as a slow schema can.
+
+Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
+`(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was
+(40,000 spaces after an unclosed fence: 3.6 s, in the API process); it is two `str.find`
+calls now (`app/chat/sources.py::_first_block_span` is the same idea: an anchored search for the
+opener and a `str.find` for the closer).
+
 ## 6. Filesystem paths from untrusted names — validate + contain (F6, F15)
 
 Two layers, always both:

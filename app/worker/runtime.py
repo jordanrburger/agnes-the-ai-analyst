@@ -783,6 +783,11 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # stale-lease no-op) should close out its own run row — see
                 # `_finalize_extraction_run_for_job`'s docstring.
                 _finalize_extraction_run_for_job(job["id"], job["kind"], str(exc))
+                # An expiry reminder's webhook that finally failed is recorded
+                # on its notice (enqueueing is not delivering). Raise-free.
+                from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
+
+                record_webhook_delivery_failed(job)
         else:
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for

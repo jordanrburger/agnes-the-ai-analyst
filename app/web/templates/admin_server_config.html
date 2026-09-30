@@ -193,6 +193,23 @@
   .cfg-banner.success { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
   .cfg-banner.error { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); }
 
+  /* Admin-triggered process restarts (spec 2026-09-29): the "Restart … now"
+     offer after a save whose effect is `restart`, and the Processes card. */
+  .cfg-notices { position: sticky; top: calc(var(--app-header-height) + var(--space-2)); z-index: 90; }
+  .cfg-notices .cfg-banner { position: static; }
+  .cfg-restart-offer {
+    display: none; margin-top: var(--space-2); padding: 10px 16px; border-radius: 8px;
+    background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); color: var(--ds-accent-warn-ink);
+    font-size: 13px; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  }
+  .cfg-restart-offer.is-visible { display: flex; }
+  .proc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+  .proc-meta { font-size: 13px; color: var(--ds-text-secondary); }
+  .proc-history { margin-top: var(--space-3); font-size: 13px; }
+  .proc-history table { width: 100%; border-collapse: collapse; }
+  .proc-history th, .proc-history td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ds-border); vertical-align: top; }
+  .proc-history .proc-ack { display: block; color: var(--ds-text-secondary); }
+
   .cfg-section {
     background: var(--surface, #fff);
     border: 1px solid var(--border, #e5e7eb);
@@ -350,6 +367,13 @@
     padding: 1px 4px; border-radius: 3px; color: var(--text-primary, #111827);
   }
   .ds-vault-hint-icon { flex-shrink: 0; font-size: 15px; margin-top: 1px; }
+  /* Security check model picker (artifacts.code_review.model) */
+  .crm-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .crm-picker .ds-dropdown { min-width: 320px; }
+  .crm-result { font-size: 13px; line-height: 1.5; margin-top: 4px; }
+  .crm-result.is-ok { color: var(--ds-accent-success-ink); }
+  .crm-result.is-error { color: var(--ds-accent-danger-ink); }
+  .crm-note { font-size: 12px; color: var(--ds-text-muted); margin-top: 2px; }
 </style>
 {% endblock %}
 
@@ -361,7 +385,12 @@
   {% set page_hero_subtitle = "Edits land in <code style=&quot;color:#fff;background:rgba(255,255,255,0.15);padding:1px 6px;border-radius:4px&quot;>instance.yaml</code>. Most changes apply immediately — some need a restart before they take effect, and the save confirmation tells you which. Secret values are masked here — re-enter them to change." %}
   {% include "_page_hero.html" %}
 
-  <div id="cfg-banner" class="cfg-banner" role="status" aria-live="polite"></div>
+  <!-- One sticky stack so the save banner and the restart offer below it
+       never overlap each other while the page scrolls. -->
+  <div class="cfg-notices">
+    <div id="cfg-banner" class="cfg-banner" role="status" aria-live="polite"></div>
+    <div id="cfg-restart-offer" class="cfg-restart-offer" role="status" aria-live="polite"></div>
+  </div>
 
   <div class="cfg-body">
     <div class="cfg-sidenav-col">
@@ -533,6 +562,88 @@
     </div>
   </section>
 
+  <!-- Workspace usage-telemetry auth headers — bespoke panel (vault-backed,
+       never instance.yaml). The `artifacts.usage_telemetry.*` config fields
+       (enabled/endpoint/scope/include_identity/events) render generically
+       from the artifacts section above; only the write-only vault secret,
+       "Send test" and the delivery-health status live here.
+       Presence from GET /api/admin/artifacts/usage-telemetry/headers, writes
+       via PUT/DELETE .../headers. -->
+  <section class="cfg-section" id="artifacts-usage-telemetry-section">
+    <header>
+      <div>
+        <h3>Usage telemetry — auth headers &amp; status</h3>
+        <div class="section-help">
+          The OTLP/HTTP collector's auth headers, stored encrypted in the
+          server vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
+          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank
+          if the collector needs none. The endpoint, scope and identity
+          settings are in the Artifacts section above. Storing headers
+          requires <code>AGNES_VAULT_KEY</code> on the server.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="usage-telemetry-headers-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="usage-telemetry-headers">Auth headers</label>
+        <input type="password" id="usage-telemetry-headers" placeholder="Authorization=Bearer tok,X-Team=data"
+               autocomplete="off">
+      </div>
+      <div id="usage-telemetry-status" class="cfg-loading">Loading status…</div>
+    </div>
+    <div class="section-actions">
+      {# btn-secondary, not btn-primary: the paper theme's primary fill is
+         4.1:1 against its white label (every primary on this page is on the
+         a11y allowlist for it); a new control must meet 4.5:1, not join it. #}
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-save-btn">Save headers</button>
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-clear-btn">Clear headers</button>
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-test-btn">Send test</button>
+      <span id="usage-telemetry-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
+  <!-- Trace export (OTLP) — bespoke panel (TEAG-176). The collector itself is
+       `observability.otlp.endpoint`, rendered generically from the
+       observability section; this panel holds what cannot live there: the
+       write-only `otlp/headers` vault row (GET/PUT/DELETE
+       /api/admin/observability/otlp-headers), "Send test" (POST .../otlp-test)
+       and the export posture incl. the content-export policy, which is shown,
+       never edited (GET .../otlp-status). -->
+  <section class="cfg-section" id="otlp-export-section">
+    <header>
+      <div>
+        <h3>Trace export — auth headers, test &amp; content policy</h3>
+        <div class="section-help">
+          The trace collector's auth headers, stored encrypted in the server
+          vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
+          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank if
+          the collector needs none. The collector URL is
+          <code>otlp.endpoint</code> in the Observability section. "Send test"
+          sends one synthetic span (<code>agnes.otlp.connection_test</code>) to
+          it now. What a span may carry is the content-export policy below; it
+          changes only in <code>instance.yaml</code>
+          (<code>observability.content_export</code>).
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="otlp-export-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="otlp-headers">Auth headers</label>
+        <input type="password" id="otlp-headers" placeholder="Authorization=Bearer tok,X-Team=data"
+               autocomplete="off">
+      </div>
+      <div id="otlp-content-policy" class="cfg-loading">Loading content policy…</div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="otlp-headers-save-btn">Save headers</button>
+      <button type="button" class="btn btn-secondary" id="otlp-headers-clear-btn">Clear headers</button>
+      <button type="button" class="btn btn-secondary" id="otlp-test-btn">Send test</button>
+      <span id="otlp-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
   <!-- External SSO sign-in — bespoke panel (runtime DB config, not part of
        instance.yaml). Config from GET /api/admin/sso/config; the client
        secret is write-only via PUT /api/admin/sso/client-secret. -->
@@ -665,6 +776,45 @@
        section is not in that set must be set via its env var or
        instance.yaml. This panel is display-only, fed by the `feature_flags`
        block in GET /api/admin/server-config. -->
+  <!-- Restart Agnes's own processes (spec 2026-09-29). Requests go to
+       POST /api/admin/processes/restart; each addressed process restarts
+       itself and its container's restart policy starts it again. History
+       from GET /api/admin/processes/restarts. -->
+  <section class="cfg-section" id="processes-section">
+    <header>
+      <div>
+        <h3>Restart processes</h3>
+        <div class="section-help">
+          Restart one kind of Agnes process without host access — the scheduler
+          (so it re-reads every schedule), the worker (to free a lane a hung job
+          still holds; cancel that job's run first, or it is picked up again once
+          its lease expires), the API or the gateway. Each process shuts down the
+          way a deploy stops it — in-flight requests finish, running jobs get up
+          to 45 seconds to complete — and comes back within about a minute. On a
+          single-process instance the worker, API and gateway are all the one app
+          process, so restarting any of them briefly takes this page offline.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="proc-status" class="cfg-loading">Loading…</div>
+      <div class="proc-actions" id="proc-actions" hidden>
+        <button type="button" class="btn btn-secondary" data-proc-restart="scheduler">Restart scheduler</button>
+        <button type="button" class="btn btn-secondary" data-proc-restart="worker">Restart worker</button>
+        <label class="proc-meta" for="proc-lane">lane</label>
+        <select id="proc-lane" aria-label="Worker lane">
+          <option value="">all lanes</option>
+          <option value="heavy">heavy</option>
+          <option value="light">light</option>
+          <option value="extraction">extraction</option>
+        </select>
+        <button type="button" class="btn btn-secondary" data-proc-restart="api">Restart API</button>
+        <button type="button" class="btn btn-secondary" data-proc-restart="gateway">Restart gateway</button>
+      </div>
+      <div id="proc-history" class="proc-history"></div>
+    </div>
+  </section>
+
   <section class="cfg-section" id="feature-flags-section">
     <header>
       <div>
@@ -717,6 +867,19 @@
       {{ ds.button('Cancel', variant='secondary',
                    attrs='data-close-modal="danger-modal"') }}
       {{ ds.button('Yes, save', variant='danger', id='danger-confirm-btn') }}
+    </div>
+  </div>
+</div>
+
+<!-- Process restart confirmation -->
+<div class="modal-backdrop" id="restart-modal" role="dialog" aria-modal="true" aria-labelledby="restart-title">
+  <div class="modal-card" style="max-width: 520px;">
+    <h3 id="restart-title">Restart</h3>
+    <p class="sub" id="restart-sub"></p>
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary',
+                   attrs='data-close-modal="restart-modal"') }}
+      {{ ds.button('Restart', variant='danger', id='restart-confirm-btn') }}
     </div>
   </div>
 </div>
@@ -789,9 +952,9 @@ const SECTION_META = {
     title: "Session analysis",
     help: "Conversation facet extraction \u2014 distills every conversation (web chat, Slack, Telegram, agent API, and uploaded analyst sessions) into PII-free facets aggregated at /admin/session-analysis. OFF by default: it costs one LLM call per conversation, and enabling it starts a pass over existing history \u2014 price that first from the page's estimate button. Postgres-only. A blank model inherits ai.model above; pinning a small model here is the cost control.",
   },
-  facts: {
-    title: "Fact graph",
-    help: "Typed facts and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
+  graph: {
+    title: "Node graph",
+    help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
   },
   sharepoint: {
     title: "SharePoint connector",
@@ -810,8 +973,8 @@ const SECTION_META = {
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
   },
   artifacts: {
-    title: "Artifacts security check",
-    help: "The model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. Only this is editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
+    title: "Artifacts: security check, expiry reminders & usage telemetry",
+    help: "code_review.model: the model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. expiry_reminders: the default lead time before a Final artifact's expiry and whether an admin enforces it for every artifact. usage_telemetry: workspace usage telemetry sent to one OTLP/HTTP collector for the whole workspace — the auth headers and \"Send test\" are in the bespoke card below. Only these leaves are editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
   },
   mcp: {
     title: "MCP access",
@@ -824,6 +987,14 @@ const SECTION_META = {
   chat: {
     title: "Chat access",
     help: "Expose the cloud chat surface, whether an agent's tool calls need explicit approval, and the three per-sender limits: the daily USD spend cap (per person, resets at midnight UTC — the one an eval run or a heavy day hits first), the cumulative per-conversation token budget, and the message rate. The limits are read once at startup, so saving them takes effect after the app process restarts. Separate from the Cloud chat card below, which holds the provider keys chat needs to actually start.",
+  },
+  observability: {
+    title: "Trace export (OTLP)",
+    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
+  },
+  retention: {
+    title: "Retention",
+    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
   },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
@@ -1420,7 +1591,9 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "facts", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"], bespoke: [
+    { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
+  ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
@@ -1430,8 +1603,10 @@ const SECTION_GROUPS = [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
+    { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
+    { id: "processes-section",     title: "Restart processes" },
     { id: "feature-flags-section", title: "Feature flags" },
   ]},
   { label: "Danger zone",  sections: ["auth", "server"], isDanger: true },
@@ -1600,7 +1775,7 @@ function renderFeatureFlags(flags) {
             : (f.effective ? '<span style="color: #2a8c4a;">&#10003; on</span>' : '<span style="color: #888;">&#10007; off</span>')}</td>
       <td>${flagSourceBadge(f.source)}</td>
       <td>${flagEffectBadge(f.effect)}</td>
-      <td><code>${escHtml(f.env_var)}</code></td>
+      <td>${f.env_var ? `<code>${escHtml(f.env_var)}</code>` : "—"}</td>
       <td style="color: var(--text-secondary, #6b7280);">${escHtml(f.description)}</td>
     </tr>`;
   }).join("");
@@ -1659,7 +1834,23 @@ function renderAll(data) {
     // may not be a valid CSS selector (e.g. #:foo or #test[bar).
     try {
       const target = document.querySelector(window.location.hash);
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        // Again once the page has settled: the sections above keep growing as
+        // their own status checks land, and the first scroll stopped short on
+        // an unrelated section. Not once the reader has scrolled themselves.
+        let moved = false;
+        const mark = () => { moved = true; };
+        ["wheel", "touchmove", "keydown"].forEach(ev => window.addEventListener(ev, mark, { once: true, passive: true }));
+        const follow = () => { if (!moved) target.scrollIntoView({ block: "start" }); };
+        if (window.ResizeObserver) {
+          const ro = new ResizeObserver(follow);
+          ro.observe(document.body);
+          setTimeout(() => ro.disconnect(), 3000);
+        } else {
+          [700, 1800].forEach(ms => setTimeout(follow, ms));
+        }
+      }
     } catch (_) { /* invalid hash — ignore */ }
   }
 
@@ -1678,6 +1869,8 @@ function renderAll(data) {
       w.querySelectorAll(".ds-dropdown").forEach(window.dsDropdownInit);
     }
   });
+  // The security check's model field becomes a picker (see crmEnhance()).
+  crmEnhance();
 
   // Wire array-of-scalars + map-of-scalars add/remove buttons via event
   // delegation on all wrappers. Re-attaching after every renderAll() is
@@ -2020,9 +2213,127 @@ async function onTestKeboola(btn) {
   }
 }
 
+// ── Security check model picker (artifacts.code_review.model) ─────────
+// The registry renders this leaf as a plain text input, which is still what
+// collectSection() posts. This turns it into a dropdown of the models the
+// configured AI provider offers (+ "Default" = empty, + "Other…" revealing
+// the text input) and a "Test model" button. The save itself goes through
+// POST /api/admin/server-config, which runs the same test call and refuses a
+// model that fails it; postPatch() shows that refusal as the save error.
+const CRM_API = "/api/admin/artifacts/code-review";
+const CRM_OTHER = "__other__";
+// The model list is fetched once per page load and reused across re-renders
+// (every save re-renders the form); saving the AI settings clears it.
+let crmModelsPromise = null;
+
+async function crmEnhance() {
+  const input = document.getElementById("f_artifacts_code_review_model");
+  if (!input || input.dataset.crmEnhanced) return;
+  input.dataset.crmEnhanced = "1";
+  const host = document.createElement("div");
+  host.className = "crm-picker";
+  host.innerHTML = '<span class="cfg-loading">Loading the models your AI provider offers…</span>';
+  input.parentNode.insertBefore(host, input);
+  const result = document.createElement("div");
+  result.className = "crm-result";
+  result.hidden = true;
+  input.insertAdjacentElement("afterend", result);
+
+  let data;
+  try {
+    crmModelsPromise = crmModelsPromise || fetch(CRM_API + "/models", { credentials: "include" }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+    data = await crmModelsPromise;
+  } catch (e) {
+    crmModelsPromise = null;
+    host.innerHTML = '<span class="crm-note">Could not load the model list (' + escHtml(e.message) + '). Type a model id below.</span>';
+    return;
+  }
+  const current = input.value.trim();
+  const opts = [{
+    value: "",
+    label: data.default_model
+      ? "Default — the model in AI settings (" + data.default_model + ")"
+      : "Default — the model in AI settings",
+  }];
+  (data.models || []).forEach(m => {
+    if (m && m.id && !opts.some(o => o.value === m.id)) opts.push({ value: String(m.id), label: String(m.label || m.id) });
+  });
+  opts.push({ value: CRM_OTHER, label: "Other…" });
+  const selected = opts.some(o => o.value === current && o.value !== CRM_OTHER) ? current : CRM_OTHER;
+
+  const native = '<select id="crm-select" class="ds-dropdown-native" aria-label="Security check model">' +
+    opts.map(o => '<option value="' + escHtml(o.value) + '"' + (o.value === selected ? " selected" : "") + '>' + escHtml(o.label) + '</option>').join("") +
+    '</select>';
+  host.innerHTML = native + dsDropdownMarkup("crm-select", opts, selected, "Security check model") +
+    '<button type="button" class="btn btn-secondary" id="crm-test-btn">Test model</button>';
+  const note = document.createElement("div");
+  note.className = "crm-note";
+  const provider = data.provider ? "the " + data.provider + " provider" : null;
+  note.textContent = !provider
+    ? "No AI provider is configured, so the security check cannot run yet. Set one in the AI settings first."
+    : (data.source === "provider"
+      ? "Models offered by " + provider + "."
+      : ((data.models || []).length
+        ? "Suggested models (" + provider + " could not list its models). Test a model before saving it."
+        : provider + " could not list its models. Pick Other… and type the model id, then test it."));
+  host.insertAdjacentElement("afterend", note);
+
+  input.placeholder = "Model id, exactly as the provider names it";
+  input.style.display = selected === CRM_OTHER ? "" : "none";
+  if (window.dsDropdownInit) host.querySelectorAll(".ds-dropdown").forEach(window.dsDropdownInit);
+
+  const sel = document.getElementById("crm-select");
+  sel.addEventListener("change", () => {
+    result.hidden = true;
+    if (sel.value === CRM_OTHER) {
+      input.style.display = "";
+      input.focus();
+    } else {
+      input.value = sel.value;
+      input.style.display = "none";
+    }
+  });
+  input.addEventListener("input", () => { result.hidden = true; });
+  document.getElementById("crm-test-btn").addEventListener("click", (e) => crmTest(e.currentTarget, input, result));
+}
+
+async function crmTest(btn, input, result) {
+  const model = input.value.trim();
+  btn.disabled = true;
+  result.hidden = false;
+  result.className = "crm-result";
+  result.textContent = "Testing " + (model || "the default model") + "…";
+  try {
+    const r = await fetch(CRM_API + "/test", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model }),
+    });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(window.apiDetailText(b.detail) || "HTTP " + r.status);
+    if (b.ok) {
+      result.className = "crm-result is-ok";
+      result.textContent = "✓ Works (" + b.provider + ", " + b.model + ", " + b.latency_ms + " ms).";
+    } else {
+      result.className = "crm-result is-error";
+      result.textContent = "✗ " + (b.detail || "The test call failed.");
+    }
+  } catch (e) {
+    result.className = "crm-result is-error";
+    result.textContent = "✗ The test could not run: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ── Save flow ─────────────────────────────────────────────────────────
 async function onSaveSection(section) {
   hideBanner();
+  if (section === "ai") crmModelsPromise = null;
   let patch;
   try { patch = collectSection(section); }
   catch (e) { showBanner(e.message, "error"); return; }
@@ -2185,8 +2496,11 @@ async function postPatch(section, patch, confirmDanger) {
       return;
     }
     showBanner(saveResultMessage(section, data), "success");
+    showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();
+    // The collector status card reads the live exporter target, not the form.
+    if (section === "observability") otlpStatusLoad();
   } catch (e) {
     showBanner(`Save failed: ${e.message}`, "error");
   }
@@ -2627,6 +2941,459 @@ async function supportSecretsSave(btn) {
 
 document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
 supportSecretsLoad();
+
+// ── Restart processes (spec 2026-09-29) ───────────────────────────────
+const PROC_API = "/api/admin/processes";
+const PROC_LABEL = { scheduler: "scheduler", worker: "worker", api: "API", gateway: "gateway" };
+let procServing = null;  // GET .../restarts `this_process`, null until loaded / on 501
+
+function procTargetsServing(target, lane) {
+  if (!procServing || target === "scheduler") return false;
+  if (!(procServing.roles || []).includes(target)) return false;
+  return !lane || (target === "worker" && (procServing.lanes || []).includes(lane));
+}
+
+function procConfirmText(target, lane) {
+  const who = target === "scheduler"
+    ? "The scheduler"
+    : `Every ${PROC_LABEL[target]} process${lane ? ` running the ${lane} lane` : ""}`;
+  let text = `${who} shuts down gracefully and its container starts it again, usually within a minute.`;
+  if (target === "scheduler") {
+    text += " The scheduler waits a minute after it starts before running jobs, then picks up every schedule as saved.";
+  }
+  if (target === "worker") {
+    text += " Running jobs get up to 45 seconds to finish; a job still running then is picked up again once its lease expires — cancel a hung job's run first.";
+  }
+  if (procTargetsServing(target, lane)) {
+    text += " This instance runs that in the same process as this page, so the page will be unavailable until it is back.";
+  }
+  return text;
+}
+
+function procConfirm(target, lane) {
+  document.getElementById("restart-title").textContent = `Restart ${PROC_LABEL[target]}?`;
+  document.getElementById("restart-sub").textContent = procConfirmText(target, lane);
+  return new Promise((resolve) => {
+    const modalEl = document.getElementById("restart-modal");
+    const btn = document.getElementById("restart-confirm-btn");
+    const cancelBtns = document.querySelectorAll('#restart-modal [data-close-modal]');
+    const onOk = () => { closeModal("restart-modal"); cleanup(); resolve(true); };
+    const onCancel = () => { cleanup(); resolve(false); };
+    const onBackdrop = (e) => { if (e.target === modalEl) { cleanup(); resolve(false); } };
+    function cleanup() {
+      btn.removeEventListener("click", onOk);
+      modalEl.removeEventListener("click", onBackdrop);
+      cancelBtns.forEach(b => b.removeEventListener("click", onCancel));
+    }
+    btn.addEventListener("click", onOk, { once: true });
+    modalEl.addEventListener("click", onBackdrop);
+    cancelBtns.forEach(b => b.addEventListener("click", onCancel, { once: true }));
+    openModal("restart-modal");
+  });
+}
+
+async function procRestart(target, lane) {
+  if (!(await procConfirm(target, lane))) return false;
+  try {
+    const r = await fetch(PROC_API + "/restart", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, lane: lane || null }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 429) {
+      const d = body.detail || {};
+      showBanner(`${d.message || "A restart was requested recently."} Try again in ${d.retry_after_seconds || "a few"}s.`, "error");
+      return false;
+    }
+    if (r.status === 501) {
+      showBanner("Restarting processes needs the Postgres app-state backend — restart the container from the host instead.", "error");
+      return false;
+    }
+    if (!r.ok) throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
+    showBanner(
+      body.affects_serving_process
+        ? `Restart of ${PROC_LABEL[target]} requested. This page's process restarts too — reload in about a minute.`
+        : `Restart of ${PROC_LABEL[target]} requested — it restarts within a minute.`,
+      "success"
+    );
+    setTimeout(procLoad, 15000);
+    procLoad();
+    return true;
+  } catch (e) {
+    showBanner(`Restart request failed: ${e.message}`, "error");
+    return false;
+  }
+}
+
+// After a save whose effect is `restart`: one button per process to bounce.
+// When this page's process serves every role, api/gateway/worker collapse
+// into one button — but a `worker` target stays a worker restart: it also
+// reaches a dedicated worker (e.g. an extraction-worker container) running
+// beside the all-role app, which an `api` restart would miss.
+function showRestartOffer(targets) {
+  const el = document.getElementById("cfg-restart-offer");
+  el.replaceChildren();
+  el.classList.remove("is-visible");
+  const list = Array.isArray(targets) ? targets.filter(t => PROC_LABEL[t]) : [];
+  if (!list.length || !procServing) return;
+  const buttons = [];
+  if (procServing.all_in_one) {
+    if (list.includes("scheduler")) buttons.push({ target: "scheduler", label: "Restart scheduler now" });
+    if (list.includes("worker")) buttons.push({ target: "worker", label: "Restart the app and workers now" });
+    else if (list.some(t => t !== "scheduler")) buttons.push({ target: "api", label: "Restart the app now" });
+  } else {
+    list.forEach(t => buttons.push({ target: t, label: `Restart ${PROC_LABEL[t]} now` }));
+  }
+  const msg = document.createElement("span");
+  msg.textContent = "This change applies once these processes restart:";
+  el.appendChild(msg);
+  buttons.forEach(({ target, label }) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-secondary";
+    b.textContent = label;
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      const ok = await procRestart(target, null);
+      if (ok) b.remove(); else b.disabled = false;
+      if (!el.querySelector("button[data-offer]")) el.classList.remove("is-visible");
+    });
+    b.dataset.offer = target;
+    el.appendChild(b);
+  });
+  el.classList.add("is-visible");
+}
+
+function procRenderHistory(requests) {
+  const el = document.getElementById("proc-history");
+  if (!requests.length) { el.textContent = "No restart requests yet."; return; }
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  ["Target", "Requested", "Answered by"].forEach(h => {
+    const th = document.createElement("th"); th.textContent = h; head.appendChild(th);
+  });
+  const tbody = table.createTBody();
+  requests.slice(0, 5).forEach(req => {
+    const row = tbody.insertRow();
+    row.insertCell().textContent = PROC_LABEL[req.target] + (req.lane ? ` (${req.lane})` : "");
+    row.insertCell().textContent = `${(req.requested_at || "").replace("T", " ").slice(0, 19)} by ${req.requested_by}`;
+    const cell = row.insertCell();
+    if (!(req.acks || []).length) cell.textContent = "no process has answered yet";
+    (req.acks || []).forEach(ack => {
+      const span = document.createElement("span");
+      span.className = "proc-ack";
+      span.textContent = `${ack.outcome === "restarting" ? "restarted" : "not restarted (no supervisor)"}: ${ack.process_id}`;
+      cell.appendChild(span);
+    });
+  });
+  el.replaceChildren(table);
+}
+
+async function procLoad() {
+  const status = document.getElementById("proc-status");
+  const actions = document.getElementById("proc-actions");
+  try {
+    const r = await fetch(PROC_API + "/restarts?limit=5", { credentials: "include" });
+    if (r.status === 501) {
+      status.className = "proc-meta";
+      status.textContent = "Needs the Postgres app-state backend. On this instance restart processes from the host (docker compose restart <service>).";
+      actions.hidden = true;
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const body = await r.json();
+    procServing = body.this_process || null;
+    const p = procServing || {};
+    status.className = "proc-meta";
+    status.textContent = `This page is served by ${p.process_id} (roles: ${(p.roles || []).join(", ")}${p.all_in_one ? " — single-process instance" : ""}).`
+      + (p.supervised ? "" : " It is not the main process of a container, so it will decline a restart.");
+    actions.hidden = false;
+    procRenderHistory(body.requests || []);
+  } catch (e) {
+    status.className = "proc-meta";
+    status.textContent = "Failed to load process restarts: " + e.message;
+  }
+}
+
+document.querySelectorAll("[data-proc-restart]").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const target = btn.dataset.procRestart;
+    const lane = target === "worker" ? (document.getElementById("proc-lane").value || null) : null;
+    btn.disabled = true;
+    try { await procRestart(target, lane); } finally { btn.disabled = false; }
+  });
+});
+procLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Workspace usage-telemetry vault headers, "Send test" and delivery status
+// (design 2026-09-26 §2). Presence from GET .../usage-telemetry/headers,
+// writes via PUT/DELETE .../headers (write-only, never echoed back). The
+// endpoint/scope/identity/events fields render generically as part of the
+// `artifacts` section above — this card is only the vault secret, the test
+// button and the read-only status.
+// ════════════════════════════════════════════════════════════════════════
+
+const USAGE_TELEMETRY_API = "/api/admin/artifacts/usage-telemetry";
+
+async function usageTelemetryHeadersLoad() {
+  const el = document.getElementById("usage-telemetry-headers-status");
+  if (!el) return;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/headers", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    el.innerHTML = s.has_value
+      ? '<span style="color: var(--ds-accent-success-ink);">✓ headers set</span> '
+        + '<button type="button" class="btn btn-secondary btn-sm" id="usage-telemetry-headers-inline-clear">Clear</button>'
+      : '<span style="color: var(--ds-text-muted);">— no headers set (collector needs none, or not yet configured)</span>';
+    const inlineClear = document.getElementById("usage-telemetry-headers-inline-clear");
+    if (inlineClear) inlineClear.addEventListener("click", () => usageTelemetryHeadersClear());
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load headers status: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function usageTelemetryHeadersSave(btn) {
+  const inp = document.getElementById("usage-telemetry-headers");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No headers entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/headers", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store usage-telemetry headers.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";  // don't let the secret linger in the DOM
+    showBanner("Usage-telemetry headers saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save usage-telemetry headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    usageTelemetryHeadersLoad();
+    usageTelemetryStatusLoad();
+  }
+}
+
+async function usageTelemetryHeadersClear(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/headers", { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Usage-telemetry headers cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear usage-telemetry headers: " + e.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+    usageTelemetryHeadersLoad();
+    usageTelemetryStatusLoad();
+  }
+}
+
+async function usageTelemetryTest(btn) {
+  const out = document.getElementById("usage-telemetry-test-result");
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = "Sending…";
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/test", { method: "POST", credentials: "include" });
+    if (!r.ok) {
+      const detail = (await r.json().catch(() => ({}))).detail;
+      throw new Error((detail && (detail.error || detail.message)) || detail || "HTTP " + r.status);
+    }
+    const s = await r.json();
+    out.innerHTML = s.ok
+      ? '<span class="badge badge--success">ok</span> HTTP ' + s.status_code + " (" + s.duration_ms + "ms)"
+      : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
+  } catch (e) {
+    out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
+  } finally {
+    btn.disabled = false;
+    usageTelemetryStatusLoad();
+  }
+}
+
+async function usageTelemetryStatusLoad() {
+  const el = document.getElementById("usage-telemetry-status");
+  if (!el) return;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/status", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    const paused = s.paused
+      ? '<span class="badge badge--danger">paused</span> '
+      : "";
+    el.innerHTML =
+      "<strong>Status:</strong> " + paused
+      + (s.enabled ? '<span class="badge badge--success">enabled</span>' : '<span style="color: var(--ds-text-muted);">disabled</span>')
+      + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
+      + " · headers: " + (s.headers_set ? "set" : "unset")
+      + " · backlog: " + (s.backlog ?? 0)
+      + (s.oldest_pending_at ? " (oldest " + escHtml(s.oldest_pending_at) + ")" : "")
+      + " · last success: " + escHtml(s.last_success_at || "never")
+      + (s.rejected_records ? " · rejected by collector: " + escHtml(String(s.rejected_records)) : "")
+      + (s.last_error ? " · last error: " + escHtml(s.last_error) : "");
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load status: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+document.getElementById("usage-telemetry-headers-save-btn").addEventListener("click", (e) => usageTelemetryHeadersSave(e.currentTarget));
+document.getElementById("usage-telemetry-headers-clear-btn").addEventListener("click", (e) => usageTelemetryHeadersClear(e.currentTarget));
+document.getElementById("usage-telemetry-test-btn").addEventListener("click", (e) => usageTelemetryTest(e.currentTarget));
+usageTelemetryHeadersLoad();
+usageTelemetryStatusLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Trace export (OTLP) — the `otlp/headers` vault row, "Send test" and the
+// export posture (TEAG-176). The content-export policy is display-only:
+// consent to export content is recorded in instance.yaml, never here.
+// ════════════════════════════════════════════════════════════════════════
+
+const OTLP_API = "/api/admin/observability";
+
+async function otlpStatusLoad() {
+  const el = document.getElementById("otlp-export-status");
+  const policyEl = document.getElementById("otlp-content-policy");
+  if (!el) return;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-status", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    const source = {
+      instance: '<span class="badge badge--success">instance</span>',
+      environment: '<span class="badge badge--warn">environment (deprecated)</span>',
+    }[s.source] || '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
+    const headers = !s.headers_set
+      ? "unset"
+      : s.headers_valid
+        ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
+        : s.source === "environment"
+          ? '<span style="color: var(--ds-accent-danger-ink);">set, but not a sendable header set</span>'
+          : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
+    const headersNote = s.source === "environment"
+      ? ' <span style="color: var(--ds-text-muted);">(from <code>OTEL_EXPORTER_OTLP_*HEADERS</code>; the headers stored here apply once the endpoint is set in the instance)</span>'
+      : "";
+    el.className = "";
+    el.innerHTML =
+      "<strong>Collector:</strong> " + source
+      + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
+      + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
+      + " · headers: " + headers + headersNote;
+    const p = s.content_export || {};
+    const mode = p.mode === p.requested_mode
+      ? "<code>" + escHtml(p.mode || "off") + "</code>"
+      : "<code>" + escHtml(p.mode || "off") + "</code> (requested <code>" + escHtml(p.requested_mode || "") + "</code>)";
+    const approval = p.approved_by
+      ? " · approved by " + escHtml(p.approved_by) + (p.approved_at ? " on " + escHtml(p.approved_at) : "")
+      : "";
+    const warnings = (p.warnings || [])
+      .map((w) => '<div><span class="badge badge--warn">warning</span> ' + escHtml(w) + "</div>")
+      .join("");
+    policyEl.className = "";
+    policyEl.innerHTML =
+      "<strong>Content export:</strong> " + mode
+      + (p.placement ? " · placement: <code>" + escHtml(p.placement) + "</code>" : "")
+      + approval
+      + " · basis: " + (p.basis_recorded ? "recorded" : "none")
+      + (p.workloads && p.workloads.length ? " · workloads: " + escHtml(p.workloads.join(", ")) : "")
+      + ' <span style="color: var(--ds-text-muted);">— read-only here; change it in <code>instance.yaml</code> (<code>observability.content_export</code>)</span>'
+      + warnings;
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load trace export status: ' + escHtml(e.message) + "</span>";
+    if (policyEl) { policyEl.className = ""; policyEl.textContent = ""; }
+  }
+}
+
+async function otlpHeadersSave(btn) {
+  const inp = document.getElementById("otlp-headers");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No headers entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-headers", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store trace export headers.", "error");
+      return;
+    }
+    if (r.status === 422) {
+      showBanner("Those headers are not a valid key=value list of safe HTTP headers.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";  // don't let the secret linger in the DOM
+    showBanner("Trace export headers saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save trace export headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    otlpStatusLoad();
+  }
+}
+
+async function otlpHeadersClear(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-headers", { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Trace export headers cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear trace export headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    otlpStatusLoad();
+  }
+}
+
+async function otlpTest(btn) {
+  const out = document.getElementById("otlp-test-result");
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = "Sending…";
+  try {
+    const r = await fetch(OTLP_API + "/otlp-test", { method: "POST", credentials: "include" });
+    if (r.status === 429) throw new Error("hourly test limit reached — try again later");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    out.innerHTML = s.ok
+      ? '<span class="badge badge--success">ok</span> ' + escHtml(s.endpoint_host || "") + " HTTP " + s.status_code + " (" + s.duration_ms + "ms)"
+      : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
+  } catch (e) {
+    out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("otlp-headers-save-btn").addEventListener("click", (e) => otlpHeadersSave(e.currentTarget));
+document.getElementById("otlp-headers-clear-btn").addEventListener("click", (e) => otlpHeadersClear(e.currentTarget));
+document.getElementById("otlp-test-btn").addEventListener("click", (e) => otlpTest(e.currentTarget));
+otlpStatusLoad();
 
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +

@@ -26,6 +26,7 @@ belongs in the edit loop instead:
 * ``ResourceType`` member without a ``ResourceTypeSpec`` in ``RESOURCE_TYPES``
 * user-visible change without a ``changelog.d/`` CHANGELOG fragment
 * a NEW boolean scope flag in a CLI command (command-UX standard)
+* the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
@@ -45,10 +46,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import io
 import json
 import re
 import subprocess
 import sys
+import tokenize
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -60,6 +64,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_TYPES_PATH = "app/resource_types.py"
 CHANGELOG_PATH = "CHANGELOG.md"
 FRAGMENTS_DIR = "changelog.d"
+
+# The SPA's API types are GENERATED from the OpenAPI snapshot by
+# `pnpm --dir web gen:api`, and CI's web job asserts the committed copy is
+# current. Nothing else pairs them, so a backend PR that refreshes the
+# snapshot alone lands on `main` already drifted — and the failure then
+# surfaces on the next unrelated PR, in the merge queue, where the merged
+# tree is built for the first time (#2863 → #2789).
+OPENAPI_SNAPSHOT_PATH = "tests/snapshots/openapi.json"
+SPA_API_TYPES_PATH = "web/src/api/schema.d.ts"
 
 # Trees whose change is user-visible for CHANGELOG purposes. `tests/`, `docs/`,
 # `scripts/`, `.claude/` and any Markdown are deliberately outside.
@@ -121,6 +134,16 @@ class Finding:
     def render(self) -> str:
         return f"{self.file}:{self.line}: [{self.severity}] {self.rule}\n    {self.message}\n    mirror: {self.mirror}"
 
+    def annotation(self) -> str:
+        level = "error" if self.severity == BLOCKING else "warning"
+        title = _annotation_escape(self.rule).replace(":", "%3A").replace(",", "%2C")
+        body = _annotation_escape(f"{self.message}\nmirror: {self.mirror}")
+        return f"::{level} file={self.file},line={self.line},title={title}::{body}"
+
+
+def _annotation_escape(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
 
 # ---------------------------------------------------------------------------
 # diff plumbing
@@ -159,6 +182,72 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
             lineno += 1
 
     return added
+
+
+# ---------------------------------------------------------------------------
+# check: OpenAPI snapshot ↔ generated SPA API types
+# ---------------------------------------------------------------------------
+
+
+# `openapi-typescript` turns the whole document into declarations — today
+# `paths`, `components`, `webhooks`, `$defs` and the `operations` derived from
+# them, and whatever a later version of the spec adds. Only this handful of
+# top-level keys provably yields no output, so they are the exception list and
+# everything else counts as schema: a key nobody has considered yet then errs
+# towards asking for a regeneration, which costs one command that may turn out
+# empty, rather than waving through drift that lands on `main`.
+NON_TYPE_BEARING_SNAPSHOT_KEYS = frozenset({"info", "servers", "tags", "externalDocs", "security"})
+
+
+def _type_bearing(snapshot: str) -> object | None:
+    """The part of an OpenAPI snapshot the type generator turns into output.
+
+    `None` means "could not tell" — unparseable, or not an object — which the
+    caller treats as a reason to demand regeneration rather than to excuse it.
+    """
+    try:
+        document = json.loads(snapshot)
+    except ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    return {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
+
+
+def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
+    """Refreshing the OpenAPI snapshot must regenerate the SPA's API types.
+
+    Diff-scoped by necessity: the two files can only be compared exactly by
+    running the generator, which needs node, and this verifier is stdlib-only
+    and runs before the venv. Pairing them in the diff is the decidable half,
+    and it is the half that fails in practice — the drift has always come from
+    a snapshot refreshed on its own, never from types regenerated against
+    nothing. The one exception is read out of the snapshot itself: when the
+    refresh moved only keys the generator emits nothing for, regeneration has
+    nothing to write and the pair is not required to move together.
+    """
+    if OPENAPI_SNAPSHOT_PATH not in changed_paths:
+        return []
+    if SPA_API_TYPES_PATH in changed_paths:
+        return []
+    before, after = _type_bearing(snapshot_before), _type_bearing(snapshot_after)
+    if before is not None and before == after:
+        return []
+    return [
+        Finding(
+            file=OPENAPI_SNAPSHOT_PATH,
+            line=1,
+            severity=BLOCKING,
+            rule="OpenAPI snapshot refreshed → regenerate the SPA's API types",
+            message=(
+                f"{OPENAPI_SNAPSHOT_PATH} changed but {SPA_API_TYPES_PATH}, which is generated "
+                f"from it, did not. Run `make update-openapi-snapshot` (it regenerates both) or "
+                f"`pnpm --dir web gen:api`, and commit the result. Left undone, CI's web job fails "
+                f"on the merge-queue build of some later PR rather than on this one."
+            ),
+            mirror=SPA_API_TYPES_PATH,
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -611,6 +700,380 @@ def _route_path(decorator: ast.expr) -> str | None:
     return first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
 
 
+_PYTHON_DIRECTIVE_RE = re.compile(
+    r"^#(?:!|\s*(?:noqa|type:\s*ignore|pragma\b|nosec|fmt:|isort:|pyright:|mypy:|pylint:|-\*-\s*coding))"
+)
+_DIRECTIVE_RE = re.compile(
+    r"^\s*#!|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
+    r"shellcheck\s|#\s*syntax=|yaml-language-server:|tflint-ignore|SPDX-License-Identifier|^\s*///\s*<reference"
+)
+_HASH = re.compile(r"^\s*#")
+_SLASH = re.compile(r"^\s*(?://|/\*|\{/\*)")
+_WHOLE_LINE_COMMENT_BY_SUFFIX = {
+    ".ts": _SLASH,
+    ".tsx": _SLASH,
+    ".js": _SLASH,
+    ".jsx": _SLASH,
+    ".mjs": _SLASH,
+    ".cjs": _SLASH,
+    ".css": re.compile(r"^\s*/\*"),
+    ".scss": re.compile(r"^\s*(?://|/\*)"),
+    ".sh": _HASH,
+    ".bash": _HASH,
+    ".yml": _HASH,
+    ".yaml": _HASH,
+    ".toml": _HASH,
+    ".py": _HASH,
+    ".tf": re.compile(r"^\s*(?:#|//|/\*)"),
+    ".sql": re.compile(r"^\s*--"),
+    ".html": re.compile(r"^\s*(?:<!--|\{#)"),
+    ".j2": re.compile(r"^\s*(?:<!--|\{#)"),
+    ".jinja": re.compile(r"^\s*(?:<!--|\{#)"),
+}
+_COMMENT_SCAN_SKIPPED = ("/vendor/", ".min.", "web/src/api/schema.d.ts")
+
+_CLOUD_EXEMPT_PREFIXES = ("connectors/", "tests/", "infra/", "scripts/")
+_CLOUD_SEAM_FILES = frozenset({"src/object_store.py"})
+_CLOUD_IMPORT_RE = re.compile(
+    r"^\s*(?:import|from)\s+(google\.cloud|google\.auth|google\.api_core|googleapiclient|"
+    r"boto3|botocore|aioboto3|aiobotocore|azure)\b"
+)
+_CLOUD_ENDPOINT_RE = re.compile(r"metadata\.google\.internal|169\.254\.169\.254")
+_CLOUD_PACKAGE_RE = re.compile(
+    r"[\"'](google-cloud-[\w-]+|google-api-python-client|google-auth|boto3|botocore|aioboto3|aiobotocore|azure-[\w-]+)"
+)
+
+TIER_ZERO_ENV = frozenset(
+    {
+        "DATA_DIR",
+        "STATE_DIR",
+        "CONFIG_DIR",
+        "DATABASE_URL",
+        "AGNES_VAULT_KEY",
+        "AGNES_OAUTH_ENC_KEY",
+        "AGNES_ROLE",
+        "AGNES_WORKER_LANES",
+        "AGNES_COORDINATION_BACKEND",
+        "AGNES_REDIS_URL",
+        "JWT_SECRET_KEY",
+        "SESSION_SECRET",
+        "AGNES_BOOTSTRAP_TOKEN",
+    }
+)
+ENV_TEMPLATE_PATH = "config/.env.template"
+_ENV_READ_PREFIXES = ("app/", "src/", "services/", "connectors/")
+_ENV_CALL_RE = re.compile(r"\bos\.(?:environ\.get|getenv|environ\.setdefault)\(\s*([^,)]*)")
+_ENV_SUBSCRIPT_RE = re.compile(r"\bos\.environ\[\s*([^\]]*)\](?!\s*=[^=])")
+_ENV_LITERAL_RE = re.compile(r"""^["']([A-Za-z_][A-Za-z0-9_]*)["']$""")
+_ENV_TEMPLATE_ENTRY_RE = re.compile(r"^\s*#?\s*([A-Z][A-Z0-9_]*)=")
+
+
+def _python_comment_lines(source: str) -> dict[int, str] | None:
+    try:
+        return {
+            token.start[0]: token.string
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT
+        }
+    except (tokenize.TokenError, SyntaxError):
+        return None
+
+
+def _comment_pattern(path: str) -> re.Pattern[str] | None:
+    name = path.rsplit("/", 1)[-1]
+    if name.startswith("Dockerfile"):
+        return _HASH
+    suffix = "." + name.rsplit(".", 1)[-1] if "." in name else ""
+    return _WHOLE_LINE_COMMENT_BY_SUFFIX.get(suffix)
+
+
+def _added_comment_lines(path: str, lines: list[tuple[int, str]], source: str | None) -> list[int]:
+    if path.endswith(".py") and source is not None:
+        comments = _python_comment_lines(source)
+        if comments is not None:
+            return [n for n, _ in lines if n in comments and not _PYTHON_DIRECTIVE_RE.match(comments[n])]
+    pattern = _comment_pattern(path)
+    if pattern is None:
+        return []
+    return [n for n, text in lines if pattern.match(text) and not _DIRECTIVE_RE.search(text)]
+
+
+def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if any(marker in path for marker in _COMMENT_SCAN_SKIPPED):
+            continue
+        hits = _added_comment_lines(path, lines, sources.get(path))
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:15]) + (", …" if len(hits) > 15 else "")
+        noun = "line" if len(hits) == 1 else "lines"
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Added code carries no comments",
+                message=(
+                    f"{len(hits)} added comment {noun} ({shown}). Make the code say it through names and "
+                    f"structure and put the why in the PR description. Runtime docstrings and tool "
+                    f"directives (`# noqa`, `# type: ignore[...]`) are not comments."
+                ),
+                mirror='CLAUDE.md → "No comments in code"',
+            )
+        )
+    return findings
+
+
+_CLOUD_MODULE_PREFIXES = (
+    "google.cloud",
+    "google.auth",
+    "google.api_core",
+    "googleapiclient",
+    "boto3",
+    "botocore",
+    "aioboto3",
+    "aiobotocore",
+    "azure",
+)
+
+
+def _parse(source: str | None) -> ast.Module | None:
+    if source is None:
+        return None
+    try:
+        return ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _first_added_line(start: int, end: int | None, added_linenos: set[int]) -> int | None:
+    return next((n for n in range(start, (end or start) + 1) if n in added_linenos), None)
+
+
+def _first_added_in(spans: list[tuple[int, int | None]], added_linenos: set[int]) -> int | None:
+    hits = [n for start, end in spans if (n := _first_added_line(start, end, added_linenos)) is not None]
+    return min(hits) if hits else None
+
+
+def _cloud_module(name: str) -> bool:
+    return any(name == prefix or name.startswith(prefix + ".") for prefix in _CLOUD_MODULE_PREFIXES)
+
+
+def _cloud_signals_of(node: ast.AST) -> list[tuple[str, list[tuple[int, int | None]]]]:
+    if isinstance(node, ast.Import):
+        return [(alias.name, [(alias.lineno, alias.end_lineno)]) for alias in node.names if _cloud_module(alias.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        if _cloud_module(node.module):
+            return [(node.module, [(node.lineno, node.lineno)])]
+        return [
+            (f"{node.module}.{alias.name}", [(node.lineno, node.lineno), (alias.lineno, alias.end_lineno)])
+            for alias in node.names
+            if _cloud_module(f"{node.module}.{alias.name}")
+        ]
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        endpoint = _CLOUD_ENDPOINT_RE.search(node.value)
+        return [(endpoint.group(0), [(node.lineno, node.end_lineno)])] if endpoint else []
+    return []
+
+
+def _python_cloud_signals(lines: list[tuple[int, str]], source: str | None) -> list[tuple[int, str]]:
+    tree = _parse(source)
+    if tree is None:
+        return [
+            (n, m.group(1) if m.lastindex else m.group(0))
+            for n, text in lines
+            if (m := _CLOUD_IMPORT_RE.match(text) or _CLOUD_ENDPOINT_RE.search(text))
+        ]
+    added_linenos = {n for n, _ in lines}
+    signals: dict[int, str] = {}
+    for node in ast.walk(tree):
+        for signal, spans in _cloud_signals_of(node):
+            lineno = _first_added_in(spans, added_linenos)
+            if lineno is not None:
+                signals.setdefault(lineno, signal)
+    return sorted(signals.items())
+
+
+def check_cloud_provider_dependencies(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str] | None = None
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if path == "pyproject.toml":
+            signals = [(n, m.group(1)) for n, text in lines if (m := _CLOUD_PACKAGE_RE.search(text))]
+        elif path.endswith(".py") and not path.startswith(_CLOUD_EXEMPT_PREFIXES) and path not in _CLOUD_SEAM_FILES:
+            signals = _python_cloud_signals(lines, (sources or {}).get(path))
+        else:
+            continue
+        for lineno, signal in signals:
+            findings.append(
+                Finding(
+                    file=path,
+                    line=lineno,
+                    severity=WARN,
+                    rule="New cloud-provider dependency needs approval and an on-prem outcome",
+                    message=(
+                        f"`{signal}` ties this code to one cloud provider. It needs explicit approval, and the "
+                        f"PR description must say how on-prem gets the feature: the same code path through a "
+                        f"portable seam, an alternative behind the same interface, or deliberately unavailable "
+                        f"on-prem with a clean failure. A data-source connector belongs under connectors/."
+                    ),
+                    mirror='PR description + CLAUDE.md → "Cloud-agnostic by default — on-prem parity"',
+                )
+            )
+    return findings
+
+
+@dataclass(frozen=True)
+class _OsBindings:
+    os: frozenset[str]
+    getenv: frozenset[str]
+    environ: frozenset[str]
+
+
+def _os_bindings(tree: ast.Module) -> _OsBindings:
+    os_names, getenv_names, environ_names = {"os"}, set(), set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            os_names.update(alias.asname or alias.name for alias in node.names if alias.name == "os")
+        elif isinstance(node, ast.ImportFrom) and node.module == "os" and not node.level:
+            for alias in node.names:
+                if alias.name == "getenv":
+                    getenv_names.add(alias.asname or alias.name)
+                elif alias.name == "environ":
+                    environ_names.add(alias.asname or alias.name)
+    return _OsBindings(frozenset(os_names), frozenset(getenv_names), frozenset(environ_names))
+
+
+def _is_environ(node: ast.AST, bindings: _OsBindings) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in bindings.environ
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id in bindings.os
+    )
+
+
+def _env_read_signal(node: ast.AST, bindings: _OsBindings) -> tuple[ast.expr, ast.expr | None] | None:
+    if isinstance(node, ast.Call):
+        func = node.func
+        is_read = (
+            (
+                isinstance(func, ast.Attribute)
+                and func.attr in {"get", "setdefault"}
+                and _is_environ(func.value, bindings)
+            )
+            or (
+                isinstance(func, ast.Attribute)
+                and func.attr == "getenv"
+                and isinstance(func.value, ast.Name)
+                and func.value.id in bindings.os
+            )
+            or (isinstance(func, ast.Name) and func.id in bindings.getenv)
+        )
+        if not is_read:
+            return None
+        keyword = next((kw.value for kw in node.keywords if kw.arg == "key"), None)
+        return func, node.args[0] if node.args else keyword
+    if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _is_environ(node.value, bindings):
+        return node.value, node.slice
+    if (
+        isinstance(node, ast.AugAssign)
+        and isinstance(node.target, ast.Subscript)
+        and _is_environ(node.target.value, bindings)
+    ):
+        return node.target.value, node.target.slice
+    return None
+
+
+def _python_env_reads(tree: ast.Module) -> list[tuple[list[tuple[int, int | None]], str | None]]:
+    bindings = _os_bindings(tree)
+    reads: list[tuple[list[tuple[int, int | None]], str | None]] = []
+    for node in ast.walk(tree):
+        signal = _env_read_signal(node, bindings)
+        if signal is None:
+            continue
+        operation, argument = signal
+        spans = [(operation.lineno, operation.end_lineno)]
+        if argument is not None:
+            spans.append((argument.lineno, argument.end_lineno))
+        name = argument.value if isinstance(argument, ast.Constant) and isinstance(argument.value, str) else None
+        reads.append((spans, name))
+    return reads
+
+
+def env_names_read(path: str, content: str) -> set[str]:
+    if path == ENV_TEMPLATE_PATH:
+        return {m.group(1) for line in content.splitlines() if (m := _ENV_TEMPLATE_ENTRY_RE.match(line))}
+    tree = _parse(content) if path.endswith(".py") else None
+    if tree is None:
+        return set()
+    return {name for _, name in _python_env_reads(tree) if name is not None}
+
+
+def _env_read_names(text: str) -> list[str | None]:
+    names: list[str | None] = []
+    for match in [*_ENV_CALL_RE.finditer(text), *_ENV_SUBSCRIPT_RE.finditer(text)]:
+        literal = _ENV_LITERAL_RE.match(match.group(1).strip())
+        names.append(literal.group(1) if literal else None)
+    return names
+
+
+def _added_env_reads(lines: list[tuple[int, str]], source: str | None) -> list[tuple[int, str | None]]:
+    tree = _parse(source)
+    if tree is None:
+        return [(n, name) for n, text in lines for name in _env_read_names(text)]
+    added_linenos = {n for n, _ in lines}
+    reads: list[tuple[int, str | None]] = []
+    for spans, name in _python_env_reads(tree):
+        lineno = _first_added_in(spans, added_linenos)
+        if lineno is not None:
+            reads.append((lineno, name))
+    return sorted(reads, key=lambda read: read[0])
+
+
+def _env_finding(path: str, lineno: int, name: str | None) -> Finding:
+    subject = f"`{name}`" if name else "an environment variable with a computed name"
+    return Finding(
+        file=path,
+        line=lineno,
+        severity=WARN,
+        rule="New setting or secret → instance.yaml overlay or vault, not an environment variable",
+        message=(
+            f"This adds {subject} as a configuration source. A setting is an `instance.yaml` key read with "
+            f"`get_value(...)` on every call and editable in /admin/server-config; a secret is a vault row "
+            f"read with `system_secrets_repo().get(...)`. Only tier-0 bootstrap values stay in the "
+            f"environment, and the PR description says why."
+        ),
+        mirror='app/instance_config.py get_value / CLAUDE.md → "New configuration values and secrets"',
+    )
+
+
+def check_new_env_reads(
+    added: dict[str, list[tuple[int, str]]],
+    is_existing: Callable[[str], bool],
+    sources: dict[str, str] | None = None,
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if path == ENV_TEMPLATE_PATH:
+            for lineno, text in lines:
+                entry = _ENV_TEMPLATE_ENTRY_RE.match(text)
+                if entry and entry.group(1) not in TIER_ZERO_ENV and not is_existing(entry.group(1)):
+                    findings.append(_env_finding(path, lineno, entry.group(1)))
+            continue
+        if not path.endswith(".py") or not path.startswith(_ENV_READ_PREFIXES):
+            continue
+        for lineno, name in _added_env_reads(lines, (sources or {}).get(path)):
+            if name is not None and (name in TIER_ZERO_ENV or is_existing(name)):
+                continue
+            findings.append(_env_finding(path, lineno, name))
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # git glue
 # ---------------------------------------------------------------------------
@@ -633,6 +1096,13 @@ def _git_or_empty(*args: str) -> str:
         return ""
 
 
+def _read_or_empty(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def _resolve_base(explicit: str | None) -> str:
     if explicit:
         _git("rev-parse", "--verify", explicit)  # raises → exit 2 upstream
@@ -651,7 +1121,7 @@ def _added_from_untracked(paths: list[str]) -> dict[str, list[tuple[int, str]]]:
     added: dict[str, list[tuple[int, str]]] = {}
     for path in paths:
         candidate = REPO_ROOT / path
-        if not candidate.is_file() or candidate.suffix not in {".py", ".md"}:
+        if not candidate.is_file() or candidate.suffix not in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}:
             continue
         try:
             text = candidate.read_text(encoding="utf-8", errors="ignore")
@@ -670,7 +1140,35 @@ def _version_bumped(base: str) -> bool:
     return before.group(1) != after.group(1)
 
 
-def collect_findings(base: str) -> list[Finding]:
+def _env_name_exists_at(base: str) -> Callable[[str], bool]:
+    cache: dict[str, bool] = {}
+
+    def exists(name: str) -> bool:
+        if name not in cache:
+            hits = _git_or_empty(
+                "grep",
+                "-l",
+                "-w",
+                "-F",
+                "-e",
+                name,
+                base,
+                "--",
+                "app",
+                "src",
+                "services",
+                "connectors",
+                "cli",
+                "config",
+            )
+            paths = [line.split(":", 1)[1] for line in hits.splitlines() if ":" in line]
+            cache[name] = any(name in env_names_read(path, _git_or_empty("show", f"{base}:{path}")) for path in paths)
+        return cache[name]
+
+    return exists
+
+
+def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Finding]:
     """Run every check against the working tree as of ``base``."""
     changed = [p for p in _git_or_empty("diff", "--name-only", base).splitlines() if p.strip()]
     untracked = _untracked_files()
@@ -684,6 +1182,15 @@ def collect_findings(base: str) -> list[Finding]:
         candidate = REPO_ROOT / path
         if candidate.is_file() and candidate.suffix == ".py":
             sources[path] = candidate.read_text(encoding="utf-8", errors="ignore")
+
+    order = {BLOCKING: 0, WARN: 1}
+    agent_rule_findings = [
+        *check_code_comments(added, sources),
+        *check_cloud_provider_dependencies(added, sources),
+        *check_new_env_reads(added, _env_name_exists_at(base), sources),
+    ]
+    if agent_rules_only:
+        return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
 
     resource_types_file = REPO_ROOT / RESOURCE_TYPES_PATH
     changelog_file = REPO_ROOT / CHANGELOG_PATH
@@ -705,11 +1212,16 @@ def collect_findings(base: str) -> list[Finding]:
             added_fragments=added_fragments,
             version_bumped=_version_bumped(base),
         )
+    findings += check_openapi_spa_types(
+        changed_paths,
+        _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
+        _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
+    )
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
+    findings += agent_rule_findings
 
-    order = {BLOCKING: 0, WARN: 1}
     return sorted(findings, key=lambda f: (order[f.severity], f.file, f.line))
 
 
@@ -721,11 +1233,19 @@ def main(argv: list[str] | None = None) -> int:
         help="Base ref (default: merge-base with origin/main). `--base HEAD` checks only uncommitted work.",
     )
     parser.add_argument("--json", action="store_true", help="Machine-readable output.")
+    parser.add_argument(
+        "--agent-rules",
+        action="store_true",
+        help="Run only the agent-rule checks: added comments, cloud-provider dependencies, new environment reads.",
+    )
+    parser.add_argument(
+        "--annotations", action="store_true", help="Print findings as GitHub Actions workflow annotations."
+    )
     args = parser.parse_args(argv)
 
     try:
         base = _resolve_base(args.base)
-        findings = collect_findings(base)
+        findings = collect_findings(base, agent_rules_only=args.agent_rules)
     except subprocess.CalledProcessError as exc:
         print(f"verify-syncmap: git failed: {exc.stderr or exc}", file=sys.stderr)
         return 2
@@ -744,8 +1264,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     for finding in findings:
-        print(finding.render())
-        print()
+        if args.annotations:
+            print(finding.annotation())
+        else:
+            print(finding.render())
+            print()
 
     warns = len(findings) - len(blocking)
     print(f"verify-syncmap: {len(blocking)} blocking, {warns} warning (base {base})")

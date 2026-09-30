@@ -32,6 +32,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from connectors.sharepoint.crawler import PLAN_FORMAT_VERSION
+
 BASE = "/api/admin/sharepoint/connections"
 
 
@@ -62,8 +64,8 @@ def _self_signed_pem() -> str:
         .issuer_name(issuer)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+        .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
     cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -359,6 +361,36 @@ class TestSiteByUrl:
         self._mock_graph(monkeypatch, handler)
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="drives-403")
+        r = c.get(
+            f"{BASE}/{conn_id}/tree",
+            params={"site_id": "s1", "drive_id": "d1"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "sharepoint_graph_error"
+
+    def test_site_level_403_is_a_typed_not_granted_error(self, seeded_app, monkeypatch):
+        """Listing a NAMED site's drives and getting a 403 is that site's
+        missing grant — typed like the by-URL case, so "Test connection"
+        can tell a revoked grant from throttling or an outage (#2952)."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, json={"error": {"code": "accessDenied"}})
+
+        self._mock_graph(monkeypatch, handler)
+        c = seeded_app["client"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="site-403")
+        r = c.get(f"{BASE}/{conn_id}/tree", params={"site_id": "s1"}, headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "sharepoint_site_not_granted"
+
+    def test_site_level_non_403_keeps_the_generic_graph_error(self, seeded_app, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"error": {"code": "throttled"}})
+
+        self._mock_graph(monkeypatch, handler)
+        c = seeded_app["client"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="site-429")
         r = c.get(f"{BASE}/{conn_id}/tree", params={"site_id": "s1"}, headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 502, r.text
         assert r.json()["detail"]["error"] == "sharepoint_graph_error"
@@ -1330,7 +1362,7 @@ class TestAnonymizationDeclaredField:
             def list_recent(self, limit=1):
                 return [{"anonymization": {"declared": True, "scopes": {collection_id: {"docs_anonymized": 3}}}}]
 
-        monkeypatch.setattr("src.repositories.facts_ingest_runs_repo", lambda: _FakeRunsRepo())
+        monkeypatch.setattr("src.repositories.graph_ingest_runs_repo", lambda: _FakeRunsRepo())
 
         listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token))
         row = listed.json()["items"][0]
@@ -1357,7 +1389,7 @@ class TestAnonymizationDeclaredField:
             def list_recent(self, limit=1):
                 return [{"anonymization": {"declared": True, "scopes": {collection_id: {"docs_anonymized": 3}}}}]
 
-        monkeypatch.setattr("src.repositories.facts_ingest_runs_repo", lambda: _FakeRunsRepo())
+        monkeypatch.setattr("src.repositories.graph_ingest_runs_repo", lambda: _FakeRunsRepo())
 
         listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token))
         row = listed.json()["items"][0]
@@ -1365,7 +1397,7 @@ class TestAnonymizationDeclaredField:
         assert row["anonymization_declared"] is False
 
     def test_run_report_lookup_failure_degrades_to_not_declared(self, seeded_app, monkeypatch):
-        """`facts_ingest_runs_repo()` raising (PG-only repo on a
+        """`graph_ingest_runs_repo()` raising (PG-only repo on a
         DuckDB-backed instance, per the A3 ratchet) must never 500 the
         wizard's scope listing — it degrades to "nothing declared yet"."""
         c = seeded_app["client"]
@@ -1381,7 +1413,7 @@ class TestAnonymizationDeclaredField:
         def _boom():
             raise RuntimeError("requires_postgres_backend")
 
-        monkeypatch.setattr("src.repositories.facts_ingest_runs_repo", _boom)
+        monkeypatch.setattr("src.repositories.graph_ingest_runs_repo", _boom)
 
         listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token))
         assert listed.status_code == 200
@@ -2280,7 +2312,7 @@ class TestFactsExtractionTrigger:
         r = c.post(self.FACTS_EXTRACT.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "facts_extraction_disabled"
-        assert "facts.enabled" in r.json()["detail"]["message"]
+        assert "graph.enabled" in r.json()["detail"]["message"]
 
     def test_happy_path_enqueues_the_exact_payload_shape(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_FACTS_CONFIG))
@@ -2570,7 +2602,7 @@ class TestAclSnapshotFailsCleanOnDuckDB:
 class TestConsolidateCollectionsFailsCleanOnDuckDB:
     """Collection consolidation (`POST .../collections/consolidate`) is
     PG-only by construction — it touches `corpus_file_sources` / `claims` /
-    `fact_alias_sources`, themselves PG-only (A3 ratchet). The happy path
+    `node_alias_sources`, themselves PG-only (A3 ratchet). The happy path
     (preview counts, the real merge, grants union, soft-delete) lives in
     tests/db_pg/test_sharepoint_collection_consolidate_route_pg.py; this
     suite (the DuckDB-backed default here) only proves the typed 501 —
@@ -3181,6 +3213,41 @@ class TestExtractionTrigger:
         assert r.status_code == 202, r.text
 
 
+class TestShardRerunRejectsAnUnversionedPlan:
+    def _unversioned_drive_plan(self):
+        return {
+            "shards_total": 1,
+            "shards": [
+                {
+                    "scope_id": "b!drive1",
+                    "label": "part 1/1",
+                    "expected": 10,
+                    "exclude_prefixes": [],
+                    "targets": [{"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}],
+                }
+            ],
+        }
+
+    def test_a_plan_without_a_format_version_is_refused_before_anything_moves(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin_sharepoint import ExtractionRunOptions, _trigger_shard_rerun
+        from connectors.sharepoint import crawler
+
+        calls = []
+        monkeypatch.setattr(crawler, "load_state", lambda connection_id: {"shard_plan": self._unversioned_drive_plan()})
+        monkeypatch.setattr(crawler, "_enqueue_shard_plan", lambda *a, **k: calls.append("enqueue"))
+        monkeypatch.setattr(crawler, "_clear_stale_stop_for_trigger", lambda *a, **k: calls.append("clear"))
+        monkeypatch.setattr(crawler, "claim_run_generation", lambda *a, **k: calls.append("claim"))
+
+        with pytest.raises(HTTPException) as caught:
+            _trigger_shard_rerun("conn1", {"id": "conn1"}, [1], ExtractionRunOptions(shards=[1]))
+
+        assert caught.value.status_code == 409
+        assert caught.value.detail["error"] == "stale_shard_plan"
+        assert calls == []
+
+
 class TestExtractionTriggerShardRerun:
     """``POST .../extract`` with ``{"shards": [...]}`` — re-run named
     shards from the connection's last persisted plan (2026-09-03
@@ -3227,6 +3294,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [
@@ -3295,6 +3363,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 1,
                     "shards": [
@@ -3321,20 +3390,6 @@ class TestExtractionTriggerShardRerun:
         assert (row["config"].get("extraction") or {}).get("stop_requested_at") == stamp
 
     def test_409_stale_shard_plan_when_the_persisted_plan_predates_the_fix(self, seeded_app, monkeypatch):
-        """A named re-run must apply the SAME staleness rule an ordinary
-        trigger does (`_reusable_shard_plan`), or it becomes the one door
-        left open onto a pre-fix plan: shard 2 here is a FOLDER scope's
-        remainder still pointing at the drive root, so running it by index
-        would crawl the whole drive instead of that folder's leftovers.
-
-        The scope id carries the kind structurally (`_scope_kind`): "f!..."
-        has no comma and no "b!" prefix, so it is a folder — unlike the
-        "b!drive1" used by the sibling tests, whose remainder legitimately
-        has `root_item_id=None` too and must keep working. That negative
-        control is not repeated here: `test_named_shards_are_enqueued_as_a
-        _fresh_parent_run` below re-runs exactly such a drive-scope
-        remainder by index, so a guard that over-matched would fail it.
-        """
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         self._idle_running_repo(monkeypatch)
         c = seeded_app["client"]
@@ -3471,6 +3526,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [shard_a, shard_b],
@@ -3563,7 +3619,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3640,7 +3701,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3760,7 +3826,7 @@ class TestRetryEmptyExtraction:
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="retry-empty-dup")
-        first = c.post("{base}/{cid}/extract".format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
+        first = c.post(f"{BASE}/{conn_id}/extract", headers=_auth(seeded_app["admin_token"]))
         assert first.status_code == 202, first.text
 
         second = c.post(self.RETRY_EMPTY.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
@@ -6126,7 +6192,7 @@ class TestFactsExtractionRefusalNamesTheSwitch:
         assert r.status_code == 409, r.text
         detail = r.json()["detail"]
         assert detail["error"] == "facts_extraction_disabled"
-        assert detail["switch"] == "facts.enabled"
+        assert detail["switch"] == "graph.enabled"
 
 
 class TestDispatchBookkeepingKeepsSiblings:
@@ -6276,9 +6342,9 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
                 return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
 
         # Patched where `facts_graph_counts` resolves it from — a fresh
-        # `from src.repositories import facts_repo` on every call, so
+        # `from src.repositories import graph_repo` on every call, so
         # patching the factory function itself is enough.
-        monkeypatch.setattr("src.repositories.facts_repo", lambda: _SlowFactsRepo())
+        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
 
         client = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -6356,7 +6422,7 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
                 time.sleep(2)
                 return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
 
-        monkeypatch.setattr("src.repositories.facts_repo", lambda: _SlowFactsRepo())
+        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
 
         client = seeded_app["client"]
         token = seeded_app["admin_token"]

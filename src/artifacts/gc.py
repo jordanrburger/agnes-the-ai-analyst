@@ -1,6 +1,6 @@
 """Artifacts garbage collection (Task 8, spec §6 "Reconcile", §18).
 
-Three independent passes, each a plain, injectable, synchronous function so
+Four independent passes, each a plain, injectable, synchronous function so
 they are unit-testable against a real Postgres-backed
 :class:`~src.repositories.artifacts_pg.ArtifactsPgRepository` and a
 :class:`~tests.artifacts.fakes.FakeObjectStore` double without any worker
@@ -17,13 +17,16 @@ plumbing:
   upload grace window means the upload that was supposed to finalize it
   never landed (a crashed request, a client that gave up mid-upload). The
   version row and any blob it managed to write are both cleaned up.
+- :func:`prune_counters` — deletes quota-counter rows whose time bucket
+  closed long ago (``artifact_counters`` rolls a window over by writing a new
+  row, so the old ones otherwise accumulate forever).
 - :func:`reconcile` — the belt-and-braces sweep: list every object actually
   IN the bucket and diff it against what the metadata database says should
   be there. A key nothing references any more is deleted; a key the
   database references but the bucket doesn't have is a real problem
   (``artifact.blob_missing``), not something this pass can fix.
 
-None of the three call :mod:`app.worker.kinds` or FastAPI — that layer
+None of them call :mod:`app.worker.kinds` or FastAPI — that layer
 (Task 8's other half) just wraps each of these in a job handler, decides the
 grace/limit values from config, and records the summary.
 """
@@ -46,7 +49,7 @@ logger = logging.getLogger(__name__)
 #: prefixes is none of this module's business, even if it lives in the same
 #: bucket (``artifacts.object_store.prefix`` is dedicated, but a future
 #: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("artifacts/", "design-systems/", "artifacts/")
+_SWEPT_PREFIXES = ("artifacts/", "design-systems/")
 
 #: A wave-2 live-data snapshot object:
 #: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the
@@ -177,6 +180,33 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     return {"expired": len(claimed)}
 
 
+#: How long a closed quota bucket in ``artifact_counters`` is kept. Every
+#: counter is keyed by its time bucket (``%Y-%m-%dT%H`` or ``%Y-%m-%d``, see
+#: ``src/artifacts/service.py::_utc_hour``/``_utc_day``), so a window rolls
+#: over by writing a NEW row and nothing ever deleted the old ones. No check
+#: reads a bucket once its window has passed, so these are safety margins
+#: against clock skew between processes, not a policy anyone tunes — which is
+#: why they are constants and not instance configuration.
+COUNTER_HOUR_BUCKET_RETENTION = timedelta(hours=48)
+COUNTER_DAY_BUCKET_RETENTION = timedelta(days=3)
+
+
+def prune_counters(*, repo: Any, now: datetime | None = None) -> dict:
+    """Delete ``artifact_counters`` rows whose bucket is past its margin —
+    hour buckets older than :data:`COUNTER_HOUR_BUCKET_RETENTION`, day
+    buckets older than :data:`COUNTER_DAY_BUCKET_RETENTION`. The current
+    window's rows are never touched, so a prune cannot reset a live quota.
+
+    Returns ``{"counters_deleted": n}``.
+    """
+    now = now or datetime.now(UTC)
+    deleted = repo.delete_expired_counters(
+        hour_before=(now - COUNTER_HOUR_BUCKET_RETENTION).strftime("%Y-%m-%dT%H"),
+        day_before=(now - COUNTER_DAY_BUCKET_RETENTION).strftime("%Y-%m-%d"),
+    )
+    return {"counters_deleted": deleted}
+
+
 def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
     """Every ``bundle_key`` any design system's version still points at.
 
@@ -240,13 +270,13 @@ def reconcile(
     Every key under ``artifacts/`` or ``design-systems/`` that nothing
     references (not a live/reserved version, not a design-system
     bundle version, not already queued on the deletion outbox) is an
-    orphan. When its real age is known (see :func:`_object_age_seconds`)
-    it is only deleted once it is older than ``grace_seconds`` — an object
-    that just landed could still be mid-upload. When the age is UNKNOWN
-    (the common case — see that function's docstring), it is deleted only
-    because it is *provably* unreferenced everywhere this pass can check;
-    there is no grace period to fall back on, so "unreferenced" has to mean
-    it, not "unreferenced so far". A key the database references but the
+    orphan. It is deleted only once its real age (see
+    :func:`_object_age_seconds`) is known and older than ``grace_seconds`` —
+    an object that just landed could still be mid-upload, or belong to a
+    publish that committed after the referenced set was read. When the age
+    is UNKNOWN (a failed HEAD, or a store with no timestamps) the object is
+    kept: "unreferenced so far" is not proof, and the next pass retries. A
+    key the database references but the
     bucket does not have is returned under ``"missing"`` and logged as
     ``artifact.blob_missing`` — that is a real integrity problem, not
     something a GC pass fixes.
@@ -328,7 +358,13 @@ def _reconcile_locked(
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue
             age = _object_age_seconds(store, key)
-            if age is None or age >= grace_seconds:
+            # An age that cannot be read (a transient HEAD failure, a store
+            # without timestamps) keeps the object: the referenced set above
+            # was read BEFORE this listing, so a version reserved since, a
+            # ``queries.json`` not yet committed or a design-system bundle
+            # uploaded ahead of its commit is legitimately unreferenced here.
+            # The next pass retries; deleting would orphan a live version.
+            if age is not None and age >= grace_seconds:
                 store.delete_object(key)
                 unknown_deleted += 1
 

@@ -87,6 +87,31 @@ def parse_turn_failed_error(error: str) -> Optional[dict]:
     }
 
 
+def parse_evaluator_unavailable_error(error: str) -> dict | None:
+    """The structured body behind an ``evaluator_unavailable`` job error (the answer could
+    not be checked because the evaluator itself failed,
+    ``app/worker/kinds.py::EVALUATOR_UNAVAILABLE_ERROR_PREFIX``): the finished, PAID
+    turn's session, usage and raw answer, or ``None`` for any other error or a malformed
+    payload."""
+    from app.worker.kinds import EVALUATOR_UNAVAILABLE_ERROR_PREFIX
+
+    idx = error.find(EVALUATOR_UNAVAILABLE_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        payload = json.loads(error[idx + len(EVALUATOR_UNAVAILABLE_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "session_id": payload.get("session_id"),
+        "usage": payload.get("usage") or {},
+        "answer": payload.get("raw_answer"),
+        "message": payload.get("message"),
+    }
+
+
 def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Optional[float]:
     """The turn's measured USD cost, or ``None`` if it cannot be measured.
 
@@ -169,10 +194,19 @@ def close_agent_run_for_job(
         # most expensive run shape as the emptiest one.
         if run_status == "failed" and (error or job.get("error")):
             parsed = parse_schema_validation_error(str(error or job.get("error")))
+            unavailable = (
+                None if parsed is not None else parse_evaluator_unavailable_error(str(error or job.get("error")))
+            )
             if parsed is not None:
                 result = {**parsed, **result}
                 error_code = "schema_validation_failed"
                 error_message = str(parsed.get("message") or error or job.get("error"))
+            elif unavailable is not None:
+                # The answer could not be CHECKED (the evaluator itself failed): the run failed for
+                # that, and the finished, paid turn's session, usage and answer ride along.
+                result = {**unavailable, **result}
+                error_code = "evaluator_unavailable"
+                error_message = str(unavailable.get("message") or error or job.get("error"))
             else:
                 # The job's turn ended on an engine error with no answer
                 # (`TURN_FAILED_ERROR_PREFIX`): the error's own kind and the
@@ -248,12 +282,13 @@ def close_agent_run_for_job(
         # `src.agent_runs.unattended_denial_outcome`. Never touches a run
         # already `failed`: that status already has the owner's attention,
         # and demoting it here would overwrite the real failure reason.
-        from src.agent_runs import unattended_denial_outcome
+        from src.agent_runs import unattended_denial_outcome, unattended_denied_tool
 
         run_status, attention_reason = unattended_denial_outcome(result, run_status)
+        attention_tool = unattended_denied_tool(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
-        close_run_with_outcome_fallback(
+        closed = close_run_with_outcome_fallback(
             repo.close_by_job_id,
             job["id"],
             run_status,
@@ -261,6 +296,7 @@ def close_agent_run_for_job(
             session_id=session_id,
             outcome=outcome,
             attention_reason=attention_reason,
+            attention_tool=attention_tool,
             error_code=error_code,
             error_message=error_message,
             tokens_input=usage.get("input"),
@@ -269,6 +305,16 @@ def close_agent_run_for_job(
             tokens_cache_creation=usage.get("cache_creation"),
             cost_usd=cost,
         )
+        # A run that closed INTO asking its owner is the one moment nobody is
+        # watching: tell them once, the first time this schedule needs them
+        # (`app.services.agent_attention_notify`). Only on the call that
+        # actually closed the row, so a repeated close cannot notify twice.
+        from src.agent_runs import ATTENTION_STATUSES
+
+        if closed and run_status in ATTENTION_STATUSES:
+            from app.services.agent_attention_notify import notify_for_job
+
+            notify_for_job(job["id"])
     except Exception:
         logger.warning("could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
 

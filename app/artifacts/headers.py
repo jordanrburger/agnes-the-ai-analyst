@@ -11,6 +11,19 @@ Why each piece earns its place:
   gives every document an opaque origin, so artifact A's script cannot
   read B's DOM, cookies or storage even though A and B share a hostname and
   a cookie jar. Nothing else on this list would stop that.
+* ``allow-popups-to-escape-sandbox``: a tab the document opens (a
+  ``target="_blank"`` link, ``window.open``) is an ordinary tab, not a second
+  sandbox. Without it the new tab inherited the opaque origin, so an Agnes
+  page opened from an artifact could not call its own API, and a reader-host
+  page refused to open at all (``Cross-Origin-Opener-Policy`` vs. a
+  sandboxed opener). The document itself stays sandboxed. What the escape
+  gives up is one layer of the 2026-09-24 CSRF audit — "not even a popup can
+  submit a form" — so a page opened from an artifact is exactly as capable as
+  a link the reader follows from an e-mail; ``CsrfOriginMiddleware`` is what
+  refuses a cookie-borne state change from it, pinned for every mutating
+  route by ``tests/test_artifacts_reader_host_cannot_csrf_main_origin.py``.
+  It widens no data channel: the sandboxed document could already navigate
+  a tab to a URL carrying data.
 * ``connect-src`` is the reader host and nothing else: the document may ask
   its OWN host for its live data (wave 2, §2.3) and cannot reach any other
   origin with ``fetch``, ``XHR``, ``WebSocket`` or ``sendBeacon``. Without an
@@ -19,14 +32,17 @@ Why each piece earns its place:
 * ``worker-src 'none'`` stops a service worker from installing itself as a
   persistent interceptor for the whole host — the one capability that would
   outlive the document that asked for it.
-* ``script-src 'self' 'unsafe-inline'`` exists for the two vendored libraries
-  under ``/_static/`` and for the author's own inline scripts. Note what is
-  NOT there: no ``https:``, so an artifact cannot pull a script off the
-  network, and no ``'strict-dynamic'``.
+* ``script-src 'self' 'unsafe-inline'`` exists for the vendored visualization
+  libraries under ``/_static/`` (see ``app/web/static/vendor/LICENSES.md``)
+  and for the author's own inline scripts. Note what is NOT there: no
+  ``https:``, so an artifact cannot pull a script off the network, and no
+  ``'strict-dynamic'``.
 * ``frame-ancestors 'none'`` everywhere except ``/review/frame``
   (:data:`FRAME_CSP`), the one document the same-host review page embeds,
-  and ``/v/{n}/embed`` (:func:`embed_csp`), the read-only preview the MAIN
-  Agnes origin's compare modal frames — named exactly, never ``*``.
+  and ``/v/{n}/embed`` (:func:`embed_csp`), the one document the MAIN
+  Agnes origin frames — the compare modal's read-only preview
+  (``connect-src 'none'``) and the companion page's ask frame (the reading
+  page's ``connect-src``, reader host only) — named exactly, never ``*``.
 * ``X-Robots-Tag`` is on EVERY reader response, content or not: a share link
   is "anyone who has the link", which is not the same as "index me".
 
@@ -52,7 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 #: The CSP of spec §8.1, for any response carrying author content.
 CONTENT_CSP = (
-    "sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; "
+    "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; "
     "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; "
     "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; "
     "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -97,7 +113,7 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
     origin. CSP's ``'self'`` keyword is specified as a match against the
     document's ORIGIN, and an engine that takes that literally matches
-    nothing under this very policy, refusing the two vendored libraries and
+    nothing under this very policy, refusing the vendored libraries and
     the reader menu. A host source (``https://hub.example.com``) is matched
     against the request URL, which the sandbox does not touch — so the
     reader host is named explicitly and ``'self'`` stays only for engines
@@ -113,6 +129,10 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
         # host; naming the origin (rather than `'self'`, inert under
         # `sandbox`) keeps every other destination unreachable.
         .replace("connect-src 'none'", f"connect-src {asset_origin}")
+        # The bundled design-system fonts (`/_static/fonts/*.woff2`) load
+        # from this same host; `data:` stays for an author's own inlined
+        # font.
+        .replace("font-src data:", f"font-src data: {asset_origin}")
     )
 
 
@@ -198,7 +218,7 @@ def main_origin() -> str:
     return origin if _ORIGIN_RE.match(origin) else ""
 
 
-def embed_csp(asset_origin: str | None, parent_origin: str) -> str:
+def embed_csp(asset_origin: str | None, parent_origin: str, *, ask: bool = False) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
     Identical to :func:`content_csp` — the sandbox without
@@ -207,11 +227,15 @@ def embed_csp(asset_origin: str | None, parent_origin: str) -> str:
     * ``frame-ancestors`` names exactly ``parent_origin`` (the main Agnes
       site, never ``*``, never the reader host itself), or ``'none'`` when
       the instance has no public URL to name;
-    * ``connect-src 'none'``: the embed is a read-only preview and carries no
-      live-data token, so there is no channel worth opening.
+    * ``connect-src 'none'`` for the plain embed: the compare modal's
+      read-only preview carries no live-data token, so there is no channel
+      worth opening. In ``ask`` mode — the companion page's frame, which
+      carries the reading page's data token — ``connect-src`` stays the
+      reader host's own origin, exactly as on ``/p/{share_id}``: the frame
+      gets the rules of the reading page, nothing more.
     """
     policy = content_csp(asset_origin)
-    if asset_origin:
+    if asset_origin and not ask:
         policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
     ancestors = parent_origin or "'none'"
     return policy.replace("frame-ancestors 'none'", f"frame-ancestors {ancestors}")
@@ -274,14 +298,22 @@ def apply_chrome_headers(response: Response) -> None:
 
 
 def apply_static_headers(response: Response) -> None:
-    """Immutable caching for ``/_static/`` — the one reader-host asset class
-    that is Agnes's own bytes and therefore safe (and worth) caching.
+    """Caching for ``/_static/`` — the one reader-host asset class that is
+    Agnes's own bytes and therefore safe (and worth) caching.
 
     ``public`` deliberately: these files hold no reader-specific anything, and
     a shared cache in front of the host should keep them.
+
+    A day, not a year and not ``immutable``: the names are stable
+    (``chart.umd.min.js`` is what artifacts and the skill reference), so a
+    release that upgrades a vendored library changes the bytes behind the
+    SAME URL. An immutable year would keep readers on the old library; a day
+    bounds that. The route answers no conditional request (no ``304``), so a
+    daily refetch is a full download of a few hundred KB compressed — an
+    accepted cost for a reader who returns after a day.
     """
     h = response.headers
-    h["cache-control"] = "public, max-age=31536000, immutable"
+    h["cache-control"] = "public, max-age=86400"
     h["x-content-type-options"] = "nosniff"
     h["referrer-policy"] = "no-referrer"
     h["x-robots-tag"] = ROBOTS

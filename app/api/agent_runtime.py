@@ -41,6 +41,7 @@ rules governing a reservation whose owning request crashed.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import hashlib
@@ -58,17 +59,28 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
-from app.chat.structured_output import schema_directive, validate
+from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
-from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
+from app.services.agent_activity import owner_schedules
+from src.agent_runs import (
+    RUN_STATUSES,
+    TRIGGER_KINDS,
+    asks_owner,
+    cleared_by,
+    fix_for,
+    needs_attention,
+    summarize_answer,
+    unattended_denial_outcome,
+    unattended_denied_tool,
+)
 from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
@@ -110,6 +122,18 @@ _SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
 #: Duplicated from `app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX`, same JSON
 #: body contract as the schema-validation prefix above.
 _TURN_FAILED_ERROR_PREFIX = "turn_failed: "
+#: Duplicated from `app/worker/kinds.py::EVALUATOR_UNAVAILABLE_ERROR_PREFIX`, same JSON
+#: body contract again (`code` is `evaluator_unavailable`).
+_EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
+
+#: `Retry-After` on a `503 evaluator_unavailable`, and how long that 503 is replayed under an
+#: `Idempotency-Key`. A service fault is not a terminal answer to the request the way a schema
+#: verdict is, so it must not be kept for the day a real response is. The replay only exists so an
+#: impatient client cannot re-run the paid turn several times a second, which is why it has to
+#: stay SHORTER than `Retry-After`: a client that waits as told must reach a working evaluator,
+#: not read the failure back.
+_EVALUATOR_RETRY_AFTER_S = 5
+_SERVICE_FAULT_REPLAY_TTL_S = 3
 
 _DEFAULT_TIMEOUT_S = 120
 _MIN_TIMEOUT_S = 1
@@ -287,7 +311,7 @@ def _serialize_error(raw_error: str | None) -> Any:
     falls back to the raw string rather than raising."""
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
-    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX):
+    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX, _EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
                 return json.loads(raw_error[len(prefix) :])
@@ -491,8 +515,12 @@ def _close_sync_run(
     status_code: int,
     result_body: dict[str, Any],
     outcome: Any = None,
+    terminal_status: str | None = None,
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
+
+    ``terminal_status`` files that status instead of the one ``status_code`` implies: a request
+    the client cancelled is ``cancelled``, as in :func:`_abandon_run`, not a failure of the agent.
 
     Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
     cache-aware price table in the codebase — never a second multiplication
@@ -514,6 +542,9 @@ def _close_sync_run(
     # `succeeded`: a request that failed (`ok is False`) already has the
     # owner's attention through that status.
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
+    if terminal_status is not None:
+        status, attention_reason = terminal_status, None
+    attention_tool = unattended_denied_tool(run_result, status)
     _run_repo_best_effort(
         "close_run",
         close_run_with_outcome_fallback,
@@ -524,6 +555,7 @@ def _close_sync_run(
         session_id=run_result.get("chat_id"),
         outcome=outcome,
         attention_reason=attention_reason,
+        attention_tool=attention_tool,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
         tokens_input=usage.get("input"),
@@ -566,6 +598,9 @@ async def _create_agent_response_impl(
         if existing is not None:
             _raise_for_existing_idempotency_row(existing, request_hash)
             response.status_code = existing["status_code"]
+            if existing["status_code"] == 503:
+                # A stored 503 is the evaluator outage (below); its replay says when to try again too.
+                response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             # The replayed body deliberately keeps the ORIGINAL call's
             # `request_id` (byte-identical replay contract) — it will differ
             # from the current call's `x-request-id` header, which the
@@ -730,7 +765,39 @@ async def _create_agent_response_impl(
                 # path below as every other terminal response: a retry under the
                 # same Idempotency-Key replays this 422 verbatim instead of
                 # re-running `run_one_shot`.
-                ok, parsed, validation_error = validate(run_result["answer"], response_format)
+                # The caller's schema is evaluated in a child process and the wait for it
+                # is bounded, but it IS a wait: `validate_async` keeps it off this event loop
+                # and off the executor the rest of the API shares (`app.chat.structured_output`).
+                evaluator_fault: EvaluatorUnavailable | None = None
+                try:
+                    ok, parsed, validation_error = await validate_async(run_result["answer"], response_format)
+                except EvaluatorUnavailable as exc:
+                    # The evaluator itself failed: NOT a verdict on the caller's schema (see
+                    # `EvaluatorUnavailable`), so it must not become a 422 that is cached for a
+                    # day. The answer and its usage are kept; below it is a retryable 503.
+                    ok, parsed, validation_error, evaluator_fault = False, None, None, exc
+                except asyncio.CancelledError:
+                    # The client stopped waiting AFTER the turn was paid for. Record the run with
+                    # the session and usage in hand before the cancellation goes on: the dispatch
+                    # guard files a cancelled request without either, and the first terminal write
+                    # is the one a run keeps.
+                    if run_id:
+                        _close_sync_run(
+                            run_id,
+                            agent,
+                            run_result,
+                            usage,
+                            499,
+                            {
+                                "code": "cancelled_during_validation",
+                                "message": (
+                                    "the request was cancelled after the turn finished, "
+                                    "while its answer was being validated"
+                                ),
+                            },
+                            terminal_status="cancelled",
+                        )
+                    raise
                 turn_error = run_result.get("error")
                 if isinstance(turn_error, dict) and not run_result["answer"]:
                     # The turn ended on an `error` frame with nothing answered
@@ -745,6 +812,19 @@ async def _create_agent_response_impl(
                         "session_id": run_result["chat_id"],
                         "usage": usage,
                     }
+                elif evaluator_fault is not None:
+                    # 503: the service could not check the answer just now, so nothing is wrong
+                    # with the request. The paid answer comes back with the failure, as it does
+                    # with a 422, and the caller may retry.
+                    status_code = 503
+                    result_body = {
+                        "code": "evaluator_unavailable",
+                        "message": f"the answer could not be checked against the schema: {evaluator_fault}",
+                        "session_id": run_result["chat_id"],
+                        "usage": usage,
+                        "raw_answer": run_result["answer"],
+                    }
+                    response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
                 elif response_format is not None and not ok:
                     status_code = 422
                     result_body = {
@@ -808,7 +888,8 @@ async def _create_agent_response_impl(
             request_hash,
             json.dumps(result_body),
             status_code,
-            ttl_s=_idempotency_ttl_s(),
+            # A 503 is a service fault, not the request's answer: replayed briefly, not for the day.
+            ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
         )
 
     return result_body
@@ -962,6 +1043,9 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "triggered_by_user_id": row.get("triggered_by_user_id"),
         "status": row["status"],
         "needs_attention": needs_attention(row),
+        # In the set the owner's badge counts — the mark and the Dismiss key
+        # off this, not `needs_attention` (see `src.agent_runs.asks_owner`).
+        "asks_owner": asks_owner(row),
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
@@ -979,6 +1063,11 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
         "acknowledged_at": row["acknowledged_at"].isoformat() if row.get("acknowledged_at") else None,
+        # Who stopped it asking — a person, or a later successful run of the
+        # same schedule (`src.agent_runs.cleared_by`). Never the raw user id.
+        "cleared_by": cleared_by(row),
+        # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
+        "fix": fix_for(row),
     }
 
 
@@ -1018,6 +1107,7 @@ async def list_agent_runs(
     slug: str,
     status: str | None = None,
     trigger_kind: str | None = None,
+    trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
@@ -1026,7 +1116,11 @@ async def list_agent_runs(
 
     One list rather than a page per trigger kind, because "how did it go" is
     the same question whatever started the run; `trigger_kind` is a filter,
-    not a separate surface.
+    not a separate surface. `trigger_ref` narrows further to ONE cause — the
+    runs a single schedule produced, which is what the activity view asks for
+    when a row is opened. Deliberately unvalidated: it is a foreign id, so an
+    unknown one is an empty page rather than a 400, the same way an unknown
+    agent id would be.
 
     Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
     run opened mid-scroll cannot shift the page boundary and hide a row.
@@ -1053,6 +1147,7 @@ async def list_agent_runs(
         principal.agent["id"],
         status=status,
         trigger_kind=trigger_kind,
+        trigger_ref=trigger_ref,
         limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,
@@ -1099,6 +1194,141 @@ async def acknowledge_agent_run(
     row = _load_own_run(principal.agent, run_id)
     agent_runs_repo().acknowledge(row["id"], principal.user["id"])
     return _serialize_run(_load_own_run(principal.agent, run_id))
+
+
+class ScheduleRunOut(BaseModel):
+    """A schedule's newest run, narrowed to what a listing shows — the same
+    whitelist `app.services.agent_activity._RUN_FIELDS` applies."""
+
+    id: str
+    status: str
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    attention_reason: str | None = None
+    cost_usd: float | None = None
+    duration_ms: int | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    acknowledged_at: str | None = None
+    needs_attention: bool
+    asks_owner: bool = False
+    fix: RunFixOut | None = None
+
+
+class ConnectionIssueOut(BaseModel):
+    """A per-user connection a schedule's agent reaches that would not pass
+    `enforce_per_user_credential` right now, and the card that fixes it."""
+
+    id: str
+    name: str
+    auth_kind: str | None = None
+    kind: str  # expired | not_connected
+    href: str
+
+
+class RunFixOut(BaseModel):
+    """The next step for a failed or waiting run — see `src.agent_runs.fix_for`."""
+
+    kind: Literal["section", "retry", "admin", "conversation", "agent"]
+    label: str
+    href: str | None = None
+
+
+class AttentionSummaryOut(BaseModel):
+    """One schedule's line in the Needs-you panel — see
+    `app.services.agent_activity._attention_summary`."""
+
+    count: int
+    first_at: str | None = None
+    last_at: str | None = None
+    last_status: str | None = None
+    all_failed: bool = False
+    last_error_code: str | None = None
+    last_message: str | None = None
+    fix: RunFixOut | None = None
+
+
+class ScheduleRowOut(BaseModel):
+    """One row of the owner-wide schedule listing — the assembly
+    `app.services.agent_activity.owner_schedules` produces, typed for clients."""
+
+    id: str
+    name: str
+    schedule: str
+    schedule_label: str | None = None
+    prompt: str | None = None
+    enabled: bool
+    agent_id: str
+    agent_name: str | None = None
+    agent_slug: str | None = None
+    agent_kind: str
+    agent_initials: str
+    agent_is_draft: bool
+    next_run_at: str | None = None
+    last_dispatch_status: str | None = None
+    last_run_at: str | None = None
+    last_job_id: str | None = None
+    last_run: ScheduleRunOut | None = None
+    attention_count: int
+    attention_run_ids: list[str]
+    attention_summary: AttentionSummaryOut | None = None
+    run_count: int = 0
+    connection_issues: list[ConnectionIssueOut]
+
+
+class OwnerSchedulesOut(BaseModel):
+    data: list[ScheduleRowOut]
+    runs_available: bool
+    attention_total: int
+    lapsed_connections: list[ConnectionIssueOut]
+
+
+@router.get("/agent-schedules", response_model=OwnerSchedulesOut)
+async def list_owner_schedules(
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Every schedule you own, across every agent — the activity view's read.
+
+    Not `/api/v1/agents/schedules`, for the reason the module note above gives
+    about `/agents/attention`: `agents_admin` owns that prefix and declares
+    `GET /{agent_id}`, so the path would resolve as `agent_id="schedules"` and
+    404. This sits beside `/agent-runs/attention`, which spans an owner's
+    agents the same way.
+
+    The row shape, and why `last_dispatch_status` and `last_run` are two
+    separate fields rather than one, live in `app.services.agent_activity` —
+    the `/agents/schedules` page server-renders from the same assembly, and the
+    two must not be able to drift.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    from app.services.per_user_connections import connection_statuses
+
+    # Same posture as the page (`_connection_statuses_or_none`): a broken
+    # connections read costs the warning, never the list.
+    try:
+        connections: list[dict] | None = connection_statuses(user)
+    except Exception:
+        logger.exception("agent-schedules: reading per-user connections failed")
+        connections = None
+    result = owner_schedules(user["id"], connections=connections)
+    # No re-serialisation: `owner_schedules` already hands back wire-ready rows
+    # (timestamps as strings, the run narrowed to what a listing shows). It did
+    # not always, and the page — which consumes the same rows and does NOT run
+    # them through a serializer — raised a 500 the moment a schedule had a
+    # recorded run. One shape, produced once.
+    return {
+        "data": result.rows,
+        "runs_available": result.runs_available,
+        # The badge's number: how many schedules here have a run still asking
+        # (distinct causes, not runs), and the owner's lapsed connections the
+        # rows' `connection_issues` are drawn from.
+        "attention_total": result.attention_total,
+        "lapsed_connections": result.lapsed_connections,
+    }
 
 
 #: What an external outcome can say happened to a run's work. Closed on
@@ -1151,6 +1381,7 @@ class AgentRunOut(BaseModel):
     triggered_by_user_id: str | None = None
     status: str
     needs_attention: bool
+    asks_owner: bool = False
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
@@ -1163,6 +1394,8 @@ class AgentRunOut(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     acknowledged_at: str | None = None
+    cleared_by: Literal["person", "later_success"] | None = None
+    fix: RunFixOut | None = None
 
 
 class RunOutcomeResponse(AgentRunOut):
@@ -1323,6 +1556,47 @@ async def list_agent_run_attention(
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+
+
+class AttentionAcknowledgeRequest(BaseModel):
+    """Body of `POST /api/v1/agent-runs/attention/acknowledge`."""
+
+    #: Narrow to one schedule's runs — a row's Dismiss. Omitted: every run
+    #: asking you, across every agent you own ("Dismiss all").
+    schedule_id: str | None = Field(default=None, max_length=200)
+
+
+class AttentionAcknowledgeOut(BaseModel):
+    acknowledged: int
+    count: int
+
+
+@router.post("/agent-runs/attention/acknowledge", response_model=AttentionAcknowledgeOut)
+async def acknowledge_agent_run_attention(
+    body: AttentionAcknowledgeRequest | None = None,
+    user: dict = Depends(require_session_token),
+) -> dict:
+    """Dismiss every run asking you, or one schedule's, in one request.
+
+    The same set `GET /agent-runs/attention` lists (the repo reuses its
+    predicate verbatim), so it can only clear what the badge is counting.
+    A `schedule_id` that is not yours clears nothing and says so
+    (`acknowledged: 0`), rather than a 404 that would confirm it exists.
+    Acknowledging never changes a run's status. `count` is the badge's
+    number afterwards — the same field the sibling GET returns.
+
+    An interactive session only — no PAT of any kind, and deliberately no CLI
+    or MCP surface (`_AGENT_RUN_ACK_REASON` in
+    tests/test_documentation_api_triple_surface.py). Dismissing is a reader's
+    "I have seen this"; a tool an agent can call would let it silence the
+    notices that exist to reach its owner, all of them in one call.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    repo = agent_runs_repo()
+    schedule_id = body.schedule_id if body else None
+    acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
 @router.get("/jobs/{job_id}")

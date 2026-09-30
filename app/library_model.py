@@ -21,12 +21,14 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from app.auth_context import AuthContext
 from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
+
 
 def builtin_marketplace_label() -> str:
     """What a member reads for the marketplace bundled with every instance,
@@ -300,13 +302,13 @@ def _library_type_map(user: dict) -> list[dict]:
     caller's main inventory page.
     """
     try:
-        from app.instance_config import feature_enabled
+        from app.instance_config import feature_enabled_with_legacy
 
-        if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
             return []
-        from src.repositories import facts_repo
+        from src.repositories import graph_repo
 
-        counts = facts_repo().count_visible_facts_by_type(user)
+        counts = graph_repo().count_visible_nodes_by_type(user)
     except Exception:
         logger.debug("library: type map unavailable", exc_info=True)
         return []
@@ -323,6 +325,55 @@ def library_file_href(slug: str, file_id: str) -> str:
     off this, so the path can never drift between the two call sites.
     """
     return f"/library/{slug}/f/{file_id}"
+
+
+_CONNECTION_STATE_LABELS = {
+    "expired": "Sign-in expired",
+    "sign_in_needed": "Sign in needed",
+}
+
+
+def _mcp_source_row(source: dict, state: str | None) -> dict:
+    tools = source["tools"]
+    per_user = source["scope"] == "per_user"
+    allowed = sum(1 for tool in tools if tool["allowed"])
+    count = f"{allowed} tool{'' if allowed == 1 else 's'}"
+    status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
+    created = source.get("created_at")
+    row = _library_row_base(
+        item_id=source["id"],
+        kind="mcp_source",
+        title=source["name"],
+        description=f"{count} · {'You sign in yourself' if per_user else 'Shared connection'}",
+        href=f"/connections/{quote(str(source['id']), safe='')}",
+        glyph="connection",
+        type_key="mcp_source",
+        type_label="Connection",
+        origin="granted",
+        origin_label="Shared with you",
+        added_iso=created.isoformat() if hasattr(created, "isoformat") else None,
+        owner_label="Your workspace",
+        ownership="shared_with_me",
+        visibility="shared",
+        visibility_label="Shared with you",
+        meta_text=f"{count} · {status_label}" if status_label else count,
+        share_type=None,
+        extra_search=" ".join(tool["name"] for tool in tools),
+        requirement="required",
+        owner_key="workspace",
+    )
+    row["stack_state"] = "in_stack"
+    row["stack_pill"] = _AGENT_HAS
+    row["stack_locked"] = True
+    row["stack_title"] = _GRANTED_STACK_TOOLTIP
+    row["trust_level"] = "org"
+    row["connection"] = {
+        "scope": source["scope"],
+        "state": state if per_user else None,
+        "connect_path": "/me/connections" if per_user else None,
+    }
+    row["status_label"] = status_label
+    return row
 
 
 def _library_child_row(
@@ -422,6 +473,7 @@ _SECTION_ORDER = [
     "plugin",
     "skill",
     "agent",
+    "mcp_source",
     "recipe",
     # Loose files + collections-as-folders.
     "files",
@@ -431,12 +483,6 @@ _SECTION_ORDER = [
     "data_app",
     "memory_domain",
 ]
-#: Which TAB a section belongs to. The Library answers two questions that
-#: a single flat list served badly: "what does this organization know"
-#: (documents, governed data, memory, recipes, and the apps built on that
-#: data — everything you read, query or open) and "what can my agent do"
-#: (the three kinds that actually change an agent's behaviour). Anything
-#: unlisted falls to Knowledge, which is the browse half.
 _TAB_KNOWLEDGE = "knowledge"
 _TAB_CAPABILITIES = "capabilities"
 _SECTION_TAB = {
@@ -448,6 +494,7 @@ _SECTION_TAB = {
     "plugin": _TAB_CAPABILITIES,
     "skill": _TAB_CAPABILITIES,
     "agent": _TAB_CAPABILITIES,
+    "mcp_source": _TAB_CAPABILITIES,
 }
 #: Data apps used to land INSIDE the Files band (``_SECTION_OF``). They
 #: have their own band now: an app is not an artifact the caller uploaded,
@@ -468,6 +515,7 @@ _SECTION_LABELS = {
     "skill": "Skills",
     "plugin": "Plugins",
     "agent": "Agent templates",
+    "mcp_source": "Connections",
     "recipe": "Recipes",
     "data_package": "Data packages",
     # The name this surface carries everywhere — the /semantic-layer page's
@@ -493,6 +541,7 @@ _SECTION_HINTS = {
     # every agent gains the specialist, and you can start an agent of your
     # own from it (the row's second action).
     "agent": "Reusable role definitions. Install one and your agents gain a ready-made specialist — or start an agent of your own from it.",
+    "mcp_source": "External systems your agents can use.",
     "recipe": "Prepared analyses you can run.",
     "data_package": "Governed data you can query.",
     "data_app": "Hosted apps running next to your data.",
@@ -522,6 +571,7 @@ _SECTION_KINDS = {
     # Colour stays the agent hue; the GLYPH is the template's own — the
     # band lists role definitions, not the running agents /agents holds.
     "agent": ("agent", "agent_template"),
+    "mcp_source": ("plugin", "connection"),
     "recipe": ("recipe", "recipes"),
     "data_package": ("data", "data"),
     "data_app": ("app", "app"),
@@ -611,6 +661,7 @@ LIBRARY_DISPATCH: dict[str, dict] = {
         "remove": ("DELETE", "/api/stack/artefacts/{id}"),
     },
     "data_app": {"service": "data_apps", "add": None, "remove": None},
+    "mcp_source": {"service": "mcp", "add": None, "remove": None},
     "recipe": {
         "service": "recipes",
         "add": ("POST", "/api/stack/subscribe"),
@@ -1205,7 +1256,7 @@ def _validate_query(query: LibraryQuery) -> None:
 
 def _build_wire(c: dict) -> dict:
     """The spec 5.1 row, and nothing else — see `LibraryRowModel`."""
-    return {
+    wire = {
         "key": c["key"],
         "kind": c["_wire_kind"],
         "id": c["id"],
@@ -1217,6 +1268,9 @@ def _build_wire(c: dict) -> dict:
         "access": c["access"],
         "detail_path": c["detail_path"],
     }
+    if c.get("connection") is not None:
+        wire["connection"] = c["connection"]
+    return wire
 
 
 def _resume_index(
@@ -1365,7 +1419,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     # `auth.user` is passed straight through to every RBAC/visibility helper
     # below (`get_accessible_tables`, `readable_semantic_model_rows`,
-    # `count_visible_facts_for_collections`) rather than downgraded to a
+    # `count_visible_nodes_for_collections`) rather than downgraded to a
     # bare `{"id", "email"}` dict — `src/rbac.py` and its callers already
     # handle a restricted `Principal` (`AgentPrincipal`, ...) natively via
     # its own `intersection`, and downgrading it here would route an
@@ -1484,7 +1538,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # plus a full owned-collections scan), so the page cost grew with the
     # number of collections the caller can see. The batch resolves that set
     # once — visibility still decided inside the repo, never here.
-    _fact_counts: dict = {}
+    _node_counts: dict = {}
     if facts_repo_ is not None:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
@@ -1495,7 +1549,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         ]
         try:
             if caller_is_admin:
-                # `count_visible_facts_for_collections` is a Python-level batch
+                # `count_visible_nodes_for_collections` is a Python-level batch
                 # over an exact, per-caller visibility CTE — but that CTE is
                 # still ONE STATEMENT PER COLLECTION (its own docstring says
                 # so), and on an admin Library that sees every collection
@@ -1506,9 +1560,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # — which `caller_is_admin` stands in for without importing the
                 # repo's private RBAC resolver here.
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
-                _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
+                _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(auth.user, _visible_ids)
+                _node_counts = facts_repo_.count_visible_nodes_for_collections(auth.user, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -1596,7 +1650,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
                     }
-            fact_count = _fact_counts.get(col["id"], 0)
+            fact_count = _node_counts.get(col["id"], 0)
             c = _catalog_card_upload(
                 {
                     "id": col["id"],
@@ -2614,6 +2668,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:
             _lost("apps", e)
 
+    if _sweep_needed("mcp_source"):
+        try:
+            from app.api import mcp_passthrough
+            from app.services.per_user_connections import connection_state_by_source
+
+            _sources = mcp_passthrough.visible_passthrough_sources(auth.user)
+            _states = connection_state_by_source(auth.user) if any(s["scope"] == "per_user" for s in _sources) else {}
+            for _source in _sources:
+                items.append(_mcp_source_row(_source, _states.get(_source["id"])))
+        except Exception as e:
+            _lost("connections", e)
+
     # ── The semantic layer — a STRIP above the inventory, not a section ───
     # Three placements, and each move was the page learning what the object
     # is. A footer aside below an unbounded list (unreachable — after every
@@ -2783,47 +2849,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # one count this function still needs for its own `counts.in_stack`.
     library_in_stack_count = sum(1 for c in items if c.get("stack_state") == "in_stack")
 
-    # ── Grouping: one collapsible section per type ─────────────────────────
-    # Section order is deliberate, and reads outward from what an agent is built
-    # on: the governed DATA first, then the capabilities that act on it
-    # (plugins, then the skills they bundle, then the agents and recipes made
-    # from both), then the caller's own files, and curated Memory last. The
-    # sections render folded, so this order is what the caller actually reads on
-    # arrival — a list of what the Library holds — which is why the shared,
-    # organization-wide inventory leads and personal uploads sit below it.
-    # Unlisted types fall to the end, alphabetically.
-    _SECTION_ORDER = [
-        "data_package",
-        "plugin",
-        "skill",
-        "agent",
-        "recipe",
-        # Loose files + collections-as-folders.
-        "files",
-        # Apps read AFTER the caller's own files — the same reading order they
-        # had as a trailing block inside the Artifacts band, now carried by the
-        # section order instead of by row order within one band.
-        "data_app",
-        "memory_domain",
-    ]
-    #: Which TAB a section belongs to. The Library answers two questions that
-    #: a single flat list served badly: "what does this organization know"
-    #: (documents, governed data, memory, recipes, and the apps built on that
-    #: data — everything you read, query or open) and "what can my agent do"
-    #: (the three kinds that actually change an agent's behaviour). Anything
-    #: unlisted falls to Knowledge, which is the browse half.
-    _TAB_KNOWLEDGE = "knowledge"
-    _TAB_CAPABILITIES = "capabilities"
-    _SECTION_TAB = {
-        "data_package": _TAB_KNOWLEDGE,
-        "data_app": _TAB_KNOWLEDGE,
-        "recipe": _TAB_KNOWLEDGE,
-        "files": _TAB_KNOWLEDGE,
-        "memory_domain": _TAB_KNOWLEDGE,
-        "plugin": _TAB_CAPABILITIES,
-        "skill": _TAB_CAPABILITIES,
-        "agent": _TAB_CAPABILITIES,
-    }
     #: Data apps used to land INSIDE the Files band (``_SECTION_OF``). They
     #: have their own band now: an app is not an artifact the caller uploaded,
     #: and the Files hint had to claim it was one. Their rows keep
@@ -2874,96 +2899,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except ValueError:
             return (1, 0, type_key)
 
-    # Section headings name the CATEGORY, so they're plural regardless of how
-    # many rows are in them ("Skills", not "Skill"). Spelled out rather than
-    # suffixing "s" because several are irregular (PDFs, Memory, Data files).
-    _SECTION_LABELS = {
-        # Documents, images and every other format share one section, with
-        # collections nested inside it as folders — and hosted data apps as a
-        # trailing block (_SECTION_OF): everything the caller or their agent
-        # made, hence the umbrella name.
-        "files": "Artifacts",
-        "skill": "Skills",
-        "plugin": "Plugins",
-        "agent": "Agent templates",
-        "recipe": "Recipes",
-        "data_package": "Data packages",
-        # The name this surface carries everywhere — the /semantic-layer page's
-        # own title, the nav label, this section (#1844). "Definitions" was the
-        # footer aside's name and is retired with it: it named the CONTENTS
-        # (metrics, terms) while the section holds the documents those are
-        # projected from.
-        "data_app": "Apps",
-        "memory_domain": "Memory",
-    }
-    #: One line per group, in the header beside the label — the same slot My
-    #: Stack uses to say why a group exists ("Optional resources you added.").
-    #: Now that the groups are bands inside ONE list rather than separate
-    #: tables, the label alone no longer has a heading's worth of space around
-    #: it to explain itself. Kept to a short clause; a group with no hint simply
-    #: renders none.
-    _SECTION_HINTS = {
-        "files": "Files you upload and the outputs your agent generates.",
-        "skill": "Skills built here.",
-        "plugin": "Bundles of skills and commands.",
-        # NOT "assistants": these are definitions, and the thing they define
-        # is not running. Says both jobs, because installing one does both —
-        # every agent gains the specialist, and you can start an agent of your
-        # own from it (the row's second action).
-        "agent": "Reusable role definitions. Install one and your agents gain a ready-made specialist — or start an agent of your own from it.",
-        "recipe": "Prepared analyses you can run.",
-        "data_package": "Governed data you can query.",
-        "data_app": "Hosted apps running next to your data.",
-        "memory_domain": "Curated organizational knowledge.",
-    }
-    #: Marker for a kind that will land INSIDE an existing section rather than
-    #: getting its own. Rendered by `group_toggle`, so the table and the grid
-    #: pick it up from one place.
-    #: "<kind> coming soon" badges, keyed by the section the kind will ship
-    #: INTO. Empty because the one entry it carried — "Data apps coming soon",
-    #: on the Files band — has shipped: apps now list inside that band,
-    #: and leaving the badge would have the same page list your apps and tell
-    #: you they do not exist yet (Devin Review on this PR). The mechanism stays
-    #: for the next kind; the badge is meant to delete itself when the kind
-    #: lands, which is what this is.
-    _SECTION_SOON: dict[str, str] = {}
-    _SECTION_SOON_TIP: dict[str, str] = {}
-    #: Each section wears the SAME accent its members' detail pages wear, so a
-    #: type is recognizable by colour before the label is read. Values are the
-    #: `--ds-kind-*` vocabulary the detail hero resolves through
-    #: (macros/_detail.html sets `--kind: var(--ds-kind-{kind})`), paired with
-    #: that kind's canonical glyph for the section heading.
-    _SECTION_KINDS = {
-        "files": ("library", "library"),
-        "skill": ("skill", "skill"),
-        "plugin": ("plugin", "plugins"),
-        # Colour stays the agent hue; the GLYPH is the template's own — the
-        # band lists role definitions, not the running agents /agents holds.
-        "agent": ("agent", "agent_template"),
-        "recipe": ("recipe", "recipes"),
-        "data_package": ("data", "data"),
-        "data_app": ("app", "app"),
-        "memory_domain": ("memory", "memory"),
-    }
-
-    def _section_rows(key: str, rows: list) -> list:
-        """Row order inside one section.
-
-        Files is the only mixed section: collections (folders) and loose files
-        share it, so the folders come FIRST as their own block — the reader sees
-        the containers before the loose contents, and the drop targets are all
-        in one place. Everything else keeps the global recency order.
-
-        Data apps had a third block here while they lived inside this band;
-        they have their own section now, so folders-then-loose is the whole
-        rule.
-        """
-        if key != "files":
-            return rows
-        folders = [r for r in rows if r.get("is_folder")]
-        loose = [r for r in rows if not r.get("is_folder")]
-        return folders + loose
-
     library_sections = []
     for key, rows in sorted(grouped.items(), key=lambda kv: _section_rank(kv[0])):
         kind, glyph = _SECTION_KINDS.get(key, ("library", "doc"))
@@ -2998,12 +2933,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             }
         )
 
-    #: The tab bar itself — one entry per tab, in reading order, each with the
-    #: number of top-level rows behind it (a folder counts once, matching the
-    #: section counts). A tab with nothing in it still renders: the pair is the
-    #: page's structure, and hiding one would make the remaining tab look like
-    #: a stray control. The labels are the two questions the page answers.
-    _TAB_LABELS = [(_TAB_KNOWLEDGE, "Knowledge"), (_TAB_CAPABILITIES, "Capabilities")]
     _tab_counts: dict[str, int] = {_TAB_KNOWLEDGE: 0, _TAB_CAPABILITIES: 0}
     for _sec in library_sections:
         _tab_counts[_sec["tab"]] = _tab_counts.get(_sec["tab"], 0) + _sec["count"]

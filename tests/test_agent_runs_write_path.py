@@ -726,6 +726,31 @@ class TestTheValidatedAnswerReachesOutcomeJson:
         assert calls[0]["error_code"] == "schema_validation_failed"
         assert calls[0]["outcome"] is None
 
+    def test_an_evaluator_outage_files_the_paid_turn_under_its_own_code(self, monkeypatch):
+        """The answer could not be CHECKED because the evaluator itself failed: the run failed for
+        that, and the finished, paid turn's session, usage and answer must not be lost with it."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+        from app.worker.kinds import EVALUATOR_UNAVAILABLE_ERROR_PREFIX
+
+        calls = self._closed(monkeypatch)
+        error_body = {
+            "code": "evaluator_unavailable",
+            "message": "the answer could not be checked against the schema: the evaluator could not be started",
+            "session_id": "sess_1",
+            "usage": {"input": 10, "output": 5},
+            "raw_answer": '{"summary": "the quarter went well"}',
+        }
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "failed",
+            error=f"{EVALUATOR_UNAVAILABLE_ERROR_PREFIX}{json.dumps(error_body)}",
+        )
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "evaluator_unavailable"
+        assert calls[0]["session_id"] == "sess_1"
+        assert calls[0]["outcome"] is None
+        assert "the quarter went well" in (calls[0]["summary"] or "")
+
     def test_an_ordinary_failure_has_no_outcome_either(self, monkeypatch):
         from app.chat.agent_run_close import close_agent_run_for_job
 

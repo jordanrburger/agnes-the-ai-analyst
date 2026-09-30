@@ -18,18 +18,19 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
 def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("STATE_DIR", raising=False)
@@ -347,3 +348,58 @@ def test_apply_resync_clears_every_shard_rows_delta_links_and_failed_items_but_k
         assert shard_state["failed_items"] == {}
     assert crawler.load_state("conn-a", shard_key="b!drive1")["ctags"] == {"g:1": "c1"}
     assert crawler.load_state("conn-a", shard_key="b!drive2:f1")["ctags"] == {"g:2": "c2"}
+
+
+# ---------------------------------------------------------------------------
+# One document's ledger entry (TEAG-237: the Library file page's status line)
+# ---------------------------------------------------------------------------
+
+
+def test_get_doc_entry_reads_one_entry_from_postgres(pg_env):
+    from connectors.sharepoint import state_store
+
+    state_store.put("facts", "conn-a", {"docs": {"f1": {"status": "done", "at": "t"}, "f2": {"status": "failed"}}})
+
+    assert state_store.get_doc_entry("facts", "conn-a", "f1") == {"status": "done", "at": "t"}
+    assert state_store.get_doc_entry("facts", "conn-a", "f2") == {"status": "failed"}
+    assert state_store.get_doc_entry("facts", "conn-a", "missing") is None
+    assert state_store.get_doc_entry("facts", "conn-never-seen", "f1") is None
+
+
+def test_get_doc_entry_reads_a_not_yet_imported_legacy_file(pg_env):
+    """An instance that moved to Postgres keeps its old ledger on disk until
+    the next extraction pass imports it. Until then the entry must still be
+    found — without importing (a page view never writes state)."""
+    from connectors.sharepoint import state_store
+    from src.repositories import sharepoint_state_repo
+
+    state_store.file_state_path("facts", "conn-legacy").write_text(
+        json.dumps({"docs": {"f1": {"status": "skipped-no-text"}}})
+    )
+
+    assert state_store.get_doc_entry("facts", "conn-legacy", "f1") == {"status": "skipped-no-text"}
+    assert sharepoint_state_repo().get("conn-legacy", "facts") is None  # read, not imported
+
+
+def test_get_doc_entry_prefers_the_postgres_row_over_a_stale_legacy_file(pg_env):
+    """Once the row exists it is the ledger: a key missing from it is missing,
+    even if the pre-move file on disk still mentions it."""
+    from connectors.sharepoint import state_store
+
+    state_store.file_state_path("facts", "conn-b").write_text(json.dumps({"docs": {"f1": {"status": "done"}}}))
+    state_store.put("facts", "conn-b", {"docs": {"f2": {"status": "done"}}})
+
+    assert state_store.get_doc_entry("facts", "conn-b", "f1") is None
+    assert state_store.get_doc_entry("facts", "conn-b", "f2") == {"status": "done"}
+
+
+def test_get_doc_entry_on_the_duckdb_file_backend(pg_env, monkeypatch):
+    import src.repositories as repositories
+    from connectors.sharepoint import state_store
+
+    monkeypatch.setattr(repositories, "use_pg", lambda: False)
+    state_store.file_state_path("facts", "conn-f").write_text(json.dumps({"docs": {"f1": {"status": "done"}}}))
+
+    assert state_store.get_doc_entry("facts", "conn-f", "f1") == {"status": "done"}
+    assert state_store.get_doc_entry("facts", "conn-f", "nope") is None
+    assert state_store.get_doc_entry("facts", "conn-none", "f1") is None

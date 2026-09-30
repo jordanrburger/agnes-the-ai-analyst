@@ -61,6 +61,7 @@ import hmac
 import itertools
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -201,10 +202,10 @@ SCENARIOS: dict[str, list[dict]] = {
     # `everything` scenario keeps a URL-bearing error so the renderer's
     # never-a-link rule still has a subject to be tested against.
     "wall": [
-        _tool_call("call_w1", "fact_search", {"q": "AI roadmap building products", "limit": 20}),
-        _tool_error("call_w1", "Error executing tool fact_search: 404: facts_disabled"),
-        _tool_call("call_w2", "fact_search", {"q": "rapid AI roadmap private equity", "limit": 20}),
-        _tool_error("call_w2", "Error executing tool fact_search: 404: facts_disabled"),
+        _tool_call("call_w1", "graph_search", {"q": "AI roadmap building products", "limit": 20}),
+        _tool_error("call_w1", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_call("call_w2", "graph_search", {"q": "rapid AI roadmap private equity", "limit": 20}),
+        _tool_error("call_w2", "Error executing tool graph_search: 404: facts_disabled"),
         _tool_call("call_w3", "knowledge_search", {"query": "AI roadmap building products", "k": 10}),
         _tool_output("call_w3", _mcp_envelope({"hits": 3})),
         _tool_call("call_w4", "knowledge_search", {"query": "AI Value Backlog manufacturing", "k": 10}),
@@ -403,8 +404,8 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nNow a run of steps, which folds into one group:\n\n"),
         # A RUN of four: consecutive, so they collapse behind one header, with
         # a failure so the header reports it.
-        _tool_call("call_e2", "fact_search", {"query": "infra cost owners", "k": 10}),
-        _tool_error("call_e2", "Error executing tool fact_search: 404: facts_disabled"),
+        _tool_call("call_e2", "graph_search", {"query": "infra cost owners", "k": 10}),
+        _tool_error("call_e2", "Error executing tool graph_search: 404: facts_disabled"),
         _tool_call("call_e3", "Read", {"file_path": "/workspace/notes/cost-review.md"}),
         _tool_output("call_e3", "Reviewed 2026-08-30. Owner: platform team. No open actions."),
         # A JSON *string* in a tabular shape — what `agnes query --json` over
@@ -590,6 +591,27 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
         {"type": "finish"},
     ],
+    # A hand-drawn chart fenced as ```svg — what a model does after its
+    # matplotlib import fails and it writes the SVG itself. The chart channel
+    # is raw inline <svg>, but the fence must still come out as the chart, not
+    # its markup; streamed in pieces so the half-written fence is on screen
+    # for a while (it stays code until its </svg> arrives).
+    "svgchart": [
+        _text("Revenue per open day held up until August:\n\n```svg\n"),
+        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg">\n'),
+        _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
+        _text("Revenue per open day (thousand CZK)</text>\n"),
+        _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
+        _text('<polyline points="70,179 172,106 275,104 377,113 480,120 582,166 685,72 787,200 890,150" '),
+        _text('fill="none" stroke="#8a5a2b" stroke-width="3"/>\n'),
+        _text('<g font-family="sans-serif" font-size="12" fill="#555" text-anchor="middle">'),
+        _text('<text x="70" y="260">Jan</text><text x="685" y="260">Jul</text>'),
+        _text('<text x="787" y="260">Aug</text><text x="890" y="260">Sep*</text></g>\n'),
+        _text('<text x="60" y="285" font-family="sans-serif" font-size="11" fill="#777">'),
+        _text("* September up to the 26th</text>\n</svg>\n```\n\n"),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     # An AskUserQuestion round-trip. The engine parks the question on the
     # approval channel (`tool-approval-request` on a call named
     # AskUserQuestion) and the provider turns it into Agnes's own question
@@ -718,7 +740,52 @@ def _assign_part_ids(events: list[dict]) -> list[dict]:
 SCENARIOS = {key: _assign_part_ids(events) for key, events in SCENARIOS.items()}
 
 
+_FILE_BLOCK = re.compile(
+    r"--- BEGIN ATTACHED FILE: (?P<name>[^\n]*?)(?: — the first [^\n]*)? ---\n(?P<body>.*?)\n--- END ATTACHED FILE ---",
+    re.DOTALL,
+)
+
+
+def _file_scenario(message: str) -> list[dict] | None:
+    """The agent builder's file turn (`attachedBlock` in agents.html).
+
+    Without this a file turn fell through to whichever keyword the FILE
+    happened to contain — a design doc mentioning "table" got the table demo
+    and proposed nothing, so the page's whole file flow (fill, offer, undo)
+    could not be seen locally. Drafts a proposal from the file the way a
+    model would in outline: title → name, first paragraph → role, the body →
+    instructions. A stand-in, not a simulation of quality.
+    """
+    m = _FILE_BLOCK.search(message or "")
+    if not m:
+        return None
+    name, body = m.group("name").strip(), m.group("body")
+    title = next((ln.lstrip("# ").strip() for ln in body.splitlines() if ln.startswith("#")), "")
+    title = title or name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").strip().title()
+    paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip() and not p.strip().startswith("#")]
+    role = " ".join(paras[0].split())[:190] if paras else f"Built from {name}."
+    instructions = (f"You are {title}.\n\n" + "\n\n".join(paras[:6]))[:4000]
+    events = [
+        _text(f"Reading {name}.\n\n"),
+        _tool_call(
+            "call_f1",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {"agent_id": "(from context)", "patch": {"name": title[:120], "role": role, "instructions": instructions}},
+        ),
+        _tool_output("call_f1", {"accepted": {"name": title[:120]}}),
+        _text(
+            f"Took the name, role and instructions from {name}. Anything that would replace what is already "
+            "in the panel is offered to you rather than applied.\n\n"
+        ),
+        {"type": "finish"},
+    ]
+    return _assign_part_ids(events)
+
+
 def _pick_scenario(message: str) -> list[dict]:
+    file_turn = _file_scenario(message)
+    if file_turn is not None:
+        return file_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:

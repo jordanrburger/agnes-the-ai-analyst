@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
@@ -34,14 +36,13 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine, monkeypatch):
     from pathlib import Path
 
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
@@ -764,6 +765,70 @@ def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
     assert repo.count_events() == 1
     # Idempotent: nothing left older than the cutoff.
     assert repo.delete_older_than(30) == 0
+
+
+def _event_ids(repo) -> set[str]:
+    cols, rows = repo.export_events({})
+    return {row[cols.index("id")] for row in rows}
+
+
+def _seed_aged_events(repo, *ages_in_days: tuple[str, int]) -> None:
+    now = datetime.now(UTC)
+    for event_id, days_old in ages_in_days:
+        _seed_event(
+            repo,
+            event_id=event_id,
+            username="alice",
+            session_file=f"retention/{event_id}.jsonl",
+            occurred_at=now - timedelta(days=days_old),
+        )
+
+
+def test_delete_older_than_limit_takes_the_oldest_expired_rows_first(usage_repo):
+    """``limit`` bounds one prune call and the OLDEST expired rows go first, so a later call carries on where this
+    one stopped. Breaks if the cap is ignored, takes an arbitrary subset (a newer expired row leaving before an
+    older one) or reaches an unexpired row."""
+    repo, _, _ = usage_repo
+    # Inserted in scrambled age order, so only an explicit ORDER BY takes the two OLDEST.
+    _seed_aged_events(repo, ("d38", 38), ("d40", 40), ("d5", 5), ("d37", 37), ("d39", 39))
+
+    assert repo.delete_older_than(30, limit=2) == 2
+    assert _event_ids(repo) == {"d38", "d37", "d5"}
+    assert repo.delete_older_than(30, limit=2) == 2
+    assert _event_ids(repo) == {"d5"}
+    assert repo.delete_older_than(30, limit=2) == 0
+    assert _event_ids(repo) == {"d5"}
+
+
+def test_delete_older_than_limit_above_the_backlog_deletes_all_of_it(usage_repo):
+    """A limit larger than the expired backlog is not a cap: every expired row goes and the count is exact."""
+    repo, _, _ = usage_repo
+    _seed_aged_events(repo, ("d40", 40), ("d39", 39), ("d5", 5))
+
+    assert repo.delete_older_than(30, limit=1000) == 2
+    assert _event_ids(repo) == {"d5"}
+
+
+def test_delete_older_than_limit_breaks_timestamp_ties_by_id(usage_repo):
+    """Rows with the same timestamp go in ``id`` order, bytewise on both backends, so the same rows are taken
+    whichever backend runs the prune. Breaks if a backend falls back to its locale collation ("a1" before "B2")."""
+    repo, _, _ = usage_repo
+    at = datetime.now(UTC) - timedelta(days=40)
+    for event_id in ("a1", "B2", "c3"):
+        _seed_event(
+            repo, event_id=event_id, username="alice", session_file=f"retention/{event_id}.jsonl", occurred_at=at
+        )
+
+    assert repo.delete_older_than(30, limit=1) == 1
+    assert _event_ids(repo) == {"a1", "c3"}  # "B2" sorts first bytewise; a locale collation would take "a1"
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1])
+def test_delete_older_than_rejects_a_limit_below_one(usage_repo, bad_limit):
+    """``limit=0`` would silently make a prune do nothing forever, so it is an error, on both backends."""
+    repo, _, _ = usage_repo
+    with pytest.raises(ValueError):
+        repo.delete_older_than(30, limit=bad_limit)
 
 
 # ---------------------------------------------------------------------------
@@ -2917,3 +2982,202 @@ class TestBothBackendsCoverTheListingVocabulary:
         column, _, direction = DEFAULT_SESSION_SORT.partition(":")
         assert column in SESSION_SORT_KEYS
         assert direction in SESSION_SORT_DIRECTIONS
+
+
+def _seed_turns(repo, backend, session_file, turns):
+    if backend != "pg":
+        return
+    from src.repositories import usage_turns_repo
+
+    usage_turns_repo().insert_batch(
+        [
+            {
+                "session_file": session_file,
+                "turn_uuid": f"{session_file}#{n}",
+                "model": model,
+                "input_tokens": i,
+                "output_tokens": o,
+                "cache_read_tokens": cr,
+                "cache_creation_tokens": cc,
+            }
+            for n, (model, i, o, cr, cc) in enumerate(turns)
+        ]
+    )
+
+
+def _mixed_session(repo, backend, *, session_file="pm/mixed.jsonl", turn_key=None, turns=None, **seed):
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo,
+        session_file=session_file,
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+        cache_read_tokens=40,
+        cache_creation_tokens=8,
+        **seed,
+    )
+    _seed_turns(
+        repo,
+        backend,
+        turn_key or session_file,
+        turns
+        or [
+            ("claude-opus-4-7", 100, 10, 40, 0),
+            ("claude-haiku-4-5", 150, 15, 0, 8),
+            ("claude-haiku-4-5", 50, 5, 0, 0),
+        ],
+    )
+    return {"since": now - timedelta(days=1)}
+
+
+def _strip(groups):
+    return sorted(
+        (
+            g["model"],
+            g["basis"],
+            g["input_tokens"],
+            g["output_tokens"],
+            g["cache_read_tokens"],
+            g["cache_creation_tokens"],
+            g["measured_sessions"],
+        )
+        for g in groups
+    )
+
+
+def test_priced_groups_without_turns_price_each_session_at_its_primary_model(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo, session_file="pg/a.jsonl", username="a@x", started_at=now, primary_model="claude-opus-4-7", input_tokens=5
+    )
+    _seed_summary(
+        repo,
+        session_file="pg/b.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-haiku-4-5",
+        output_tokens=7,
+    )
+    _seed_summary(repo, session_file="pg/blank.jsonl", username="a@x", started_at=now, primary_model="claude-haiku-4-5")
+    filters = {"since": now - timedelta(days=1)}
+
+    assert _strip(repo.sessions_priced_token_groups(filters)) == [
+        ("claude-haiku-4-5", "primary_model", 0, 7, 0, 0, 1),
+        ("claude-opus-4-7", "primary_model", 5, 0, 0, 0, 1),
+    ]
+    assert {g["bucket"] for g in repo.sessions_priced_token_groups(filters)} == {None}
+    daily = repo.sessions_priced_token_groups(filters, unit="day")
+    assert _strip(daily) == _strip(repo.sessions_priced_token_groups(filters))
+    assert {g["bucket"] for g in daily} == {g["bucket"] for g in repo.sessions_bucketed_series(filters, unit="day")}
+    assert repo.sessions_cost_basis_counts(filters, ["claude-haiku-4-5"]) == {
+        "per_model_sessions": 0,
+        "default_priced_sessions": 1,
+    }
+    assert repo.sessions_cost_basis_counts(filters, []) == {"per_model_sessions": 0, "default_priced_sessions": 0}
+    assert repo.sessions_model_split(["pg/a.jsonl", "pg/b.jsonl"]) == {}
+    assert repo.sessions_model_split([]) == {}
+
+
+def test_priced_groups_refuse_an_unknown_unit(usage_repo):
+    repo, _raw, _backend = usage_repo
+    with pytest.raises(ValueError):
+        repo.sessions_priced_token_groups({}, unit="fortnight")
+
+
+def test_a_reconciled_mixed_model_session_is_priced_per_model(usage_repo):
+    """Postgres holds the turns, so a session that switched models is billed
+    per model. DuckDB has no turns and keeps the whole session on its
+    primary model — the approximation the honesty marker names."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(repo, backend)
+
+    groups = _strip(repo.sessions_priced_token_groups(filters))
+    split = repo.sessions_model_split(["pm/mixed.jsonl"])
+    counts = repo.sessions_cost_basis_counts(filters, [])
+    if backend == "pg":
+        assert groups == [
+            ("claude-haiku-4-5", "per_model", 200, 20, 0, 8, 1),
+            ("claude-opus-4-7", "per_model", 100, 10, 40, 0, 1),
+        ]
+        assert [m["model"] for m in split["pm/mixed.jsonl"]] == ["claude-haiku-4-5", "claude-opus-4-7"]
+        assert split["pm/mixed.jsonl"][0] == {
+            "model": "claude-haiku-4-5",
+            "input_tokens": 200,
+            "output_tokens": 20,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 8,
+        }
+        assert counts["per_model_sessions"] == 1
+    else:
+        assert groups == [("claude-opus-4-7", "primary_model", 300, 30, 40, 8, 1)]
+        assert split == {}
+        assert counts["per_model_sessions"] == 0
+
+
+def test_turns_that_do_not_add_up_keep_the_primary_model(usage_repo):
+    """A split that does not reconcile to the summary's own counters is a
+    partial record, and pricing it would bill a number nobody measured."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo,
+        backend,
+        turns=[("claude-opus-4-7", 100, 10, 40, 0), ("claude-haiku-4-5", 150, 15, 0, 8)],
+    )
+
+    assert _strip(repo.sessions_priced_token_groups(filters)) == [
+        ("claude-opus-4-7", "primary_model", 300, 30, 40, 8, 1)
+    ]
+    assert repo.sessions_model_split(["pm/mixed.jsonl"]) == {}
+    assert repo.sessions_cost_basis_counts(filters, [])["per_model_sessions"] == 0
+
+
+def test_a_chat_export_finds_its_turns_under_the_bare_file_name(usage_repo):
+    """The chat manager keys live turns `chat-<id>.jsonl`; the export's
+    summary is `<dir>/chat-<id>.jsonl`."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo, backend, session_file="dir/chat-abc.jsonl", turn_key="chat-abc.jsonl", session_id="abc"
+    )
+
+    bases = {g["basis"] for g in repo.sessions_priced_token_groups(filters)}
+    assert bases == ({"per_model"} if backend == "pg" else {"primary_model"})
+    assert bool(repo.sessions_model_split(["dir/chat-abc.jsonl"])) is (backend == "pg")
+
+
+def test_two_exports_of_one_chat_fall_back_even_when_only_one_is_in_view(usage_repo):
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo, backend, session_file="dir/chat-abc.jsonl", turn_key="chat-abc.jsonl", session_id="abc"
+    )
+    _seed_summary(
+        repo,
+        session_file="archive/chat-abc.jsonl",
+        username="a@x",
+        session_id="abc",
+        started_at=datetime.now(UTC) - timedelta(days=30),
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+        cache_read_tokens=40,
+        cache_creation_tokens=8,
+    )
+
+    assert {g["basis"] for g in repo.sessions_priced_token_groups(filters)} == {"primary_model"}
+    assert repo.sessions_model_split(["dir/chat-abc.jsonl"]) == {}
+    assert repo.sessions_cost_basis_counts(filters, [])["per_model_sessions"] == 0
+
+
+def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo,
+        backend,
+        turns=[("mystery-a", 100, 10, 40, 0), ("mystery-b", 200, 20, 0, 8)],
+    )
+    unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
+
+    assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1

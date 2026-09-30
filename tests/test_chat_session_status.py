@@ -15,12 +15,15 @@ import pytest
 from app.chat.session_status import (
     STATUS_KV_PREFIX,
     build_status,
+    counts_toward_cap,
     derive_state,
     publish_session_status,
     read_session_status,
+    session_counts_toward_cap,
     status_channel,
 )
 from app.coordination.factory import reset_coordination_for_tests
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +64,57 @@ class _Live:
 )
 def test_derive_state_priority(live, expected):
     assert derive_state(live) == expected
+
+
+# ---------------------------------------------------------------------------
+# counts_toward_cap / session_counts_toward_cap (TEAG-214 / #2833)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("running", True),
+        ("awaiting_approval", True),  # deliberately left counting — see the plan doc
+        ("awaiting_answer", False),
+        ("idle", False),
+    ],
+)
+def test_counts_toward_cap(state, expected):
+    assert counts_toward_cap(state) is expected
+
+
+def test_session_counts_toward_cap_local_session_uses_derive_state():
+    # A turn ran and ended: idle for real, not "never started one".
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1")) is False
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1", in_flight=True)) is True
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1", questions={"q": {}})) is False
+    assert session_counts_toward_cap("c1", _Live(turn_id="t-1", approvals={"a": {}})) is True
+
+
+def test_session_counts_toward_cap_never_turned_session_still_counts():
+    """`turn_id is None` means no turn has ever run — indistinguishable from
+    `idle` by `derive_state()` alone, but a brand-new session must keep
+    holding its slot exactly as it always has (this ticket only exempts a
+    conversation that finished a turn or is waiting on one)."""
+    assert session_counts_toward_cap("c1", _Live(turn_id=None)) is True
+
+
+def test_session_counts_toward_cap_foreign_session_reads_the_status_snapshot():
+    # No snapshot yet is, in practice, a never-turned session (any turn
+    # publishes one and it outlives any live lease) — same rule as the local
+    # turn_id-is-None branch: it counts.
+    assert session_counts_toward_cap("chat-a", None) is True
+
+    publish_session_status(
+        "u@x", {"chat_id": "chat-a", "state": "running", "outcome": None, "turn_id": "t-1", "at": "x"}
+    )
+    assert session_counts_toward_cap("chat-a", None) is True
+
+    publish_session_status(
+        "u@x", {"chat_id": "chat-a", "state": "idle", "outcome": "completed", "turn_id": "t-1", "at": "y"}
+    )
+    assert session_counts_toward_cap("chat-a", None) is False
 
 
 def test_build_status_shape_and_outcome_only_when_idle():
@@ -200,16 +254,12 @@ def manager(tmp_path):
     """
     from unittest.mock import AsyncMock, MagicMock
 
-    import duckdb
-
     from app.chat.config import ChatConfig
     from app.chat.manager import ChatManager
     from app.chat.persistence import ChatRepository
     from app.chat.workdir import WorkdirManager
-    from src.db import _ensure_schema
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()

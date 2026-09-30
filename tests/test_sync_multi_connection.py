@@ -13,17 +13,16 @@ import pytest
 from contextlib import contextmanager
 from unittest.mock import patch, MagicMock
 
-from src.db import _ensure_schema
 from src.repositories.table_registry import TableRegistryRepository
 from src.repositories.sync_state import SyncStateRepository
 from connectors.bigquery.access import BqAccess, BqProjects
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def system_db(tmp_path, monkeypatch):
     db_path = tmp_path / "system.duckdb"
-    conn = duckdb.connect(str(db_path))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(db_path))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
 
     monkeypatch.setattr(

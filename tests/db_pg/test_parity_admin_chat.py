@@ -2,7 +2,7 @@
 
 Seeds chat sessions through the backend-aware factory (chat_session_repo())
 so the row lands in whichever backend is active, then exercises the
-admin-chat endpoints via seeded_app_both — once on DuckDB, once on Postgres.
+admin-chat endpoints via seeded_app_both_fresh — once on DuckDB, once on Postgres.
 
 Discriminator (general): a route that reads persisted session state through
 the factory returns the seeded session on BOTH backends; a route that reads
@@ -15,19 +15,21 @@ The admin_chat read endpoints (``/tail-ticket``, the tail WS) read persisted
 session state via ``app.state.chat_repo``, which is populated in the FastAPI
 *lifespan* startup (``app/main.py`` CHAT-INIT block), NOT at ``create_app()``
 time. ``TestClient(app)`` does not enter the lifespan unless used as a context
-manager. The default ``seeded_app_both`` harness builds ``TestClient(app)``
+manager. The ``seeded_app_both`` harness builds ``TestClient(app)``
 without ``with``, so ``app.state.chat_repo`` is ``None`` → every read 503s
 ``chat_disabled`` on BOTH backends (a harness artifact, not a product signal).
 
 These tests therefore enter the lifespan explicitly with ``with client as c:``
 so ``app.state.chat_repo`` is wired before the endpoint is called — only then
-is the read path exercised and the backends comparable.
+is the read path exercised and the backends comparable. They take
+``seeded_app_both_fresh``: its app is their own, while ``seeded_app_both``'s
+is session-shared and may run its lifespan only once.
 """
 from __future__ import annotations
 
 
-def _auth(seeded_app_both, who="admin"):
-    return {"Authorization": f"Bearer {seeded_app_both[f'{who}_token']}"}
+def _auth(seeded, who="admin"):
+    return {"Authorization": f"Bearer {seeded[f'{who}_token']}"}
 
 
 def _seed_session(title="parity probe"):
@@ -48,13 +50,13 @@ def _seed_session(title="parity probe"):
 # test itself (seed signature / wiring) is wrong, not the product.
 # ---------------------------------------------------------------------------
 
-def test_factory_roundtrip_reads_seeded_session(seeded_app_both):
+def test_factory_roundtrip_reads_seeded_session(seeded_app_both_fresh):
     from src.repositories import chat_session_repo
 
     sess = _seed_session(title="roundtrip")
     fetched = chat_session_repo().get_session(sess.id)
     assert fetched is not None, (
-        f"[{seeded_app_both['backend']}] factory get_session lost the seeded row"
+        f"[{seeded_app_both_fresh['backend']}] factory get_session lost the seeded row"
     )
     assert fetched.id == sess.id
     assert fetched.user_email == "analyst@test.com"
@@ -68,16 +70,16 @@ def test_factory_roundtrip_reads_seeded_session(seeded_app_both):
 # Must enter the lifespan so app.state.chat_repo is wired (see module docstring).
 # ---------------------------------------------------------------------------
 
-def test_tail_ticket_finds_seeded_session(seeded_app_both):
+def test_tail_ticket_finds_seeded_session(seeded_app_both_fresh):
     sess = _seed_session()
-    client = seeded_app_both["client"]
+    client = seeded_app_both_fresh["client"]
     with client as c:
         r = c.post(
             f"/admin/chat/{sess.id}/tail-ticket",
-            headers=_auth(seeded_app_both),
+            headers=_auth(seeded_app_both_fresh),
         )
     assert r.status_code == 200, (
-        f"[{seeded_app_both['backend']}] tail-ticket should find seeded session "
+        f"[{seeded_app_both_fresh['backend']}] tail-ticket should find seeded session "
         f"{sess.id} but got {r.status_code}: {r.text}"
     )
     body = r.json()
@@ -85,16 +87,16 @@ def test_tail_ticket_finds_seeded_session(seeded_app_both):
     assert sess.id in body.get("ws_url", ""), body
 
 
-def test_tail_ticket_missing_session_is_404(seeded_app_both):
+def test_tail_ticket_missing_session_is_404(seeded_app_both_fresh):
     """Negative control: an unseeded id 404s on both backends."""
-    client = seeded_app_both["client"]
+    client = seeded_app_both_fresh["client"]
     with client as c:
         r = c.post(
             "/admin/chat/chat_does_not_exist/tail-ticket",
-            headers=_auth(seeded_app_both),
+            headers=_auth(seeded_app_both_fresh),
         )
     assert r.status_code == 404, (
-        f"[{seeded_app_both['backend']}] expected 404 for unknown session, "
+        f"[{seeded_app_both_fresh['backend']}] expected 404 for unknown session, "
         f"got {r.status_code}: {r.text}"
     )
 
@@ -107,15 +109,15 @@ def test_tail_ticket_missing_session_is_404(seeded_app_both):
 # NOT regress into a persisted-state read without a factory route).
 # ---------------------------------------------------------------------------
 
-def test_list_active_reachable_both_backends(seeded_app_both):
-    client = seeded_app_both["client"]
+def test_list_active_reachable_both_backends(seeded_app_both_fresh):
+    client = seeded_app_both_fresh["client"]
     with client as c:
         r = c.get(
             "/admin/chat",
-            headers={**_auth(seeded_app_both), "Accept": "application/json"},
+            headers={**_auth(seeded_app_both_fresh), "Accept": "application/json"},
         )
     assert r.status_code == 200, (
-        f"[{seeded_app_both['backend']}] /admin/chat should be reachable: "
+        f"[{seeded_app_both_fresh['backend']}] /admin/chat should be reachable: "
         f"{r.status_code} {r.text}"
     )
     assert "sessions" in r.json(), r.json()

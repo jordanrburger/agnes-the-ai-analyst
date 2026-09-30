@@ -121,7 +121,7 @@ from app.chat import runner, sandbox_uploads
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
-from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
+from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
 
@@ -410,7 +410,15 @@ class KaiEngineHandle:
         #: which is the same lifetime the native runner's gate gives its own
         #: set: a pause/resume or a respawn starts over, and asks again.
         self._session_approved: set[str] = set()
-        self._pending_msgs: list[str] = []
+        #: ``(text, turn_id)`` of user messages waiting behind the running
+        #: turn; ``turn_id`` is the manager's id for that turn (``None`` when
+        #: the frame carries none).
+        self._pending_msgs: list[tuple[str, str | None]] = []
+        #: The manager's id for the running turn, and queued turns a
+        #: turn-targeted cancel dropped before they started — the same
+        #: bookkeeping the in-sandbox runner keeps (``runner._real_agent_loop``).
+        self._running_turn_id: str | None = None
+        self._dropped_turn_ids: set[str] = set()
         #: Fire-and-forget control posts (stop/approval) — held strongly (a
         #: bare create_task result is only weakly referenced and can be
         #: GC-collected mid-flight, silently dropping a stop or a deny) and
@@ -575,6 +583,7 @@ class KaiEngineHandle:
                     get_task = None
                 if self._turn_task is not None and self._turn_task in done:
                     self._turn_task = None
+                    self._running_turn_id = None
                 # Ordering when a frame and a turn-end land in the same wake:
                 # control frames FIRST (a cancel/decision was aimed at the
                 # turn that just ended — with it gone they no-op instead of
@@ -583,8 +592,8 @@ class KaiEngineHandle:
                 # order is preserved).
                 if frame is not None and frame.get("type") != "user_msg":
                     self._dispatch(frame)
-                if self._turn_task is None and self._pending_msgs:
-                    self._start_turn(self._pending_msgs.pop(0))
+                while self._turn_task is None and self._pending_msgs:
+                    self._start_turn(*self._pending_msgs.pop(0))
                 if frame is not None and frame.get("type") == "user_msg":
                     self._dispatch(frame)
         except asyncio.CancelledError:
@@ -615,11 +624,20 @@ class KaiEngineHandle:
                 self._emit_fail_reason()
                 return
             text = str(frame.get("text", ""))
+            turn_id = frame.get("turn_id")
             if self._turn_task is not None and not self._turn_task.done():
-                self._pending_msgs.append(text)
+                self._pending_msgs.append((text, turn_id))
             else:
-                self._start_turn(text)
+                self._start_turn(text, turn_id)
         elif kind == "cancel":
+            target = frame.get("turn_id")
+            active = self._turn_task is not None and not self._turn_task.done()
+            if target and not (active and (self._running_turn_id is None or target == self._running_turn_id)):
+                # A turn-targeted cancel never stops ANOTHER turn: a queued
+                # target is dropped before it starts; a finished one is moot.
+                if any(tid == target for _, tid in self._pending_msgs):
+                    self._dropped_turn_ids.add(target)
+                return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
                 self._spawn_side_task(self._post_stop())
@@ -775,13 +793,33 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        if self._turn_state is not state:
+            # The SAME race as the check above, on the OTHER side of the
+            # await: `_stop_within_budget` posts to the engine and waits, and
+            # in that window this turn can finish on its own (`_finish_turn`
+            # clears `_turn_state`) — or even a queued message can already be
+            # running as the next turn. Emitting the `human_input_timeout`
+            # error now would persist an "interrupted" notice for a turn that
+            # actually completed, or worse, attach it to whatever turn is
+            # live by the time control returns. Nothing to post either way:
+            # a stop that landed here
+            # stopped a turn nobody is listening for any more, and a stop
+            # that didn't land has nothing to report.
+            logger.info(
+                "kai engine handle: question %s on %s stop resolved after its turn ended — not posting a notice",
+                request_id,
+                self._chat_id,
+            )
+            return
         self.stdout.feed_frame(
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+                "message": (
+                    runner.turn_stopped_no_answer_message() if stopped else runner.turn_stop_failed_no_answer_message()
+                ),
                 # Whether "pick up from here" is a safe offer — see the flag's
-                # note beside the two constants in app/chat/runner.py.
+                # note beside the two functions in app/chat/runner.py.
                 "resumable": stopped,
             }
         )
@@ -967,8 +1005,16 @@ class KaiEngineHandle:
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
 
-    def _start_turn(self, text: str) -> None:
+    def _start_turn(self, text: str, turn_id: str | None = None) -> None:
+        if turn_id is not None and turn_id in self._dropped_turn_ids:
+            # Cancelled while queued: never sent to the engine, but answered
+            # with its own `done` so the manager's in-order count of
+            # outstanding turns stays exact.
+            self._dropped_turn_ids.discard(turn_id)
+            self.stdout.feed_frame({"type": "done"})
+            return
         self._stop_requested = False
+        self._running_turn_id = turn_id
         self._turn_task = asyncio.create_task(self._run_turn(text))
 
     # --- engine HTTP -----------------------------------------------------------
@@ -1215,9 +1261,13 @@ class KaiEngineHandle:
             return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
+        visible_names = sandbox_uploads.visible_upload_names(self._user_email, self._chat_id)
         try:
             ship, too_big = sandbox_uploads.pending_turn_uploads(
-                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+                self._uploads_dir,
+                delivered,
+                budget_bytes=sandbox_uploads.turn_upload_budget(text),
+                visible_names=visible_names,
             )
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
@@ -1476,6 +1526,17 @@ class KaiEngineHandle:
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage
             # over app/chat/turn_usage.py), which is what meters the
             # token-derived caps for engine sessions.
+            #
+            # Emitted even when a graceful question/approval timeout just
+            # stopped this turn with nothing to say (the question's own tool
+            # call already left `state.tool_names` non-empty): the manager,
+            # not this provider, is what decides whether this frame still
+            # needs its own persisted row alongside the `human_input_timeout`
+            # notice it already wrote (#2834 / TEAG-215 follow-up; Devin
+            # review — suppressing the frame here also silently dropped this
+            # turn's broker-observed usage, since `_hydrate_frame_usage`
+            # drains only on an `assistant_message` frame reaching the
+            # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
 
@@ -1579,9 +1640,16 @@ class KaiEngineHandle:
                 # Literal key, dropped when empty: `tests/test_agent_sse.py`'s
                 # emitter/mapper drift guard reads literal keys only.
                 "plan": plan,
+                # The raw arguments, for the manager's server-side preview of
+                # an artifact write (app/chat/approval_preview.py). `command`
+                # above is truncated at 2000 chars, which is exactly where a
+                # comment body stops being parseable; the manager removes
+                # this key before any sink sees the frame.
+                "arguments": args if isinstance(args, dict) else {},
             }
-            if not frame["plan"]:
-                del frame["plan"]
+            for optional in ("plan", "arguments"):
+                if not frame[optional]:
+                    del frame[optional]
             self.stdout.feed_frame(frame)
             if not self._approvals_enabled:
                 # Operator kill-switch (chat.approvals_enabled=false): the
@@ -1743,27 +1811,50 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
+    def _uploads_dir(workdir: Path, user_email: str, *, is_co_session: bool) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
 
-        ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace
-        directory (``WORKSPACE_LINK_ENTRIES``), which is what lets a file
-        pasted mid-session be seen at all; ``prepare_ephemeral_session_dir``
-        links nothing. So the LINK answers "does this session have uploads at
-        all" by construction, rather than by a second co-session test that
-        could drift from the native one — a symlink specifically, because the
-        session dir is agent-writable and a plain ``uploads/`` inside it is
-        the agent's own scratch, not the user's inbox.
+        ``is_co_session`` is checked FIRST and is authoritative — it comes
+        from ``AGNES_CO_SESSION`` on ``env``, set by the server before spawn
+        and never handed to the agent to rewrite, the same signal
+        ``resume()`` already trusts alone. The marker-file check below is a
+        second, independent gate, not a substitute for it: the ephemeral
+        session dir a co-drive agent runs in is agent-writable, so an agent
+        could otherwise plant its own ``uploads/`` + marker and have this
+        method believe a server sync had run, handing a co-drive
+        participant the OWNER's personal uploads — exactly the leak SR-6
+        forbids (#2869, round 6).
 
-        What is READ, though, is the workspace directory that link is made
-        from, not the link: ``prepare_session_dir`` writes a target relative
-        to the server's CWD (``DATA_DIR`` is commonly relative in
-        development), so resolving the link from the session dir lands
-        nowhere. The two always name the same directory by construction, and
-        only one of them is a path this process can open from anywhere.
+        ``prepare_session_dir`` populates ``uploads`` (a real directory of
+        PER-FILE symlinks, chat-filtered — TEAG-212's
+        ``WorkdirManager._sync_visible_uploads``, keyed off the same
+        ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
+        from); ``prepare_ephemeral_session_dir`` creates nothing under that
+        name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
+        sync writes, rather than mere directory existence: a co-drive
+        agent's own ordinary scratch directory happening to be named
+        ``uploads`` must not be mistaken for a server-synced one — exactly
+        the mixup a plain ``is_dir()`` would make. Before TEAG-212 scoped
+        delivery per chat, ``uploads`` here was itself a whole-directory
+        symlink and this checked ``is_symlink()`` for the same "does this
+        session have uploads at all" reason; it is a real, agent-writable
+        directory now, so a marker only the server writes is what
+        is_symlink() used to be for free.
+
+        What is READ, though, is the workspace directory those per-file
+        links are made FROM, not the session-dir copy: ``prepare_session_dir``
+        writes each link's target relative to the server's CWD (``DATA_DIR``
+        is commonly relative in development), so resolving a link from the
+        session dir lands nowhere. The two always name the same directory by
+        construction, and only one of them is a path this process can open
+        from anywhere. Delivery itself still filters by chat through
+        ``visible_upload_names`` — this only gates whether there is anything
+        to filter.
         """
+        if is_co_session:
+            return None
         try:
-            if not (workdir / UPLOADS_DIRNAME).is_symlink():
+            if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
         except OSError:
             return None
@@ -1781,7 +1872,11 @@ class KaiEngineProvider:
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
-            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
+            uploads_dir=self._uploads_dir(
+                workdir,
+                env.get("AGNES_USER_EMAIL", ""),
+                is_co_session=str(env.get("AGNES_CO_SESSION", "")) == "1",
+            ),
         )
 
     @property

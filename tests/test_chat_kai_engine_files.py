@@ -191,20 +191,15 @@ def test_listing_skips_an_operators_own_template_tree(
     assert "data" not in requested and "scaffolds" not in requested
 
 
-def test_listing_still_skips_uploads_pending_teag_212(
+def test_listing_never_walks_the_sandbox_uploads_dir(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:
-    """TEAG-211 tried walking into ``uploads`` here too — Devin Review caught
-    that it is ONE shared per-user directory with no chat id recorded, so
-    walking it would surface an upload from one conversation inside every
-    other one's Files drawer until TEAG-212 scopes uploads per chat. See the
-    docstring of ``_template_entries_for``."""
     requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested.append(request.url.params.get("path") or "")
         if request.url.params.get("path") == "uploads":
-            raise AssertionError("walked into the shared, unscoped uploads/ directory")
+            raise AssertionError("walked into the sandbox uploads/ directory")
         return _entries(
             {"name": "uploads", "path": "uploads", "type": "dir"},
             {"name": "scaffolds", "path": "scaffolds", "type": "dir"},

@@ -241,7 +241,13 @@ def test_verify_interactive_gate_refuses_a_non_verbatim_quote(two_doc_corpus):
 
     result, stats = _verify_interactive(gold, docs, input_fn=lambda prompt: "a")
     assert stats["gate_refused"] == 1
-    assert result["nodes"] == []
+    # The candidate SURVIVES, unreviewed. A refusal says the proposed evidence
+    # is bad, not that the reviewer rejected the fact -- they pressed accept.
+    # This line previously asserted `== []`, codifying a silent deletion:
+    # cmd_gold_verify overwrites the gold file with this workspace, so a fact
+    # nobody rejected could never be edited on a later pass.
+    assert len(result["nodes"]) == 1
+    assert not result["nodes"][0].get("_reviewed")
 
 
 def test_gold_verify_never_finalizes_in_place_even_when_everything_is_reviewed(tmp_path, two_doc_corpus, monkeypatch):
@@ -571,3 +577,31 @@ def test_print_fact_surfaces_attribute_conflicts(capsys):
     assert "industry" in out
     assert "logistics" in out and "manufacturing" in out
     assert "haiku" in out and "span" in out
+
+
+def test_run_over_corpus_applies_an_arms_corpus_level_finalize(two_doc_corpus):
+    """An arm may post-process every per-document result once the corpus has
+    run -- the hook entity adjudication needs, since one entity is usually
+    mentioned in several documents. Both the per-document results and what
+    merges from them must reflect it."""
+    from scripts.bench_extraction.__main__ import _run_over_corpus
+    from scripts.bench_extraction.arms.base import ArmResult, merge
+
+    _, docs_by_name = two_doc_corpus
+    docs = list(docs_by_name.values())
+    seen = {}
+
+    class _Arm:
+        name = "finalizing"
+
+        def run(self, doc):
+            return ArmResult(nodes=[{"id": f"n:{doc.doc_id}", "type": "client", "attrs": {}}])
+
+        def finalize(self, results, all_docs):
+            seen["docs"] = len(all_docs)
+            return [ArmResult(nodes=[{**n, "id": "n:merged"} for n in r.nodes]) for r in results]
+
+    per_doc = _run_over_corpus(_Arm(), docs)
+    assert seen["docs"] == len(docs), "finalize sees the whole corpus"
+    assert [n["id"] for r in per_doc for n in r.nodes] == ["n:merged", "n:merged"]
+    assert {n["id"] for n in merge(per_doc).nodes} == {"n:merged"}

@@ -334,6 +334,10 @@ def test_a_shared_refresh_enqueues_one_job(data_client, reader_state, live):
     body = response.json()
     assert body["job_id"] == "job_1"
     assert body["generation"] == 3
+    # How long the helper keeps following it: the worker's own run ceiling.
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
+    assert body["max_wait_s"] == _artifacts_refresh_lease_ttl_s() > 60
     assert live.enqueued == [("pub_1", READER)]
     assert live.shared_runs == []  # never inline on the request thread
 
@@ -593,7 +597,7 @@ def test_the_document_carries_the_helper_and_a_token_for_a_signed_in_reader(
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
     # The session the token is bound to (a token with nothing to bind to is
     # never minted — tests/test_artifacts_credential_boundaries.py).
-    data_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
+    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
     body = data_client.get(f"/p/{SHARE}").text
     assert 'src="/_static/agnes-artifact.js"' in body
     assert 'data-token="' in body
@@ -686,3 +690,147 @@ def test_an_anonymous_reader_of_a_published_snapshot_gets_a_tokenless_helper(dat
     assert 'src="/_static/agnes-artifact.js"' in body
     assert 'data-token=""' in body
     assert 'data-public-snapshot="1"' in body
+
+
+# -- renewing the data token -------------------------------------------------
+#
+# A dashboard left open outlives the 15-minute token. ``POST …/data/token``
+# trades a STILL-VALID token for a fresh one, re-answering "may this reader
+# have data here?" exactly as a page render would -- never extending a token
+# whose grounds are gone, and never resurrecting an expired one.
+
+RENEW = f"/p/{SHARE}/data/token"
+
+
+def _claims(token: str) -> dict:
+    from src.artifacts.secrets import read_data_token
+
+    claims = read_data_token(token)
+    assert claims is not None
+    return claims
+
+
+def test_a_valid_token_is_renewed_with_the_same_binding(data_client, reader_state):
+    token = _token(reader_state["artifact"], version_number=1, read_only=True)
+    response = data_client.post(RENEW, headers={**_auth(token), "Origin": "null"})
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["access-control-allow-origin"] == "null"
+    body = response.json()
+    assert 0 < body["expires_in"] <= 15 * 60
+    fresh = body["token"]
+    assert fresh != token
+    old, new = _claims(token), _claims(fresh)
+    for claim in ("sub", "art", "ver", "qh", "gen", "bnd", "vas"):
+        assert new.get(claim) == old.get(claim), claim
+    assert new["exp"] >= old["exp"]
+    # The new token is a working credential.
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(fresh)).status_code == 200
+
+
+def test_renewal_never_outlives_the_reader_session(data_client, reader_state):
+    import time
+
+    session_exp = int(time.time()) + 120
+    binding = {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": READER, "rsid": "rs-t", "sexp": session_exp}
+    token = _token(reader_state["artifact"], binding=binding)
+    body = data_client.post(RENEW, headers=_auth(token)).json()
+    assert body["expires_in"] <= 120
+    assert _claims(body["token"])["exp"] <= session_exp
+
+
+def test_an_expired_token_is_not_renewed(data_client, reader_state):
+    token = _token(reader_state["artifact"], ttl_s=-10)
+    response = data_client.post(RENEW, headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_no_token_is_not_renewed(data_client):
+    response = data_client.post(RENEW)
+    assert response.status_code == 403
+    assert response.json()["error"] == "sign_in_required"
+
+
+def test_a_trashed_artifact_refuses_renewal(data_client, reader_state):
+    token = _token(reader_state["artifact"])
+    reader_state["artifact"]["status"] = "trashed"
+    assert data_client.post(RENEW, headers=_auth(token)).status_code == 404
+
+
+def test_revoked_access_refuses_renewal(data_client, reader_state):
+    token = _token(reader_state["artifact"])
+    reader_state["artifact"]["instance_audience"] = "shared"  # no grant for READER
+    assert data_client.post(RENEW, headers=_auth(token)).status_code == 404
+
+
+def test_a_visibility_change_refuses_renewal(data_client, reader_state):
+    """A visibility change bumps ``share_generation`` (service); the token
+    minted under the old reach is not renewed."""
+    token = _token(reader_state["artifact"])
+    reader_state["artifact"].update(visibility="public", share_generation=1)
+    response = data_client.post(RENEW, headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "invalid_data_token"
+
+
+def test_a_password_set_since_the_page_loaded_refuses_renewal(data_client, reader_state):
+    """Setting a password does not move ``share_generation``, only the
+    password epoch; a renewal must still not carry a reader past a lock the
+    page render would now put in front of them."""
+    pub = reader_state["artifact"]
+    pub.update(visibility="public")
+    token = _token(pub)
+    pub.update(password_hash="x", password_epoch=1)
+    response = data_client.post(RENEW, headers=_auth(token))
+    assert response.status_code == 403
+    assert response.json()["error"] == "password_required"
+
+
+def test_a_token_minted_after_unlocking_is_renewed(data_client, reader_state):
+    pub = reader_state["artifact"]
+    pub.update(visibility="public", password_hash="x", password_epoch=2)
+    token = _token(pub)
+    assert data_client.post(RENEW, headers=_auth(token)).status_code == 200
+
+
+def test_a_view_as_token_is_renewed_read_only(data_client, reader_state):
+    """Renewal is a POST, but it is not a refresh: a view-as token on a
+    ``shared`` artifact renews (still read-only) instead of being refused."""
+    token = _token(reader_state["artifact"], read_only=True)
+    response = data_client.post(RENEW, headers=_auth(token))
+    assert response.status_code == 200, response.text
+    fresh = response.json()["token"]
+    assert _claims(fresh).get("vas") is True
+    assert data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(fresh)).status_code == 403
+
+
+def test_the_document_tag_says_how_long_its_token_lives(data_client, reader_state, monkeypatch, users):
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
+    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
+    body = data_client.get(f"/p/{SHARE}").text
+    import re
+
+    match = re.search(r'data-token-ttl="(\d+)"', body)
+    assert match is not None
+    assert 0 < int(match.group(1)) <= 15 * 60
+
+
+def test_a_live_data_document_without_the_reader_menu_still_carries_the_status_bar(
+    data_client, reader_state, monkeypatch, users
+):
+    """The status bar is where a refused token renewal is shown, so it must be
+    on every live-data document even when the owner turned the menu off."""
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    reader_state["artifact"]["reader_menu"] = False
+    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
+    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
+    body = data_client.get(f"/p/{SHARE}").text
+    assert "reader-menu.js" not in body
+    assert 'src="/_static/status-bar.js"' in body
+    assert 'src="/_static/agnes-artifact.js"' in body

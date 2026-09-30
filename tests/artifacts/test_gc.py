@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
-from src.artifacts.gc import drain_blob_deletions, expire_reserved, reconcile
+from src.artifacts.gc import drain_blob_deletions, expire_reserved, prune_counters, reconcile
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
@@ -341,6 +341,33 @@ def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
     assert out["unknown_deleted"] == 1
 
 
+def test_reconcile_keeps_an_unreferenced_object_whose_age_is_unknown(repos, store, monkeypatch):
+    """A failed HEAD must not delete: the referenced set was read before the
+    listing, so a version reserved meanwhile is unreferenced but live."""
+    store.objects["artifacts/zzz/v9/index.html"] = b"maybe-live"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: None)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+    assert out["unknown_deleted"] == 0
+    assert "artifacts/zzz/v9/index.html" in store.objects
+
+
+def test_object_age_is_unknown_when_head_fails():
+    from src.artifacts.gc import _object_age_seconds
+
+    class _Client:
+        def head_object(self, **kwargs):
+            raise RuntimeError("503 SlowDown")
+
+    class _Store:
+        _client = _Client()
+        bucket = "b"
+
+        def _key(self, key):
+            return key
+
+    assert _object_age_seconds(_Store(), "artifacts/x/v1/index.html") is None
+
+
 def test_data_key_sweepable_spares_only_a_run_still_in_flight():
     from src.artifacts.gc import data_key_sweepable
 
@@ -369,7 +396,8 @@ def test_an_abandoned_future_generation_is_swept_after_the_grace():
     assert data_key_sweepable(f"artifacts/p1/data/g3.{now - 60:x}.cc/q.json", gens, grace_seconds=3600, now=now)
 
 
-def test_reconcile_sweeps_an_abandoned_refresh_but_keeps_a_running_one(repos, store):
+def test_reconcile_sweeps_an_abandoned_refresh_but_keeps_a_running_one(repos, store, monkeypatch):
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     import time
 
     pub = _mk(repos)
@@ -398,7 +426,8 @@ def _head_with_queries_hash(repos, pid, queries_hash):
     return n
 
 
-def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store):
+def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store, monkeypatch):
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     pub = _mk(repos)
     pid = pub["id"]
     _head_with_queries_hash(repos, pid, "h")
@@ -425,10 +454,11 @@ def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(rep
 
 
 @pytest.mark.parametrize("head_hash", [None, "other"])
-def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_hash):
+def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_hash, monkeypatch):
     """A head that removed every query (a refresh can no longer run to prune)
     or publishes a different query set leaves snapshot rows nobody can be
     served; the reconcile pass drops them so their objects are collected."""
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     pub = _mk(repos)
     pid = pub["id"]
     _head_with_queries_hash(repos, pid, head_hash)
@@ -524,3 +554,105 @@ def test_reconcile_skips_when_lease_already_held(repos, store):
         assert "artifacts/zzz/v9/index.html" in store.objects  # untouched
     finally:
         coordination().lease_release("artifacts-reconcile", other_holder)
+
+
+# ---------------------------------------------------------------------------
+# artifact_counters cleanup
+# ---------------------------------------------------------------------------
+
+
+def _counter_buckets(repos) -> set[tuple[str, str]]:
+    with repos.engine.connect() as conn:
+        return {(r[0], r[1]) for r in conn.execute(sa.text("SELECT scope, bucket FROM artifact_counters"))}
+
+
+def test_prune_counters_deletes_only_buckets_past_their_margin(repos):
+    """Quota windows roll over by writing a new row (the bucket is in the
+    key), so nothing ever deleted the old ones. An hour bucket goes once it is
+    more than 48 h old, a day bucket once it is more than 3 days old — both
+    far past the window any check still reads — and a bucket in a shape this
+    pass does not know is left alone."""
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 9, 28, 12, 30, tzinfo=UTC)
+    rows = [
+        ("exports", "2026-09-28T12"),  # current hour
+        ("export_reads", "2026-09-26T12"),  # exactly at the 48 h margin: kept
+        ("comments", "2026-09-26T11"),  # past it
+        ("unlock", "2025-01-01T00"),
+        ("versions", "2026-09-28"),  # today
+        ("refreshes", "2026-09-25"),  # exactly at the 3-day margin: kept
+        ("versions", "2026-09-24"),  # past it
+        ("webhook_tests", "not-a-bucket"),  # unknown shape: never touched
+    ]
+    with repos.engine.begin() as conn:
+        for scope, bucket in rows:
+            repos.bump_counter(conn, scope, "k", bucket)
+
+    assert prune_counters(repo=repos, now=now) == {"counters_deleted": 3}
+    assert _counter_buckets(repos) == {
+        ("exports", "2026-09-28T12"),
+        ("export_reads", "2026-09-26T12"),
+        ("versions", "2026-09-28"),
+        ("refreshes", "2026-09-25"),
+        ("webhook_tests", "not-a-bucket"),
+    }
+    # Idempotent.
+    assert prune_counters(repo=repos, now=now) == {"counters_deleted": 0}
+
+
+def test_a_live_quota_is_unaffected_by_the_prune(repos):
+    """The current hour's and day's counts survive, so a prune never hands a
+    sender a fresh quota mid-window."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    hour, day = now.strftime("%Y-%m-%dT%H"), now.strftime("%Y-%m-%d")
+    with repos.engine.begin() as conn:
+        repos.bump_counter(conn, "exports", "a:b", hour)
+        repos.bump_counter(conn, "exports", "a:b", hour)
+        repos.bump_counter(conn, "versions", "a:b", day)
+
+    prune_counters(repo=repos)
+
+    assert repos.read_counter("exports", "a:b", hour) == 2
+    assert repos.read_counter("versions", "a:b", day) == 1
+
+
+def test_the_daily_reserved_expire_job_also_prunes_counters(monkeypatch):
+    """Wired into the EXISTING daily artifacts GC (`artifacts-reserved-expire`,
+    the database-only sweep) rather than a new job kind."""
+    import src.artifacts.gc as gc_mod
+    from app.worker import kinds
+
+    calls = []
+    monkeypatch.setattr(gc_mod, "expire_reserved", lambda **k: calls.append("expire") or {"expired": 1})
+    monkeypatch.setattr(gc_mod, "prune_counters", lambda **k: calls.append("prune") or {"counters_deleted": 7})
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: object())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: object())
+    monkeypatch.setattr(kinds, "_artifacts_grace_seconds", lambda payload: 900)
+    monkeypatch.setattr(kinds, "log_safe", lambda **k: None)
+
+    assert kinds._run_artifacts_reserved_expire({}) == {"expired": 1, "counters_deleted": 7}
+    assert calls == ["expire", "prune"]
+
+
+def test_a_failed_counter_prune_still_records_the_expiry(monkeypatch):
+    """`expire_reserved` has already committed; a prune failure must not turn
+    that into a failed job with no summary."""
+    import src.artifacts.gc as gc_mod
+    from app.worker import kinds
+
+    def _boom(**k):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(gc_mod, "expire_reserved", lambda **k: {"expired": 2})
+    monkeypatch.setattr(gc_mod, "prune_counters", _boom)
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: object())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: object())
+    monkeypatch.setattr(kinds, "_artifacts_grace_seconds", lambda payload: 900)
+    recorded = []
+    monkeypatch.setattr(kinds, "log_safe", lambda **k: recorded.append(k["params"]))
+
+    assert kinds._run_artifacts_reserved_expire({}) == {"expired": 2, "counters_error": True}
+    assert recorded == [{"expired": 2, "counters_error": True}]
