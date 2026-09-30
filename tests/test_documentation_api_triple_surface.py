@@ -1547,6 +1547,21 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
     ),
+    "/api/admin/observability/otlp-test": (
+        "one synthetic span sent to the configured OTLP trace collector now "
+        "(TEAG-176) — CLI-reachable via `agnes admin telemetry otlp-test`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/test`: it validates the endpoint "
+        "and headers the writes above provision, against the live collector)"
+    ),
+    "/api/admin/observability/otlp-status": (
+        "trace export posture: collector source/host, header presence and the "
+        "content-export policy summary (TEAG-176) — CLI-reachable via `agnes "
+        "admin telemetry otlp-status`, deliberately never MCP-exposed per the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md"
+    ),
     "/api/admin/artifacts/usage-telemetry/test": (
         "one synthetic OTLP record sent to the admin-configured collector "
         "now (design 2026-09-26 §2) — CLI-reachable via `agnes admin "

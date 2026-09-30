@@ -179,6 +179,64 @@ class GuardedOtlpSpanExporter(SpanExporter):
         self._client.close()
 
 
+#: The name of the span "Send test" exports, so a collector-side query can
+#: tell it apart from real traffic (and drop it).
+TEST_SPAN_NAME = "agnes.otlp.connection_test"
+
+
+def _test_span(resource: Any) -> Any:
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+    from opentelemetry.trace import SpanContext, TraceFlags
+
+    now = time.time_ns()
+    context = SpanContext(
+        trace_id=random.getrandbits(128) or 1,
+        span_id=random.getrandbits(64) or 1,
+        is_remote=False,
+        trace_flags=TraceFlags(TraceFlags.SAMPLED),
+    )
+    return ReadableSpan(
+        name=TEST_SPAN_NAME,
+        context=context,
+        resource=resource,
+        attributes={"agnes.test": True},
+        start_time=now,
+        end_time=now,
+        instrumentation_scope=InstrumentationScope("agnes"),
+    )
+
+
+def send_test_span(
+    url: str, headers: dict[str, str], resource: Any, timeout_seconds: float
+) -> tuple[int | None, str | None]:
+    """POST one synthetic span to ``url`` through the same SSRF-safe client
+    and encoding as :class:`GuardedOtlpSpanExporter`, once, without retries,
+    and say how the collector took it: ``(status_code, error)``, ``error``
+    ``None`` on a 2xx. The error is a status, an egress-guard reason or an
+    exception class — never an exception message, which could quote a header
+    value."""
+    import httpx
+    from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+
+    from src.net.ssrf_safe_client import SSRFRejected, build_client
+
+    body = encode_spans([_test_span(resource)]).SerializePartialToString()
+    with build_client(timeout=timeout_seconds, https_only=True, follow_redirects=False) as client:
+        try:
+            response = client.post(url, content=body, headers={**headers, "Content-Type": "application/x-protobuf"})
+        except SSRFRejected as exc:
+            return None, f"refused by the egress guard: {exc.reason}"
+        except httpx.TimeoutException:
+            return None, "timed out"
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            return None, f"could not connect ({type(exc).__name__})"
+    status = response.status_code
+    if 200 <= status < 300:
+        return status, None
+    return status, f"the collector answered HTTP {status}"
+
+
 def _shutdown_quietly(exporter: Any) -> None:
     if exporter is None:
         return

@@ -2588,8 +2588,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "OTLP/HTTP trace export: LLM completions, generations and agent turns as spans "
                 "(docs/observability.md). The collector's auth headers are a separate vault "
-                "secret (PUT/DELETE /api/admin/observability/otlp-headers, "
-                "`agnes admin telemetry otlp-headers set`), never a field here."
+                "secret, set in the Trace export panel on this page (PUT/DELETE "
+                "/api/admin/observability/otlp-headers, `agnes admin telemetry otlp-headers set`), "
+                "never a field here."
             ),
             "fields": {
                 "endpoint": {

@@ -603,6 +603,47 @@
     </div>
   </section>
 
+  <!-- Trace export (OTLP) — bespoke panel (TEAG-176). The collector itself is
+       `observability.otlp.endpoint`, rendered generically from the
+       observability section; this panel holds what cannot live there: the
+       write-only `otlp/headers` vault row (GET/PUT/DELETE
+       /api/admin/observability/otlp-headers), "Send test" (POST .../otlp-test)
+       and the export posture incl. the content-export policy, which is shown,
+       never edited (GET .../otlp-status). -->
+  <section class="cfg-section" id="otlp-export-section">
+    <header>
+      <div>
+        <h3>Trace export — auth headers, test &amp; content policy</h3>
+        <div class="section-help">
+          The trace collector's auth headers, stored encrypted in the server
+          vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
+          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank if
+          the collector needs none. The collector URL is
+          <code>otlp.endpoint</code> in the Observability section. "Send test"
+          sends one synthetic span (<code>agnes.otlp.connection_test</code>) to
+          it now. What a span may carry is the content-export policy below; it
+          changes only in <code>instance.yaml</code>
+          (<code>observability.content_export</code>).
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="otlp-export-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="otlp-headers">Auth headers</label>
+        <input type="password" id="otlp-headers" placeholder="Authorization=Bearer tok,X-Team=data"
+               autocomplete="off">
+      </div>
+      <div id="otlp-content-policy" class="cfg-loading">Loading content policy…</div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="otlp-headers-save-btn">Save headers</button>
+      <button type="button" class="btn btn-secondary" id="otlp-headers-clear-btn">Clear headers</button>
+      <button type="button" class="btn btn-secondary" id="otlp-test-btn">Send test</button>
+      <span id="otlp-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
   <!-- External SSO sign-in — bespoke panel (runtime DB config, not part of
        instance.yaml). Config from GET /api/admin/sso/config; the client
        secret is write-only via PUT /api/admin/sso/client-secret. -->
@@ -949,7 +990,7 @@ const SECTION_META = {
   },
   observability: {
     title: "Trace export (OTLP)",
-    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret set with `agnes admin telemetry otlp-headers set` (PUT /api/admin/observability/otlp-headers), never here. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
+    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
   },
   retention: {
     title: "Retention",
@@ -1550,7 +1591,9 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"], bespoke: [
+    { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
+  ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
@@ -3198,6 +3241,136 @@ document.getElementById("usage-telemetry-headers-clear-btn").addEventListener("c
 document.getElementById("usage-telemetry-test-btn").addEventListener("click", (e) => usageTelemetryTest(e.currentTarget));
 usageTelemetryHeadersLoad();
 usageTelemetryStatusLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Trace export (OTLP) — the `otlp/headers` vault row, "Send test" and the
+// export posture (TEAG-176). The content-export policy is display-only:
+// consent to export content is recorded in instance.yaml, never here.
+// ════════════════════════════════════════════════════════════════════════
+
+const OTLP_API = "/api/admin/observability";
+
+async function otlpStatusLoad() {
+  const el = document.getElementById("otlp-export-status");
+  const policyEl = document.getElementById("otlp-content-policy");
+  if (!el) return;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-status", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    const source = {
+      instance: '<span class="badge badge--success">instance</span>',
+      environment: '<span class="badge badge--warn">environment (deprecated)</span>',
+    }[s.source] || '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
+    const headers = !s.headers_set
+      ? "unset"
+      : s.headers_valid
+        ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
+        : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
+    el.className = "";
+    el.innerHTML =
+      "<strong>Collector:</strong> " + source
+      + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
+      + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
+      + " · headers: " + headers;
+    const p = s.content_export || {};
+    const mode = p.mode === p.requested_mode
+      ? "<code>" + escHtml(p.mode || "off") + "</code>"
+      : "<code>" + escHtml(p.mode || "off") + "</code> (requested <code>" + escHtml(p.requested_mode || "") + "</code>)";
+    const approval = p.approved_by
+      ? " · approved by " + escHtml(p.approved_by) + (p.approved_at ? " on " + escHtml(p.approved_at) : "")
+      : "";
+    const warnings = (p.warnings || [])
+      .map((w) => '<div><span class="badge badge--warn">warning</span> ' + escHtml(w) + "</div>")
+      .join("");
+    policyEl.className = "";
+    policyEl.innerHTML =
+      "<strong>Content export:</strong> " + mode
+      + (p.placement ? " · placement: <code>" + escHtml(p.placement) + "</code>" : "")
+      + approval
+      + " · basis: " + (p.basis_recorded ? "recorded" : "none")
+      + (p.workloads && p.workloads.length ? " · workloads: " + escHtml(p.workloads.join(", ")) : "")
+      + ' <span style="color: var(--ds-text-muted);">— read-only here; change it in <code>instance.yaml</code> (<code>observability.content_export</code>)</span>'
+      + warnings;
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load trace export status: ' + escHtml(e.message) + "</span>";
+    if (policyEl) { policyEl.className = ""; policyEl.textContent = ""; }
+  }
+}
+
+async function otlpHeadersSave(btn) {
+  const inp = document.getElementById("otlp-headers");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No headers entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-headers", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store trace export headers.", "error");
+      return;
+    }
+    if (r.status === 422) {
+      showBanner("Those headers are not a valid key=value list of safe HTTP headers.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";  // don't let the secret linger in the DOM
+    showBanner("Trace export headers saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save trace export headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    otlpStatusLoad();
+  }
+}
+
+async function otlpHeadersClear(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-headers", { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Trace export headers cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear trace export headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    otlpStatusLoad();
+  }
+}
+
+async function otlpTest(btn) {
+  const out = document.getElementById("otlp-test-result");
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = "Sending…";
+  try {
+    const r = await fetch(OTLP_API + "/otlp-test", { method: "POST", credentials: "include" });
+    if (r.status === 429) throw new Error("hourly test limit reached — try again later");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    out.innerHTML = s.ok
+      ? '<span class="badge badge--success">ok</span> ' + escHtml(s.endpoint_host || "") + " HTTP " + s.status_code + " (" + s.duration_ms + "ms)"
+      : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
+  } catch (e) {
+    out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("otlp-headers-save-btn").addEventListener("click", (e) => otlpHeadersSave(e.currentTarget));
+document.getElementById("otlp-headers-clear-btn").addEventListener("click", (e) => otlpHeadersClear(e.currentTarget));
+document.getElementById("otlp-test-btn").addEventListener("click", (e) => otlpTest(e.currentTarget));
+otlpStatusLoad();
 
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +
