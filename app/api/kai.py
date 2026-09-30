@@ -1727,12 +1727,12 @@ def _preview_skill_dir(session: Any) -> Path | None:
     return candidate if candidate.is_dir() else None
 
 
-def _build_workspace_archive(
+def _build_workspace_archive_once(
     session: Any = None,
     *,
     conn: Any = None,
     owner: dict[str, Any] | None = None,
-) -> bytes | None:
+) -> tuple[bytes | None, int]:
     """Pack this caller's workspace into the gzipped tar the engine expects,
     or ``None`` when there is nothing to ship.
 
@@ -1798,7 +1798,7 @@ def _build_workspace_archive(
     if not root.is_dir():
         if companion:
             raise CompanionRefused("companion_workspace_unavailable", 409)
-        return None
+        return None, 0
 
     # The agent overlay first: a persona REPLACES the rendered Workspace
     # Prompt (native parity — `_materialize_profile` writes the profile's
@@ -2011,7 +2011,7 @@ def _build_workspace_archive(
             members += 1
 
     if members == 0:
-        return None
+        return None, 0
     archive = buffer.getvalue()
     if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
@@ -2038,7 +2038,66 @@ def _build_workspace_archive(
         len(archive),
         int((time.monotonic() - started) * 1000),
     )
-    return archive
+    return archive, members
+
+
+def _verify_workspace_archive(archive: bytes, *, expected_members: int) -> None:
+    """Read ``archive`` back exactly as the engine will; raise ``ValueError`` if it is not sound.
+
+    Reading the gzip stream to its end checks the CRC and trailer, so a
+    truncated or overwritten body fails here rather than in the engine, whose
+    only report is "not a valid gzipped tar archive" (#3092). Cheap next to the
+    pack it follows: it decompresses once and touches no disk.
+    """
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(archive), mode="rb") as gz:
+            with tarfile.open(fileobj=gz, mode="r|") as tar:
+                found = sum(1 for _ in tar)
+            # The tar ends at its own end-of-archive blocks, before the gzip
+            # trailer: drain the stream so the CRC and length are checked too.
+            while gz.read(1 << 20):
+                pass
+    except (OSError, EOFError, tarfile.TarError) as exc:
+        raise ValueError(f"unreadable archive: {exc}") from exc
+    if found != expected_members:
+        raise ValueError(f"members {found} != expected {expected_members}")
+
+
+def _build_workspace_archive(
+    session: Any = None,
+    *,
+    conn: Any = None,
+    owner: dict[str, Any] | None = None,
+) -> bytes | None:
+    """:func:`_build_workspace_archive_once`, but never returns an archive it cannot read back.
+
+    A pack that raises a file error (a file changed under the walk) or whose
+    result fails :func:`_verify_workspace_archive` is rebuilt once; the second
+    failure is a typed ``500 kai_workspace_invalid`` instead of bytes the engine
+    would reject with an opaque message (#3092). Deliberate refusals
+    (``HTTPException``, ``CompanionRefused``) are not retried: rebuilding
+    cannot change them.
+    """
+    last: Exception | None = None
+    for attempt in (1, 2):
+        try:
+            archive, members = _build_workspace_archive_once(session, conn=conn, owner=owner)
+            if archive is None:
+                return None
+            _verify_workspace_archive(archive, expected_members=members)
+        except (OSError, tarfile.TarError, ValueError) as exc:
+            last = exc
+            logger.warning("kai workspace archive attempt %d failed: %s", attempt, exc)
+            continue
+        logger.info(
+            "kai workspace archive verified: attempt=%d bytes=%d sha256=%s",
+            attempt,
+            len(archive),
+            hashlib.sha256(archive).hexdigest()[:16],
+        )
+        return archive
+    logger.error("kai workspace archive invalid after retry: %s", last)
+    raise HTTPException(status_code=500, detail="kai_workspace_invalid")
 
 
 @router.get(
