@@ -70,9 +70,10 @@ const RESOLVED_ONE = {
 function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/issues/mine', (req) => {
     const status = new URL(req.url).searchParams.get('status')
-    if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1 })
-    if (status === 'all') return json({ data: [OPEN_ONE, RESOLVED_ONE], count: 2 })
-    return json({ data: [OPEN_ONE], count: 1 })
+    if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1, categorizes: true })
+    if (status === 'all')
+      return json({ data: [OPEN_ONE, RESOLVED_ONE], count: 2, categorizes: true })
+    return json({ data: [OPEN_ONE], count: 1, categorizes: true })
   })
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -166,22 +167,22 @@ describe('MyIssuesPage', () => {
     )
   })
 
-  it('keeps the Category column on every tab when any report carries a category', async () => {
+  it('keeps the Category column on every tab when the instance categorizes', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    expect(await screen.findByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
     await screen.findByText('Dashboard is slow')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+    expect(calls.some((c) => c.query.get('status') === 'all')).toBe(false)
   })
 
-  it('uses the envelope categorizes flag when the server sends one', async () => {
+  it('hides the Category column when the instance does not categorize', async () => {
     mount({
-      'GET /api/issues/mine': () => json({ data: [OPEN_ONE], count: 1, categorizes: true }),
+      'GET /api/issues/mine': () => json({ data: [RESOLVED_ONE], count: 1, categorizes: false }),
     })
-    await screen.findByText('Export button does nothing')
-    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
-    expect(calls.some((c) => c.query.get('status') === 'all')).toBe(false)
+    await screen.findByText('Dashboard is slow')
+    expect(screen.queryByRole('columnheader', { name: 'Category' })).not.toBeInTheDocument()
   })
 
   it('refetches the list after the report dialog files a report', async () => {

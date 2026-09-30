@@ -46,13 +46,6 @@ function MyIssuesRoute() {
     queryFn: () => client.mine(status),
   })
 
-  const categorizes = issues.data?.categorizes
-  const everything = useQuery({
-    queryKey: [...QUERY_BASE, 'all'],
-    queryFn: () => client.mine('all'),
-    enabled: issues.isSuccess && categorizes == null,
-  })
-
   useEffect(() => {
     const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
     window.addEventListener(ISSUE_REPORTED_EVENT, refresh)
@@ -65,7 +58,7 @@ function MyIssuesRoute() {
 
   const rows = issues.data?.rows
   const showCategory =
-    categorizes ?? (everything.data?.rows ?? rows ?? []).some((r) => Boolean(r.external_category))
+    issues.data?.categorizes ?? (rows ?? []).some((r) => Boolean(r.external_category))
 
   return (
     <IndexPage
