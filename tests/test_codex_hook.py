@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import random
 import subprocess
 import sys
 
@@ -164,7 +165,7 @@ def test_post_tool_use_caps_feedback_length(tmp_path):
     payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py"}}
     code, message = codex_hook.post_tool_use(payload, root, _fixed(2, stdout="x" * 50_000))
     assert code == 2
-    assert len(message) < 10_000
+    assert len(message) <= codex_hook.MAX_FEEDBACK_CHARS
     assert message.endswith("[output truncated]")
 
 
@@ -184,7 +185,7 @@ def test_blocking_feedback_survives_long_advisories_from_earlier_files(tmp_path)
     assert code == 2
     assert message.startswith("post-edit: eslint failed in z_last.py")
     assert "advisory" in message
-    assert len(message) <= codex_hook.MAX_FEEDBACK_CHARS + 200
+    assert len(message) <= codex_hook.MAX_FEEDBACK_CHARS
 
 
 def test_every_failing_file_keeps_a_share_of_the_feedback(tmp_path):
@@ -202,6 +203,88 @@ def test_every_failing_file_keeps_a_share_of_the_feedback(tmp_path):
     assert code == 2
     for name in names:
         assert f"post-edit: ruff failed in {name}" in message
+
+
+def _feedback(tmp_path, outputs: list[tuple[int, str]]) -> tuple[int, str]:
+    """post_tool_use over one file per (exit code, output) pair, in order."""
+    root = _quality_root(tmp_path)
+    by_name = {}
+    for index, (code, text) in enumerate(outputs):
+        name = f"file{index:03d}.py"
+        (tmp_path / name).write_text("x = 1\n")
+        by_name[name] = (code, text)
+    patch = "\n".join(f"*** Update File: {name}" for name in by_name)
+
+    def runner(script: str, path: str) -> subprocess.CompletedProcess:
+        code, text = by_name[os.path.basename(path)]
+        return subprocess.CompletedProcess([script], code, stdout="", stderr=text)
+
+    return codex_hook.post_tool_use({"cwd": root, "tool_input": {"command": patch}}, root, runner)
+
+
+def test_unused_budget_of_a_short_failure_goes_to_a_longer_one(tmp_path):
+    long_failure = "B" * 6000
+    code, message = _feedback(tmp_path, [(2, "A" * 20), (2, long_failure)])
+    assert code == 2
+    assert message == "A" * 20 + "\n\n" + long_failure
+
+
+def test_feedback_never_exceeds_the_cap_with_many_failing_files(tmp_path):
+    outputs = [(2, f"failure-{index:03d} " + "d" * 1000) for index in range(25)]
+    code, message = _feedback(tmp_path, outputs)
+    assert code == 2
+    assert len(message) <= codex_hook.MAX_FEEDBACK_CHARS
+    for index in range(25):
+        assert f"failure-{index:03d}" in message
+
+
+def test_files_beyond_a_useful_share_are_counted_not_silently_dropped(tmp_path):
+    outputs = [(2, f"failure-{index:03d} " + "d" * 1000) for index in range(100)]
+    code, message = _feedback(tmp_path, outputs)
+    assert code == 2
+    assert len(message) <= codex_hook.MAX_FEEDBACK_CHARS
+    assert message.startswith("failure-000")
+    shown = message.count("failure-")
+    assert 20 < shown < 100
+    assert message.endswith(f"[{100 - shown} more failing files not shown]")
+
+
+def test_short_advisory_is_kept_when_it_fits_after_a_long_failure(tmp_path):
+    advisory = "advisory: " + "m" * 240
+    code, message = _feedback(tmp_path, [(2, "F" * 7700), (0, advisory)])
+    assert code == 2
+    assert message == "F" * 7700 + "\n\n" + advisory
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        [(2, "x" * 8000)],
+        [(2, "x" * 8001)],
+        [(2, "x" * 7999), (0, "y" * 50)],
+        [(0, "y" * 3000)] * 5,
+        [(2, "x" * 300)] * 60 + [(0, "y" * 300)] * 60,
+        [(1, "x" * 9000), (2, "z"), (0, "y" * 9000)],
+    ],
+)
+def test_feedback_cap_is_authoritative(tmp_path, outputs):
+    _, message = _feedback(tmp_path, outputs)
+    assert 0 < len(message) <= codex_hook.MAX_FEEDBACK_CHARS
+
+
+def test_pack_invariants_hold_on_seeded_random_inputs():
+    rng = random.Random(7)
+    lengths = [1, 19, 199, 200, 201, 400, 1100, 7999, 8000, 8001, 20000]
+    for _ in range(3000):
+        count = rng.choice([1, 2, 3, 5, 9, 20, 41, 80, 200])
+        messages = [chr(65 + index % 26) * rng.choice(lengths) for index in range(count)]
+        budget = rng.choice([0, 1, 30, 199, 298, 1000, codex_hook.MAX_FEEDBACK_CHARS])
+        packed = codex_hook._pack(messages, budget, "failing files")
+        assert len(packed) <= budget
+        if sum(map(len, messages)) + 2 * (count - 1) <= budget:
+            assert packed == "\n\n".join(messages)  # nothing is clipped when everything fits
+        elif budget >= 40:
+            assert packed  # and something is always said
 
 
 def test_post_tool_use_skips_missing_quality_script(tmp_path):

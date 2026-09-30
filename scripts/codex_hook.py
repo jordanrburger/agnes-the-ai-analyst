@@ -40,8 +40,9 @@ RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
 MAX_FEEDBACK_CHARS = 8000
-_MIN_SHARE_CHARS = 400
-_TRUNCATED = "[output truncated]"
+_MIN_CLIPPED_CHARS = 200  # a clipped message shorter than this no longer says what failed
+_SEPARATOR = "\n\n"
+_TRUNCATED = "\n[output truncated]"
 
 
 def git_toplevel(cwd: str) -> str | None:
@@ -103,16 +104,39 @@ def _output_of(result: subprocess.CompletedProcess) -> str:
     return "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
 
 
-def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit].rstrip() + "\n" + _TRUNCATED
+def _shares(lengths: list[int], room: int) -> list[int]:
+    """Characters each message may use: whole when it fits, otherwise an equal part of what the short ones left."""
+    shares = [0] * len(lengths)
+    order = sorted(range(len(lengths)), key=lengths.__getitem__)
+    left = max(room, 0)
+    for position, index in enumerate(order):
+        shares[index] = min(lengths[index], left // (len(order) - position))
+        left -= shares[index]
+    return shares
 
 
-def _fit(messages: list[str], budget: int) -> list[str]:
-    """messages, each cut to an equal share of budget; nothing when the budget cannot hold a useful share."""
-    if not messages or budget < _MIN_SHARE_CHARS:
-        return []
-    share = max(_MIN_SHARE_CHARS, budget // len(messages))
-    return [_clip(message, share) for message in messages]
+def _pack(messages: list[str], budget: int, what: str) -> str:
+    """messages joined into at most budget characters, separators and markers included.
+
+    A message that fits is kept whole; longer ones share the rest equally and
+    end with a truncation marker. When there are too many for each clipped one
+    to keep a useful share, the last ones are left out and counted in a note.
+    """
+    kept = list(messages)
+    while kept:
+        omitted = len(messages) - len(kept)
+        tail = [f"[{omitted} more {what} not shown]"] if omitted else []
+        room = budget - sum(len(note) for note in tail) - len(_SEPARATOR) * (len(kept) + len(tail) - 1)
+        shares = _shares([len(message) for message in kept], room)
+        if all(share == len(message) or share >= _MIN_CLIPPED_CHARS for message, share in zip(kept, shares)):
+            parts = [
+                message if share == len(message) else message[: share - len(_TRUNCATED)].rstrip() + _TRUNCATED
+                for message, share in zip(kept, shares)
+            ]
+            return _SEPARATOR.join(parts + tail)
+        kept.pop()
+    note = f"[{len(messages)} {what} not shown]" if messages else ""
+    return note if len(note) <= budget else ""
 
 
 def post_tool_use(
@@ -140,11 +164,13 @@ def post_tool_use(
             code = 2
         elif result.returncode != 0 and code == 0:
             code = result.returncode
-    # Failures first, each with its own share of the budget: an earlier file's
-    # long advisory must never push out the diagnostics the model has to fix.
-    parts = _fit(failures, MAX_FEEDBACK_CHARS)
-    parts += _fit(advisories, MAX_FEEDBACK_CHARS - sum(len(part) for part in parts))
-    return code, "\n\n".join(parts)
+    # Failures first, with the whole budget: an earlier file's long advisory
+    # must never push out the diagnostics the model has to fix. Advisories get
+    # what is left.
+    blocking = _pack(failures, MAX_FEEDBACK_CHARS, "failing files")
+    left = MAX_FEEDBACK_CHARS - len(blocking) - (len(_SEPARATOR) if blocking else 0)
+    advisory = _pack(advisories, left, "advisory notes")
+    return code, _SEPARATOR.join(part for part in (blocking, advisory) if part)
 
 
 def parse_rule(text: str) -> tuple[list[str], str]:
