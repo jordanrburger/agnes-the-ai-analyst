@@ -1157,7 +1157,7 @@ class AgentRunDetailOut(AgentRunOut):
     run was given and its recorded external outcome, neither shown on the list."""
 
     prompt: str | None = None
-    outcome: dict[str, Any] | None = None
+    outcome: Any = None
 
 
 @router.get("/agents/{slug}/runs", response_model=AgentRunListOut)

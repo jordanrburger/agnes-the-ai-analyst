@@ -1,17 +1,8 @@
-"""New `response_model`s for `list_agent_runs`/`get_agent_run`/
-`acknowledge_agent_run` (`app/api/agent_runtime.py`) and `update_schedule`
-(`app/api/agent_schedules.py`) must serialize exactly what the handlers
-returned before they were typed — FastAPI's `response_model` FILTERS the
-returned dict to its declared fields, so a narrower model would silently
-drop a key from the wire response with no error anywhere. This pins the
-representative rows these four routes actually build against the new
-models, keyed on the raw handler-return-shape rather than an HTTP call, so
-it holds regardless of which app-state backend is active.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
+
+import pytest
 
 from app.api.agent_runtime import AgentRunDetailOut, AgentRunListOut, AgentRunOut, _serialize_run
 from app.api.agent_schedules import ScheduleOut, _serialize
@@ -70,6 +61,16 @@ def test_acknowledge_agent_run_shape_is_unchanged():
 def test_agent_run_detail_out_keeps_prompt_and_outcome():
     row = _run_row()
     expected = {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+
+    dumped = AgentRunDetailOut.model_validate(expected).model_dump()
+
+    assert dumped == expected
+
+
+@pytest.mark.parametrize("outcome", [[1, "two", {"three": 3}], "done", 42, 1.5, True, None])
+def test_agent_run_detail_out_accepts_any_json_outcome(outcome):
+    row = {**_run_row(), "outcome_json": outcome}
+    expected = {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": outcome}
 
     dumped = AgentRunDetailOut.model_validate(expected).model_dump()
 
