@@ -96,13 +96,13 @@ def test_linking_adds_exactly_the_named_uploads_to_a_prepared_session_dir(tmp_pa
     ws_uploads = _workspace_uploads(tmp_path)
     (ws_uploads / "late.png").write_bytes(PNG)
     (ws_uploads / "other.png").write_bytes(PNG)
-    assert link_session_uploads(EMAIL, CHAT, ["late.png"]) is True
+    assert link_session_uploads(EMAIL, CHAT, ["late.png"]) == "linked"
     assert (sdir / "uploads" / "late.png").stat().st_ino == (ws_uploads / "late.png").stat().st_ino
     assert not (sdir / "uploads" / "other.png").exists()
 
 
 def test_linking_without_a_session_dir_prepares_nothing(tmp_path, uploads):
-    assert link_session_uploads(EMAIL, CHAT, ["x.png"]) is False
+    assert link_session_uploads(EMAIL, CHAT, ["x.png"]) == "no_session"
     assert not (tmp_path / "data" / "users" / EMAIL / "sessions").exists()
 
 
@@ -284,3 +284,39 @@ def test_discard_never_leaves_the_workspace_for_a_forged_name(tmp_path, uploads)
     outside.write_text("keep")
     staging_mod.discard_staged(EMAIL, CHAT, ["../keep.txt", "/etc/passwd", ""])
     assert outside.read_text() == "keep"
+
+
+def test_a_running_session_missing_its_uploads_dir_gets_it_back_with_the_image(tmp_path, uploads):
+    import shutil
+
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    shutil.rmtree(sdir / "uploads")
+    paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
+    assert paths[0]
+    assert (sdir / "uploads").is_dir() and not (sdir / "uploads").is_symlink()
+    assert (sdir / "uploads" / paths[0].split("/", 1)[1]).read_bytes() == PNG
+
+
+def test_a_session_uploads_dir_that_cannot_be_created_fails_the_image(tmp_path, uploads):
+    import shutil
+
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    shutil.rmtree(sdir / "uploads")
+    (sdir / "uploads").write_text("a file where the directory should be")
+    assert SelectionImageStaging(EMAIL, CHAT).stage([PNG]) == [None]
+    assert uploads.rows == {} and list(_workspace_uploads(tmp_path).iterdir()) == []
+    assert (sdir / "uploads").read_text() == "a file where the directory should be"
+
+
+def test_without_a_running_session_the_image_is_staged_for_the_next_spawn(tmp_path, uploads):
+    paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
+    name = paths[0].split("/", 1)[1]
+    assert uploads.rows == {name: {CHAT}} and (_workspace_uploads(tmp_path) / name).is_file()
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    assert (sdir / "uploads" / name).read_bytes() == PNG
+
+
+def test_an_unexpected_exposure_outcome_fails_the_image(tmp_path, uploads, monkeypatch):
+    monkeypatch.setattr(staging_mod, "link_session_uploads", lambda email, chat_id, names: False)
+    assert SelectionImageStaging(EMAIL, CHAT).stage([PNG]) == [None]
+    assert uploads.rows == {} and list(_workspace_uploads(tmp_path).iterdir()) == []

@@ -2661,7 +2661,8 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   session with per-file hard links like the ones `prepare_session_dir` makes
   (`link_session_uploads`: add-only hard links of exactly this
   selection's names into the session's `uploads/`, nothing else touched or
-  pruned, no visibility read; the engine provider picks them up as turn
+  pruned, no visibility read; a running session missing its `uploads/`
+  gets it recreated, and no session yet means the next spawn links it; the engine provider picks them up as turn
   `file` parts and ships the uploads the current message names before any
   other pending upload, so queued turns each get their own image). A failure to scope or expose removes that selection's
   workspace files, session-dir links and rows and reports the image as
