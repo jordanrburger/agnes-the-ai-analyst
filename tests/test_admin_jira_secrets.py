@@ -175,6 +175,9 @@ def test_a_malformed_value_is_refused(seeded_app, patch, message):
     r = _post_section(seeded_app, patch)
     assert r.status_code == 422
     assert message in r.text
+    for value in patch.values():
+        if isinstance(value, str):
+            assert value not in r.text
     assert "jira" not in _overlay()
 
 

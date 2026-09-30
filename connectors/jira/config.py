@@ -56,7 +56,7 @@ def _config_value(key: str) -> str:
         from app.instance_config import get_value
 
         return str(get_value(SECTION, key, default="") or "").strip()
-    except Exception:  # noqa: BLE001 - an unloadable instance.yaml reads as unset, never a crash on a webhook
+    except Exception:  # noqa: BLE001
         _warn_once(f"config_lookup_failed:{key}", "instance.yaml lookup for jira.%s failed; treating it as unset", key)
         return ""
 
@@ -70,7 +70,7 @@ def _vault_lookup(name: str) -> tuple[str, bool]:
         if value:
             return value, True
         return "", bool(repo.has(VAULT_KEYS[name]))
-    except Exception:  # noqa: BLE001 - a failed lookup must not fall back to a possibly retired env secret
+    except Exception:  # noqa: BLE001
         _warn_once(f"vault_lookup_failed:{name}", "vault lookup for %s failed; treating it as unset", VAULT_KEYS[name])
         return "", True
 

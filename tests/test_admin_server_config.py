@@ -305,8 +305,6 @@ class TestPostServerConfigAPI:
         assert "thmee" in resp.json()["detail"]
 
     def test_post_jira_section_rejects_unknown_keys(self, seeded_app):
-        """`jira:` is a live section read by connectors/jira/config.py. A key
-        the connector never reads must still be refused loudly, not stored."""
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(

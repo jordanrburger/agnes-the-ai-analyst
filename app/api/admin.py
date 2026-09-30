@@ -1382,7 +1382,7 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be a string")
         shape = _JIRA_VALUE_SHAPES.get(key)
         if shape and value.strip() and not shape[0].match(value.strip()):
-            raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}, got {value!r}")
+            raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
