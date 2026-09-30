@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import zipfile
 from datetime import UTC
 
@@ -2914,6 +2915,38 @@ class TestSubmissionStatus:
         assert body["submission"]["status"] == "review_error"
         assert body["submission"]["error"] == "timeout_or_crash"
         assert "admin" in body["hint"].lower()
+
+
+class TestSetFrontmatterNameStaysLinear:
+    """``_set_frontmatter_name`` runs ``_FRONTMATTER_RE`` (now
+    ``match_frontmatter``) against the uploader's own SKILL.md text on every
+    bundle upload. The old pattern was quadratic on a run of whitespace with
+    no closing ``---``."""
+
+    def test_a_hostile_skill_file_stays_linear(self):
+        from app.api.store import _set_frontmatter_name
+
+        hostile = "---" + "\n" * 100_000
+
+        started = time.monotonic()
+        _set_frontmatter_name(hostile, "renamed")
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+
+    def test_renames_within_existing_frontmatter(self):
+        from app.api.store import _set_frontmatter_name
+
+        out = _set_frontmatter_name("---\nname: old\ndescription: d\n---\nbody\n", "new")
+        assert "name: new" in out
+        assert "old" not in out
+        assert out.endswith("---\nbody\n")
+
+    def test_no_frontmatter_gets_one_prepended(self):
+        from app.api.store import _set_frontmatter_name
+
+        out = _set_frontmatter_name("just a body\n", "new")
+        assert out == "---\nname: new\n---\n\njust a body\n"
 
 
 class TestCreateFromMarkdown:

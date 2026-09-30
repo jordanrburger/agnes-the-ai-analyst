@@ -354,6 +354,12 @@ def get_current_user(
             if keboola_header_enabled():
                 user, kb_reason = resolve_header_user(sapi_token, request)
                 if user:
+                    # This credential bypasses resolve_token_to_user, the
+                    # seam that keeps Google groups fresh — schedule here too
+                    # (a no-op unless the account's groups come from Google).
+                    from app.auth.pat_resolver import _schedule_group_resync
+
+                    _schedule_group_resync(user)
                     _attach_admin_flag(user, conn)
                     return _stash_user(request, user)
                 if kb_reason == "rate_limited":

@@ -209,6 +209,93 @@ def test_unique_name_per_agent_enforced_at_the_db_layer(repo):
         repo.create(id="s2", agent_id="a1", name="morning", schedule="daily 08:00", prompt="p2")
 
 
+@pytest.fixture(params=["duckdb", "pg"])
+def repo_and_agents(request, tmp_path, pg_engine, monkeypatch):
+    """The schedules repo plus an agents repo on the SAME backend.
+
+    `list_for_owner` joins `agents`, so unlike every test above it needs real
+    agent rows to join against. A second fixture rather than a change to
+    `repo`, so the fifteen tests that only ever needed the one repo keep the
+    fixture they have.
+    """
+    if request.param == "duckdb":
+        from src.repositories.agents import AgentsRepository
+
+        r, conn = _make_duckdb_repo(tmp_path)
+        yield r, AgentsRepository(conn)
+        conn.close()
+    else:
+        import src.db_pg as db_pg
+
+        from src.repositories.agents_pg import AgentsPgRepository
+
+        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        yield r, AgentsPgRepository(db_pg.get_engine())
+
+
+def test_list_for_owner_spans_every_agent_the_owner_has(repo_and_agents):
+    """The read behind the activity view: "what do I have scheduled", asked of
+    a stack rather than one agent at a time."""
+    repo, agents = repo_and_agents
+    agents.create(id="a1", owner_user_id="u1", name="Delivery Health", slug="delivery-health")
+    agents.create(id="a2", owner_user_id="u1", name="Pipeline Watch", slug="pipeline-watch")
+    agents.create(id="a3", owner_user_id="u2", name="Someone Else", slug="someone-else")
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    repo.create(id="s2", agent_id="a2", name="sweep", schedule="every 4h", prompt="p")
+    repo.create(id="s3", agent_id="a3", name="theirs", schedule="daily 07:00", prompt="p")
+
+    rows = repo.list_for_owner("u1")
+
+    assert {r["id"] for r in rows} == {"s1", "s2"}, "another owner's schedule leaked in"
+    assert repo.list_for_owner("nobody") == []
+
+
+def test_list_for_owner_carries_the_agent_it_belongs_to(repo_and_agents):
+    """The name arrives with the row. Every caller needs it to say WHOSE
+    schedule this is, and resolving it separately would be one query per row."""
+    repo, agents = repo_and_agents
+    agents.create(id="a1", owner_user_id="u1", name="Delivery Health", slug="delivery-health")
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+
+    row = repo.list_for_owner("u1")[0]
+
+    assert row["agent_name"] == "Delivery Health"
+    assert row["agent_slug"] == "delivery-health"
+    # …and which mark register it wears. A caller drawing the agent needs this:
+    # the default agent has no monogram anywhere else in the product.
+    assert not row["agent_is_default"]
+    # …and the schedule's own columns are still all there.
+    assert row["schedule"] == "daily 07:00"
+    assert row["prompt"] == "p"
+
+
+def test_list_for_owner_carries_the_agents_status(repo_and_agents):
+    """A draft agent's schedules are not dispatched at all
+    (`app.api.agent_schedules._dispatch_if_due`), so a listing without the
+    status would show a confident next run for a row that will not run."""
+    repo, agents = repo_and_agents
+    agents.create(id="a1", owner_user_id="u1", name="Live One", slug="live-one", status="ready")
+    agents.create(id="a2", owner_user_id="u1", name="Half Built", slug="half-built", status="draft")
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    repo.create(id="s2", agent_id="a2", name="sweep", schedule="every 4h", prompt="p")
+
+    status = {r["id"]: r["agent_status"] for r in repo.list_for_owner("u1")}
+
+    assert status == {"s1": "ready", "s2": "draft"}
+
+
+def test_list_for_owner_excludes_a_deleted_agents_schedules(repo_and_agents):
+    """A soft-deleted agent's schedules are dropped by the delete cascade, and
+    the sweep refuses to dispatch one that survives — so listing it would
+    promise a run that cannot happen."""
+    repo, agents = repo_and_agents
+    agents.create(id="a1", owner_user_id="u1", name="Revenue QA", slug="revenue-qa")
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    assert len(repo.list_for_owner("u1")) == 1
+
+    agents.soft_delete("a1")
+
+    assert repo.list_for_owner("u1") == []
 # ---------------------------------------------------------------------------
 # response_format — PG-only column on this frozen pre-A3 pair: a scheduled
 # run had no way to request structured output, so nothing durable survived

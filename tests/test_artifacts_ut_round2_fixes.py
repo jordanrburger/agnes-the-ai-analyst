@@ -24,6 +24,12 @@ from app.artifacts.reader_auth import HANDOFF_NONCE_COOKIE, HANDOFF_RETURN_COOKI
 from src.artifacts.secrets import mint_viewer_cookie, nonce_hash
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+HANDOFF_NONCE_COOKIE = "__Host-" + HANDOFF_NONCE_COOKIE
+HANDOFF_RETURN_COOKIE = "__Host-" + HANDOFF_RETURN_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL

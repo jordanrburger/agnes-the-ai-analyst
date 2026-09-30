@@ -431,6 +431,15 @@ def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
     # Listed like any other conversation, because nothing marks it.
     assert [s.id for s in repo.list_sessions("o@x.com")] == [created.id]
     assert repo.find_profile_session("o@x.com", "agent-builder", "agent-1") is None
+    # ...and the artifact-bound Discuss lookup (#2983) answers the same: no
+    # binding can be stored here (`profile_context` is refused with a typed
+    # 501), so there is nothing bound to find.
+    assert (
+        repo.find_profile_session(
+            "o@x.com", "artifact-discuss", "shr_1", subject_aliases=["art-1"], artifact_bound=True
+        )
+        is None
+    )
 
 
 def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):

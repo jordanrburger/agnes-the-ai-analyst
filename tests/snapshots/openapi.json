@@ -1083,6 +1083,17 @@
       },
       "ArtifactCommentReply": {
         "properties": {
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
           "author_name": {
             "anyOf": [
               {
@@ -1138,6 +1149,17 @@
               }
             ],
             "title": "Thread Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -1170,6 +1192,17 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
           },
           "author_name": {
             "anyOf": [
@@ -1329,6 +1362,17 @@
               }
             ],
             "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "version_number": {
             "anyOf": [
@@ -2038,6 +2082,20 @@
             ],
             "title": "Chat Enabled"
           },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2713,6 +2771,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -3475,6 +3547,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -6034,6 +6120,104 @@
         "title": "AuditEventsUploadRequest",
         "type": "object"
       },
+      "AuthoringSuggestion": {
+        "description": "``AuthoringSuggestionsRepository._row_to_dict``'s shape, exactly \u2014 the\n``response_model`` for the admin moderation queue's list endpoint, which\nis what the React pilot (``/admin/studio/suggestions``) renders rows\nfrom. ``payload`` stays ``Dict[str, Any]`` because it is a domain-defined\ncreate body (data-package / mcp / marketplace / corporate-memory), never\na fixed shape \u2014 the moderation UI renders it as opaque JSON either way.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Resource Id"
+          },
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "payload",
+          "status"
+        ],
+        "title": "AuthoringSuggestion",
+        "type": "object"
+      },
       "BannerResponse": {
         "properties": {
           "content": {
@@ -6968,6 +7152,14 @@
             "default": true,
             "title": "Apply",
             "type": "boolean"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderAttachment"
+            },
+            "maxItems": 1,
+            "title": "Attachments",
+            "type": "array"
           },
           "config": {
             "anyOf": [
@@ -8085,6 +8277,46 @@
           "display_path"
         ],
         "title": "ConfirmScopeBody",
+        "type": "object"
+      },
+      "ConnectionIssueOut": {
+        "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
+        "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "href"
+        ],
+        "title": "ConnectionIssueOut",
         "type": "object"
       },
       "ConnectorMeta": {
@@ -10458,8 +10690,13 @@
         "type": "object"
       },
       "DeckPreviewResponse": {
-        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` carries a human ``reason``; the client offers the text\npreview (``\u2026/files/preview``) instead.",
+        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` and ``too_large`` carry a human ``reason``, plus whether\nasking again with ``retry`` can succeed (``can_retry``) and whether the\ntext preview (``\u2026/files/preview``) can read the file (``text_preview``).",
         "properties": {
+          "can_retry": {
+            "default": false,
+            "title": "Can Retry",
+            "type": "boolean"
+          },
           "key": {
             "anyOf": [
               {
@@ -10523,6 +10760,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "text_preview": {
+            "default": false,
+            "title": "Text Preview",
+            "type": "boolean"
           },
           "truncated": {
             "default": false,
@@ -14709,6 +14951,76 @@
         "title": "LintAuditBody",
         "type": "object"
       },
+      "LintAuditResult": {
+        "description": "``POST /lint-audit``'s three possible shapes, unioned: the self-guard\nskip (``skipped`` + ``last_run``), the normal completed run, and the\nfailed-to-list-skills branch (adds ``error``, counts all zero).",
+        "properties": {
+          "entities_linted": {
+            "default": 0,
+            "title": "Entities Linted",
+            "type": "integer"
+          },
+          "entities_skipped": {
+            "default": 0,
+            "title": "Entities Skipped",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LintRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "skipped": {
+            "default": false,
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
+          }
+        },
+        "title": "LintAuditResult",
+        "type": "object"
+      },
       "LintDismissBody": {
         "description": "Body for ``POST /lint-dismiss``.",
         "properties": {
@@ -14728,6 +15040,173 @@
         "title": "LintDismissBody",
         "type": "object"
       },
+      "LintDismissResult": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "title": "LintDismissResult",
+        "type": "object"
+      },
+      "LintFinding": {
+        "description": "One ``store_lint_findings`` row, enriched with the entity's name and\ntype so a caller (the React admin page, ``agnes admin store lint-findings``,\nthe MCP tool) never has to look the entity up separately \u2014 the legacy\nJinja route (``app/web/router.py::store_lint_admin_page``) already did\nthis join server-side before rendering, this just moves it into the API\nresponse instead of leaving it Jinja-only.",
+        "properties": {
+          "content_hash": {
+            "default": "",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "doc_url": {
+            "default": "",
+            "title": "Doc Url",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Evidence",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "entity_id",
+          "entity_name",
+          "entity_type",
+          "rule_id",
+          "severity",
+          "message"
+        ],
+        "title": "LintFinding",
+        "type": "object"
+      },
+      "LintFindingsResponse": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/LintFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LintRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "findings"
+        ],
+        "title": "LintFindingsResponse",
+        "type": "object"
+      },
+      "LintRun": {
+        "properties": {
+          "entities_linted": {
+            "default": 0,
+            "title": "Entities Linted",
+            "type": "integer"
+          },
+          "entities_skipped": {
+            "default": 0,
+            "title": "Entities Skipped",
+            "type": "integer"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger",
+          "started_at"
+        ],
+        "title": "LintRun",
+        "type": "object"
+      },
       "LocalMdRequest": {
         "properties": {
           "content": {
@@ -14739,6 +15218,176 @@
           "content"
         ],
         "title": "LocalMdRequest",
+        "type": "object"
+      },
+      "MCPSourceSummary": {
+        "description": "``_serialize_source``'s shape, exactly \u2014 used as the list/update\n``response_model``. Every field but ``id`` carries a default so the rare\n``update_mcp_source`` fallback (``{\"id\": source_id}``, when the row\nvanished between the write and the re-read) still validates.",
+        "properties": {
+          "args": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "auth_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Method"
+          },
+          "auth_secret_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Secret Env"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "connect_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connect Hint"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Env",
+            "type": "object"
+          },
+          "has_vault_secret": {
+            "default": false,
+            "title": "Has Vault Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "scope": {
+            "default": "shared",
+            "title": "Scope",
+            "type": "string"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "url_policy_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UrlPolicyVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vault_secret_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vault Secret Updated At"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceSummary",
         "type": "object"
       },
       "MagicLinkRequest": {
@@ -15687,6 +16336,38 @@
         "title": "MigrateRequest",
         "type": "object"
       },
+      "MiningRunResult": {
+        "description": "``run_mining``'s return shape \u2014 what the admin moderation queue's\n\"Run memory mining\" action (``/admin/studio/suggestions``) reports in\nits toast: how many candidates were created vs. skipped, and why.",
+        "properties": {
+          "authors": {
+            "title": "Authors",
+            "type": "integer"
+          },
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "skipped_existing": {
+            "title": "Skipped Existing",
+            "type": "integer"
+          },
+          "skipped_pii": {
+            "title": "Skipped Pii",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "skipped_pii",
+          "skipped_existing",
+          "authors"
+        ],
+        "title": "MiningRunResult",
+        "type": "object"
+      },
       "MoveFileBody": {
         "properties": {
           "target_collection_id": {
@@ -16134,6 +16815,32 @@
         "title": "OpenInFullChatResponse",
         "type": "object"
       },
+      "OtlpHeadersBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "OtlpHeadersBody",
+        "type": "object"
+      },
+      "OtlpHeadersStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "OtlpHeadersStatus",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -16485,6 +17192,40 @@
           "entity_count"
         ],
         "title": "OwnerOption",
+        "type": "object"
+      },
+      "OwnerSchedulesOut": {
+        "properties": {
+          "attention_total": {
+            "title": "Attention Total",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleRowOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "lapsed_connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionIssueOut"
+            },
+            "title": "Lapsed Connections",
+            "type": "array"
+          },
+          "runs_available": {
+            "title": "Runs Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "runs_available",
+          "attention_total",
+          "lapsed_connections"
+        ],
+        "title": "OwnerSchedulesOut",
         "type": "object"
       },
       "PackageDraft": {
@@ -18853,6 +19594,36 @@
         "title": "ResolveRequest",
         "type": "object"
       },
+      "ResolveResult": {
+        "description": "``approve_suggestion``/``_resolve``'s shared return shape.",
+        "properties": {
+          "created_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Resource Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ResolveResult",
+        "type": "object"
+      },
       "RestartAck": {
         "properties": {
           "acknowledged_at": {
@@ -19496,6 +20267,313 @@
           "library_url"
         ],
         "title": "SaveArtefactResponse",
+        "type": "object"
+      },
+      "ScheduleRowOut": {
+        "description": "One row of the owner-wide schedule listing \u2014 the assembly\n`app.services.agent_activity.owner_schedules` produces, typed for clients.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_initials": {
+            "title": "Agent Initials",
+            "type": "string"
+          },
+          "agent_is_draft": {
+            "title": "Agent Is Draft",
+            "type": "boolean"
+          },
+          "agent_kind": {
+            "title": "Agent Kind",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "attention_count": {
+            "title": "Attention Count",
+            "type": "integer"
+          },
+          "attention_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attention Run Ids",
+            "type": "array"
+          },
+          "connection_issues": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionIssueOut"
+            },
+            "title": "Connection Issues",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_dispatch_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Dispatch Status"
+          },
+          "last_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Job Id"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          },
+          "run_count": {
+            "default": 0,
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "schedule",
+          "enabled",
+          "agent_id",
+          "agent_kind",
+          "agent_initials",
+          "agent_is_draft",
+          "attention_count",
+          "attention_run_ids",
+          "connection_issues"
+        ],
+        "title": "ScheduleRowOut",
+        "type": "object"
+      },
+      "ScheduleRunOut": {
+        "description": "A schedule's newest run, narrowed to what a listing shows \u2014 the same\nwhitelist `app.services.agent_activity._RUN_FIELDS` applies.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "attention_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reason"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "needs_attention": {
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "needs_attention"
+        ],
+        "title": "ScheduleRunOut",
         "type": "object"
       },
       "ScopeCollectionRef": {
@@ -20399,6 +21477,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -24614,6 +25706,28 @@
         "title": "UploadKind",
         "type": "string"
       },
+      "UrlPolicyVerdict": {
+        "description": "``_url_policy_report``'s shape \u2014 ``None`` for a ``stdio`` source.",
+        "properties": {
+          "reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "UrlPolicyVerdict",
+        "type": "object"
+      },
       "UseCase": {
         "description": "One \"When to use it\" example from marketplace-metadata.json.\nCurator-authored: friendly title + 1-2-sentence description + the\nliteral prompt the user would paste into Claude Code.",
         "properties": {
@@ -25008,7 +26122,14 @@
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
             "title": "Queries"
+          },
+          "require_head": {
+            "default": false,
+            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version \u2014 for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.",
+            "title": "Require Head",
+            "type": "boolean"
           },
           "summary": {
             "anyOf": [
@@ -29562,7 +30683,7 @@
     },
     "/admin/studio/suggestions": {
       "get": {
-        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher.",
+        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher. A React build exists for this\npage (``web/src/routes/admin/studio/suggestions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers `/admin/studio/suggestions` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"studio\"]`, `app/web/spa.py`) rather than `RedirectResponse`'s\n307 default, so the two twins' status codes agree.",
         "operationId": "studio_suggestions_admin_admin_studio_suggestions_get",
         "parameters": [
           {
@@ -30188,6 +31309,56 @@
           }
         },
         "summary": "Agents Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/agents/schedules": {
+      "get": {
+        "description": "Schedules \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_schedules.js`), which\nis the only part that is worth a round trip.",
+        "operationId": "agents_activity_page_agents_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agents Activity Page",
         "tags": [
           "web"
         ]
@@ -32622,7 +33793,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuthoringSuggestion"
+                  },
+                  "title": "Response List Suggestions Api Admin Authoring Suggestions Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -32694,7 +33871,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -32766,7 +33945,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -37344,7 +38525,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MCPSourceSummary"
+                  },
+                  "title": "Response List Mcp Sources Api Admin Mcp Sources Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -37724,7 +38911,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -39795,9 +40984,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Mining Api Admin Memory Mining Run Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MiningRunResult"
                 }
               }
             },
@@ -41135,6 +42322,165 @@
         "summary": "Kpis",
         "tags": [
           "observability"
+        ]
+      }
+    },
+    "/api/admin/observability/otlp-headers": {
+      "delete": {
+        "operationId": "delete_otlp_headers_api_admin_observability_otlp_headers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      },
+      "get": {
+        "description": "Presence only \u2014 never a value.",
+        "operationId": "get_otlp_headers_api_admin_observability_otlp_headers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpHeadersStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault row. Write-only: ``value`` is never echoed\nback or logged. A value with no ``key=value`` pair, a key that is not an\nHTTP token, or a value that is not printable ASCII without surrounding\nspace (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before\nanything is stored.",
+        "operationId": "set_otlp_headers_api_admin_observability_otlp_headers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpHeadersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Otlp Headers",
+        "tags": [
+          "admin-observability"
         ]
       }
     },
@@ -44538,7 +45884,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -54203,9 +55549,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Lint Audit Api Admin Store Lint Audit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintAuditResult"
                 }
               }
             },
@@ -54271,9 +55615,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Dismiss Lint Finding Api Admin Store Lint Dismiss Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintDismissResult"
                 }
               }
             },
@@ -54339,9 +55681,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Lint Findings Api Admin Store Lint Findings Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintFindingsResponse"
                 }
               }
             },
@@ -56061,7 +57401,7 @@
     },
     "/api/admin/telemetry/prune": {
       "post": {
-        "description": "Delete usage_events older than the configured retention window.\n\nWindow source: ``USAGE_EVENTS_RETENTION_DAYS`` env var (back-compat), or\n``retention.usage_events_days`` in instance.yaml (Track E3 Slice 1) \u2014\nsee ``app.instance_config.get_usage_events_retention_days``. Default\nretention: unset or ``0`` \u2192 no pruning (forever). Daily rollup tables\nuntouched \u2014 they're tiny and lossy-by-design.",
+        "description": "Delete usage_events older than the configured retention window.\n\nWindow source: ``USAGE_EVENTS_RETENTION_DAYS`` env var (back-compat), or\n``retention.usage_events_days`` in instance.yaml (Track E3 Slice 1) \u2014\nsee ``app.instance_config.get_usage_events_retention_days``. Default\nretention: unset or ``0`` \u2192 no pruning (forever). Daily rollup tables\nuntouched \u2014 they're tiny and lossy-by-design.\n\nOn the DuckDB app-state backend one call deletes at most a fixed number of\nexpired rows, oldest first; ``capped`` is true in the response when it\nstopped at that limit, and the daily job carries on with the rest on its\nnext runs. Postgres deletes every expired row in one call.",
         "operationId": "prune_usage_api_admin_telemetry_prune_post",
         "parameters": [
           {
@@ -59840,7 +61180,7 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
           {
@@ -61939,7 +63279,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``observability.otlp.endpoint``, or the deprecated\n``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {
@@ -62503,7 +63843,7 @@
             }
           },
           {
-            "description": "What that builder is building (an agent id)",
+            "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
             "in": "query",
             "name": "subject",
             "required": false,
@@ -62516,7 +63856,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What that builder is building (an agent id)",
+              "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
               "title": "Subject"
             }
           },
@@ -63032,6 +64372,18 @@
               ],
               "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
               "title": "Key"
+            }
+          },
+          {
+            "description": "Forget a recent failure of the host (can_retry) and render the deck again.",
+            "in": "query",
+            "name": "retry",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Forget a recent failure of the host (can_retry) and render the deck again.",
+              "title": "Retry",
+              "type": "boolean"
             }
           },
           {
@@ -84751,6 +86103,62 @@
         ]
       }
     },
+    "/api/v1/agent-schedules": {
+      "get": {
+        "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
+        "operationId": "list_owner_schedules_api_v1_agent_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerSchedulesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Owner Schedules",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agents": {
       "get": {
         "description": "The caller's own agents plus any shared into a group they belong to\n(Task C1.1 \u2014 same reach as the /agents builder's `list_agents`, via the\nsame `ResourceType.AGENT` grant).\n\n``runnable=true`` (C2.3) additionally filters to rows\n`agents_repo().get_runnable_by_slug` would actually resolve for this\ncaller \u2014 the same owned-or-granted check the runtime routes\n(`/api/v1/agents/{slug}/...`) enforce, so this list can never claim an\nagent is runnable that the runtime would then 404. Today that check\nhappens to accept every row this endpoint already returns, but it goes\nthrough the real resolver rather than re-deriving \"owned or granted\" a\nsecond time, so the two cannot drift apart later (e.g. a per-agent\nruntime precondition added down the line).",
@@ -86139,7 +87547,7 @@
     },
     "/api/v1/agents/{slug}/runs": {
       "get": {
-        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
+        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
         "operationId": "list_agent_runs_api_v1_agents__slug__runs_get",
         "parameters": [
           {
@@ -86181,6 +87589,22 @@
                 }
               ],
               "title": "Trigger Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trigger_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trigger Ref"
             }
           },
           {
@@ -92624,6 +94048,74 @@
           }
         },
         "summary": "Library File Detail",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/library/{slug}/f/{file_id}/facts": {
+      "get": {
+        "description": "The file page's \"Knowledge graph\" card (what the graph learned from\nthis file), fetched after paint (TEAG-237). The file-scoped twin of\n`library_graph_section`, with the same contract: an EMPTY body when the\ngraph is off, the backend is DuckDB, the read fails, or there is nothing\nto say about this file (an uploaded file the graph never looks at), so\nthe client removes the placeholder and no empty shell is left behind.\n\nSame gate as the page (`_resolve_library_file`). A caller who reached the\nfile through its own share rather than its collection is told so to the\nrepository, which then reads this file's evidence (and only this file's)\nfor them \u2014 the decision recorded on TEAG-237.\n\nPlain `def`: blocking DB work, no awaits \u2014 it belongs in the thread pool\n(`tests/test_event_loop_offload_guard.py`).",
+        "operationId": "library_file_graph_section_library__slug__f__file_id__facts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library File Graph Section",
         "tags": [
           "web"
         ]

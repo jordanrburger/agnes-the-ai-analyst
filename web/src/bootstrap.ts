@@ -17,7 +17,7 @@ export const BootstrapSchema = z.object({
     is_admin: z.boolean(),
   }),
   csrf_token: z.string(),
-  instance: z.object({ name: z.string() }),
+  instance: z.object({ name: z.string(), brand: z.string() }),
   route: z.string(),
   routes: z.array(
     z.object({

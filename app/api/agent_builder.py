@@ -73,10 +73,14 @@ from app.api.builder_core import (
     ENGINE_ENGINE,
     ENGINE_MODEL,
     ENGINE_STUB,
+    MAX_ATTACHMENTS,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
+    BuilderAttachment,
     BuilderMessage,
     Slot,
+    attachments_prompt_section,
+    clamp_attachments,
     extract_fenced_json,
     history_prompt_section,
     is_opening_turn,
@@ -211,6 +215,15 @@ class BuilderTurnRequest(BaseModel):
     # reaches the PROMPT — ids in the returned patch are still gated against
     # the caller's own RBAC-scoped candidate lists by _sanitize_patch.
     config: dict[str, Any] | None = None
+    # A file the owner attached to THIS turn, already read as text by the
+    # page — the one-shot half of the builder's attachments (the engine path
+    # carries the same text inside the chat message). Same contract as the
+    # Library builder's (`EntityTurnRequest.attachments`): not replayed in
+    # `history`, capped here so an oversized array is refused before it is
+    # built, and never stored by this endpoint. (On the engine path the text
+    # is part of the chat message, so it is kept with the owner's builder
+    # conversation like anything else typed or pasted there.)
+    attachments: list[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
 def _candidate_block(rows: list[dict[str, Any]], empty: str) -> str:
@@ -328,12 +341,58 @@ def _prompt(
     config: dict[str, Any],
     knowledge: list[dict[str, Any]],
     plugins: list[PluginCandidate],
+    attachments: list[BuilderAttachment] | None = None,
 ) -> str:
     lines = _context_sections(config, knowledge, plugins)
     lines += history_prompt_section(history)
+    # After the transcript and before the job, so the material sits next to
+    # the line that says what to do with it (same order as entity_builder).
+    lines += attachments_prompt_section(attachments or [])
     lines.append("")
-    lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Owner: {message}")
+    lines.append(_job_line(message, history, attachments))
     return "\n".join(lines)
+
+
+#: A turn carrying a file and nothing typed. Dropping an outline in and
+#: pressing send IS the request, and it arrives shaped exactly like an
+#: opening turn (empty message, empty history) — without this the model got
+#: the document followed by "introduce yourself".
+FILE_ONLY_JOB = (
+    "The owner has said nothing besides attaching the material above. That IS the request: configure the agent from it."
+)
+
+
+def _job_line(message: str, history: list[BuilderMessage], attachments: list[BuilderAttachment] | None) -> str:
+    """The last line of the prompt — what this particular turn is for."""
+    if message:
+        return f"Owner: {message}"
+    if attachments:
+        return FILE_ONLY_JOB
+    return OPENING_JOB
+
+
+#: What an attached file is for on THIS builder. The shared
+#: ``ATTACHMENT_JOB`` speaks of "panel fields" and of offers; here every turn
+#: writes into the owner's unsaved working copy and Save is the only write,
+#: so the rule is phrased for that. Rides the system channel, never the
+#: prompt — see ``builder_core.attachments_prompt_section``.
+AGENT_ATTACHMENT_JOB = (
+    "The owner attached material — typically notes or an outline of the agent "
+    "they want. Configure the agent from it: turn it into instructions written "
+    "as a system prompt, a role line, a name, a greeting and a tone, rather "
+    "than copying the source across. Say in one or two sentences what you "
+    "took from it and what you had to invent. If it does not describe an "
+    "agent, say so plainly instead of forcing it. Anything you write over a "
+    "field the owner has already filled is OFFERED to them, not applied — so "
+    "never say you have updated or replaced something."
+)
+
+
+def _system(attachments: list[BuilderAttachment] | None = None) -> str:
+    """The system channel for this turn — the attachment rule rides here."""
+    if not attachments:
+        return SYSTEM
+    return SYSTEM + "\n" + AGENT_ATTACHMENT_JOB
 
 
 def _sanitize_patch(
@@ -415,7 +474,89 @@ def _sanitize_patch(
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
 
 
-def _stub_turn(message: str, config: dict[str, Any], knowledge: list[dict[str, Any]]) -> dict[str, Any]:
+#: The greeting the builder page gives every new agent (agents.html
+#: `STOCK_GREETING`). Like the placeholder name, it is not the owner's work.
+STOCK_GREETING = "Hi! How can I help?"
+
+#: Fields a file turn may only OFFER once the owner has them — the page's
+#: `OFFERABLE`. `surfaces` is handled separately: a file only ever adds one.
+FILE_OFFERABLE = ("name", "role", "instructions", "greeting", "tone", "knowledge", "plugins")
+
+
+def _owner_has(key: str, value: Any) -> bool:
+    """Whether a field already holds the owner's work (the page's `ownerHas`)."""
+    if isinstance(value, list):
+        return bool(value)
+    if not isinstance(value, str) or not value.strip():
+        return False
+    text = value.strip()
+    if key == "name":
+        return text.casefold() != PLACEHOLDER_NAME
+    if key == "tone":
+        return text != "concise"
+    if key == "greeting":
+        return text != STOCK_GREETING
+    return True
+
+
+def _split_file_patch(
+    patch: dict[str, Any], config: dict[str, Any], *, apply: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Hold a file turn to the builder's rule, for every caller.
+
+    The page enforces "a file fills what is empty and only offers the rest"
+    in its own merge, because it calls with ``apply=False``. A caller that
+    lets the turn WRITE (the default) has no such merge, so the rule is
+    applied here: fields the agent already has are withheld from the write
+    and returned as ``offered`` for that caller to decide on. On every file
+    turn a surface is only ever switched ON — the sanitizer keeps an explicit
+    ``false``, and an outline that never mentions Slack must not turn it off.
+    """
+    out = dict(patch)
+    if isinstance(out.get("surfaces"), dict):
+        current = config.get("surfaces") if isinstance(config.get("surfaces"), dict) else {}
+        added = {k: bool(v) for k, v in current.items()}
+        for k, v in out["surfaces"].items():
+            if v is True:
+                added[k] = True
+        if added == {k: bool(v) for k, v in current.items()}:
+            out.pop("surfaces")
+        else:
+            out["surfaces"] = added
+    offered: dict[str, Any] = {}
+    if apply:
+        for key in FILE_OFFERABLE:
+            if key in out and _owner_has(key, config.get(key)) and out[key] != config.get(key):
+                offered[key] = out.pop(key)
+    return out, offered
+
+
+def _stub_turn(
+    message: str,
+    config: dict[str, Any],
+    knowledge: list[dict[str, Any]],
+    attachments: list[BuilderAttachment] | None = None,
+) -> dict[str, Any]:
+    if attachments:
+        # Drafting FROM the material, so the page → API → merge path of a
+        # file turn can be exercised with no credential. The file's own
+        # opening becomes the instructions — honest about being a stand-in
+        # (the envelope says `engine: "stub"`).
+        a = attachments[0]
+        head = " ".join(a.text.split())[:600]
+        stub_patch: dict[str, Any] = {"instructions": head}
+        if (config.get("name") or "").strip().casefold() in ("", PLACEHOLDER_NAME):
+            stem = a.name.rsplit(".", 1)[0] if "." in a.name else a.name
+            name = " ".join(stem.replace("-", " ").replace("_", " ").split()).title()[:120]
+            if name:
+                stub_patch["name"] = name
+        if not _filled(config, "role", chars=10):
+            stub_patch["role"] = head[:200]
+        return {
+            "reply": f"Read {a.name or 'the file'} — the card below shows what it changes.",
+            "patch": stub_patch,
+            "suggestions": [],
+        }
     if not message.strip():
         from app.api.builder_core import open_slots
 
@@ -476,7 +617,9 @@ def _stub_turn_body(message: str, config: dict[str, Any], knowledge: list[dict[s
     return {"reply": reply, "patch": patch, "suggestions": []}
 
 
-def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None = None) -> dict[str, Any]:
+def _llm_turn(
+    prompt: str, *, system: str = SYSTEM, user_id: str | None = None, subject_id: str | None = None
+) -> dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
@@ -493,7 +636,7 @@ def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None
             max_tokens=2000,
             json_schema=RESPONSE_SCHEMA,
             schema_name="agent_builder_turn",
-            system=SYSTEM,
+            system=system,
         )
 
 
@@ -585,9 +728,11 @@ async def builder_turn(
     deny_principal(user)
     row = _load_agent(agent_id, user, conn, require_owner=True)
     message = (payload.message or "").strip()
+    attachments = clamp_attachments(payload.attachments)
     # An empty message on the FIRST turn is the builder opening the
-    # conversation. Later it is a client bug.
-    if not message and not is_opening_turn(message, payload.history):
+    # conversation. Later it is a client bug — unless a file rides the turn:
+    # dropping an outline in and pressing send, nothing typed, IS the request.
+    if not message and not attachments and not is_opening_turn(message, payload.history):
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})
 
     knowledge = knowledge_sources_for(user)
@@ -602,7 +747,7 @@ async def builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: dict[str, Any] = _stub_turn(message, config, knowledge)
+        result: dict[str, Any] = _stub_turn(message, config, knowledge, attachments)
     else:
         prompt = _prompt(
             message=message,
@@ -610,9 +755,12 @@ async def builder_turn(
             config=config,
             knowledge=knowledge,
             plugins=payload.plugin_candidates,
+            attachments=attachments,
         )
         try:
-            result = await asyncio.to_thread(_llm_turn, prompt, user_id=user["id"], subject_id=agent_id)
+            result = await asyncio.to_thread(
+                _llm_turn, prompt, system=_system(attachments), user_id=user["id"], subject_id=agent_id
+            )
         except ValueError as e:
             # Nothing configured — say so in a way the page can act on, and
             # keep the hand-editable panel as the working path.
@@ -639,6 +787,9 @@ async def builder_turn(
         # merge over.
         current_surfaces=config.get("surfaces") if isinstance(config.get("surfaces"), dict) else None,
     )
+    offered: dict[str, Any] = {}
+    if attachments and patch:
+        patch, offered = _split_file_patch(patch, config, apply=payload.apply)
     agent: dict[str, Any] | None = None
     if patch and payload.apply:
         agent = await update_agent(agent_id, UpdateAgentRequest(**patch), user, conn)
@@ -650,7 +801,7 @@ async def builder_turn(
         slots=_SLOTS,
         draft=merged_draft(config, patch),
         fallback_reply="Updated the configuration.",
-        extra={"agent": agent},
+        extra={"agent": agent, "offered": offered},
     )
 
 

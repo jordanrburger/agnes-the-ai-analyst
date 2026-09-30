@@ -209,7 +209,10 @@
     {
       "path": "/admin/store/lint",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [
+        ".data-table thead"
+      ],
+      "reason": "The React page flattens the legacy per-entity cards into one table and prints its column captions (Entity / Severity / Finding / Actions); the card layout had no caption row, so `thead` is the one record the twins differ on by design."
     },
     {
       "path": "/admin/store/submissions",
@@ -264,6 +267,11 @@
     },
     {
       "path": "/agents",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/agents/schedules",
       "maxDiffRatio": 0.001,
       "masks": []
     },
@@ -520,8 +528,7 @@
     {
       "path": "/setup-advanced",
       "maxDiffRatio": 0.001,
-      "masks": [],
-      "skipParity": "Renders correctly, but cannot be photographed deterministically on the CI runner: the page is static (no fetch, no clock, no animation) and ~6,900 px tall, yet two CI selftests (2026-09-26) came back with exactly ONE pixel row differing \u2014 the bottom edge of the `Search my Gmail\u2026` <pre> at y=5412, painted in one render and not in the other. It is not a layout shift (every other row is identical, and a sub-pixel shift large enough to move that edge would move text baselines too), and it did not reproduce in the same Playwright Linux image: 30 isolated selftests and 4 full selftest passes at 2 workers were all byte-identical, with the edge where the CI render that passed has it. A capture artifact of a tall full-page raster, the same class as /documentation/api, not a live element \u2014 so no `masks` entry applies and `maxDiffRatio` is not the answer. Only the pixel comparison is waived; the axe audit still runs."
+      "masks": []
     },
     {
       "path": "/skills",

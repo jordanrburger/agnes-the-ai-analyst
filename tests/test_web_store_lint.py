@@ -77,7 +77,11 @@ class TestAdminLintPage:
         _seed_finding(entity_id, message="This skill body is unusually large.")
 
         _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        resp = web_client.get("/admin/store/lint", cookies=admin_cookies, headers={"Accept": "text/html"})
+        # /admin/store/lint itself is now the React shell (web/spa-routes.json);
+        # /_legacy/admin/store/lint is the Jinja rendering this test targets.
+        resp = web_client.get(
+            "/_legacy/admin/store/lint", cookies=admin_cookies, headers={"Accept": "text/html"}
+        )
         assert resp.status_code == 200, resp.text
         body = resp.text
         assert "Audit now" in body
@@ -99,9 +103,11 @@ class TestAdminLintPage:
         store_lint_repo().dismiss(entity_id, "SL011", "admin@x.com", h)
 
         _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        default_view = web_client.get("/admin/store/lint", cookies=admin_cookies)
+        default_view = web_client.get("/_legacy/admin/store/lint", cookies=admin_cookies)
         assert "Dismiss-me finding." not in default_view.text
-        shown = web_client.get("/admin/store/lint?include_dismissed=true", cookies=admin_cookies)
+        shown = web_client.get(
+            "/_legacy/admin/store/lint?include_dismissed=true", cookies=admin_cookies
+        )
         assert "Dismiss-me finding." in shown.text
 
     def test_non_admin_blocked(self, web_client):  # noqa: F811

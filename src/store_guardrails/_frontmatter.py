@@ -15,11 +15,60 @@ line's fragment. Documents that are not valid YAML (e.g. an unquoted
 
 from __future__ import annotations
 
-import re
-
 import yaml
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
+
+def match_frontmatter(text: str) -> tuple[int, int, int] | None:
+    """``(body_start, body_end, match_end)`` for a leading ``---`` frontmatter
+    block, or ``None``.
+
+    Replaces ``^---\\s*\\n(.*?)\\n---`` (DOTALL). That pattern is quadratic on
+    a run of whitespace after the opener with no closing ``---``: ``\\s*``
+    immediately followed by a literal ``\\n`` overlaps on every ``\\n`` INSIDE
+    the run (the run is itself ``\\s``), so the engine retries the lazy body
+    from every position in it before giving up — 100,000 newlines took over
+    20 seconds on this repo's own measurement, quadrupling per doubling. This
+    text is a user's own upload (a ``.skill`` file, or any ``*.md`` inside a
+    bundle up to 200 MB uncompressed) and ``re`` holds the GIL for the whole
+    match, so a worker thread does not help.
+
+    Derivation of the replacement, checked against the regex's own
+    backtracking order (right-to-left over the whitespace run) rather than
+    assumed: after the literal ``---``, let ``W`` be the maximal run of
+    whitespace that follows. The engine tries the LAST ``\\n`` in ``W`` as the
+    opener's newline first, then earlier ones — but a candidate consumes that
+    ``\\n``, so it can only use a closer STRICTLY AFTER itself; the case where
+    a run's very last ``\\n`` is immediately followed by ``---`` does not
+    disqualify that ``\\n`` outright, it just means THAT closer is spoken for
+    and a later one (if any) must exist instead. Equivalently: a candidate
+    succeeds iff it sits strictly before the LAST ``\\n---`` occurrence
+    anywhere in the text (``rfind``), and the rightmost such candidate is the
+    one actually used — found by fuzzing an earlier draft of this function
+    that only checked the single nearest occurrence, which is what a chain of
+    several ``---``-delimited blocks disproves.
+    """
+    if not text.startswith("---"):
+        return None
+    n = len(text)
+    i = 3
+    while i < n and text[i].isspace():
+        i += 1
+    end_of_run = i
+    if end_of_run == 3:
+        return None  # no whitespace at all after the opener -> no `\n` to match
+    last_occurrence = text.rfind("\n---")
+    if last_occurrence == -1:
+        return None
+    opener = None
+    for j in range(end_of_run - 1, 2, -1):
+        if text[j] == "\n" and j < last_occurrence:
+            opener = j
+            break
+    if opener is None:
+        return None
+    body_start = opener + 1
+    closer = text.find("\n---", body_start)
+    return (body_start, closer, closer + 4)
 
 
 def _coerce(value: object) -> str:
@@ -51,10 +100,11 @@ def _parse_lines(body: str) -> dict:
 
 
 def parse_frontmatter(text: str) -> dict:
-    m = _FRONTMATTER_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         return {}
-    body = m.group(1)
+    body_start, body_end, _match_end = m
+    body = text[body_start:body_end]
     try:
         data = yaml.safe_load(body)
     except yaml.YAMLError:
@@ -72,7 +122,8 @@ def frontmatter_body_offset(text: str) -> int:
     Zero if the document has no frontmatter. Used by content_check to slice
     off the metadata block before measuring body length.
     """
-    m = _FRONTMATTER_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         return 0
-    return m.end()
+    _body_start, _body_end, match_end = m
+    return match_end

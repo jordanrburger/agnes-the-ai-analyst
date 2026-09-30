@@ -804,6 +804,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # Owner-wide schedule listing — triple-surface with
+    # GET /api/v1/agent-schedules + `agnes agent schedule list`.
+    "agent_schedules",
     # External outcomes (autonomous-coding-agents design §G) — triple-surface
     # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
     # `agnes agent run outcome`. The retrospective loop's write.
@@ -1098,6 +1101,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_runs",
         "agent_run_get",
         "agent_attention",
+        "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
@@ -1256,6 +1260,24 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
             payload["markdown_source"] = markdown_source
     if markdown is not None:
         payload["markdown"] = markdown
+    return payload
+
+
+def _artifact_comment_payload(
+    *, body: str, quote: str | None, version: int | None, title: str | None, prefix: str, suffix: str
+) -> dict:
+    """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
+    a passage comment (``selector`` = exact + context); without one the
+    ``prefix``/``suffix`` context has nothing to anchor and is NOT sent.
+    Shared with the approval card (``app/chat/approval_preview.py``), which
+    previews this EFFECTIVE payload rather than the raw arguments."""
+    payload: dict[str, Any] = {"body": body}
+    if quote is not None:
+        payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
+    if version is not None:
+        payload["version"] = version
+    if title is not None:
+        payload["title"] = title
     return payload
 
 
@@ -5691,11 +5713,15 @@ def register_foundation_tools(
 
         The owner is looking at a configuration panel next to the
         conversation; this is the one way to change it. ``patch`` holds ONLY
-        the fields you are changing: ``name``, ``role``, ``instructions``
-        (the agent's system prompt), ``tone`` (concise|friendly|formal|
-        playful), ``greeting``, ``knowledge`` (list of knowledge-source ids
-        from the session context), ``plugins`` (list of capability ids),
-        ``surfaces`` (object of web/slack/telegram/cli/mcp to booleans).
+        the fields you are changing: ``name``, ``role`` (a one-line
+        description for the people choosing the agent on cards and pickers —
+        the agent never sees it), ``instructions`` (the agent's system
+        prompt), ``tone`` (one of concise, friendly, formal, playful and is
+        passed to the agent), ``greeting`` (the agent's first line to its
+        users; the agent is told it opened with it), ``knowledge`` (list of
+        knowledge-source ids from the session context), ``plugins`` (list of
+        capability ids), ``surfaces`` (object of web/slack/telegram/cli/mcp
+        to booleans).
         Anything else — ``status``, scope modes, budgets — is the owner's
         decision and is dropped. Ids the owner cannot reach are dropped too.
 
@@ -5969,6 +5995,36 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}/outcome",
                 json=body,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_schedules() -> dict:
+        """What you have scheduled, across every agent you own.
+
+        Each row says when it next runs and how it went LAST time — and keeps
+        those two facts about "last time" apart, because they are different
+        questions: ``last_dispatch_status`` is whether Agnes managed to queue a
+        job, ``last_run`` is whether the agent actually succeeded. A schedule
+        that queues fine every night and fails every night looks healthy on the
+        first and is not.
+
+        ``next_run_at`` is null when the schedule has no next run: it is
+        paused, or ``agent_is_draft`` is true — a draft agent is not run
+        unattended at all, whatever its schedules' own switches say.
+        ``runs_available`` is false on an instance whose app-state backend
+        cannot record run outcomes, in which case every ``last_run`` is null
+        because nothing was recorded, NOT because nothing ran.
+
+        Mirrors ``GET /api/v1/agent-schedules`` and
+        ``agnes agent schedule list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-schedules",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -6943,6 +6999,7 @@ def register_foundation_tools(
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        require_head: bool = False,
     ) -> dict:
         """Publish a new live version of an artifact you edit — Editors only (owner, Editor role, Admin).
 
@@ -6978,8 +7035,13 @@ def register_foundation_tools(
                               send its current ``design_system`` again (from
                               ``artifact_get`` / its meta).
             queries:         Optional live-data bundle replacing this
-                              version's ``queries.json`` — omit to carry no
-                              queries in this version (see ``artifact_create``).
+                              version's ``queries.json`` (see
+                              ``artifact_create``). Omitted (or null), the
+                              base version's bundle is carried forward
+                              unchanged — also while ``data_mode`` is
+                              ``none`` and ``artifact_data`` shows no
+                              queries; ``[]`` removes the queries; a list
+                              replaces them.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the
@@ -6988,6 +7050,16 @@ def register_foundation_tools(
                               inherits no summary from the previous one.
             keywords:        A few lower-case search terms (at most 20, each
                               at most 40 characters).
+            require_head:    Refuse with ``409 base_not_head`` (its
+                              ``head_version`` names the current head) when
+                              ``base_version`` is no longer the latest
+                              version. Set it whenever your edit was built
+                              on a version you read earlier — someone may
+                              have published while you worked or waited
+                              for approval. On that 409, re-read the head,
+                              re-apply your change on it and publish
+                              against that version; never re-send the same
+                              call.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}``. Mirrors
@@ -7004,6 +7076,8 @@ def register_foundation_tools(
             payload["design_system"] = design_system
         if queries is not None:
             payload["queries"] = queries
+        if require_head:
+            payload["require_head"] = True
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -7438,17 +7512,16 @@ def register_foundation_tools(
             suffix:         A few dozen characters immediately after the quote.
 
         Returns the created thread — ``{"id", "kind", "version_number",
-        "status": "open", ...}``. Mirrors ``POST /api/artifacts/{id}/comments``
-        and ``agnes artifact comment``.
+        "status": "open", "artifact_title", "url", ...}``. Confirm it to
+        your user by ``artifact_title`` and ``url`` (the review page opened
+        on this thread) — "Your comment is on [<title>](<url>) (version N)"
+        — never by the bare thread id. Mirrors ``POST
+        /api/artifacts/{id}/comments`` and ``agnes artifact comment``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload: dict[str, Any] = {"body": body}
-        if quote is not None:
-            payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
-        if version is not None:
-            payload["version"] = version
-        if title is not None:
-            payload["title"] = title
+        payload = _artifact_comment_payload(
+            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix
+        )
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",
@@ -8272,6 +8345,7 @@ def register_foundation_tools(
         expiry_reminder_agent_id: str | None = None,
         chat_enabled: bool | None = None,
         chat_agent: str | None = None,
+        chat_suggested_questions: list[str] | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
@@ -8340,6 +8414,18 @@ def register_foundation_tools(
                                    access applies. ``403 chat_agent_not_owned``
                                    for someone else's agent, ``422
                                    invalid_chat_agent`` for none of yours.
+            chat_suggested_questions: Up to 5 short, concrete questions a
+                                   reader would ask about this artifact,
+                                   offered as chips on the Ask Agnes page
+                                   and in a Discuss conversation — a click
+                                   puts the question in the composer for the
+                                   reader to send (one line each, at most
+                                   200 characters). ``[]`` clears them.
+                                   While the instance switch
+                                   ``artifacts.chat.enabled`` is off readers
+                                   are offered none, setting a non-empty
+                                   list is ``409 artifact_chat_disabled``,
+                                   and clearing is still allowed.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
@@ -8393,6 +8479,9 @@ def register_foundation_tools(
         if chat_agent is not None:
             # Same "none" sentinel: an explicit JSON null clears the pin.
             fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
+        if chat_suggested_questions is not None:
+            # A list, possibly empty (which clears); the server validates it.
+            fields["chat_suggested_questions"] = list(chat_suggested_questions)
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
@@ -8609,8 +8698,9 @@ def register_foundation_tools(
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
 
-        Returns the created reply. Mirrors
-        ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
+        Returns the created reply, with ``artifact_title`` and ``url`` (the
+        review page opened on the thread) to confirm it by title and link.
+        Mirrors ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
         artifact_id = await _artifact_id(artifact_id)

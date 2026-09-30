@@ -295,7 +295,8 @@ def test_library_detail_non_admin_parity_on_small_fixture(tmp_path, monkeypatch,
     assert resp.status_code == 200, resp.text
     body = resp.text
     assert "1 engagement" in body
-    assert "engagement:acme-renewal" in body
+    # Shown as a name, not as the graph's slug id (TEAG-237).
+    assert "Acme Renewal" in body
     assert "1 claim" in body
 
 

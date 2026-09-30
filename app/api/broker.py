@@ -81,6 +81,7 @@ from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
+from src.net import ssrf_safe_client
 from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
@@ -1405,7 +1406,8 @@ async def _start_otel_completion_span(
 # instance's ``HOST_BROKER_OTLP_URL`` with a ``kai_otlp`` ticket and no other
 # credential (docs/observability.md → "OpenTelemetry export"). This route is
 # the broker half: it swaps the ticket for the collector credential the
-# instance's own export already holds (``OTEL_EXPORTER_OTLP_HEADERS``) and
+# instance's own export already holds (the ``otlp/headers`` vault row, or
+# the deprecated ``OTEL_EXPORTER_OTLP_HEADERS``) and
 # forwards the batch to the same collector, so the sandbox's traces land in
 # the same place as the broker's completion spans.
 
@@ -1440,7 +1442,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
 
     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-    itself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
+    itself (``observability.otlp.endpoint``, or the deprecated
+    ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
     refused with the usual scope-mismatch audit. Without a configured
     collector the route answers ``503 otlp_export_not_configured`` so a
     misordered rollout (engine env set before the export) fails loudly per
@@ -1478,7 +1481,7 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     collector = _otlp_collector()
     if collector is None:
         raise HTTPException(status_code=503, detail={"code": "otlp_export_not_configured"})
-    base, operator_headers = collector
+    base, operator_headers = collector.endpoint, dict(collector.headers)
     # Refuse a declared-oversized batch before buffering it; the post-read
     # check below still catches an undeclared or lying length.
     declared = request.headers.get("content-length", "")
@@ -1514,9 +1517,16 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
         # compressed, what leaves here is plain protobuf.
         headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
     headers.update(operator_headers)
+    if collector.source == "instance":
+        client_cm = ssrf_safe_client.build_async_client(timeout=_OTLP_TIMEOUT, https_only=True, follow_redirects=False)
+    else:
+        client_cm = httpx.AsyncClient(timeout=_OTLP_TIMEOUT)
     try:
-        async with httpx.AsyncClient(timeout=_OTLP_TIMEOUT) as client:
+        async with client_cm as client:
             upstream = await client.post(f"{base}/v1/{signal}", content=body, headers=headers)
+    except ssrf_safe_client.SSRFRejected as exc:
+        logger.warning("broker: the egress guard refused the OTLP collector for a %s batch: %s", signal, exc.reason)
+        raise HTTPException(status_code=502, detail={"code": "otlp_collector_refused"}) from exc
     except httpx.HTTPError as exc:
         # The collector's hostname/credential is operator config; the sandbox
         # gets a typed 502 and the operator gets the class of failure.

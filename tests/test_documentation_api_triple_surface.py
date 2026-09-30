@@ -302,6 +302,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
+    # Owner-wide schedule listing (agent activity view). `agnes agent schedule
+    # list` with no slug is the CLI half — the command-UX standard's
+    # "default scope = everywhere", rather than a second command.
+    "/api/v1/agent-schedules": ("agent schedule list", "agent_schedules"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -1538,6 +1542,14 @@ _EXEMPT: dict[str, str] = {
         "the collector comes from); PUT/DELETE are the 'admin "
         "credential-provisioning writes' standing exemption (same reasoning "
         "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/observability/otlp-headers": (
+        "the OTLP trace collector's auth headers presence/set/clear (TEAG-230) — "
+        "write-only vault write; CLI-reachable via `agnes admin telemetry "
+        "otlp-headers set|clear|status`, deliberately never MCP-exposed. GET "
+        "(presence-only) is the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
+        "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
     ),
     "/api/admin/artifacts/usage-telemetry/test": (
         "one synthetic OTLP record sent to the admin-configured collector "

@@ -312,7 +312,9 @@ def test_nothing_else_writes_into_a_held_composer():
     set_text = js[js.index("function _setComposerText(ta, value) {") :]
     assert set_text.index("if (_composerHeld) return;") < set_text.index("ta.value = value;")
     fill = js[js.index("export function fillComposer(") :]
-    assert fill.index("_composerHeld) return;") < fill.index("el.value = text;")
+    # `fillComposer` assigns through `_setComposerText` (the one programmatic
+    # setter, guarded above); its own held check still comes first.
+    assert fill.index("_composerHeld) return;") < fill.index("_setComposerText(el, text);")
     assert '(e.key === "ArrowUp" || e.key === "ArrowDown") && !_composerHeld' in js
     head = _submit_head()
     assert head.index("if (_composerHeld && !keepComposer) return;") < head.index("const submitId =")

@@ -33,7 +33,24 @@ added from the [Library](/library) show up in that list.
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
 fills in the configuration for you, grounded in things you can actually
-access. The configuration panel is always editable by hand. Its sections:
+access. The configuration panel is always editable by hand.
+
+Already written it down? Attach your notes instead of retyping them: use the
+paperclip in the conversation, drop the file on it, or paste it in. The builder
+reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
+(the first 20,000 characters of a longer file) and drafts the configuration
+from them. Pasting a long text works the same way: anything longer than a
+message can be (4,000 characters) is attached as notes instead.
+
+The builder reads the file with that one message; when the builder
+runs as a chat, the message stays in this conversation's history, which only
+you can see. The agent gets only what you save, and nothing is saved until you
+press **Save**. A file fills in what is still empty. Where the configuration
+already has something, such as instructions, the builder shows what the file
+would change and asks: **Replace** or **Keep current**. Anything it wrote can
+be undone from the same card, and a file never switches a surface off.
+
+The configuration panel's sections:
 
 | Section | What you set |
 |---|---|
@@ -43,10 +60,24 @@ access. The configuration panel is always editable by hand. Its sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
-| **Boundaries** | Set by your admin and shown read-only: the model, the monthly token cap, and that sensitive actions need confirmation |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
-the agent, using the configuration as it stands.
+the agent. Your changes are saved before each message, and the conversation
+keeps the configuration it started with: if you change the configuration
+afterwards, Preview says so. Choose **Restart preview** to start a fresh
+conversation with the configuration as it now stands. If a save fails
+before a conversation is running, Preview does not start and your message
+comes back to the box.
+
+Preview and the builder's own conversation run as chats whenever you have
+chat access, and then count against **your daily AI spend limit** — one limit
+per person, set by your admin for the whole workspace, covering every chat you
+have here. (Without chat access the builder answers through a simpler
+assistant that this limit does not meter.) When the limit is used up, both
+stop answering until it resets at midnight UTC; **Boundaries** shows how much
+of it you had used when you opened the page. It is not the agent's monthly
+token cap, which is set on the agent itself.
 
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent
@@ -160,6 +191,14 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+## Handing a request to another agent
+
+During a live conversation an agent can pass one sub-request to another agent
+you are allowed to run. Delegation goes one hop only: the agent that receives
+the request cannot hand it on again, and this limit holds across server
+restarts. Conversations started through the agent API before this release
+cannot delegate; start a new conversation to delegate.
 
 ## Tips
 

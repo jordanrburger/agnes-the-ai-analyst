@@ -14,9 +14,8 @@ The rule that makes gradual migration safe: **a flipped page keeps its Jinja
 twin at `/_legacy<path>`**, permanently, so the two renders can be compared
 side by side. The gates that diff them are already in the repo —
 `web/gates/parity.spec.ts` (pixels) and `web/gates/a11y.spec.ts` (axe
-violations) walk every `spa: true` entry against its `/_legacy` twin — and both
-skip while no entry is flipped. So the flip is what turns them on; today every
-entry is still `spa: false` and React ships unflipped.
+violations) walk every `spa: true` entry against its `/_legacy` twin, so the
+flip is what turns them on for a page.
 
 ## Layout
 
@@ -76,8 +75,22 @@ entry is still `spa: false` and React ships unflipped.
 
 `IndexPage` has two modes, chosen by its props (a discriminated union):
 
-- **Single list** — `query`, `search?`, `primaryAction?`, `body`. One table
-  under the page header; the pilot `/admin/knowledge-digests` is the example.
+- **Single list** — `query`, `search?`, `filter?`, `primaryAction?`,
+  `cards?`, `body`. One table under the page header; the pilot
+  `/admin/knowledge-digests` is the example. The toolbar reads search, then
+  `filter` (e.g. an `ExclusiveFacetFilter`), then a right-aligned group
+  holding the view switch and the primary action — the legacy toolbars'
+  `space-between` layout. `cards` (`{ card: (row) => ReactNode,
+  storageKey? }`) adds a table/cards icon toggle (the design system's
+  `ToggleGroup`): in cards mode each row becomes a card in a fluid grid (`auto-fill`, 360px minimum track) with
+  `body.rowActions` in its footer, and the loading/empty/failed states render
+  as a plain message. The choice is kept per viewer in `localStorage` under
+  `agnes.indexView:<storageKey>` when a key is given. `cards.defaultView`
+  (`'table'` unless set) is the view shown until the viewer picks one — a
+  page whose legacy twin was a card grid opens on `'cards'`.
+  `body.rowClassName(row)` adds classes to that record's `<tr>` or card
+  `<article>` (a revoked or expired record's tint), alongside the pattern's
+  own. `/admin/studio/suggestions` is the example.
 - **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
   `query`/`body`. Use it when one index inventories **more than one kind of
   row** (packages and memory domains on one page). Elements rather than an
@@ -109,9 +122,21 @@ closing the menu. The menu's height is clamped to the room below its button, so
 Clear/Done stay on screen, and the Filter button takes `is-active` while any
 facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
 
-`Facet` models the legacy toolbar's basic multi-select only. Its exclusive,
-default-selection, search-spanning and toggle modes are not there yet; the
-first page that needs one adds it to `web/src/patterns/` as a pattern change.
+`Facet` models the legacy toolbar's basic multi-select only. Its
+search-spanning and toggle modes are not there yet; the first page that needs
+one adds it to `web/src/patterns/` as a pattern change.
+
+An **exclusive** facet — single-choice, always one value selected, no way to
+clear it, modeled on the ARIA APG automatic-activation Tabs pattern rather
+than the multi-select menu above — is `ExclusiveFacet`/`ExclusiveFacetFilter`
+in `web/src/patterns/facets.ts` / `FacetFilter.tsx`. It renders a `tablist` of
+status tabs (roving `tabIndex`, arrow-key + Home/End navigation), takes an
+optional `controls` prop to point a shared `aria-controls` at a single
+tabpanel-like target and is safe to omit when the page has nothing single to
+point at (e.g. an `IndexBody` table, which exposes no `id` to attach to). Its
+pilot, `/admin/studio/suggestions`, is built and tested as
+`web/src/routes/admin/studio/suggestions.tsx` but ships `spa: false`: the
+legacy Jinja page keeps serving that path until a follow-up flips it.
 
 When search or facets match nothing, the body's `messages.nothingFound` fills
 a row inside the table by default. Pass `nothingFound` instead to keep the
@@ -177,6 +202,9 @@ decided on measured numbers rather than estimates.
 |---|---|---|---|---|---|---|
 | **Decision gate #2** | `/admin/data-packages/{package_id}` | Built 2026-09-25, merged 2026-09-28 (a weekend between), 1 PR (#2942) for Tasks 5–8, stacked on 2 prerequisite PRs (#2940 param routes + structural gate, #2938 `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action); then 4 Devin rounds, 11 findings (4 flagged as bugs). Prerequisites: #2940 3 rounds / 12, #2938 2 / 4 | 58 Vitest `it` + 18 pytest functions at merge, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
 | **Decision gate #2** | `/admin/data-packages` | 2 calendar days (2026-09-28–29), 1 PR (#3025) for Tasks 8–9 (route + flip), stacked on the same 2 prerequisite PRs plus `FacetFilter`/`IndexSection` (#3011), the overview API/columns module (#3013) and the section tab strip (#3019) | 1 Devin round, 2 findings (1 flagged as a bug, fixed in the next commit). Prerequisites: #3011 3 rounds / 11, #3013 1 / 2, #3019 1 / 1 | 16 Vitest `it` (route test) + 1 Playwright gate spec (`data-packages-filters.spec.ts`, filtered/nothing-found states); ~87 existing pytest assertions re-pointed to `/_legacy/admin/data-packages` | 12 vs. 12, the same rules on the same elements (baseline re-keyed by the React shell's DOM, not regressed) | `main` 44.98 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 2.88 kB |
+| **Decision gate #4** | `/admin/mcp-sources` | Built in one agent session, 2026-09-29 (~50 min to a green fast lane), 1 PR plus a typed-API prerequisite commit in the same PR | #3074, merged 2026-09-30: **1 round / 2 findings**, both fixed in that round (a second toggle click could not reverse the first until the list refetch landed; the tool count fetched the whole tool registry). Under the > 2 rounds / ≥ 6 findings fail line, so #4 holds | 12 Vitest `it` (route test); 2 existing pytest assertions re-pointed to `/_legacy/admin/mcp-sources`; structural parity, a11y (incl. legacy-twin) and advisory pixel-parity gates all green with one stale allowlist entry (`.btn-primary`, no longer present now that the primary action renders via the DS `Button`) removed | 10 vs. 10 on `/admin/mcp-sources` (the header-cell contrast findings this page already carried), 0 new violations vs. `/_legacy/admin/mcp-sources` | shared chunks unchanged (`main` 45.08 kB, `styles` 70.04 kB, `patterns` 31.55 kB); the page's own lazy chunk 2.07 kB. No new pattern was added — the whole page composes from `IndexPage`/`ConfirmAction`, and its one header tooltip is `Column.headTitle`, an existing `IndexBody` prop, not a new element. |
+| Wave page (not a gate measurement) | `/admin/store/lint` | Built in one agent session, 2026-09-30, 1 PR | Not yet reviewed at merge time — not a #2/#4 gate condition | 14 Vitest `it` (route test); 2 existing pytest assertions re-pointed to `/_legacy/admin/store/lint` | Structural parity and both a11y gates (per-page WCAG and legacy-twin comparison) green with no allowlist growth — the new column captions use `--ds-text-secondary` (`lint-th`) so they clear AA contrast instead of being allowlisted | `main` 45.15 + `styles` 70.04 + `patterns` 31.57 + own chunk 1.71 = **148.47 kB gzip**, ~1.5 kB under the 150 KB guard. No new pattern was added — the whole page composes from `IndexPage` alone, flattening the legacy per-entity cards into one row per finding (an Entity column carries the name+type an `IndexSection` grouping would have needed a new, open-ended shape for); the toolbar (Audit now / Show-Hide dismissed / last-run line) uses `PageHeader`'s existing `actions` slot, since none of those controls fit `primaryAction`'s `{label, onClick\|href}` shape. `GET /lint-findings` gained `entity_name`/`entity_type` on each finding (additive) so the flattened row never needs a second lookup. Three structural-gate findings needed fixes rather than masks: (1) the legacy back-link's flat `&larr; Submissions` text was split into a nested `aria-hidden` arrow span (matching `PageHeader`'s own `.page-header__back` convention) so both twins split the same way; (2) the legacy "Show/Hide dismissed" control moved from a self-referencing `<a href="?...">` to a `<button>` with the same `location.search` reload, since a relative query-string href can never match across the `/admin/...`/`/_legacy/admin/...` shells; (3) the React table prints column captions (Entity / Severity / Finding / Actions) the legacy card layout never had — a blank header row read as broken in review — so the structure gate masks `.data-table thead` for this page (`web/gates/pages.json`, with a reason), the one record the twins differ on by design. A page-wide fix also landed: `.page-header--plain` is `display: block`, so its `actions` slot now gets a 16px top margin (`patterns.css`) instead of butting against the subtitle. |
+| Pilot flip (not a gate measurement) | `/admin/knowledge-digests` | Built as the Plan C pilot (#2777 stack, merged 2026-09-25) and left `spa: false`; flipped 2026-09-30 in one small PR | Not yet reviewed at merge time | No new Vitest `it`; 3 existing pytest assertions re-pointed to `/_legacy/admin/knowledge-digests`, and the mirror test now asserts the canonical path serves the shell | Structural parity and both a11y gates green with no allowlist growth. One fix was needed: the Sources header's tooltip moved from a nested `<span title>` to `Column.headTitle` on the `<th>`, as the Jinja twin has it, so the header's existing contrast finding lands on the same element in both twins | shared chunks unchanged (`main` 45.26 kB, `styles` 70.04 kB, `patterns` 37.23 kB); the page's own lazy chunk 3.32 kB |
 
 The number includes building `DetailPage` once. The next single-record page
 composes it instead of building it, so it should cost less.
@@ -228,11 +256,87 @@ PRs are below the Jinja median and pattern-building PRs are above it, so #4 is
 re-read on the next page that adds no new pattern, and that PR above 2 rounds
 or 5.5 findings would be a fail.
 
+**The condition, measured.** The next page that adds no new pattern,
+`/admin/mcp-sources` (#3074), took 1 round and 2 findings, the same as the
+earlier page PRs and below the Jinja median of 2 rounds and 5.5 findings. #4
+holds on that reading.
+
 Gate #3 is still incomplete for two reasons. `@keboola/validate-ui` scores
 runtime health 0 on both twins because its overlay check matches the raw HTML,
 `<script>` bodies included, rather than the rendered text — a bug in the tool
 (`keboola/ui`), not in Agnes; with the check fixed locally both twins score 100. The archetypes do not yet render `@keboola/design` React
 components, which is being done separately.
+
+## Design-system components inside archetypes
+
+The archetypes in `web/src/patterns/` render real `@keboola/design` React
+components where a family's gates allow it, so a route composed from an
+archetype (`IndexPage`, `DetailPage`) never has to choose the design system's
+vocabulary itself:
+
+| Archetype part | DS component | Where |
+|---|---|---|
+| `PrimaryActionButton`, `ConfirmAction`'s Cancel/Confirm | `Button` | `IndexPage.tsx`, `ConfirmAction.tsx` |
+| `IndexPage`'s single-list search, `IndexSection`'s `.fbar__search` | `SearchInput` (`disableDebounce`, `allowClear`) | `IndexPage.tsx`, `IndexSection.tsx` |
+| `IndexBody`'s table body | `Table.Body` / `Table.Row` / `Table.Cell` | `IndexBody.tsx` |
+| `StateView`'s loading/empty/error panel | `EmptyState` (`variant="compact"`, `.Description`/`.Actions`, never `.Title` — a status message must not inject a heading) | `StateView.tsx` |
+
+**Gaps, left on legacy vocabulary, with reasons:**
+
+- **`IndexBody`'s table *header* cells** (`<thead>/<tr>/<th>`) stay native,
+  not `Table.Header`/`Table.Row`/`Table.Head`. These cells already carry an
+  accepted, allowlisted color-contrast finding (`web/gates/a11y-allowlist.json`
+  — one instance-wide token decision, not a per-page fix), and the a11y
+  gate's Jinja-twin comparison (`web/gates/a11y.spec.ts`) keys a violation to
+  the offending element's own markup: changing so much as a spacing class on
+  an element that already carries an accepted finding makes the gate read it
+  as a *new* violation on a changed element. The table body's cells carry no
+  such finding, so they use the DS components; the header does not.
+- **`Note`'s container and action button** stay on the legacy `.note`/`.btn`
+  markup entirely (not DS `Alert` + `Button`). Two reasons compound: (1) the
+  same a11y-twin-keys-to-markup issue as the table header applies to the
+  action link, which shares the page's single allowlisted `.btn-primary`
+  contrast finding with an unrelated element in `sections.tsx` — swapping it
+  to `Button` (no `btn-primary` class) made that OTHER element's axe selector
+  collapse to an unlisted one and fail the gate; and (2) `Alert` alone costs
+  ~10 kB gzip in the shared `patterns-*.js` chunk (see budget below) for a
+  single, conditionally-rendered banner — not worth the bundle cost for the
+  lowest-traffic archetype part.
+- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it is
+  tightly coupled to `filter_toolbar.css`'s dense pill chrome and bespoke
+  submenu-positioning math; DS `Button` has no equivalent density token, so
+  swapping would fight the library rather than use it.
+- **`PageHeader`** is untouched — its breadcrumb/action-cap/overflow contract
+  has no matching DS component.
+- **`Modal`** (the DS component, not `ConfirmAction`'s bespoke markup) was
+  evaluated and rejected: `ModalContent`'s Radix `Portal` has no `container`
+  prop, so it cannot render into the shell's `[data-agnes-spa-portal]` — the
+  scoping boundary that keeps DS/Tailwind preflight off `#agnes-spa` and
+  `<body>`.
+
+**Bundle budget.** `@keboola/design` ships one barrel entry (`dist/index.js`,
+no per-component subpath), so the first component ever imported into
+`patterns-*.js` pays a large, mostly fixed activation cost (Radix/CVA/Tailwind
+merge helpers) — measured at ~25 kB gzip for `Button`+`SearchInput` alone.
+After that, `Table.Body`/`Row`/`Cell` and `EmptyState` cost ~1 kB gzip
+combined; `Alert` alone would have cost another ~10 kB. With `Alert` left on
+legacy vocabulary, the shared `patterns-*.js` chunk grew from 5.20 kB gzip
+(pre-adoption baseline) to 31.55 kB gzip. Counting `patterns-*.js` (an eager,
+non-dynamic import of every flipped route's own chunk — confirmed via the
+Vite manifest, so it is genuinely part of a flipped page's initial JS, even
+though the existing "SPA entry gzip" pilot-scorecard formula above predates
+this and does not name it), the real initial-JS totals are:
+
+- `/admin/data-packages`: main 44.99 + styles 70.04 + patterns 31.55 + own
+  chunk 2.92 = **149.5 kB gzip**
+- `/admin/data-packages/{package_id}`: main 44.99 + styles 70.04 + patterns
+  31.55 + own chunk 3.32 = **149.9 kB gzip**
+
+Both are under the 150 KB gzip guard, but by well under 1 KB — there is
+effectively no headroom left in this budget. Anyone adding another DS
+component to `web/src/patterns/` should rebuild and re-measure `patterns-*.js`
+before assuming the budget still holds, and should read `patterns-*.js` into
+the "SPA entry gzip" figure rather than the three-chunk formula alone.
 
 ## Gotchas
 
@@ -251,3 +355,36 @@ components, which is being done separately.
   change, otherwise the parity comparison diverges for the wrong reason.
 - **Generated files fail CI when stale**: `git diff --exit-code --
   src/api/schema.d.ts src/routeTree.gen.ts` runs in the `web` job.
+- **A shared stylesheet must be reachable through `imports`, not just
+  `css`.** Vite hoists a stylesheet imported by more than one entry
+  (`src/main.tsx` and the `deck-preview` island both `import './styles.css'`)
+  onto its own shared chunk rather than listing it under either entry's own
+  `css`; `app/web/spa.py`'s `_collect_css` walks a manifest entry's `imports`
+  recursively for exactly this reason (#3039 — before this fix, no SPA page
+  or island linked the DS's compiled Tailwind stylesheet at all, and every DS
+  component was missing its own layout/spacing utility classes as a result).
+  A new entry point that imports a shared stylesheet needs no code change,
+  but a change to how the shell reads the manifest must keep walking
+  `imports`.
+- **DS design tokens can collide with legacy `--name` custom properties
+  inside `#agnes-spa`.** `web/src/build-plugins/scope-design-tokens.ts`
+  re-scopes the DS's own `:root` tokens to `#agnes-spa, .tailwindcss-preflight`
+  — an ID selector, which outranks a legacy `:root` declaration of the same
+  name (`styles.css`'s header names 13 such collisions). `--border` is one:
+  the DS's is an unprefixed RGB triplet, `style-custom.css`'s a hex colour. A
+  legacy shorthand referencing the shadowed name (`border: 1px solid
+  var(--border)`) goes invalid at computed-value time inside the SPA mount,
+  dropping width and style along with color — split into longhands so only
+  the actually-colliding longhand is at risk.
+- **A legacy rule styling bare form controls must not paint a DS
+  component's internals.** Every `@keboola/design` component puts
+  `.tailwindcss-preflight` on its own root; exclude `.tailwindcss-preflight *`
+  inside `:where(...)` so the rule keeps its specificity, as `paper-skin.css`'s
+  input rules do.
+- **`SearchInput`'s root wrapper has no intrinsic width.** It sizes to
+  content unless given one via its own `className` prop (`IndexSection.tsx`,
+  `IndexPage.tsx`) — do not reach for a legacy descendant selector to widen
+  it; scope any legacy CSS meant for the old bare `<input>` markup to a direct
+  child combinator (`.fbar__search > input`), since `SearchInput` nests its
+  input one level deeper and a plain descendant selector also matches (and
+  fights) its internals.

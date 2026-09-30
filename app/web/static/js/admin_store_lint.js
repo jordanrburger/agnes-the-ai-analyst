@@ -66,9 +66,17 @@ async function dismiss(ev) {
   }
 }
 
+function toggleDismissed() {
+  const btn = $("lint-toggle-dismissed");
+  const next = btn.dataset.includeDismissed === "true" ? "false" : "true";
+  location.search = `?include_dismissed=${next}`;
+}
+
 function init() {
   const auditBtn = $("lint-audit");
   if (auditBtn) auditBtn.addEventListener("click", runAudit);
+  const toggleBtn = $("lint-toggle-dismissed");
+  if (toggleBtn) toggleBtn.addEventListener("click", toggleDismissed);
   for (const b of document.querySelectorAll(".lint-dismiss")) {
     b.addEventListener("click", dismiss);
   }

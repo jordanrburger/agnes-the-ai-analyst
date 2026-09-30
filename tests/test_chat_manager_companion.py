@@ -1,6 +1,13 @@
-"""``ChatManager`` and an ``artifact-companion`` session — the per-turn gate
-at its three boundaries (B5), the fail-closed lifecycle (B6), pin freshness
-(B7), no memories / no unattended approvals / no delegation (B1, B2, B4).
+"""``ChatManager`` and an artifact-bound session — the per-turn gate at its
+three boundaries (B5), the fail-closed lifecycle (B6), pin freshness (B7),
+no memories / no unattended approvals / no delegation (B1, B2, B4).
+
+Every test runs twice (the autouse ``kind`` fixture): once for an
+``artifact-companion`` session and once for an artifact-bound
+``artifact-discuss`` conversation (#2983), which must hold every one of the
+companion's gates. The only companion-specific refusal — a bound VERSION
+that is no longer published — is skipped for the bound Discuss
+conversation, which follows the artifact's head.
 
 Same harness as ``tests/test_chat_manager.py`` (DuckDB app-state, ``FakeHandle``
 runner). The DuckDB backend has no ``profile_context`` column (A3), so the
@@ -15,7 +22,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -39,9 +48,37 @@ from tests.test_artifacts_companion_context import (
 from tests.test_chat_manager import _make_workdir_mgr, _ws_seated
 
 COMPANION = "artifact-companion"
+DISCUSS = "artifact-discuss"
 OWNER = {"id": "u1", "email": "u@x", "is_admin": False}
 BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID, "pin_fingerprint": PIN_FP}
 UNPINNED_BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": None, "pin_fingerprint": None}
+#: The persona heading the materialized CLAUDE.md carries for the kind under
+#: test (patched by the ``kind`` fixture).
+FIXED_HEADING = "## Fixed companion rules (these override everything above)"
+SKILL_NAME = "agnes-artifact-companion"
+
+_KINDS = {
+    "companion": {
+        "COMPANION": COMPANION,
+        "BINDING": BINDING,
+        "UNPINNED_BINDING": UNPINNED_BINDING,
+        "FIXED_HEADING": FIXED_HEADING,
+        "SKILL_NAME": SKILL_NAME,
+    },
+    "bound_discuss": {
+        "COMPANION": DISCUSS,
+        "BINDING": {"kind": "artifact_chat", "artifact_id": "shr_cur", "agent_id": PIN_ID, "pin_fingerprint": PIN_FP},
+        "UNPINNED_BINDING": {
+            "kind": "artifact_chat",
+            "artifact_id": "shr_cur",
+            "agent_id": None,
+            "pin_fingerprint": None,
+        },
+        "FIXED_HEADING": "## Fixed rules for this artifact conversation (these override everything above)",
+        "SKILL_NAME": "agnes-artifact-discuss",
+    },
+}
+_DEFAULT: Any = object()
 DEFAULT_AGENT = {
     "id": "reader-default",
     "owner_user_id": "u1",
@@ -52,6 +89,24 @@ DEFAULT_AGENT = {
     "is_default": True,
     "memory_write_mode": "auto",
 }
+
+
+@pytest.fixture(autouse=True, params=sorted(_KINDS))
+def kind(request, monkeypatch):
+    """Run every test for a companion AND for an artifact-bound Discuss
+    conversation: the module-level constants the tests read are swapped for
+    the kind under test."""
+    module = sys.modules[__name__]
+    for name, value in _KINDS[request.param].items():
+        monkeypatch.setattr(module, name, value)
+    return request.param
+
+
+def _skip_for_bound_discuss(kind: str, flip: str) -> None:
+    if kind == "bound_discuss" and flip == "version_gone":
+        pytest.skip("a bound Discuss conversation follows the head — no version is bound")
+    if kind == "bound_discuss" and flip == "binding_missing":
+        pytest.skip("a Discuss row with no binding is an UNBOUND Discuss conversation, not a refused one")
 
 
 @pytest.fixture(autouse=True)
@@ -107,10 +162,12 @@ def world(monkeypatch):
     return state
 
 
-def _mark_companion(manager: ChatManager, chat_id: str, binding: dict | None = BINDING) -> None:
+def _mark_companion(manager: ChatManager, chat_id: str, binding: Any = _DEFAULT) -> None:
     """Overlay the PG-only columns on every row the repository returns for
     ``chat_id`` (the DuckDB harness drops them on write)."""
     real = manager._repo.get_session
+    if binding is _DEFAULT:
+        binding = BINDING
 
     def _patched(cid):
         s = real(cid)
@@ -123,7 +180,7 @@ def _mark_companion(manager: ChatManager, chat_id: str, binding: dict | None = B
     manager._repo.get_session = _patched
 
 
-async def _companion_session(manager: ChatManager, binding: dict | None = BINDING):
+async def _companion_session(manager: ChatManager, binding: Any = _DEFAULT):
     s = await manager.create_session(
         user_email=OWNER["email"], surface=Surface.WEB, agent_id=DEFAULT_AGENT["id"], profile=COMPANION
     )
@@ -147,8 +204,11 @@ def _user_msgs(handle: FakeHandle) -> list[str]:
     return out
 
 
-def _fake_live(manager: ChatManager, chat_id: str, sink, *, profile=COMPANION, handle=None) -> LiveSession:
+def _fake_live(manager: ChatManager, chat_id: str, sink, *, profile=_DEFAULT, handle=None) -> LiveSession:
     from datetime import UTC, datetime
+
+    if profile is _DEFAULT:
+        profile = COMPANION
 
     handle = handle or FakeHandle()
     live = LiveSession(
@@ -162,6 +222,7 @@ def _fake_live(manager: ChatManager, chat_id: str, sink, *, profile=COMPANION, h
         sinks=[SinkEntry(participant_email=OWNER["email"], sink=sink)],
         agent_id=DEFAULT_AGENT["id"],
         profile=profile,
+        artifact_bound=profile == COMPANION,
     )
     manager._live[chat_id] = live
     return live
@@ -221,8 +282,10 @@ def test_a_plain_session_with_the_same_default_agent_still_gets_its_memories(man
     "flip",
     ["level", "switch", "chat_enabled", "pin_changed", "agent_deleted", "version_gone", "binding_missing"],
 )
-def test_spawn_refuses_instead_of_falling_back_to_plain_chat(manager, world, flip):
+def test_spawn_refuses_instead_of_falling_back_to_plain_chat(manager, world, flip, kind):
     from app.chat.artifact_companion import CompanionRefused
+
+    _skip_for_bound_discuss(kind, flip)
 
     async def _run():
         binding = BINDING
@@ -275,7 +338,9 @@ def test_attach_refuses_a_companion_whose_context_cannot_render(manager, world):
 @pytest.mark.parametrize(
     "flip", ["level", "switch", "chat_enabled", "pin_changed", "pin_cleared", "agent_deleted", "version_gone"]
 )
-def test_a_turn_is_refused_before_persist_when_the_binding_no_longer_holds(manager, world, flip):
+def test_a_turn_is_refused_before_persist_when_the_binding_no_longer_holds(manager, world, flip, kind):
+    _skip_for_bound_discuss(kind, flip)
+
     async def _run():
         s = await _companion_session(manager)
         ws = FakeWS()
@@ -829,10 +894,8 @@ def test_resume_from_row_materializes_the_companion_persona(manager, world, pinn
         try:
             assert live is not None and live.profile == COMPANION
             claude_md = (Path(live.session_dir) / "CLAUDE.md").read_text(encoding="utf-8")
-            from app.chat.artifact_companion import COMPANION_FIXED_RULES_HEADING
-
-            assert COMPANION_FIXED_RULES_HEADING in claude_md
-            assert (Path(live.session_dir) / ".claude" / "skills" / "agnes-artifact-companion" / "SKILL.md").exists()
+            assert FIXED_HEADING in claude_md
+            assert (Path(live.session_dir) / ".claude" / "skills" / SKILL_NAME / "SKILL.md").exists()
             if pinned:
                 assert PIN_PROMPT in claude_md
                 assert live.companion_fingerprint == "", "a pinned session still respawns on its first turn"

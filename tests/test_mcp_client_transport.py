@@ -87,7 +87,7 @@ def test_http_transport_dispatches_to_streamable_client(monkeypatch):
 
     monkeypatch.setattr(mcp_client, "streamablehttp_client", fake_http)
     monkeypatch.setattr(mcp_client, "sse_client", fake_sse)
-    monkeypatch.setattr(mcp_client, "ClientSession", ctor)
+    monkeypatch.setattr(mcp_client, "BoundedClientSession", ctor)
 
     src = {
         "transport": "http",
@@ -118,7 +118,7 @@ def test_sse_transport_dispatches_to_sse_client(monkeypatch):
 
     monkeypatch.setattr(mcp_client, "streamablehttp_client", fake_http)
     monkeypatch.setattr(mcp_client, "sse_client", fake_sse)
-    monkeypatch.setattr(mcp_client, "ClientSession", ctor)
+    monkeypatch.setattr(mcp_client, "BoundedClientSession", ctor)
 
     src = {"transport": "sse", "url": "https://legacy.example/mcp/sse"}
 
@@ -165,9 +165,9 @@ def _patch_stdio_everywhere(monkeypatch, params_factory, streams_cm, session_cto
 
     monkeypatch.setattr(mcp_client, "StdioServerParameters", params_factory)
     monkeypatch.setattr(mcp_client, "stdio_client", streams_cm)
-    monkeypatch.setattr(mcp_client, "ClientSession", session_ctor)
+    monkeypatch.setattr(mcp_client, "BoundedClientSession", session_ctor)
     monkeypatch.setattr(session_pool, "stdio_client", streams_cm)
-    monkeypatch.setattr(session_pool, "ClientSession", session_ctor)
+    monkeypatch.setattr(session_pool, "BoundedClientSession", session_ctor)
     monkeypatch.setattr(session_pool, "spec_key", lambda params, **kw: "test-key")
 
 

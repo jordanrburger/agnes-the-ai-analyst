@@ -12,6 +12,7 @@ Covers:
 
 import io
 import json
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -376,6 +377,36 @@ class TestFilterSkillForBundle:
         out = f("# just a heading\n", "my-skill")
         assert "name: my-skill" in out
         assert "# just a heading" in out
+
+
+class TestFilterSkillForBundleStaysLinear:
+    """``_SKILL_FM_RE`` was ``^---\\s*\\n(.*?)\\n---\\s*\\n?`` (DOTALL) — the
+    same quadratic shape ``match_frontmatter`` replaces, plus a trailing
+    ``\\s*\\n?`` this wrapper consumes itself with a plain scan.
+    """
+
+    def test_a_hostile_bundle_stays_linear(self):
+        from app.api.cowork_bundle import _filter_skill_for_bundle as f
+
+        hostile = "---" + "\n" * 100_000
+
+        started = time.monotonic()
+        f(hostile, "x")
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+
+    def test_spaces_before_the_trailing_newlines_are_still_consumed(self):
+        """The part ``match_frontmatter`` alone does not do: the closer's
+        trailing ``\\s*\\n?`` eats spaces too, not just newlines. The
+        reconstruction below only ``.lstrip("\\n")``s the body afterwards —
+        which cannot remove leading SPACES — so skipping this scan would
+        leak the closer's trailing blank line into the bundled skill."""
+        from app.api.cowork_bundle import _filter_skill_for_bundle as f
+
+        text = "---\nname: x\ndescription: d\n---   \n\nbody\n"
+        out = f(text, "x")
+        assert out.endswith("---\nbody\n"), repr(out)
 
 
 class TestCollectMarketplaceContent:

@@ -58,7 +58,7 @@ def spawns(monkeypatch):
             return False
 
     monkeypatch.setattr(session_pool, "stdio_client", _fake_stdio_client)
-    monkeypatch.setattr(session_pool, "ClientSession", _FakeClientSession)
+    monkeypatch.setattr(session_pool, "BoundedClientSession", _FakeClientSession)
     return counter
 
 
@@ -394,7 +394,7 @@ class TestSpawnConcurrency:
                 return False
 
         monkeypatch.setattr(session_pool, "stdio_client", _slow_stdio_client)
-        monkeypatch.setattr(session_pool, "ClientSession", _FakeClientSession)
+        monkeypatch.setattr(session_pool, "BoundedClientSession", _FakeClientSession)
 
         async def drive():
             pool = session_pool.get_pool()
@@ -486,7 +486,7 @@ class TestHungStartup:
                 return False
 
         monkeypatch.setattr(session_pool, "stdio_client", _fake_stdio_client)
-        monkeypatch.setattr(session_pool, "ClientSession", _FakeClientSession)
+        monkeypatch.setattr(session_pool, "BoundedClientSession", _FakeClientSession)
         return counter
 
     def test_a_spawn_that_never_initializes_times_out_and_is_cleaned_up(self, monkeypatch):
@@ -585,7 +585,7 @@ class TestStuckCall:
                 return False
 
         monkeypatch.setattr(session_pool, "stdio_client", _fake_stdio_client)
-        monkeypatch.setattr(session_pool, "ClientSession", _FakeClientSession)
+        monkeypatch.setattr(session_pool, "BoundedClientSession", _FakeClientSession)
 
         async def drive():
             pool = session_pool.get_pool()
@@ -665,7 +665,7 @@ class _GatedTransport:
                 return False
 
         monkeypatch.setattr(session_pool, "stdio_client", _fake_stdio_client)
-        monkeypatch.setattr(session_pool, "ClientSession", _FakeClientSession)
+        monkeypatch.setattr(session_pool, "BoundedClientSession", _FakeClientSession)
 
 
 async def _wait_until(predicate, timeout: float = 2.0) -> None:

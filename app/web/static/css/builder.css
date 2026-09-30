@@ -456,13 +456,30 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-msg { display: flex; gap: 12px; font-size: 14.5px; line-height: 1.6; }
 .ag-msg-dot { width: 20px; height: 20px; border-radius: 6px; background: var(--ds-agnes); flex-shrink: 0; margin-top: 2px; }
 /* Assistant and owner turns are told apart by alignment + surface, never by
-   colour alone. `white-space: pre-wrap` and text-only insertion: replies are
-   rendered as plain text (the assistant is instructed to write prose, and
-   this page has no sanitizer — see the security playbook on innerHTML). */
+   colour alone. An escaped row keeps its newlines with `pre-wrap`; a
+   markdown row (`.msg-body`, rendered through markdown_safe.js — see
+   BuilderShell.message) must NOT, or every newline the parser already turned
+   into a paragraph break would render a second time as blank space. */
 .ag-msg-text { min-width: 0; white-space: pre-wrap; color: var(--ds-text-primary); }
+.ag-msg-text.msg-body { white-space: normal; }
 .ag-msg--me { justify-content: flex-end; }
 .ag-msg--me .ag-msg-text { background: var(--ds-primary-light); border: 1px solid var(--ds-primary-line, var(--ds-border)); border-radius: 12px 12px 4px 12px; padding: 9px 13px; max-width: 80%; }
+/* Sent, not yet on the socket — the session is still opening. Muted rather
+   than hidden: the author sees at once that Send did something. */
+.ag-msg--pending .ag-msg-text { opacity: 0.6; }
 .ag-msg--busy .ag-msg-text { color: var(--ds-text-muted); font-style: italic; }
+/* Streamed text reads as text, not as a muted label; the status line under
+   it (a tool running after the model spoke) is the muted part. */
+.ag-msg--busy .ag-msg-text.msg-body { color: var(--ds-text-primary); font-style: normal; }
+.ag-msg-phase { display: block; margin-top: 4px; font-size: 12px; font-style: italic; color: var(--ds-text-muted); }
+/* The slow-start hint under a phase label, revealed after 8 s in ONE phase.
+   A CSS delay, not a timer: the busy row is rebuilt whenever the phase
+   changes, which restarts the animation, so nothing has to be cleared. */
+.ag-msg-slow { display: block; max-height: 0; overflow: hidden; visibility: hidden; font-size: 12px; font-style: normal;
+  color: var(--ds-text-muted); animation: ag-reveal 0s 8s forwards; }
+/* `visibility`, not opacity alone: hidden, the hint is out of the
+   accessibility tree too, so a screen reader does not announce it early. */
+@keyframes ag-reveal { to { max-height: 3em; visibility: visible; margin-top: 4px; } }
 .ag-conv-empty { margin: auto; text-align: center; color: var(--ds-text-muted); font-size: 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px; }
 .ag-conv-empty svg { width: 26px; height: 26px; opacity: 0.55; }
 .ag-conv-empty-ring { width: 62px; height: 62px; border-radius: 50%; border: 1px solid var(--ds-border); display: grid; place-items: center; }
@@ -471,6 +488,11 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 /* Composer + starter chips. */
 .ag-comp { padding: 10px 22px 20px; }
 .ag-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+/* The composer's row is always rendered (so a page can swap it alone) and
+   often has nothing in it; empty, it must cost no height. An attached file
+   rides the same row and takes all of it. */
+.ag-comp .ag-chips:empty { display: none; }
+.ag-chips > .ag-attached { flex: 1 1 100%; margin-bottom: 0; }
 /* Suggested prompts under the composer. Deliberately the SAME chip as the
    chat landing screen's "Suggested for you" row (.rdb-action in
    chat_dashboard.css): both are "things you could say next" sitting under a
@@ -543,6 +565,10 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    does not change shape mid-thought; the glyph and the label carry the
    change. Quieter than Send — stopping is a way out, not the main move. */
 .ag-send--stop { background: var(--ds-text-muted); cursor: pointer; }
+/* Both buttons are always in the markup; `data-busy` on the box (a turn in
+   flight) picks one. See BuilderShell.composer / setComposerBusy. */
+.ag-comp-box[data-busy] .ag-send:not(.ag-send--stop),
+.ag-comp-box:not([data-busy]) .ag-send--stop { display: none; }
 .ag-send--stop:hover { background: var(--ds-text-secondary); }
 .ag-send--stop svg { width: 13px; height: 13px; }
 
@@ -664,7 +690,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   scroll-margin-bottom: 44px; }
 
-/* "Keep mine", after the fact. The proposal is shut, not destroyed — one
+/* "Keep current", after the fact. The proposal is shut, not destroyed — one
    quiet line that can be reopened, rather than a card that has to be earned
    back by finding the file on disk and paying another turn for it. */
 .ag-offer--shut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
@@ -765,10 +791,20 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
   border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill);
   padding: 1px 7px; margin-left: 7px; vertical-align: 1px; }
 
-/* Live preview — a real session with the agent, not a mock of one. */
-.ag-live-note { font-size: 12px; color: var(--ds-text-muted); text-align: center; padding: 0 22px 10px; }
+/* Live preview — a real session with the agent, not a mock of one.
+   The note line holds two sentences in ONE grid cell and shows one of them
+   (`data-stale`), so it is always as tall as the taller: the stale banner
+   replacing the usual line on a keystroke never shifts the transcript. */
+.ag-live-note { display: grid; font-size: 12px; color: var(--ds-text-muted); text-align: center; padding: 0 22px 10px; }
+.ag-live-note > span { grid-area: 1 / 1; }
+.ag-live-note:not([data-stale]) .ag-live-note-stale,
+.ag-live-note[data-stale] .ag-live-note-std { visibility: hidden; }
+.ag-live-note-stale { color: var(--ds-accent-warn-ink); font-weight: 600; }
 .ag-live-note a { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
 .ag-live-note a:hover { text-decoration: underline; }
+.ag-live-restart { border: none; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--ds-primary); cursor: pointer; }
+.ag-live-restart:hover { text-decoration: underline; }
+.ag-live-restart:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 /* ── The drawer, grown into a workspace ──
    The data-package builder is the same drawer /admin/tables opens from a chip
@@ -925,7 +961,7 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 /* ── One card per turn ──
    What the turn did and what it proposes, in one object with one border.
    They were three blocks in three registers, about different fields, with
-   "Undo — put the description back" sitting above "Keep mine" and nothing
+   "Undo — put the description back" sitting above "Keep current" and nothing
    saying the two were unrelated. */
 .ag-turn { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
   background: var(--ds-surface); overflow: hidden; }
@@ -944,6 +980,9 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 .ag-turn-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--ds-text-muted); }
 /* The file that drove the row — the thing a reader scans for. */
 .ag-turn-src { font-weight: 600; }
+/* The fields a proposal would change, one per line: "Tone: formal → concise". */
+.ag-offer-changes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.ag-offer-changes .ag-turn-src { color: var(--ds-text-primary); }
 /* A measurement, in the one mono chip this pane uses for "how much". */
 .ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: 11px;
   font-weight: 600; color: var(--ds-text-secondary); background: var(--ds-surface-sunken);

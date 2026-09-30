@@ -8,7 +8,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import get_client
+from cli.client import api_delete, api_get, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
 
@@ -601,7 +601,12 @@ def reprocess():
 def prune(
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Prune usage_events older than USAGE_EVENTS_RETENTION_DAYS env var on the server."""
+    """Prune usage_events older than the server's retention window.
+
+    The window is USAGE_EVENTS_RETENTION_DAYS or retention.usage_events_days on the server. On the DuckDB
+    app-state backend one run deletes at most a fixed batch, oldest first: run it again to continue, or
+    let the daily job do it.
+    """
     client = get_client(timeout=60)
     try:
         resp = client.post("/api/admin/telemetry/prune")
@@ -629,3 +634,48 @@ def prune(
             f"Pruned {data['deleted']} events older than {data['retention_days']} days; "
             f"{data['remaining']} remain."
         )
+        if data.get("capped"):
+            typer.echo(
+                "This run was capped at its per-run limit (DuckDB app-state backend); there may be more. "
+                "Run it again to continue, or wait for the daily job."
+            )
+
+
+_OTLP_HEADERS_PATH = "/api/admin/observability/otlp-headers"
+
+
+def _read_otlp_headers_value() -> str:
+    """The headers value for `otlp-headers set`, never a command argument:
+    argv is visible to every process on the box and to the shell history.
+    Hidden prompt on a terminal, one line from stdin when piped."""
+    if sys.stdin.isatty():
+        return typer.prompt("Auth headers (k1=v1,k2=v2)", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@app.command("otlp-headers")
+def otlp_headers(
+    action: str = typer.Argument(..., help="set | clear | status"),
+):
+    """The OTLP trace collector's auth headers, a write-only vault secret —
+    `PUT`/`DELETE`/`GET /api/admin/observability/otlp-headers`. The endpoint
+    itself is `observability.otlp.endpoint` in /admin/server-config."""
+    if action == "set":
+        value = _read_otlp_headers_value()
+        if not value:
+            typer.echo("[err] no headers value provided", err=True)
+            raise typer.Exit(2)
+        resp = api_put(_OTLP_HEADERS_PATH, json={"value": value})
+        _handle_error(resp, "otlp-headers set")
+        typer.echo("OTLP headers set")
+    elif action == "clear":
+        resp = api_delete(_OTLP_HEADERS_PATH)
+        _handle_error(resp, "otlp-headers clear")
+        typer.echo("OTLP headers cleared")
+    elif action == "status":
+        resp = api_get(_OTLP_HEADERS_PATH)
+        _handle_error(resp, "otlp-headers status")
+        typer.echo(f"has_value={resp.json().get('has_value')}")
+    else:
+        typer.echo("[err] action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)

@@ -35,7 +35,11 @@
 
    `cta_href` renders an <a>; `cta_attrs` (a raw string of extra attributes,
    e.g. a `data-*` hook for a click handler) renders a <button type="button">
-   instead. Supply at most one. #}
+   instead. Supply at most one.
+
+   `{% call state.panel(...) %} … {% endcall %}` adds a block under the text
+   (inside the body column) for a state whose continuation is not one button
+   — e.g. a short row of links. #}
 
 {% macro _icon(kind) %}
 {%- if kind == 'nothing_found' -%}
@@ -60,6 +64,10 @@
   <div class="state-panel__body">
     <p class="state-panel__title">{{ title }}</p>
     {% if body %}<p class="state-panel__text">{{ body }}</p>{% endif %}
+    {#- A caller block, when the state needs more than one sentence and one
+        button — a short list of places to go, for instance. Rendered inside
+        the body column so it lines up with the text, under it. -#}
+    {% if caller %}<div class="state-panel__extra">{{ caller() }}</div>{% endif %}
   </div>
   {% if cta_label %}
     {% if cta_href %}

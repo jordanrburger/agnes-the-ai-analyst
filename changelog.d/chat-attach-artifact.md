@@ -10,9 +10,11 @@
   `artifact_query` (or `agnes artifact read <id> --version N` on the docker
   runtime), the titles fenced as untrusted author content. Every reference
   is resolved as you under the "Discuss in Agnes" rule; a link you cannot
-  read refuses the message and puts it back in the composer, naming nothing
-  — or, when you have already started typing the next one, keeps it as a
-  *Not sent* message with **Restore** and **Discard**, so a later send
+  read refuses the message, naming nothing, and the page keeps it as a
+  *Not sent* message with **Restore** and **Discard** — nothing moves into
+  the composer until you press Restore, and Restore is all or nothing (it
+  never drops a chip or a file on either side to fit under the caps), so a
+  message you are already typing is never mixed with it and a later send
   cannot lose it. The transcript shows such a message as chips plus your question, and the
   conversation's title comes from the question. Audit action
   `chat.artifact_attached` (ids and a count only). See `docs/artifacts.md` →
