@@ -44,6 +44,7 @@ export interface SpaRoute {
   path: string
   spa: boolean
   chrome: 'admin' | 'app'
+  legacy: boolean
 }
 
 export function loadManifest(): Manifest {
@@ -54,12 +55,13 @@ export function loadManifest(): Manifest {
 export function loadSpaRoutes(): SpaRoute[] {
   if (!existsSync(SPA_ROUTES_JSON)) return []
   const parsed = JSON.parse(readFileSync(SPA_ROUTES_JSON, 'utf8')) as {
-    routes?: Array<{ path: string; spa: boolean; chrome?: string }>
+    routes?: Array<{ path: string; spa: boolean; chrome?: string; legacy?: boolean }>
   }
   return (parsed.routes ?? []).map((r) => ({
     path: r.path,
     spa: Boolean(r.spa),
     chrome: r.chrome === 'app' ? 'app' : 'admin',
+    legacy: r.legacy !== false,
   }))
 }
 

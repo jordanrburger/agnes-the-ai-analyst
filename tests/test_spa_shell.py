@@ -76,11 +76,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
-        # The field the frontend plan discusses but nothing implements: a React page that keeps
-        # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
-        # registered and both legacy gates comparing against it, with the route list saying
-        # otherwise -- so the contract says no, in the one place that can.
-        ({"path": "/x", "spa": True, "legacy": False}, r"unknown field\(s\) \['legacy'\]"),
+        ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
     ],
 )
 def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
@@ -88,6 +84,14 @@ def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, need
     p.write_text(json.dumps({"routes": [entry]}))
     with pytest.raises(ValueError, match=needle):
         spa.load_spa_routes(p)
+
+
+def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a", "spa": True}, {"path": "/b", "spa": True, "legacy": False}]}))
+    by_path = {r.path: r for r in spa.load_spa_routes(p)}
+    assert by_path["/a"].legacy is True
+    assert by_path["/b"].legacy is False
 
 
 def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:

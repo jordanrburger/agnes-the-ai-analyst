@@ -18,8 +18,6 @@ Design constraints:
   The bundle's file routes must match it (guarded by web/src/spa-routes.test.ts).
 - The bootstrap JSON is the only server→client channel; ``<`` is escaped so a
   value can never close the ``<script>`` element.
-- Every flipped page keeps its Jinja twin at ``/_legacy<path>`` (registered in
-  app/web/router.py, not here) so the parity gates have a reference rendering.
 - A missing, unreadable or malformed bundle manifest renders a visible
   ``role="alert"`` message, never a 500.
 """
@@ -115,18 +113,11 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
+    legacy: bool = True
 
 
-# Every field an entry may carry. A key outside this set is refused rather than
-# ignored: the fields below are the WHOLE contract this file offers, and a key
-# that looks like one it does not have -- ``stylesheet`` for ``stylesheets``, or
-# a field from the plan that was never built, such as a per-route opt-out of the
-# Jinja twin at ``/_legacy<path>`` -- is silently dropped otherwise. The author
-# gets the default behaviour while reading a file that says they asked for
-# something else, and the first symptom is somewhere downstream: the gates
-# visiting a twin the route no longer keeps, a stylesheet the page never loads.
 _ROUTE_KEYS: Final = frozenset(
-    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs"}
+    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs", "legacy"}
 )
 
 # A `{name}` path parameter: FastAPI's own spelling, so the template a route
@@ -215,6 +206,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
+            legacy=_typed(raw, "legacy", bool, True, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
