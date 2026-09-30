@@ -1,12 +1,3 @@
-"""The root ``CLAUDE.md`` stays a short router whose every link resolves.
-
-``CLAUDE.md`` holds the hard rules and points to where each area's rules
-live (``docs/superpowers/specs/2026-09-28-claude-md-router-design.md``). A
-router is only as good as its links: a moved heading or a renamed file turns
-a pointer into a dead end that an agent cannot recover from. These checks
-keep the file small enough to stay a router and keep every pointer live.
-"""
-
 from __future__ import annotations
 
 import re
@@ -19,24 +10,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ROUTER = REPO_ROOT / "CLAUDE.md"
 POINTER_FILES = (ROUTER, REPO_ROOT / "AGENTS.md", REPO_ROOT / "REVIEW.md")
 
-# Room for a few more routing rows; a file past this has started holding
-# content that belongs in the area documents it links to.
 MAX_LINES = 220
 MAX_BYTES = 20_000
 
-# Inline links, optionally with a title (`[x](path "title")`), and reference
-# definitions (`[x]: path`).
 _LINK = re.compile(r"\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 _REF_DEF = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?")
 _FENCE = re.compile(r"^(```|~~~)")
 _BACKTICKED_PATH = re.compile(r"`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-*]+)+/?)`")
-# Directories whose markdown is history (plans, archived docs, the changelog);
-# a dead link there records what was true at the time.
 _HISTORY = ("docs/superpowers/", "docs/archive/", "dev_docs/", "node_modules/")
 
 
 def _slug(heading: str) -> str:
-    """GitHub's heading anchor: lowercase, drop punctuation, spaces to hyphens."""
     text = re.sub(r"`", "", heading.strip().lower())
     text = re.sub(r"[^\w\- ]", "", text)
     return text.replace(" ", "-")
@@ -76,7 +60,7 @@ def _links(path: Path) -> list[str]:
 
 
 def _broken(source: Path, target: str) -> str | None:
-    if re.match(r"^[a-z]+:", target):  # http:, https:, mailto:
+    if re.match(r"^[a-z]+:", target):
         return None
     file_part, _, anchor = target.partition("#")
     resolved = (source.parent / file_part).resolve() if file_part else source
@@ -104,7 +88,6 @@ def test_every_link_resolves(source: Path) -> None:
 
 
 def test_every_backticked_path_in_the_router_exists() -> None:
-    """A path named in a rule or routing row is a pointer too."""
     missing = []
     for raw in _BACKTICKED_PATH.findall(ROUTER.read_text(encoding="utf-8")):
         if "<" in raw or raw.startswith(("http", "/")):
@@ -125,11 +108,6 @@ def _tracked_markdown() -> list[str]:
 
 
 def test_links_into_claude_md_from_live_docs_resolve() -> None:
-    """Other documents link to root CLAUDE.md headings; those anchors must exist.
-
-    Only links whose target resolves to the root file count — the analyst
-    workspace templates are also called CLAUDE.md. Prose references
-    ("`CLAUDE.md` → *Section*") are not links and are not checked."""
     anchors = _anchors(ROUTER)
     dead = []
     for rel in _tracked_markdown():
@@ -162,7 +140,5 @@ def test_slug_matches_github_rules() -> None:
 
 
 def test_the_phrases_code_comments_cite_are_still_in_the_router() -> None:
-    """About a hundred code comments cite "CLAUDE.md → Dual-backend discipline";
-    the hard rule carries that phrase so the citation still lands somewhere."""
     text = ROUTER.read_text(encoding="utf-8")
     assert "Dual-backend discipline" in text

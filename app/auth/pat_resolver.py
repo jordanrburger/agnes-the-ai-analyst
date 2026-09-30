@@ -280,8 +280,8 @@ _DATA_APP_ALLOWED_EXACT = frozenset(
         "/api/semantic-models/search",
         "/api/semantic-models/validate-query",
         # v2 — what the `agnes` CLI actually calls. The spec sanctions
-        # installing the CLI inside an app, and the discovery protocol in
-        # cli/skills/agnes-data-querying.md (`agnes catalog` / `schema` / `describe` / `snapshot
+        # installing the CLI inside an app, and the discovery
+        # protocol (`agnes catalog` / `schema` / `describe` / `snapshot
         # create`) is backed entirely by `/api/v2/*`. NOT
         # `/api/v2/metadata-cache/refresh` (admin) or `/api/v2/marketplace/*`.
         "/api/v2/catalog",

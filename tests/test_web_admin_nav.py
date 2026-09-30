@@ -1033,8 +1033,7 @@ class TestRailCollapseCss:
 
     def test_icon_mode_rules_are_gated_to_desktop_only(self) -> None:
         """Guards against the collapse mechanism fighting the narrow-screen
-        rail reflow (the design-system contract in
-        .claude/skills/agnes-conventions/references/design-system.md): every occurrence of
+        rail reflow: every occurrence of
         `.rail-icon-mode` in a sizing/behavioural rule sits above the
         `max-width: 1024px` query, never inside it."""
         narrow = RAIL_CSS[RAIL_CSS.index("@media (max-width: 1024px)") :]

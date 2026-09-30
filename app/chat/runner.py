@@ -1792,7 +1792,7 @@ def _install_agnes_cli() -> None:
 
     Without this the sandbox has the CLI's *dependencies* (baked into the
     template image) but not the ``agnes`` console script itself, so half the
-    cloud-chat data-analysis rails (cli/skills/agnes-data-querying.md) fail
+    cloud-chat data-analysis rails fail
     with "command not found".
 
     - ``--no-deps``: every runtime dep is already in the template image;

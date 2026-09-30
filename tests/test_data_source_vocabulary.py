@@ -40,8 +40,7 @@ def test_no_csv_connector_exists():
     """If someone ever adds one, this test should fail and the docs' claim
     that `csv` is merely an alias has to be revisited."""
     assert not (Path("connectors") / ALIAS).exists(), (
-        "a csv connector now exists — docs/DATA_SOURCES.md still calls `csv` "
-        "an alias for `local`; reconcile them"
+        "a csv connector now exists — docs/DATA_SOURCES.md still calls `csv` an alias for `local`; reconcile them"
     )
 
 
@@ -76,10 +75,6 @@ def test_config_example_matches_the_docs():
 
 
 def test_the_first_time_setup_guide_offers_the_canonical_value():
-    """The first-time setup questions in `docs/QUICKSTART.md` must offer
-    `local`, not `csv`: `csv` has no connector behind it, so an agent that asks
-    for it configures an instance with no external source while the operator
-    believes they picked one."""
     from pathlib import Path
 
     guide = (Path(__file__).resolve().parents[1] / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")

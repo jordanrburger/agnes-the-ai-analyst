@@ -10,8 +10,7 @@ whichever backend is active, and returns a dict with ``client``,
 the fixture itself), not the ``tokens["admin"]``-style guess an earlier draft
 of this test assumed.
 
-Never build the app per test (see the ``shared_app`` fixture in
-tests/conftest.py and CONTRIBUTING.md -> "Testing conventions") — ``seeded_app_both`` builds it once per test via
+Never build the app per test — ``seeded_app_both`` builds it once per test via
 ``create_app()``, which is the fixture's own cost to pay, not a second one
 stacked on top here.
 """
