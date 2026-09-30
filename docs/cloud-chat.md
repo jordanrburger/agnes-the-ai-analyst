@@ -470,7 +470,10 @@ unquoted glob or brace, `find` with `-exec`/`-ok`/`-follow`, `ls -L`, or more
 paths than the hook will resolve (8 per command segment, 16 per command —
 resolving is file-system work, and a hook that runs into its timeout lets
 the whole command through). A glob character inside a fully quoted argument
-is a file name, not a pattern, and is accepted. The relative spellings
+is a file name, not a pattern, and is accepted; that is the one literal form
+the hook recognises, and a backslash-escaped or partly quoted name keeps the
+refusal. The refusal says so, so the agent can re-spell the path instead of
+concluding its own files are off limits. The relative spellings
 (`ls outputs`, `find ..`) were never matched by this rule and still are not.
 
 The full trust model, the controls behind it, and the known limitations

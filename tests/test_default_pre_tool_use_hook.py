@@ -41,7 +41,7 @@ def test_a_refusal_is_written_in_the_shape_claude_code_honours():
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Refusing to enumerate outside the working directory.",
+            "permissionDecisionReason": _ENUMERATION_REFUSAL,
         }
     }
 
@@ -75,7 +75,11 @@ def test_a_call_the_hook_has_no_opinion_on_gets_no_verdict_at_all(raw_stdin):
 
 
 _ENGINE_WORKDIR = "/home/kai/workspace"
-_ENUMERATION_REFUSAL = "Refusing to enumerate outside the working directory."
+_ENUMERATION_REFUSAL = (
+    "Refusing to enumerate outside the working directory. A path inside it must be relative, "
+    "or absolute and literal: no variable, substitution, glob or backslash escape; "
+    "quote the whole argument if its name needs it."
+)
 
 
 @pytest.mark.parametrize(
@@ -136,6 +140,8 @@ def test_listing_the_working_directory_by_absolute_path_is_not_enumeration(comma
         'echo "/home/kai/workspace/ echo ../.. "; ls "/home/kai/workspace/`echo ../..`"',
         "ls '/home/kai/workspace/.*' /home/kai/workspace/.*",
         "ls '/home/kai/workspace/x'*",
+        "ls /home/kai/workspace/outputs/report\\[final\\].csv",
+        'ls /home/kai/workspace/outputs/"report [final]".csv',
         "ls '/home/kai/workspace/$HOME'",
         "ls /home/kai/workspace/.* > '/home/kai/workspace/.*'",
         "sudo -p '/home/kai/workspace/.*' ls /home/kai/workspace/.*",

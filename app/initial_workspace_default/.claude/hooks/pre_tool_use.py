@@ -1097,7 +1097,14 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
         if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and not _stays_in_workdir(
             cmd, seg, toks, workdir, resolved_so_far
         ):
-            verdicts.append(("deny", "Refusing to enumerate outside the working directory."))
+            verdicts.append(
+                (
+                    "deny",
+                    "Refusing to enumerate outside the working directory. A path inside it must be relative, "
+                    "or absolute and literal: no variable, substitution, glob or backslash escape; "
+                    "quote the whole argument if its name needs it.",
+                )
+            )
 
         # Floor: irreversible destruction
         if toks[0].startswith("mkfs"):
