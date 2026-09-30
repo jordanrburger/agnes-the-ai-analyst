@@ -4050,13 +4050,25 @@ html[data-ui-layout="rail"] .rail-overflow {
    reappears is a smaller harm than progress that was never made.
 
    `:not(.rail-setupchain)`: the admin's Finish setup card shares the wrapper
-   class for its geometry, and it has no dismissal — an admin who skipped the
-   analyst checklist in this browser must not lose the setup card with it.
+   class for its geometry, and it has its own flag and its own rule directly
+   below — an admin who skipped the analyst checklist in this browser must not
+   lose the setup card with it.
 
    (This rule went missing for one build, cut along with the setup card's own
    dismissal rules that sat beside it; tests/test_journey_milestones.py caught
    it on the next merge.) */
 html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {
+    display: none;
+}
+
+/* ── The admin setup card, hidden ─────────────────────────────────────────
+   Same shape as the rule above, for the other occupant of the slot: a
+   per-browser flag (`agnes.setupchain.skipped`), written by
+   `js/rail_setupchain.js` and stamped before first paint by the inline script
+   beside the card. Both wrapper classes in the selector, so it carries the
+   same weight as the rule above and the two can never be told apart by
+   specificity — only by which flag is set. */
+html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-getstarted.rail-setupchain {
     display: none;
 }
 
