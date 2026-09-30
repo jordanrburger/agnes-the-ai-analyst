@@ -14446,7 +14446,7 @@
         "type": "object"
       },
       "IssueQueueEnvelope": {
-        "description": "One page of the admin issue queue.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` is admin-only \u2014 ``/api/issues/\nmine`` never sets it, which the client reads the same as an unknown\ninstance and falls back to inspecting the loaded rows.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -14489,7 +14489,7 @@
         "type": "object"
       },
       "IssueQueueRow": {
-        "description": "One report in the admin issue queue.",
+        "description": "One report, as both ``GET /api/admin/issues`` (every reporter) and\n``GET /api/issues/mine`` (the caller's own) return it.",
         "properties": {
           "body": {
             "anyOf": [
@@ -72413,7 +72413,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                }
               }
             },
             "description": "Successful Response"

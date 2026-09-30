@@ -198,7 +198,8 @@ class IssueUnlinkExternal(BaseModel):
 
 
 class IssueQueueRow(BaseModel):
-    """One report in the admin issue queue."""
+    """One report, as both ``GET /api/admin/issues`` (every reporter) and
+    ``GET /api/issues/mine`` (the caller's own) return it."""
 
     id: str
     number: int
@@ -237,7 +238,10 @@ class IssueQueueTruncated(BaseModel):
 
 
 class IssueQueueEnvelope(BaseModel):
-    """One page of the admin issue queue."""
+    """``_envelope``'s shape, shared by the admin queue and a caller's own
+    ``/api/issues/mine`` list. ``categorizes`` is admin-only — ``/api/issues/
+    mine`` never sets it, which the client reads the same as an unknown
+    instance and falls back to inspecting the loaded rows."""
 
     data: list[IssueQueueRow]
     count: int
@@ -1279,7 +1283,7 @@ async def get_comment_upload(
     )
 
 
-@router.get("/api/issues/mine")
+@router.get("/api/issues/mine", response_model=IssueQueueEnvelope)
 async def list_my_issues(
     status: str | None = None,
     limit: int = 50,
