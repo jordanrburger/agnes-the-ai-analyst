@@ -1,0 +1,3 @@
+### Internal
+- The daily release cut is approved only after a person labels it `rc-decision: go`. `release-cut-approve.yml` still starts the cut's CI, withdraws its approval when the label is removed or contradicted, and the cut PR and `docs/RELEASING.md` name the decision step.
+- Add `tests/remote`, a release regression suite that runs against a deployed instance by URL and admin token. It is deselected by default, seeds and removes its own users, groups and data, and marks known findings as non-strict xfail. `scripts/rc/scan_secrets.py` and `scripts/rc/summarize_junit.py` scan and summarize its reports, and the `agnes-rc-regression` skill covers the exploratory pass a person runs before a release.
