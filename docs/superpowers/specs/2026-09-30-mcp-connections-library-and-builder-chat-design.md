@@ -81,14 +81,16 @@ rest of the page renders.
 - `id`: the source id. `name`: the source name.
 - `description`: derived, because `mcp_sources` has no description column.
   "{n} tools · Shared connection" or "{n} tools · You sign in yourself".
-- Search text also carries the tool names, so searching for a tool or a
-  system name finds the row.
+- On the web the row's search text also carries the tool names, so
+  searching for a tool finds the row. The API's `query` keeps its contract
+  and matches the name and description only.
 - `owner`: workspace. `sharing`: the same projection a granted data package
   gets.
-- `access`: `member: true`, `requirement: "required"`, label "Your agents use
-  this", and both actions unavailable with `unsupported_kind`. This is what
-  `_access_block` already returns for a kind whose dispatch entry has no
-  `add`, so the reason vocabulary does not grow.
+- `access`: `member: true`, `requirement: "required"`, the same pill every
+  other member row wears, and both actions unavailable with
+  `unsupported_kind`. This is what `_access_block` already returns for a
+  kind whose dispatch entry has no `add`, so the reason vocabulary does not
+  grow.
 - `counts.in_stack` and the "Agents use it" toggle include these rows.
 - New, additive, on rows of this kind only:
   `connection: {"scope": "shared" | "per_user", "state": "connected" |
@@ -96,14 +98,15 @@ rest of the page renders.
   `state` is `null` for a shared source. For a per-user source it comes from
   `connection_statuses` (`app/services/per_user_connections.py`), the same
   computation `/me/connections` renders, so the two pages cannot disagree.
-  The web row shows the state as a pill.
+  The web row shows a note only when a sign-in is missing or has expired.
 
 ### Detail
 
 Every Library row needs a destination, and a row that says only "GitHub ·
 12 tools" does not answer what the agent can do with it.
 
-- Web: `GET /connections/{source_id}`, a Jinja page on `base_page.html`.
+- Web: `GET /connections/{source_id}`, a Jinja page on `base_ds.html` using
+  the shared detail scaffold (`macros/_detail.html`).
   It shows the name, whether the connection is shared or personal, the
   sign-in state with a link to `/me/connections` when one is missing, and a
   table of tools: name, description, and "Read-only" or "Can change data".
@@ -150,6 +153,18 @@ Every Library row needs a destination, and a row that says only "GitHub ·
 - Membership routes refuse the kind with `unsupported_kind`.
 - The web detail page renders for a member and 404s for a hidden source.
 - CLI golden fixture for `library list` and `library show`.
+
+### Named browse destinations
+
+With `named_browse_destinations` on, `/library` narrows to files and apps and
+the Capabilities kinds move to the Marketplace page. Every destination's
+sections share one tab bucket, and Marketplace is the only destination whose
+bucket is Capabilities, so `mcp_source` joins its sections. A connection is
+registered by the organization, so its rows carry `trust_level: "org"` and
+sit under Marketplace's Verified tab. The Marketplace lede still says "browse,
+then add what you need", which is not true of a connection; whether
+connections get their own destination is a question for the redesign, not
+for this change.
 
 ### Coordination
 

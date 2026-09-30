@@ -12,7 +12,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 Open [Library](/library). It has two tabs:
 
 - **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
-- **Capabilities**: what your agents can *do*. That means skills, plugins and agent templates (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
 

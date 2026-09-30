@@ -2458,6 +2458,57 @@ class TestLibrarySmoke:
 # ---------------------------------------------------------------------------
 
 
+class TestLibraryConnectionsSmoke:
+    COVERED_ROUTES = {
+        "GET /connections/{source_id}",
+    }
+
+    def test_a_connection_is_listed_shown_and_has_a_page_on_both_backends(self, seeded_app_both):
+        from src.repositories import mcp_sources_repo, tool_registry_repo
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        mcp_sources_repo().upsert(
+            id="src_smoke_tracker",
+            name="Smoke Tracker",
+            transport="http",
+            url="https://tracker.example/mcp",
+            scope="per_user",
+        )
+        tool_registry_repo().upsert(
+            tool_id="src_smoke_tracker.create_task",
+            source_id="src_smoke_tracker",
+            original_name="create_task",
+            exposed_name="smoke_create_task",
+            mode=PASSTHROUGH,
+            description="Create a task.",
+            mutating=True,
+        )
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+
+        listing = client.get("/api/library", params={"section": "mcp_source"}, headers=headers)
+        assert listing.status_code == 200, listing.text
+        rows = [row for tab in listing.json()["tabs"] for sec in tab["sections"] for row in sec["rows"]]
+        assert [(row["kind"], row["id"]) for row in rows] == [("mcp_source", "src_smoke_tracker")]
+        assert rows[0]["connection"] == {
+            "scope": "per_user",
+            "state": "sign_in_needed",
+            "connect_path": "/me/connections",
+        }
+
+        shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["detail"]["tools"] == [
+            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True}
+        ]
+
+        page = client.get("/connections/src_smoke_tracker", headers=headers)
+        assert page.status_code == 200, page.text
+        assert "smoke_create_task" in page.text
+
+        missing = client.get("/connections/no-such-source", headers=headers)
+        assert missing.status_code == 404
+
+
 class TestCLISmoke:
     COVERED_ROUTES: set = set()  # CLI hits the same routes as web tests above
 

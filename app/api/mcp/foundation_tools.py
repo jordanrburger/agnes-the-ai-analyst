@@ -3055,12 +3055,14 @@ def register_foundation_tools(
 
         The detail fields depend on the row's ``kind`` (a plugin's version
         and inner skills/agents, a data package's tables and sync state, a
-        hosted app's state and URL, and so on) — use ``library_list`` first
-        to find the ``kind``/``item_id`` pair.
+        hosted app's state and URL, a connection's tools and sign-in state,
+        and so on) — use ``library_list`` first to find the
+        ``kind``/``item_id`` pair.
 
         Args:
             kind:    The row's ``kind`` from ``library_list`` (e.g.
-                     ``data_package``, ``plugin``, ``skill``, ``recipe``).
+                     ``data_package``, ``plugin``, ``skill``, ``recipe``,
+                     ``mcp_source`` for a connection to an external system).
             item_id: The row's ``id`` from ``library_list``.
 
         Returns ``{"row", "detail", "access"}`` — the same body

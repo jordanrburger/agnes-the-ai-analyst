@@ -270,7 +270,8 @@ def library_list(
 @library_app.command("show")
 def library_show(
     kind: str = typer.Argument(
-        ..., help="data_package | memory_domain | files | data_app | recipe | skill | plugin | agent_template"
+        ...,
+        help="data_package | memory_domain | files | data_app | recipe | skill | plugin | agent_template | mcp_source",
     ),
     item_id: str = typer.Argument(..., help="The row id from `agnes library list`"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
@@ -302,6 +303,13 @@ def library_show(
             typer.echo(f"{key:14s}: {value}")
         elif isinstance(value, list) and value:
             typer.echo(f"{key:14s}: {len(value)}")
+    if row.get("kind") == "mcp_source":
+        for tool in detail.get("tools") or []:
+            marker = "changes data" if tool.get("mutating") else "read-only"
+            typer.echo(f"  {tool['name']}  ({marker})  {tool.get('description') or ''}".rstrip())
+        connection = row.get("connection") or {}
+        if connection.get("state") in ("sign_in_needed", "expired") and connection.get("connect_path"):
+            typer.echo(f"Sign in at {connection['connect_path']} in the web app before your agents can use this.")
 
 
 def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None:

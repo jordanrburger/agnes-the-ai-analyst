@@ -29,7 +29,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -75,8 +75,8 @@ class PassthroughToolDTO(BaseModel):
     source_id: str
     source_name: str
     exposed_name: str
-    description: Optional[str] = None
-    input_schema: Optional[Dict[str, Any]] = None
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
     #: The row's recorded write flag — the stdio mirror turns it into the
     #: tool's ``readOnlyHint`` (issue #2161), the same way the server
     #: transports do at registration.
@@ -84,13 +84,13 @@ class PassthroughToolDTO(BaseModel):
 
 
 class InvokeRequest(BaseModel):
-    arguments: Dict[str, Any] = {}
+    arguments: dict[str, Any] = {}
 
 
 class InvokeResponse(BaseModel):
     is_error: bool
     text: str
-    data: Optional[Any] = None
+    data: Any | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +98,7 @@ class InvokeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _to_dto(tool: Dict[str, Any], source_name: str) -> PassthroughToolDTO:
+def _to_dto(tool: dict[str, Any], source_name: str) -> PassthroughToolDTO:
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
         tool_id=tool["tool_id"],
@@ -111,7 +111,7 @@ def _to_dto(tool: Dict[str, Any], source_name: str) -> PassthroughToolDTO:
     )
 
 
-def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
+def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
     Admin sees every enabled passthrough tool. Non-admin sees the
@@ -157,12 +157,67 @@ def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
     return [t for t in rows if t.get("source_id") in allowed_sources]
 
 
+def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
+    tools_by_source: dict[str, list[dict[str, Any]]] = {}
+    for tool in _visible_passthrough_tools(user):
+        tools_by_source.setdefault(tool["source_id"], []).append(tool)
+    if not tools_by_source:
+        return []
+    sources: list[dict[str, Any]] = []
+    for row in mcp_sources_repo().list_all(enabled_only=True):
+        tools = tools_by_source.get(row["id"])
+        if not tools:
+            continue
+        per_user = (row.get("scope") or "shared").lower() == "per_user"
+        auth_kind = None
+        if per_user:
+            auth_kind = "oauth" if (row.get("auth_method") or "").lower() == "oauth" else "secret"
+        sources.append(
+            {
+                "id": row["id"],
+                "name": row.get("name") or row["id"],
+                "scope": "per_user" if per_user else "shared",
+                "auth_kind": auth_kind,
+                "created_at": row.get("created_at"),
+                "tools": sorted(
+                    (
+                        {
+                            "name": tool["exposed_name"],
+                            "description": tool.get("description") or "",
+                            "mutating": bool(tool.get("mutating")),
+                        }
+                        for tool in tools
+                    ),
+                    key=lambda tool: tool["name"],
+                ),
+            }
+        )
+    return sources
+
+
+def source_detail_payload(source_id: str, user: Any, conn: Any = None) -> dict[str, Any] | None:
+    from app.services.per_user_connections import connection_state_by_source
+
+    source = next((s for s in visible_passthrough_sources(user) if s["id"] == source_id), None)
+    if source is None:
+        return None
+    state = connection_state_by_source(user).get(source_id) if source["scope"] == "per_user" else None
+    return {
+        "id": source["id"],
+        "name": source["name"],
+        "scope": source["scope"],
+        "auth_kind": source["auth_kind"],
+        "state": state,
+        "tools": source["tools"],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 
 
-def _resolve_agent_or_503(user: dict, request: Request) -> Optional[str]:
+def _resolve_agent_or_503(user: dict, request: Request) -> str | None:
     """The agent a passthrough call runs for (see ``credential_agent_id``).
     A lookup failure is a retryable 503 — never a silent fall back to the
     owner's authority."""
@@ -172,11 +227,11 @@ def _resolve_agent_or_503(user: dict, request: Request) -> Optional[str]:
         raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
 
 
-@router.get("/tools", response_model=List[PassthroughToolDTO])
+@router.get("/tools", response_model=list[PassthroughToolDTO])
 async def list_passthrough_tools(
     request: Request,
     user: dict = Depends(get_current_user),
-) -> List[PassthroughToolDTO]:
+) -> list[PassthroughToolDTO]:
     """List passthrough MCP tools visible to the caller.
 
     Used by the stdio MCP server (``agnes mcp``) at startup so analyst
@@ -188,8 +243,8 @@ async def list_passthrough_tools(
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
     # Index sources once so each tool can resolve its source name cheaply.
-    source_names: Dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
-    out: List[PassthroughToolDTO] = []
+    source_names: dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
+    out: list[PassthroughToolDTO] = []
     for tool in _visible_passthrough_tools(authority):
         source_name = source_names.get(tool["source_id"])
         if source_name is None:
@@ -292,7 +347,7 @@ async def invoke_passthrough_tool(
             source.get("id"),
             exc.reason,
         )
-        detail: Dict[str, Any] = {
+        detail: dict[str, Any] = {
             "error": "mcp_source_url_refused",
             "message": (
                 str(exc)

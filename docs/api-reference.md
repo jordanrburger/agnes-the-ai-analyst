@@ -5351,7 +5351,8 @@ metered server-side.
 
 The same rows the web `/library` page renders for the caller — one read/write
 surface across governed data, documents, memory, recipes, hosted apps,
-skills, plugins and agent templates. `app.library_model.build_library_model`
+skills, plugins, agent templates and connections to external systems (MCP
+sources, kind `mcp_source`). `app.library_model.build_library_model`
 is the single derivation both the page and this API call; `agnes library
 list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 `library_add`/`library_remove` are its MCP tool siblings.
@@ -5370,7 +5371,15 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   Each row carries exactly the ten spec fields (`kind`, `id`, `name`,
   `description`, `owner`, `sharing`, `access`, and the rest) — never the
   page-only template vocabulary (search blobs, stack endpoints, facet keys)
-  `library.html` also carries internally. `load_errors` is additive: a
+  `library.html` also carries internally. A row of kind `mcp_source`
+  carries one more field, `connection: {scope, state, connect_path}`:
+  `scope` is `shared` or `per_user`; for a `per_user` source `state` is
+  `connected`, `sign_in_needed` or `expired` and `connect_path` is where
+  the caller signs in, and both are `null` for a shared source (and `state`
+  for a restricted principal, which has no sign-in of its own). Such a row
+  is always a member with no membership action: it lists an MCP source the
+  caller has at least one visible passthrough tool on, which an admin
+  grants. `load_errors` is additive: a
   non-empty list means one or more sections failed to enumerate and the
   response is genuinely partial, not wrong. `counts.knowledge`/
   `.capabilities`/`.in_stack` are computed over the caller's WHOLE
@@ -5401,7 +5410,9 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
   with per-table `sync_state`/`last_synced_at` and sync state, a hosted
-  app's state and URL, and so on — spec §3.3) via each kind's own existing
+  app's state and URL, a connection's `scope`, `auth_kind`, `state` and
+  `tools: [{name, description, mutating}]`, and so on — spec §3.3) via each
+  kind's own existing
   detail builder, never a second projection of the same row. `item_id` uses
   a path converter because a plugin id is `<marketplace_id>/<plugin_name>`
   (a literal `/`); every other kind's id has none. An unknown kind, an

@@ -58,6 +58,22 @@ Once something is in your stack, it follows you:
 - **Your agents.** An agent uses only the plugins and skills you enable under
   **Capabilities** at [Agents](/agents).
 
+## Connections to other systems
+
+The [Library](/library) also lists the **connections** your agents can use:
+other systems your admins have linked to {{ brand }}, such as a ticket
+tracker or a document store. Each connection brings a set of tools, and
+opening its row shows them and marks the ones that can change data in that
+system.
+
+You do not add or remove connections yourself. An admin decides which ones
+your groups get, so if one you expected is missing, ask your admin.
+
+Some connections run on a sign-in shared by your whole workspace. Others run
+on your own: the row says **Sign in needed** until you sign in at
+[My connections](/me/connections), and your agents cannot use that
+connection before you do.
+
 ## Building your own
 
 Open the [Builder](/skills) and pick what you are making — a skill, a plugin
