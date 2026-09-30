@@ -653,11 +653,27 @@ def _app_url(slug: str, cfg: dict) -> str:
 REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"})
 
 
+#: What a person reads for each stored `state`. The stored values are the
+#: lifecycle machine's (the proxy, the reaper and `/readiness` all key on them
+#: and are left alone); the label is only the wording — "deploying" and
+#: "created" told people nothing about whether the app was usable (#2816).
+_STATE_LABELS: dict[str, str] = {
+    "created": "not deployed",
+    "deploying": "starting",
+}
+
+
+def state_label(state: str | None) -> str:
+    """The user-facing word for a stored app ``state``."""
+    return _STATE_LABELS.get(state or "", state or "")
+
+
 def _serialize(row: dict, cfg: dict | None = None) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
     kind = "linked" if row.get("repo_mode") == "linked" else "hosted"
     out["kind"] = kind
+    out["state_label"] = state_label(row.get("state"))
     # A linked app opens at its external URL (Agnes doesn't proxy it); a hosted
     # app opens at the reverse-proxy path. `effective_description` lets the admin
     # override the synced description without the next sync clobbering it.
@@ -2250,7 +2266,13 @@ async def deploy_data_app(
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
         state = "running" if readiness == "ready" else "deploying"
-        result: dict = {"state": state, "ready": readiness == "ready", "deployed_sha": sha, "tables": tables_result}
+        result: dict = {
+            "state": state,
+            "state_label": state_label(state),
+            "ready": readiness == "ready",
+            "deployed_sha": sha,
+            "tables": tables_result,
+        }
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
         if readiness == "ready":
@@ -2872,7 +2894,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
 
-    return {"state": state, "ready": ready}
+    return {"state": state, "state_label": state_label(state), "ready": ready}
 
 
 # Actions apps-runner may report through `record_runner_event` below — a

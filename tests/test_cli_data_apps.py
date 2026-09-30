@@ -1462,3 +1462,37 @@ def test_tables_delete_without_yes_prompts():
         result = runner.invoke(app, ["app", "tables", "delete", "demo", "answers"], input="n\n")
     assert result.exit_code != 0
     mock_delete.assert_not_called()
+
+
+def test_show_prefers_the_friendly_state_label():
+    fake = _mock_response(
+        200,
+        {"slug": "sapp", "name": "S", "state": "created", "state_label": "not deployed", "url": "/apps/sapp/"},
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "show", "sapp"])
+    assert result.exit_code == 0
+    assert "not deployed" in result.stdout
+
+
+def test_list_prefers_the_friendly_state_label():
+    fake = _mock_response(
+        200,
+        [{"slug": "sapp", "name": "S", "state": "deploying", "state_label": "starting", "url": "/apps/sapp/"}],
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "list"])
+    assert result.exit_code == 0
+    assert "starting" in result.stdout
+    assert "deploying" not in result.stdout
+
+
+def test_deploy_202_prints_starting_not_deploying():
+    fake = _mock_response(
+        202, {"state": "deploying", "state_label": "starting", "ready": False, "deployed_sha": "abc123"}
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert "State: starting" in result.stdout
+    assert "deploying" not in result.stdout

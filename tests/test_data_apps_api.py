@@ -2619,7 +2619,7 @@ class TestDeployWaitsForReadiness:
         assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
         fake_runner._status = {"container": "running", "ready": True}
         r = client_as_user.get("/api/data-apps/sapp/readiness")
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "state_label": "running", "ready": True}
 
     @pytest.mark.parametrize("container", ["stopped", "absent"])
     def test_dead_container_is_502_and_error_state(
@@ -2666,3 +2666,53 @@ class TestDeployWaitsForReadiness:
             cfg = {} if raw is None else {"deploy_wait_seconds": raw}
             monkeypatch.setattr(data_apps_api, "_effective_config", lambda cfg=cfg: cfg)
             assert data_apps_api._deploy_wait_seconds() == want, raw
+
+
+class TestStateLabel:
+    """A user should never read `deploying` or `created` as a lifecycle word
+    they have to decode: `state_label` says \"starting\" while a deploy is in
+    flight and \"not deployed\" before the first one (#2816)."""
+
+    @pytest.mark.parametrize(
+        "state,label",
+        [
+            ("created", "not deployed"),
+            ("deploying", "starting"),
+            ("running", "running"),
+            ("sleeping", "sleeping"),
+            ("stopped", "stopped"),
+            ("error", "error"),
+            ("linked", "linked"),
+            ("something_new", "something_new"),
+        ],
+    )
+    def test_mapping(self, state, label):
+        import app.api.data_apps as data_apps_api
+
+        assert data_apps_api.state_label(state) == label
+
+    def test_never_deployed_app_reads_not_deployed(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        body = client_as_user.get("/api/data-apps/sapp").json()
+        assert body["state"] == "created"
+        assert body["state_label"] == "not deployed"
+
+    def test_slow_deploy_reads_starting_then_running(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+        fake_runner._status = {"container": "running", "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202
+        assert r.json()["state_label"] == "starting"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "starting"
+        fake_runner._status = {"container": "running", "ready": True}
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["state"] == "running"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "running"
+
+    def test_finished_deploy_carries_running_label(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200
+        assert r.json()["state_label"] == "running"

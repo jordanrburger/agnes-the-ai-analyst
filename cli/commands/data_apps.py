@@ -262,6 +262,12 @@ def _detail(resp) -> str:
     return _ERROR_MESSAGES.get(detail, detail or resp.text)
 
 
+def _state_word(obj: dict) -> str:
+    """The friendly state word (``starting``, ``not deployed``) when the server
+    sent one, else the raw stored state — an older server has no label."""
+    return obj.get("state_label") or obj.get("state", "")
+
+
 def _fail(resp) -> None:
     typer.echo(f"Failed: {_detail(resp)}", err=True)
     raise typer.Exit(1)
@@ -358,11 +364,11 @@ def list_apps(
         typer.echo("Try: agnes app create <slug> <name>  — to create one.")
         return
 
-    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':10s} URL")
+    typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} {'STATE':13s} URL")
     for a in apps:
         typer.echo(
             f"{a.get('slug', ''):20s} {a.get('name', ''):20s} "
-            f"{a.get('kind', ''):8s} {a.get('state', ''):10s} {a.get('url', '')}"
+            f"{a.get('kind', ''):8s} {_state_word(a):13s} {a.get('url', '')}"
         )
 
 
@@ -415,7 +421,7 @@ def show_app(
     typer.echo(f"Name:        {a.get('name', '')}")
     if a.get("kind"):
         typer.echo(f"Kind:        {a['kind']}")
-    typer.echo(f"State:       {a.get('state', '')}")
+    typer.echo(f"State:       {_state_word(a)}")
     # A failed deploy/stop records WHY in `state_detail` (the runner's own
     # words, via `_handle_runner_failure`), and the REST detail response has
     # carried it all along — but no surface printed it, so the one recorded
@@ -582,11 +588,16 @@ def deploy_app(
     starting = resp.status_code == 202
     if starting and wait:
         final = _wait_until_serving(slug)
-        body = {**body, "state": final.get("state", body.get("state")), "ready": bool(final.get("ready"))}
+        body = {
+            **body,
+            "state": final.get("state", body.get("state")),
+            "state_label": final.get("state_label") or final.get("state", body.get("state")),
+            "ready": bool(final.get("ready")),
+        }
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
     else:
-        typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
+        typer.echo(f"State: {_state_word(body)}  deployed_sha={body.get('deployed_sha', '')}")
         _print_deploy_check(body.get("deploy_check"))
         _print_tables_result(body.get("tables"))
         if starting and not wait:
