@@ -20,13 +20,54 @@ from src.session_analysis.record import ConversationRecord
 #: bare "import" or a lone "{" matched far too much in practice.
 _CODE_PATTERNS = (
     re.compile(r"\bdef\s+\w+\s*\(", re.IGNORECASE),
-    re.compile(r"\bSELECT\b.+?\bFROM\b", re.IGNORECASE | re.DOTALL),
-    re.compile(r"^\s*(?:import|from)\s+\w+", re.IGNORECASE | re.MULTILINE),
     re.compile(r"\bfunction\s+\w+\s*\("),
     # Written as a repeat count, not three literal backticks: this file is
     # markdown, and a literal fence inside a fenced block truncates it.
     re.compile(r"`{3}"),
 )
+
+_SELECT_RE = re.compile(r"\bSELECT\b", re.IGNORECASE)
+_FROM_RE = re.compile(r"\bFROM\b", re.IGNORECASE)
+_IMPORT_KEYWORD_RE = re.compile(r"(?:import|from)(?=\s+\w)", re.IGNORECASE)
+
+
+def _has_select_from(text: str) -> bool:
+    """True when ``text`` holds a word-bounded ``SELECT`` with a word-bounded
+    ``FROM`` after it, across newlines, case-insensitively.
+
+    Equivalent to ``\\bSELECT\\b.+?\\bFROM\\b`` (DOTALL), without its quadratic
+    worst case. One pair is enough, and the FIRST ``SELECT`` is the best
+    candidate: any ``FROM`` that follows a later ``SELECT`` also follows it.
+    The pattern's ``.+?`` wants at least one character between the two words,
+    which is automatic: ``SELECT`` ends in a word character, so a word boundary
+    after it means the next character is not one, and ``FROM`` starts with one.
+    """
+    select = _SELECT_RE.search(text)
+    return select is not None and _FROM_RE.search(text, select.end()) is not None
+
+
+def _has_line_leading_import(text: str) -> bool:
+    """True when some line starts (after optional whitespace, which may itself
+    span newlines) with ``import``/``from`` followed by whitespace and a word.
+
+    Equivalent to ``^\\s*(?:import|from)\\s+\\w+`` (MULTILINE), without its
+    quadratic worst case. Instead of trying every line start, find each keyword
+    and look BACKWARD over the whitespace run that precedes it: the keyword is
+    line-leading exactly when that run reaches the start of the text or contains
+    a newline (``^`` matches only right after ``\\n``). Each keyword's run ends at
+    a non-whitespace character, so two runs never overlap and the walk is linear.
+    The ``\\s+\\w`` tail is a lookahead so matches never consume each other: a
+    line-leading keyword inside another keyword's tail is still visited.
+    """
+    for keyword in _IMPORT_KEYWORD_RE.finditer(text):
+        end = keyword.start()
+        start = end
+        while start > 0 and text[start - 1].isspace():
+            start -= 1
+        if start == 0 or "\n" in text[start:end]:
+            return True
+    return False
+
 
 #: A final assistant message ending like this reads as truncated rather than
 #: finished. Split in two because they need different matching: a dangling
@@ -97,7 +138,11 @@ def _detect_language(text: str) -> str | None:
 
 
 def _contains_code(text: str) -> bool:
-    return any(pattern.search(text) for pattern in _CODE_PATTERNS)
+    return (
+        _has_select_from(text)
+        or _has_line_leading_import(text)
+        or any(pattern.search(text) for pattern in _CODE_PATTERNS)
+    )
 
 
 def _final_message_complete(content: str) -> bool:
