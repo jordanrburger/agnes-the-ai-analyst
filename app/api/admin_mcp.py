@@ -323,6 +323,7 @@ class CreateToolRequest(BaseModel):
 class UpdateToolRequest(BaseModel):
     """Partial update — merge against existing row before re-upsert."""
 
+    source_id: str | None = None
     original_name: str | None = None
     exposed_name: str | None = None
     mode: str | None = None
