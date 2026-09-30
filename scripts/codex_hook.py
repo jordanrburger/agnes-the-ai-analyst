@@ -40,6 +40,8 @@ RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
 MAX_FEEDBACK_CHARS = 8000
+_MIN_SHARE_CHARS = 400
+_TRUNCATED = "[output truncated]"
 
 
 def git_toplevel(cwd: str) -> str | None:
@@ -101,6 +103,18 @@ def _output_of(result: subprocess.CompletedProcess) -> str:
     return "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + "\n" + _TRUNCATED
+
+
+def _fit(messages: list[str], budget: int) -> list[str]:
+    """messages, each cut to an equal share of budget; nothing when the budget cannot hold a useful share."""
+    if not messages or budget < _MIN_SHARE_CHARS:
+        return []
+    share = max(_MIN_SHARE_CHARS, budget // len(messages))
+    return [_clip(message, share) for message in messages]
+
+
 def post_tool_use(
     payload: dict, root: str, runner: Callable[[str, str], subprocess.CompletedProcess] = run_quality
 ) -> tuple[int, str]:
@@ -113,22 +127,24 @@ def post_tool_use(
     if not os.access(script, os.X_OK):
         return 0, ""
     code = 0
-    messages = []
+    failures = []
+    advisories = []
     for path in paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root):
         if not os.path.isfile(path):
             continue
         result = runner(script, path)
         message = _output_of(result)
         if message:
-            messages.append(message)
+            (failures if result.returncode else advisories).append(message)
         if result.returncode == 2:
             code = 2
         elif result.returncode != 0 and code == 0:
             code = result.returncode
-    feedback = "\n\n".join(messages)
-    if len(feedback) > MAX_FEEDBACK_CHARS:
-        feedback = feedback[:MAX_FEEDBACK_CHARS].rstrip() + "\n[output truncated]"
-    return code, feedback
+    # Failures first, each with its own share of the budget: an earlier file's
+    # long advisory must never push out the diagnostics the model has to fix.
+    parts = _fit(failures, MAX_FEEDBACK_CHARS)
+    parts += _fit(advisories, MAX_FEEDBACK_CHARS - sum(len(part) for part in parts))
+    return code, "\n\n".join(parts)
 
 
 def parse_rule(text: str) -> tuple[list[str], str]:

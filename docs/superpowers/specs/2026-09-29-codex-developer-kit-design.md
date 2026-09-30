@@ -259,7 +259,9 @@ inside the git toplevel.
     `tsc` findings or a "toolchain missing, check skipped" hint, goes to the
     model as `hookSpecificOutput.additionalContext`. Claude Code drops that
     output on exit 0; measured in Codex, it arrives as a developer message.
-  - Feedback is capped at 8,000 characters.
+  - Feedback is capped at 8,000 characters. Failing files come first and
+    split the budget equally; advisory output gets what is left, so a long
+    advisory never pushes out a diagnostic the model has to fix.
 
   `scripts/post-edit-quality.sh` is unchanged apart from a header line naming
   the Codex caller.

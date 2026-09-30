@@ -168,6 +168,42 @@ def test_post_tool_use_caps_feedback_length(tmp_path):
     assert message.endswith("[output truncated]")
 
 
+def test_blocking_feedback_survives_long_advisories_from_earlier_files(tmp_path):
+    root = _quality_root(tmp_path)
+    names = [f"f{i}.py" for i in range(8)] + ["z_last.py"]
+    for name in names:
+        (tmp_path / name).write_text("x = 1\n")
+    patch = "\n".join(f"*** Update File: {name}" for name in names)
+
+    def runner(script: str, path: str) -> subprocess.CompletedProcess:
+        if path.endswith("z_last.py"):
+            return subprocess.CompletedProcess([script], 2, stdout="", stderr="post-edit: eslint failed in z_last.py")
+        return subprocess.CompletedProcess([script], 0, stdout="", stderr="advisory " + "m" * 1100)
+
+    code, message = codex_hook.post_tool_use({"cwd": root, "tool_input": {"command": patch}}, root, runner)
+    assert code == 2
+    assert message.startswith("post-edit: eslint failed in z_last.py")
+    assert "advisory" in message
+    assert len(message) <= codex_hook.MAX_FEEDBACK_CHARS + 200
+
+
+def test_every_failing_file_keeps_a_share_of_the_feedback(tmp_path):
+    root = _quality_root(tmp_path)
+    names = [f"f{i}.py" for i in range(6)]
+    for name in names:
+        (tmp_path / name).write_text("x = 1\n")
+    patch = "\n".join(f"*** Update File: {name}" for name in names)
+
+    def runner(script: str, path: str) -> subprocess.CompletedProcess:
+        name = os.path.basename(path)
+        return subprocess.CompletedProcess([script], 2, stdout="d" * 20_000, stderr=f"post-edit: ruff failed in {name}")
+
+    code, message = codex_hook.post_tool_use({"cwd": root, "tool_input": {"command": patch}}, root, runner)
+    assert code == 2
+    for name in names:
+        assert f"post-edit: ruff failed in {name}" in message
+
+
 def test_post_tool_use_skips_missing_quality_script(tmp_path):
     root = _quality_root(tmp_path, executable=False)
     runner, calls = _stub({"a.py": 2})
