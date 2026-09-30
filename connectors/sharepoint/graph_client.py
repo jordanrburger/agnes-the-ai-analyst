@@ -522,6 +522,61 @@ async def list_item_children_with_url(access_token: str, drive_id: str, item_id:
     ]
 
 
+#: The Graph Search ``region`` tried first for a tenant whose region is not
+#: known yet — the most common data location; any other tenant corrects it
+#: from the 400 that names its own (see :func:`search_document_count`).
+_DEFAULT_SEARCH_REGION = "NAM"
+
+#: Learned Graph Search region per tenant id, for the life of the process.
+#: A tenant's data location does not change under a running instance, and a
+#: wrong entry corrects itself: the next 400 names the right region.
+_SEARCH_REGION_BY_TENANT: Dict[str, str] = {}
+
+# Graph's rejection names the valid region(s): "... Only valid regions are
+# EUR." (or "EUR, GBR"). Bounded, anchored on fixed text — linear-time.
+_VALID_REGIONS_RE = re.compile(r"[Oo]nly valid regions? (?:are|is):? ?([A-Z]{3})\b")
+
+
+def _search_region_cache_key(access_token: str) -> Optional[str]:
+    """The tenant id (``tid``) an Entra-issued Graph token carries, or
+    ``None`` for a token that is not a decodable JWT. Read unverified and
+    used ONLY as a cache key for the tenant's search region — never to
+    decide who the caller is (Graph verifies the token on every request)."""
+    try:
+        claims = pyjwt.decode(access_token, options={"verify_signature": False})
+    except Exception:  # noqa: BLE001 — an opaque token just goes uncached
+        return None
+    tid = claims.get("tid") if isinstance(claims, dict) else None
+    return str(tid) if tid else None
+
+
+def _region_named_by_rejection(body_text: str) -> Optional[str]:
+    """The first region a Graph Search 400 names as valid, or ``None``."""
+    match = _VALID_REGIONS_RE.search(body_text[:2000])
+    return match.group(1) if match else None
+
+
+async def _post_search_count(client: httpx.AsyncClient, access_token: str, query: str, region: str) -> httpx.Response:
+    """One ``POST /search/query`` asking only for the hit total."""
+    request_body = {
+        "requests": [
+            {
+                "entityTypes": ["driveItem"],
+                "query": {"queryString": query},
+                "region": region,
+                "from": 0,
+                "size": 1,
+            }
+        ]
+    }
+    return await client.post(
+        f"{GRAPH_BASE}/search/query",
+        json=request_body,
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=_GRAPH_TIMEOUT_S,
+    )
+
+
 async def search_document_count(
     access_token: str,
     web_url: str,
@@ -537,8 +592,18 @@ async def search_document_count(
     throttled under repetition and its first pages are biased, which would
     skew which folders look "big" (module docstring of
     ``app.api.admin_sharepoint``'s split-plan endpoint has the full
-    reasoning). ``region: "NAM"`` is required by Graph Search and pinned the
-    same way everywhere it is used in this codebase.
+    reasoning).
+
+    ``region`` is required for an app-only Graph Search call and must be the
+    tenant's own data location — any other value is a 400 (``Requested
+    region not found. Only valid regions are EUR.``). Nothing on the
+    connection records the tenant's region, so it is learned from that
+    rejection: the first call tries :data:`_DEFAULT_SEARCH_REGION`, and a
+    400 that names the valid region is retried once with it. The learned
+    region is cached per tenant (the token's ``tid``,
+    :func:`_search_region_cache_key`) for the life of the process, so a
+    non-NAM tenant pays one extra round trip per process, not one per
+    folder.
 
     Query: ``path:"<web_url>" AND IsDocument:1``, optionally narrowed by
     ``AND LastModifiedTime>=<min_modified>`` (an admin-supplied
@@ -564,28 +629,21 @@ async def search_document_count(
     if exclude_extensions:
         excluded = " OR ".join(f"fileextension:{ext}" for ext in sorted(exclude_extensions))
         query += f" AND NOT ({excluded})"
-    request_body = {
-        "requests": [
-            {
-                "entityTypes": ["driveItem"],
-                "query": {"queryString": query},
-                "region": "NAM",
-                "from": 0,
-                "size": 1,
-            }
-        ]
-    }
+    tenant_key = _search_region_cache_key(access_token)
+    region = _SEARCH_REGION_BY_TENANT.get(tenant_key, _DEFAULT_SEARCH_REGION) if tenant_key else _DEFAULT_SEARCH_REGION
     try:
         async with _http_client() as client:
-            resp = await client.post(
-                f"{GRAPH_BASE}/search/query",
-                json=request_body,
-                headers={"Authorization": f"Bearer {access_token}"},
-                timeout=_GRAPH_TIMEOUT_S,
-            )
+            resp = await _post_search_count(client, access_token, query, region)
+            if resp.status_code == 400:
+                named = _region_named_by_rejection(resp.text)
+                if named and named != region:
+                    region = named
+                    resp = await _post_search_count(client, access_token, query, region)
         if resp.status_code != 200:
             logger.warning("sharepoint search document-count failed: HTTP %s %s", resp.status_code, resp.text[:500])
             return 0
+        if tenant_key:
+            _SEARCH_REGION_BY_TENANT[tenant_key] = region
         data = resp.json()
     except Exception:  # noqa: BLE001 — best-effort balancing signal, must never fail the planner
         logger.warning("sharepoint search document-count raised", exc_info=True)
