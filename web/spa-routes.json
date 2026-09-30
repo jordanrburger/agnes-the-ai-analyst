@@ -81,6 +81,14 @@
       "admin": true,
       "section_tabs": true,
       "stylesheets": ["css/admin_tokens.css"]
+    },
+    {
+      "path": "/admin/marketplaces",
+      "spa": false,
+      "title": "Marketplaces",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_marketplaces.css"]
     }
   ]
 }
