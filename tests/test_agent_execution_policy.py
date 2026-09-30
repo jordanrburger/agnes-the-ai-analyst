@@ -15,6 +15,10 @@ from __future__ import annotations
 import pytest
 
 from app.agent_execution_policy import (
+    ENGINE_MAX_HOST_LENGTH,
+    ENGINE_MAX_TOOL_TIMEOUT_MS,
+    ENGINE_MAX_TURN_BUDGET_USD,
+    ENGINE_MAX_TURNS,
     ExecutionPolicy,
     ProfileValidationError,
     effective_profile,
@@ -31,6 +35,9 @@ _POLICY = ExecutionPolicy(
     tool_timeout_s_ceiling=600,
     run_budget_usd_ceiling=10.0,
 )
+
+#: Every host allowed, so only the engine grammar decides.
+_WIDE_POLICY = ExecutionPolicy(allowed_templates=(), allowed_egress_hosts=("*",))
 
 
 class TestPolicyFromConfig:
@@ -253,6 +260,43 @@ class TestEngineClaim:
             }
         )
         assert claim == {"allow_out": [], "max_turns": 5}
+
+    def test_limits_are_clamped_to_the_engine_bounds(self):
+        # An instance ceiling may exceed what the engine accepts; the engine
+        # rejects the whole JWT on an out-of-bounds value instead of using
+        # its default, so the claim must never carry one.
+        claim = engine_claim(
+            {
+                "egress_allow": [],
+                "max_turns": ENGINE_MAX_TURNS + 1,
+                "tool_timeout_s": ENGINE_MAX_TOOL_TIMEOUT_MS // 1000 + 1,
+                "run_budget_usd": ENGINE_MAX_TURN_BUDGET_USD + 0.5,
+            }
+        )
+        assert claim == {
+            "allow_out": [],
+            "max_turns": ENGINE_MAX_TURNS,
+            "tool_timeout_ms": ENGINE_MAX_TOOL_TIMEOUT_MS,
+            "turn_budget_usd": ENGINE_MAX_TURN_BUDGET_USD,
+        }
+
+    def test_limits_within_the_engine_bounds_pass_unchanged(self):
+        claim = engine_claim({"egress_allow": [], "max_turns": ENGINE_MAX_TURNS, "run_budget_usd": 999.0})
+        assert claim == {"allow_out": [], "max_turns": ENGINE_MAX_TURNS, "turn_budget_usd": 999.0}
+
+
+class TestEngineHostLength:
+    def test_a_host_longer_than_a_dns_name_is_refused_at_write(self):
+        host = ".".join(["a" * 63] * 4) + ".com"  # 259 chars, every label valid
+        assert len(host) > ENGINE_MAX_HOST_LENGTH
+        with pytest.raises(ProfileValidationError) as exc:
+            validate_profile({"egress_allow": [host]}, _WIDE_POLICY)
+        assert exc.value.code == "invalid_egress_host"
+
+    def test_a_stored_overlong_host_is_dropped_at_enforcement(self):
+        host = ".".join(["a" * 63] * 4) + ".com"
+        eff = effective_profile({"egress_allow": [host, "github.com"]}, _WIDE_POLICY)
+        assert eff["egress_allow"] == ["github.com"]
 
 
 class TestRunnerEnv:
