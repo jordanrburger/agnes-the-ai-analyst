@@ -439,8 +439,6 @@ export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChip
   )
 }
 
-const EMPTY_ITEM_VALUE = '\u0000empty'
-
 export interface ExclusiveFacetFilterProps {
   facet: ExclusiveFacet
   value: string
@@ -471,11 +469,12 @@ export function ExclusiveFacetFilter({
     if (current !== undefined && current !== value) onChange(current)
   }, [current, value, onChange])
 
-  const toItem = (v: string) => (v === '' ? EMPTY_ITEM_VALUE : v)
-  const fromItem = (v: string) => (v === EMPTY_ITEM_VALUE ? '' : v)
+  const toItem = (v: string) => String(facet.options.findIndex((o) => o.value === v))
+  const fromItem = (item: string) => facet.options[Number(item)]?.value
 
   const handleValueChange = (next: string) => {
-    if (next) onChange(fromItem(next))
+    const picked = next ? fromItem(next) : undefined
+    if (picked !== undefined) onChange(picked)
     else if (variant === 'cards') onChange(facet.defaultValue)
   }
 
@@ -488,10 +487,10 @@ export function ExclusiveFacetFilter({
         value={current === undefined ? undefined : toItem(current)}
         onValueChange={handleValueChange}
       >
-        {facet.options.map((o) => (
+        {facet.options.map((o, i) => (
           <ToggleGroup.Item
             key={o.value}
-            value={toItem(o.value)}
+            value={String(i)}
             className="fbar-exclusive-cards__opt"
             aria-controls={controls}
             disabled={o.disabled}
@@ -521,10 +520,10 @@ export function ExclusiveFacetFilter({
       value={current === undefined ? undefined : toItem(current)}
       onValueChange={handleValueChange}
     >
-      {facet.options.map((o) => (
+      {facet.options.map((o, i) => (
         <ToggleGroup.Item
           key={o.value}
-          value={toItem(o.value)}
+          value={String(i)}
           className="fbar-exclusive__opt"
           aria-controls={controls}
           disabled={o.disabled}

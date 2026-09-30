@@ -453,3 +453,24 @@ describe('ExclusiveFacetFilter — an option whose value is empty', () => {
     },
   )
 })
+
+it('keeps every option distinct whatever string its value is', async () => {
+  const user = userEvent.setup()
+  const onChange = vi.fn()
+  const facet: ExclusiveFacet = {
+    key: 'k',
+    label: 'K',
+    options: [
+      { value: '', label: 'All' },
+      { value: '\u0000empty', label: 'Other' },
+      { value: '0', label: 'Zero' },
+    ],
+    defaultValue: '',
+  }
+  render(<ExclusiveFacetFilter facet={facet} value="" onChange={onChange} />)
+  await user.click(screen.getByRole('radio', { name: 'Other' }))
+  expect(onChange).toHaveBeenLastCalledWith('\u0000empty')
+  await user.click(screen.getByRole('radio', { name: 'Zero' }))
+  expect(onChange).toHaveBeenLastCalledWith('0')
+  expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
+})
