@@ -1926,7 +1926,16 @@ class UsagePgRepository:
         engine.begin(); returns per-table deleted counts. When
         ``clear_processors`` is given, the matching ``session_processor_state``
         rows are deleted in the SAME transaction (reported under ``state_rows``)
-        so the reprocess reset is all-or-nothing — see the DuckDB sibling."""
+        so the reprocess reset is all-or-nothing — see the DuckDB sibling.
+
+        Deliberately NOT mirroring the DuckDB sibling's batched, multi-checkpoint
+        ``usage_events`` deletion: that works around a DuckDB app-state storage
+        bug (a single DELETE that (nearly) empties a large ``usage_events``
+        crashes DuckDB at its next CHECKPOINT), which Postgres does not have —
+        measured at 1,000,000 expired rows, a single unbatched DELETE here costs
+        ~1.3s. ``events`` stays in this one transaction with everything else, so
+        this side keeps the plain all-or-nothing reset the DuckDB sibling's
+        docstring describes giving up for events."""
         out: dict[str, int] = {}
         with self._engine.begin() as conn:
             if clear_processors:

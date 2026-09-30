@@ -334,6 +334,148 @@ window.addEventListener("pagehide", () => {
 // starts at 0; the bootstrap at the foot of this file ends it.
 _journeyStart("chat_load", { at: 0 });
 
+// ---------- SVG chart fences ----------------------------------------------
+// A chart reaches the reader as raw inline <svg> in the answer (see the
+// containment rule in chat.css). A model that has just written the SVG by
+// hand reads it as code, though, and fences it — ```svg — and a fence renders
+// as a code block: the reader got the chart's markup where the chart should
+// be. Observed on a live instance on both charts of one answer, with the
+// prompt's Charts section in force.
+//
+// So in an ANSWER (renderAnswerMarkdown — plans, tool results and quotes keep
+// the plain renderer) a fence whose body is one SVG document renders as that
+// document. marked emits it verbatim, exactly as it emits a raw inline <svg>,
+// and AgnesMarkdown.render's sanitizer (components/markdown_safe.js) walks it
+// afterwards: a fenced chart gets no trust an unfenced one does not have.
+// `xml` and `html` count too when the body is nothing but the document —
+// matplotlib's file opens with an XML prolog, which is what makes a model call
+// it xml. Anything else — a document still streaming in, markup with prose or
+// wrappers around it, another language — stays a code block.
+// ── svg fence helpers ──
+// tests/test_chat_answer_provenance_and_charts.py runs this block under node
+// with the vendored marked, so it may reach for `marked` but not the DOM.
+const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
+// Every rule below mirrors the HTML parser, because that is what finally reads
+// the chart (renderMarkdownSafe parses into a <template>), not an XML parser:
+// where the two disagree — a `<?…` runs to its first `>` in HTML, a comment
+// also ends at `--!>` — the scan must see the document the browser will see.
+// A disagreement could only mis-shape a chart, never unsafe it: whatever this
+// accepts still goes through the sanitizer. Scanned by index, never by a
+// backtracking regex: this runs on every streaming tick, and the first
+// version's `(?:<!--[\s\S]*?-->\s*)*` took 17 ms at 22 comments and roughly
+// tripled with each two more.
+// A root start tag: `<svg` then whitespace, `/` or `>` — not `<svg-chart`.
+const _SVG_ROOT_RE = /^<svg[\s/>]/i;
+// An end tag for `svg` as HTML sees one: the name, then whitespace, `/` or
+// `>`. Only the XML spelling — optional whitespace, then `>` — ends a chart;
+// any other (junk or quoted attributes, `/>`, a bracket still streaming in)
+// ends the scan with no document, so every mistake lands on the "shows as
+// code" side. Sticky, so each try is anchored where the scan stands, and a
+// failed one costs only the whitespace it read: the scan stops right there,
+// never re-reads the rest of the fence for the next candidate.
+const _SVG_END_TAG_RE = /<\/svg[\s/>]/iy;
+const _SVG_CLOSE_RE = /<\/svg\s*>/iy;
+const _SVG_COMMENT_END_RE = /--!?>/g;
+
+/** Whether `text` has the ASCII `prefix` at `at`, ignoring case. Compares a
+ *  prefix-sized slice, never a lowercased copy of the whole text: lowercasing
+ *  can change a string's length ("İ" becomes two code units), and indices
+ *  found in such a copy would not point into `text`. */
+function _svgHasAt(text, prefix, at) {
+  return text.slice(at, at + prefix.length).toLowerCase() === prefix;
+}
+
+/** Where the HTML parser ends the comment, CDATA section, processing
+ *  instruction or other `<!…>` markup that opens at `lt`: the index just past
+ *  it, -1 when it is still open (streaming in, or never closed), or null when
+ *  none opens there. None of them can close the root. */
+function _svgSkipMarkup(text, lt) {
+  if (text.startsWith("<!--", lt)) {
+    const body = lt + 4;
+    if (text.startsWith(">", body)) return body + 1; // <!-->
+    if (text.startsWith("->", body)) return body + 2; // <!--->
+    _SVG_COMMENT_END_RE.lastIndex = body;
+    const end = _SVG_COMMENT_END_RE.exec(text);
+    return end ? end.index + end[0].length : -1;
+  }
+  // CDATA is case-sensitive; any other `<!…` — and every `<?…` — is a bogus
+  // comment to HTML, ended by its first `>`.
+  if (text.startsWith("<![CDATA[", lt)) {
+    const end = text.indexOf("]]>", lt + 9);
+    return end < 0 ? -1 : end + 3;
+  }
+  if (text.startsWith("<!", lt) || text.startsWith("<?", lt)) {
+    const end = text.indexOf(">", lt + 2);
+    return end < 0 ? -1 : end + 1;
+  }
+  return null;
+}
+
+/** Index just past the first </svg> in `text` at or after `from` that is not
+ *  inside skipped markup, or -1 — also when that first end tag is not spelt
+ *  `</svg>` / `</svg >`. One pass over the `<`s. */
+function _svgEndTagEnd(text, from) {
+  let at = from;
+  for (;;) {
+    const lt = text.indexOf("<", at);
+    if (lt < 0) return -1;
+    const skipped = _svgSkipMarkup(text, lt);
+    if (skipped === -1) return -1;
+    if (skipped !== null) {
+      at = skipped;
+      continue;
+    }
+    _SVG_END_TAG_RE.lastIndex = lt;
+    if (_SVG_END_TAG_RE.test(text)) {
+      _SVG_CLOSE_RE.lastIndex = lt;
+      return _SVG_CLOSE_RE.test(text) ? _SVG_CLOSE_RE.lastIndex : -1;
+    }
+    at = lt + 1;
+  }
+}
+
+/** The SVG document a fenced code block holds, or null when it holds anything
+ *  else. `infostring` is the fence's info string (`svg`, `xml title=…`). */
+function svgFenceDocument(infostring, body) {
+  const lang = String(infostring || "").trim().split(/\s+/)[0].toLowerCase();
+  if (!_SVG_FENCE_LANGS.has(lang)) return null;
+  const text = String(body || "").trim();
+  // Ahead of the root: whatever markup matplotlib writes there — an XML
+  // declaration, a doctype, comments — and nothing else.
+  let at = 0;
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at])) at++;
+    const skipped = _svgSkipMarkup(text, at);
+    if (skipped === null) break;
+    if (skipped === -1) return null;
+    at = skipped;
+  }
+  if (!_SVG_ROOT_RE.test(text.slice(at, at + 5))) return null;
+  // ONE document: its root's </svg> is the first in the fence outside
+  // skipped markup, and the last thing in it. A second document, prose
+  // between two, or a nested <svg> closes one earlier and stays code; one
+  // still streaming in has none yet.
+  return _svgEndTagEnd(text, at) === text.length ? text.slice(at) : null;
+}
+
+let _answerParseOptions = null;
+/** `marked.parse` options that render an SVG fence as its picture. Per call,
+ *  not `marked.use`: every other renderMarkdownSafe caller keeps showing a
+ *  fence as code. Built on first use rather than at module evaluation, so it
+ *  never depends on when the vendored marked script ran. */
+function answerParseOptions() {
+  if (_answerParseOptions) return _answerParseOptions;
+  const renderer = new marked.Renderer();
+  const renderCode = renderer.code.bind(renderer);
+  renderer.code = (body, infostring, escaped) => {
+    const svg = svgFenceDocument(infostring, body);
+    return svg === null ? renderCode(body, infostring, escaped) : svg + "\n";
+  };
+  _answerParseOptions = { renderer };
+  return _answerParseOptions;
+}
+// ── end svg fence helpers ──
+
 // --- Safe Markdown rendering (security audit F3) --------------------------
 // `marked.parse(x)` assigned to innerHTML is a stored-XSS sink (a co-presence
 // peer's message renders here too). The sanitizer lives in ONE place,
@@ -341,11 +483,11 @@ _journeyStart("chat_load", { at: 0 });
 // builder pages; route EVERY marked.parse()->innerHTML through
 // renderMarkdownSafe(). Never assign marked.parse() output to innerHTML
 // directly, and never grow a second sanitizer here.
-function renderMarkdownSafe(text) {
+function renderMarkdownSafe(text, parseOptions) {
   // The icon pass runs AFTER the sanitizer on purpose (see markdown_safe.js):
   // it builds its <svg><use> nodes itself from allowlisted names, see
   // chat_icons.js.
-  return window.AgnesMarkdown.render(text, applyInlineIcons);
+  return window.AgnesMarkdown.render(text, applyInlineIcons, parseOptions);
 }
 
 let ws = null;
@@ -639,10 +781,15 @@ function _resyncOpenSessionMeta() {
   // conversation offers as chips under it; both come from this same row.
   _syncSubjectLine(meta.subject);
   _syncArtifactStarterChips(meta);
-  if (meta.agent_id && !_currentAgentId) {
-    _currentAgentId = meta.agent_id;
-    _syncAgentIdentity();
-  }
+  if (meta.agent_id && !_currentAgentId) _currentAgentId = meta.agent_id;
+  // Always: the header's agent badge reads this row, which an early deep-link
+  // restore did not have yet — so a plain-chat conversation, or one whose
+  // agent id was already known, kept an empty badge until the next open.
+  _syncAgentIdentity();
+  // …and the composer's invitation, which reads the same row: a scheduled
+  // run's conversation opened from a link says "Reply to …", not the
+  // new-chat prompt the early restore fell back to (Devin Review on #3066).
+  if (_sessionHasTurns) _syncComposerForRun(meta);
   if (meta.title && _sessionHasTurns) setThreadTitle(meta.title);
 }
 
@@ -2996,10 +3143,11 @@ function _clearNextActions() {
 }
 
 /** The one way answer markdown reaches the DOM: both wire-format trailers
- *  removed, then sanitized. Streaming and both final render paths go through
- *  here so a fence can never reach the screen from one path and not another. */
+ *  removed, SVG fences drawn as charts, then sanitized. Streaming and both
+ *  final render paths go through here so a fence can never reach the screen
+ *  from one path and not another. */
 function renderAnswerMarkdown(content) {
-  return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)));
+  return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)), answerParseOptions());
 }
 
 /** The answer text `renderAnswerMarkdown` actually paints: the same two
@@ -3289,6 +3437,30 @@ let _sessionsCache = [];
  *  Topnav is unaffected — its conversations column is full-height and uncapped. */
 const RAIL_RECENT_LIMIT = 5;
 
+/** A conversation the caller never started: a scheduled run, or one agent
+ *  delegating a sub-request to another. Both create a REAL session owned by
+ *  the caller, which is why they have always appeared in this list,
+ *  indistinguishable from work someone actually did.
+ *
+ *  Read off `unattended`, which the server derives from the RUN'S OWN TRIGGER.
+ *  It used to be `surface === "api"`, and that was wrong: `agnes chat <slug>`
+ *  opens an API-surface session too, so a conversation someone was actively
+ *  typing in their terminal was labelled "Automated" and dropped out of their
+ *  own sidebar.
+ *
+ *  They are kept out of the RECENT feed and nowhere else. The feed is five
+ *  rows whose job is "put me back into what I was doing", and one agent on a
+ *  daily schedule produces thirty conversations a month — enough to push a
+ *  person's own work off the bottom of it within a week. They stay on /chats
+ *  (which has a filter and a search box) and keep their pin if they have one:
+ *  pinning is an explicit "keep this in front of me" and outranks this rule.
+ *
+ *  The OPEN conversation is exempt too (see below) — being inside a
+ *  conversation that is missing from the list beside it reads as a bug. */
+function _isBackgroundRun(s) {
+  return s && s.unattended && s.id !== currentChatId;
+}
+
 /** Whether a conversation earns a row in the history list: only once it has a
  *  persisted message. A session row exists the moment "+ New chat" is
  *  clicked, long before anything is said in it — and drawing that row is what
@@ -3342,7 +3514,7 @@ async function loadSidebar() {
     // recent work, and the rest lives on /chats behind the rail's Chats row.
     // See RAIL_RECENT_LIMIT for why a cap is right here and was wrong before
     // that page existed. Pins are above and uncapped.
-    const recent = shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT);
+    const recent = shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT);
     for (const s of recent) ul.appendChild(_makeSidebarItem(s));
   } else {
     // TOPNAV — the full-height conversations column, unchanged: five date
@@ -3415,10 +3587,13 @@ function _makeSidebarItem(s) {
     li.dataset.pinned = "1";
     li.classList.add("is-pinned");
   }
-  li.title = s.title || `Untitled · ${s.id}`;
+  // Both carry the agent too: the mark below is `aria-hidden`, so this is
+  // where a monogram becomes a name — on hover, and for a screen reader.
+  const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+  li.title = describe(s, s.title || `Untitled · ${s.id}`);
   li.setAttribute("role", "button");
   li.tabIndex = 0;
-  li.setAttribute("aria-label", `Open ${s.title || "untitled conversation"}`);
+  li.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
   // The journey starts on the gesture and is claimed by the open it makes
   // (`_journeyClaimOpen`), which is what tells it apart from any other open.
   li.onclick = () => { _journeyStart("chat_open"); openSession(s.id); };
@@ -3429,6 +3604,14 @@ function _makeSidebarItem(s) {
       openSession(s.id);
     }
   });
+
+  // WHO answered, before the title — a fixed 20px slot the title flexes
+  // against, so a long conversation name truncates and the mark never does.
+  // A conversation with no agent to name (one predating the column, a Preview's
+  // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
+  // that row's title still starts where every other row's does.
+  const mark = window.agentMark && window.agentMark.el(s);
+  if (mark) li.appendChild(mark);
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
@@ -3456,6 +3639,16 @@ function _makeSidebarItem(s) {
     badge.className = "cloud-chat-surface-badge";
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
+    li.appendChild(badge);
+  } else if (s.unattended) {
+    // Same question as the Slack pill — where did this conversation come from
+    // — for the answer "you didn't start it". A scheduled run or a delegation
+    // (see _isBackgroundRun); these reach the rail only when pinned or open,
+    // but /chats lists every one of them and they must read the same there.
+    const badge = document.createElement("span");
+    badge.className = "chat-origin-badge";
+    badge.textContent = "Automated";
+    badge.setAttribute("aria-hidden", "true");
     li.appendChild(badge);
   }
 
@@ -3889,6 +4082,24 @@ function _noteIncomingActivity() {
  * "has this conversation started", not "does a session row exist" — so the
  * header is driven from here too, and a session with no turns keeps the
  * empty-state layout it had before the switch. */
+/** The composer's invitation inside a conversation a SCHEDULE started: the
+ *  instance-wide one ("Ask how to get Agnes set up…" for an admin mid-setup,
+ *  else "Ask a question…") reads as if the reader opened a fresh chat, when
+ *  they came to reply to a run — often to answer the question it asked.
+ *  Every other conversation gets the page's own placeholder back. */
+function _syncComposerForRun(meta) {
+  const ta = $("chat-input");
+  if (!ta) return;
+  const scheduled = !!(meta && meta.unattended);
+  if (scheduled) {
+    if (!("runPlaceholderSaved" in ta.dataset)) ta.dataset.runPlaceholderSaved = ta.placeholder;
+    ta.placeholder = meta.agent_name ? `Reply to ${meta.agent_name}…` : "Reply…";
+  } else if ("runPlaceholderSaved" in ta.dataset) {
+    ta.placeholder = ta.dataset.runPlaceholderSaved;
+    delete ta.dataset.runPlaceholderSaved;
+  }
+}
+
 function _markConversationStarted() {
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
@@ -3896,6 +4107,7 @@ function _markConversationStarted() {
   _syncArtifactStarterChips(null);
   _syncAgentIdentity();
   const meta = _sessionsCache.find(s => s.id === currentChatId);
+  _syncComposerForRun(meta);
   setThreadTitle(meta && meta.title ? meta.title : "Untitled chat");
   // #1914: the moment a conversation has a turn is the moment it deserves a
   // refreshable URL. Reads `currentChatId` rather than taking a parameter —
@@ -3908,6 +4120,7 @@ function _markConversationStarted() {
  * no thread chrome for a transcript that does not exist yet. */
 function _markConversationNotStarted() {
   _sessionHasTurns = false;
+  _syncComposerForRun(null);
   _syncAgentIdentity();
   setThreadTitle(null);
   // The empty state comes back whole: a Discuss conversation whose first
@@ -3974,10 +4187,42 @@ function _syncAgentIdentity() {
   const badge = $("chat-thread-agent");
   if (!badge) return;
   const agent = _namedAgentForSession();
-  // Withheld for the default agent: that is the plain chat, and badging the
-  // ordinary case is how a badge stops being read.
-  badge.textContent = agent ? _agentLabel(agent) : "";
-  badge.hidden = !agent;
+  const name = _agentLabel(agent);
+
+  // The DEFAULT agent is named here too. It used to be the one
+  // conversation that said nothing about who was answering, on the reasoning
+  // that badging the ordinary case is how a badge stops being read — sound,
+  // and it produced a product where most conversations had no visible author
+  // at all. The fix is not to make the common case louder but to give it its
+  // own register: a neutral glyph and the instance's name, against the agent
+  // accent and a monogram for one you built. See agent_mark.css.
+  const meta = _sessionsCache.find(s => s.id === currentChatId);
+  badge.textContent = "";
+  // Cleared on EVERY pass, not only in the branch that sets them: switching
+  // from a removed agent's conversation into one the fallback below handles
+  // would otherwise leave that conversation wearing `is-gone`.
+  badge.classList.remove("is-plain", "is-gone");
+  if (meta && window.agentMark) {
+    // `register` rather than `el` here: the list wants an empty tile to keep
+    // its left edge straight, but a CHIP with nothing to say is hidden
+    // outright below, and an invisible box inside it is just litter.
+    if (window.agentMark.register(meta)) badge.appendChild(window.agentMark.el(meta));
+    const who = window.agentMark.label(meta, window.agentMark.brand());
+    // textContent, not a template into innerHTML: the name is user-authored.
+    badge.appendChild(document.createTextNode(who));
+    badge.title = meta.agent_deleted
+      ? `${meta.agent_name} has been removed — this is what it answered before it was`
+      : `This conversation runs as ${who} — start a new chat to talk to someone else`;
+    badge.hidden = !who;
+    badge.classList.toggle("is-plain", !!meta.agent_is_default);
+    badge.classList.toggle("is-gone", !!meta.agent_deleted);
+  } else {
+    // No cached row yet (a session opened before the list settled): fall back
+    // to the named-agent path this had before, which at worst says nothing.
+    badge.textContent = name;
+    badge.title = agent ? `This conversation runs as ${name} — start a new chat to talk to someone else` : "";
+    badge.hidden = !agent;
+  }
 }
 
 /** The caller's named agents, most recently talked to first.

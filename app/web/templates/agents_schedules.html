@@ -1,0 +1,624 @@
+{% extends "base_index.html" %}
+{% import "macros/_agent_tabs.html" as agent_tabs %}
+{% import "macros/_state.html" as state %}
+{% import "macros/_icon.html" as ico %}
+{% from "macros/_page_notice.html" import page_notice %}
+
+{# Schedules — every schedule the caller owns, across every agent, with when it
+   next runs and how its last run went.
+
+   SERVER-RENDERED. The rows come from `app.services.agent_activity`, the same
+   assembly `GET /api/v1/agent-schedules` serves, so the first paint is already
+   the answer instead of a spinner over a fetch — and the two surfaces cannot
+   drift, which is exactly how the /chats agent column and the rail's list
+   ended up disagreeing about a deleted agent.
+
+   A TABLE, unlike /chats which is deliberately a list of flex rows. That page
+   says why, and the reasoning inverts here: a conversation is SCANNED, so
+   columns of equal standing were furniture; a schedule is COMPARED — you read
+   down the status column looking for the one that is not like the others —
+   which is what a table is for. /admin/sync makes the same call for the same
+   shape of data.
+
+   Run history for one schedule loads on demand when a row is opened
+   (agent_schedules.js). That is the only part worth a round trip: it is the
+   detail behind one row, and fetching every schedule's history up front would
+   be one request per row for data most callers never open. #}
+
+{#- The default agent is called by the instance's short brand, as it is on
+    its card and in the conversation list (`agentMark.agentLabel`); its stored
+    name is the word "Default", which no other surface shows. -#}
+{% macro agent_label(kind, name) -%}{{ (instance_brand_short or 'Agnes') if kind == 'default' else name }}{%- endmacro %}
+
+{% macro act_last_run(s, runs_available) %}
+{#- The cell that answers "did it work". Three cases, and the difference
+    between the second and third is the point of the whole view:
+
+      a run was recorded  -> its OUTCOME (the agent succeeded or did not)
+      none recorded       -> "Hasn't run yet", muted — a schedule that has
+                             never fired is not a warning, it is just new
+      outcomes unreadable -> the DISPATCH status, labelled as such, because it
+                             is the only thing this instance knows -#}
+{%- if s.last_run -%}
+  {%- set st = s.last_run.status -%}
+  {%- set tone = {'succeeded': 'success', 'failed': 'danger', 'running': 'info', 'queued': 'info',
+                  'needs_input': 'warn', 'needs_attention': 'warn', 'cancelled': 'muted', 'expired': 'warn'}.get(st, 'muted') -%}
+  <span class="badge badge--{{ tone }}">{{ st | replace('_', ' ') | capitalize }}</span>
+  {%- if s.last_run.started_at %}
+  <time class="act-when" datetime="{{ s.last_run.started_at }}" data-hydrated="1" data-act-when>{{ s.last_run.started_at[:16] | replace('T', ' ') }} UTC</time>
+  {%- endif -%}
+  {#- Unseen failures OLDER than this run. The newest run succeeding is the
+      exact case in which the reader arrived from a badge saying "1" and found
+      a row saying "Succeeded" with nothing on it to click: the failure had
+      happened, nobody had seen it, and a later run had covered it. Named
+      here, in the cell that made the claim, and the row's dot marks it. -#}
+  {%- set _older = s.attention_count - (1 if s.last_run.asks_owner else 0) -%}
+  {%- if _older > 0 %}
+  <span class="act-attn-note" data-attn-note title="{{ _older }} earlier run{{ 's' if _older != 1 }} of this schedule still need{{ 's' if _older == 1 }} you. Open the row to see {{ 'it' if _older == 1 else 'them' }}.">{{ _older }} earlier need{{ 's' if _older == 1 }} you</span>
+  {%- endif -%}
+{%- elif s.last_dispatch_status -%}
+  {#- No outcome to show, so the DISPATCH status is all this instance knows.
+      Said in words rather than raw: "Queued: enqueued" is the database's
+      vocabulary talking to itself, and `failed_enqueue` names a mechanism no
+      reader has any reason to know about. The title carries the distinction
+      that actually matters — this is about whether Agnes got the job onto the
+      queue, never about whether the agent then succeeded. -#}
+  {%- set _dispatch = {
+        'enqueued': 'Queued',
+        'backlogged': 'Still queued',
+        'failed_enqueue': 'Could not queue',
+      }.get(s.last_dispatch_status, s.last_dispatch_status) -%}
+  {%- set _tone = 'danger' if s.last_dispatch_status == 'failed_enqueue' else 'muted' -%}
+  <span class="badge badge--{{ _tone }}" title="{{ 'Whether Agnes put this run on the queue — not whether the agent succeeded. No outcome was recorded for it.' if runs_available else 'Whether Agnes put this run on the queue — not whether the agent succeeded. This instance cannot record outcomes.' }}">{{ _dispatch }}</span>
+{%- else -%}
+  {#- Nothing dispatched and nothing recorded: it genuinely has not fired. -#}
+  <span class="badge badge--muted">Hasn’t run yet</span>
+{%- endif -%}
+{% endmacro %}
+
+{% block title %}Schedules — Agents{% endblock %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+{# The sort control's custom dropdown (`ds.dropdown`) — without its sheet the
+   component's caret and label paint unstyled over the native <select>. #}
+<link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/agent_schedules.css') }}">
+{% endblock %}
+
+{% block page_head %}
+{#- The tab's number comes from the SAME read as the rows below it, so the
+    strip can never say "2" over a table that shows nothing. Only when that
+    read failed does the page fall back to the rail's independent count. -#}
+{{ agent_tabs.head(active_tab, agent_attention_count if load_failed else (attention_total or 0)) }}
+{% endblock %}
+
+{% block page_surface %}
+
+{% if load_failed %}
+  {{ state.panel('failed', "Couldn't load your schedules",
+                 body='The request did not complete. Nothing is wrong with the schedules themselves — they keep running on their own cadence while this page is down.',
+                 cta_label='Retry', cta_href='/agents/schedules') }}
+
+{% elif not schedules %}
+  {# `empty`, not `nothing_found` — no query ran, the collection itself is
+     empty. The two are different states with different copy, per
+     docs/superpowers/specs/2026-08-29-empty-blocked-forbidden-vocabulary-design.md.
+
+     The state has to do two jobs the table would otherwise do: say what a
+     schedule IS (this is the first time most people meet the word here) and
+     get them to the one place a schedule is made — an agent's builder, at
+     its Schedules section. That door depends on what they already have:
+       no agent      → build one first (a schedule belongs to an agent)
+       one agent     → straight to that agent's schedules
+       several       → each agent, as a chip, so nobody has to guess which
+                       card on the Agents tab hides the form. #}
+  {% set _body = 'A schedule runs one of your agents on its own — every morning, every Monday, every hour — with a prompt you write once. Each run is saved as a conversation, and this is where you see how it went and what needs you.' %}
+  {% if not owner_agents %}
+    {{ state.panel('empty', 'No schedules yet',
+                   body=_body ~ ' A schedule belongs to an agent, so start by building one.',
+                   cta_label='Create an agent', cta_href='/agents?new=1') }}
+  {% elif owner_agents | length == 1 %}
+    {{ state.panel('empty', 'No schedules yet', body=_body,
+                   cta_label='Add a schedule to ' ~ agent_label(owner_agents[0].kind, owner_agents[0].name),
+                   cta_href='/agents?open=' ~ owner_agents[0].id ~ '&section=schedules') }}
+  {% else %}
+    {% call state.panel('empty', 'No schedules yet', body=_body) %}
+      <div class="act-empty-agents">
+        <span class="act-empty-agents__label">Add a schedule to</span>
+        {% for a in owner_agents[:8] %}
+        <a class="act-empty-agent" href="/agents?open={{ a.id }}&amp;section=schedules"
+           title="Open {{ agent_label(a.kind, a.name) }} in the builder, at its schedules">
+          <span class="agent-mark agent-mark--{{ a.kind }}" aria-hidden="true">
+            {%- if a.initials -%}{{ a.initials }}
+            {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+            {%- endif -%}
+          </span><span class="act-empty-agent__name">{{ agent_label(a.kind, a.name) }}</span>{% if a.status == 'draft' %}<span class="act-empty-agent__draft">Draft</span>{% endif %}
+        </a>
+        {% endfor %}
+        {% if owner_agents | length > 8 %}<a class="act-empty-agents__more" href="/agents">All {{ owner_agents | length }} agents →</a>{% endif %}
+      </div>
+    {% endcall %}
+  {% endif %}
+
+{% else %}
+
+  {% if not runs_available %}
+  {# `blocked`, not `empty`: the caller knows run history exists (it is in the
+     product, and the column is right there) and cannot see it here. That is
+     precisely what `blocked` means — and rendering this case as an empty
+     Outcome column would say "nothing ran", which is false. #}
+  {{ state.panel('blocked', 'We can’t show how these runs went',
+                 body='This deployment doesn’t keep a record of what each run did. Your schedules still run on time, and you can still pause them here — only the history is missing. Ask an admin about turning run history on.') }}
+  {% endif %}
+
+  {# ── Needs you ──────────────────────────────────────────────────────────
+     What the rail badge counted, said in one place before anything else: ONE
+     line per schedule (the badge counts schedules), never one per run — seven
+     identical hourly failures are one problem. Rendered from the SAME rows as
+     the table below (`attention_summary` is set exactly when
+     `attention_count` is), so the panel's lines, the rows with a dot, the tab
+     count and the rail badge are one number by construction.
+
+     Each line: which schedule, what happened in plain words, the newest run's
+     own message, and the two ways out — the fix (`data-needs-fix`, filled by
+     a later task) and Dismiss. "Dismiss all" clears the lot in one request.
+     The first five lines show; the rest wait behind "Show N more", so a bad
+     morning does not push the table off the page. #}
+  {#- Newest problem first: the line the badge just changed for is the one the
+      reader came to find. The table below keeps its own sort. -#}
+  {%- set _asking_all = schedules | selectattr('attention_summary') | list -%}
+  {%- set _dated = _asking_all | selectattr('attention_summary.last_at') | sort(attribute='attention_summary.last_at', reverse=True) | list -%}
+  {%- set _asking = _dated + (_asking_all | rejectattr('attention_summary.last_at') | list) -%}
+  {%- set _viewer_admin = session.user.is_admin and 'member' not in (dev_preview_on | default([])) -%}
+  {% if _asking %}
+  {%- set _na = _asking | length -%}
+  <section class="act-needs" id="act-needs" aria-labelledby="act-needs-title">
+    <div class="act-needs__head">
+      <span class="act-needs__head-ico" aria-hidden="true"><svg><use href="#bell"/></svg></span>
+      <div class="act-needs__intro">
+        <h2 class="act-needs__title" id="act-needs-title"><span data-needs-count>{{ _na }}</span> <span data-needs-noun>{{ 'schedule needs' if _na == 1 else 'schedules need' }}</span> you</h2>
+        <p class="act-needs__hint">These ran while nobody was watching. Fix the cause and try again, or dismiss what you’ve already handled.</p>
+      </div>
+      <button type="button" class="act-needs__all" data-needs-dismiss-all
+              title="Stop every one of these asking for attention. Their runs stay in the history with their status.">Dismiss all</button>
+    </div>
+    <ul class="act-needs__list">
+      {% for s in _asking %}
+      {%- set a = s.attention_summary -%}
+      {#- What KIND of problem, said by the icon before a word is read: a run
+          that broke, one waiting on an answer, one stopped at a tool nobody
+          could approve. Keyed on the newest asking run, like the verb. -#}
+      {%- set _kind = {'needs_input': 'question', 'needs_attention': 'flagged'}.get(a.last_status, 'failed') -%}
+      {%- set _ico = {'question': 'circle-help', 'flagged': 'hand'}.get(_kind, 'circle-x') -%}
+      {%- set _verb = {'failed': 'Failed', 'needs_input': 'Asked you something', 'needs_attention': 'A tool call was refused'}.get(a.last_status, 'Needs you') -%}
+      <li class="act-needs__item act-needs__item--{{ _kind }}" data-needs-schedule="{{ s.id }}"{% if loop.index > 5 %} hidden data-needs-overflow{% endif %}>
+        <span class="act-needs__ico" aria-hidden="true"><svg><use href="#{{ _ico }}"/></svg></span>
+        <div class="act-needs__body">
+          <p class="act-needs__line">
+            <button type="button" class="act-needs__name" data-needs-open="{{ s.id }}" title="Show this schedule’s runs">{{ s.name }}</button>
+            <span class="act-needs__agent">{{ agent_label(s.agent_kind, s.agent_name) }}</span>
+            {#- Whether it will run again on its own: Try again still works on
+                either, but the reader should not expect the next tick to. -#}
+            {%- if not s.enabled %}<span class="act-needs__tag" title="Paused: it won’t run again until you resume it.">Paused</span>
+            {%- elif s.agent_is_draft %}<span class="act-needs__tag" title="Its agent is a draft: schedules wait until the agent is marked ready.">Draft agent</span>{% endif %}
+          </p>
+          <p class="act-needs__what">
+            {%- if a.count == 1 -%}
+              {{ _verb }}{% if a.last_at %} <time datetime="{{ a.last_at }}" data-hydrated="1" data-act-when>{{ a.last_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
+            {%- elif a.all_failed -%}
+              Failed {{ a.count }} times{% if a.first_at %} since <time datetime="{{ a.first_at }}" data-hydrated="1" data-act-since>{{ a.first_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
+            {%- else -%}
+              {{ a.count }} runs need you{% if a.first_at %} since <time datetime="{{ a.first_at }}" data-hydrated="1" data-act-since>{{ a.first_at[:16] | replace('T', ' ') }} UTC</time>{% endif %}
+            {%- endif -%}
+            {% if a.last_message %}<span class="act-needs__msg" title="{{ a.last_message }}">{{ a.last_message }}</span>{% endif %}
+          </p>
+        </div>
+        <span class="act-needs__acts">
+          {#- The one next step (`src.agent_runs.fix_for`), as a button: a link
+              where the owner can change the cause, Run now where it is usually
+              temporary, and plain words where it is an admin's to fix. The
+              label is the verb alone — the reason is already the message on
+              the left, so "Try again — the agent stopped responding" said it
+              twice; the full sentence stays the tooltip. -#}
+          <span class="act-needs__fix" data-needs-fix>
+            {%- if a.fix -%}{%- set _short = a.fix.label.split(' — ')[0] -%}{%- endif -%}
+            {%- set _prompt_href = '/agents?open=' ~ s.agent_id ~ '&section=schedules&schedule=' ~ s.id ~ '&focus=prompt' -%}
+            {%- if a.last_status == 'needs_input' -%}
+            {#- A question has two answers, for two different runs. The chat
+                answers THIS run; the prompt answers every run after it, which
+                is what stops the same question coming back next week. Both are
+                offered — the chat only where the run has a conversation. -#}
+            {%- if a.fix and a.fix.kind == 'conversation' and a.fix.href -%}
+            <a class="act-fix" href="{{ a.fix.href }}" title="Reply in this run’s conversation to get its result, then dismiss it here. Later runs will ask again unless the prompt answers it.">Answer in chat<svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
+            {%- endif -%}
+            <a class="act-fix" href="{{ _prompt_href }}" title="Put the answer in the schedule’s prompt, so the next runs don’t need to ask."><svg aria-hidden="true"><use href="#pencil"/></svg>Edit the prompt</a>
+            {%- elif a.fix and a.fix.kind == 'agent' -%}
+            {#- No specific fix known: the most useful place is this schedule's
+                own history, right here — not the builder's top section. -#}
+            <button type="button" class="act-fix" data-needs-open="{{ s.id }}" title="Open this schedule’s runs below: what each one did, and what you can do about it."><svg aria-hidden="true"><use href="#history"/></svg>See runs</button>
+            {%- elif a.fix and a.fix.kind == 'retry' -%}
+            <button type="button" class="act-fix act-fix--retry" data-needs-run-now="{{ s.id }}" title="{{ a.fix.label }}. Runs it once now{% if not s.enabled %}; the schedule stays paused{% elif s.agent_is_draft %}, as a test: the agent stays a draft and the schedule keeps waiting for it{% else %}; the next scheduled run is not moved{% endif %}."><svg aria-hidden="true"><use href="#refresh-cw"/></svg>{{ _short }}{% if not s.enabled or s.agent_is_draft %} once{% endif %}</button>
+            {%- elif a.fix and a.fix.href -%}
+            <a class="act-fix" href="{{ a.fix.href }}" title="{{ a.fix.label }}">{{ _short }}<svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
+            {%- elif a.fix and _viewer_admin -%}
+            {#- An admin's to fix — and the reader IS an admin, so "Needs an
+                admin" would send them looking for themselves. -#}
+            <a class="act-fix" href="/admin/server-config#cfg-s-chat" title="{{ a.fix.label }}">{{ 'Raise the daily budget' if 'daily AI budget' in a.fix.label else 'Open server settings' }}<svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
+            {%- elif a.fix -%}
+            <span class="act-fix act-fix--note" title="{{ a.fix.label }}"><svg aria-hidden="true"><use href="#lock"/></svg>Needs an admin</span>
+            {%- endif -%}
+          </span>
+          <button type="button" class="act-needs__dismiss" data-needs-dismiss="{{ s.id }}"
+                  title="Stop this schedule’s runs asking for attention. They stay in the history with their status.">Dismiss</button>
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if _na > 5 %}<button type="button" class="act-needs__more" data-needs-more>Show {{ _na - 5 }} more</button>{% endif %}
+  </section>
+  {% endif %}
+
+  {# ── Expired sign-ins, before the run ────────────────────────────────────
+     A connection that USED to work and no longer does — an expired sign-in,
+     a removed token. A scheduled run runs as its owner, so every schedule of
+     an agent that reaches this source is about to fail or answer without that
+     data, and nobody will be present when it does. ONE card for all of them,
+     however many: a stack of one panel per connection repeated its sentence,
+     and what this card adds that the rows cannot is how much each Reconnect
+     fixes — the number of schedules it unblocks. Warn tone: the reader can see
+     exactly what is in the way and can clear it. #}
+  {% if lapsed_connections %}
+  {% set _n = lapsed_connections | length %}
+  {#- The SAME notice the Agents tab shows for "Chat is not running"
+      (macros/_page_notice.html) — one component, one height — with the
+      connections named inline in its text and the one action it may carry,
+      Reconnect: to the one connection when there is one, to My connections
+      as a whole when several have lapsed. -#}
+  {%- set _parts = [] -%}
+  {%- for c in lapsed_connections -%}
+    {%- set _ = _parts.append(c.name ~ ' (' ~ c.affected ~ ' schedule' ~ ('' if c.affected == 1 else 's') ~ ')') -%}
+  {%- endfor -%}
+  {{ page_notice(
+       ('Your connection to ' ~ lapsed_connections[0].name ~ ' has expired') if _n == 1 else (_n ~ ' connections have expired'),
+       (_parts | join(' · ')) ~ '. ' ~ ('Its' if _n == 1 else 'Their') ~ ' schedules will fail, or answer without that data, until you sign in again.',
+       cta_label='Reconnect',
+       cta_href=(lapsed_connections[0].href if _n == 1 else '/me/connections'),
+       id='act-conn-card') }}
+  {% endif %}
+
+  {#- Two of the Show filter's counts, disjoint by construction: a paused
+      schedule's own switch is off; one held by a draft is enabled and its
+      AGENT is not finished. Different fixes, so different options. -#}
+  {% set _paused = schedules | rejectattr('enabled') | list %}
+  {% set _draft = schedules | selectattr('enabled') | selectattr('agent_is_draft') | list %}
+
+  {# ── Search · Filter · Sort ─────────────────────────────────────────────
+     The shared `.fbar` toolbar (/chats, /library), driven client-side by
+     filter_toolbar.js off each row's data-* attributes — no round trips. Even
+     over six rows: the toolbar is what makes this a LIST page like its
+     siblings rather than a table with its own conventions, and a page that
+     changes shape when a seventh schedule arrives is one nobody can learn.
+
+     Facets, and why only these:
+       Show   — ONE OF: the state a reader arrives asking about. "Needs you"
+                is the one that pays for the menu; the rest are the Last run
+                column's own vocabulary. A row carries every state true of it
+                (`data-state="all|attention|succeeded"`), so a schedule whose
+                newest run succeeded over an unseen failure is found under both.
+       Agent  — the one dimension that grows without bound. Rendered only when
+                there are two agents to tell apart.
+     No scope segments, no view toggle: nothing here is an alternative to
+     anything, and a schedule is a row, not a tile. #}
+  {%- set _st_attention = schedules | selectattr('attention_count') | list -%}
+  {%- set _st_failed = schedules | selectattr('last_run') | selectattr('last_run.status', 'equalto', 'failed') | list -%}
+  {%- set _st_running = schedules | selectattr('last_run') | selectattr('last_run.status', 'in', ['running', 'queued']) | list -%}
+  {%- set _st_succeeded = schedules | selectattr('last_run') | selectattr('last_run.status', 'equalto', 'succeeded') | list -%}
+  {%- set _st_options = [
+        ('all', 'All', schedules | length),
+        ('attention', 'Needs you', _st_attention | length),
+        ('failed', 'Failed last time', _st_failed | length),
+        ('running', 'Running or queued', _st_running | length),
+        ('succeeded', 'Succeeded', _st_succeeded | length),
+        ('paused', 'Paused', _paused | length),
+        ('draft', 'Held by a draft agent', _draft | length),
+        ('never', 'Hasn’t run yet', schedules | rejectattr('last_run') | rejectattr('last_dispatch_status') | list | length),
+        ('connection', 'Connection expired', schedules | selectattr('next_run_at') | selectattr('connection_issues') | list | length),
+      ] -%}
+  {%- set _agent_slugs = schedules | map(attribute='agent_slug') | unique | list -%}
+  <div class="fbar act-fbar fbar--ranked" role="group" aria-label="Search, filter and sort schedules">
+    <div class="fbar__search" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
+      <input type="search" id="act-search" placeholder="Search schedules…" autocomplete="off" aria-label="Search schedules by name, agent or prompt">
+    </div>
+    <div class="fbar-filter">
+      <button type="button" class="fbar-filter__btn" id="act-filter-btn" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
+        Filter
+        <span class="fbar-filter__n" hidden>0</span>
+      </button>
+      <div class="fbar-menu fbar-menu--cats" id="act-filter-menu" role="menu" aria-label="Filter schedules" hidden>
+        <p class="fbar-menu__title" id="act-state-label">Show</p>
+        {#- Radios: the states are alternatives to FILTER BY (one chosen at a
+            time), even though a row can carry several. `All` is the resting
+            value — every row carries it — so nothing chips until a reader
+            narrows. An option that would empty the list is not offered. -#}
+        <div class="act-viewsel" role="radiogroup" aria-labelledby="act-state-label">
+          {% for key, label, n in _st_options %}{% if key == 'all' or n %}
+          <label class="fbar-menu__opt">
+            <input type="radio" name="act-state" data-facet="state" value="{{ key }}"{% if key == 'all' %} checked{% endif %}>
+            <span class="fbar-menu__opt-text">{{ label }}</span>
+            <span class="fbar-menu__opt-n" data-opt-count="{{ key }}">{{ n }}</span>
+          </label>
+          {% endif %}{% endfor %}
+        </div>
+        {% if _agent_slugs | length > 1 %}
+        <div class="fbar-cat" data-cat="agent">
+          <button type="button" class="fbar-cat__btn" aria-haspopup="true" aria-expanded="false">
+            <span class="fbar-cat__label">Agent</span>
+            <span class="fbar-cat__end">
+              <span class="fbar-cat__n" data-cat-count="agent" hidden>0</span>
+              <svg class="fbar-cat__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </button>
+          <div class="fbar-cat__pop" hidden>
+            {% for slug in _agent_slugs %}{% set _rows = schedules | selectattr('agent_slug', 'equalto', slug) | list %}
+            <label class="fbar-menu__opt"><input type="checkbox" data-facet="agent" value="{{ slug }}"><span class="fbar-menu__opt-text">{{ agent_label(_rows[0].agent_kind, _rows[0].agent_name) }}</span><span class="fbar-menu__opt-n">{{ _rows | length }}</span></label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        <div class="fbar-menu__foot">
+          <button type="button" data-fbar-clear>Clear</button>
+          <button type="button" data-fbar-done>Done</button>
+        </div>
+      </div>
+    </div>
+    {#- Four orders the table can actually be read in. Rows that need you stay
+        on top through every one of them (`pinFirst` in agent_schedules.js):
+        that band is the table's SHAPE, the reason the badge sent anyone here,
+        not one order among several. -#}
+    <div class="fbar-select" id="act-sortwrap">
+      <select id="act-sort" class="ds-dropdown-native" aria-label="Sort schedules">
+        <option value="next_asc">Next run, soonest</option>
+        <option value="last_desc">Last run, newest</option>
+        <option value="name_asc">Name A–Z</option>
+        <option value="agent_asc">Agent A–Z</option>
+      </select>
+      {{ ds.dropdown(
+        id='act-sort-dd', target='act-sort',
+        aria_label='Sort schedules', selected='next_asc',
+        options=[
+          {'value': 'next_asc', 'label': 'Next run, soonest'},
+          {'value': 'last_desc', 'label': 'Last run, newest'},
+          {'value': 'name_asc', 'label': 'Name A–Z'},
+          {'value': 'agent_asc', 'label': 'Agent A–Z'},
+        ],
+      ) }}
+    </div>
+    {#- "New schedule" — a schedule is made in its agent's builder (one form,
+        one set of rules), so this is a door, not a second editor. One agent:
+        straight there, the add form focused. Several: pick which, drafts
+        marked (a draft's schedules wait until it is marked ready). -#}
+    {% if owner_agents %}
+    <div class="act-new-wrap">
+      <button type="button" class="cc-btn cc-btn--primary act-new" id="act-new-btn" aria-haspopup="true" aria-expanded="false" aria-controls="act-new-menu">
+        <span>+ New schedule</span>
+        <svg class="act-new__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      {#- Always a menu, even with one agent: the other way to a new schedule
+          is an agent that does not exist yet, and a reader who wants one for
+          a new job should not have to leave for the Agents tab to find that. -#}
+      <div class="fbar-menu act-new-menu" id="act-new-menu" role="menu" aria-label="Choose the agent it runs" hidden>
+        <p class="fbar-menu__title">Run on which agent?</p>
+        {% for a in owner_agents %}
+        <a class="act-new-agent" role="menuitem" href="/agents?open={{ a.id }}&amp;new_schedule=1">
+          <span class="agent-mark agent-mark--{{ a.kind }}" aria-hidden="true">
+            {%- if a.initials -%}{{ a.initials }}
+            {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+            {%- endif -%}
+          </span><span class="act-new-agent__name">{{ agent_label(a.kind, a.name) }}</span>{% if a.status == 'draft' %}<span class="act-empty-agent__draft">Draft</span>{% endif %}
+        </a>
+        {% endfor %}
+        <div class="act-new-menu__sep" role="separator"></div>
+        <a class="act-new-agent act-new-agent--build" role="menuitem" href="/agents?new=1">
+          <span class="act-new-agent__plus" aria-hidden="true"><svg><use href="#plus"/></svg></span>
+          <span class="act-new-agent__name">Build a new agent<small>Add its schedule once it’s ready</small></span>
+        </a>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  {#- Applied filters as chips on the toolbar's second row, the Library's
+      arrangement: a chip describes what the toolbar did and sits under it.
+      The count describes the list and sits above the list. Hidden until a
+      filter is applied. #}
+  <div class="fbar-chips act-chips" id="act-chips" hidden></div>
+  <div class="act-listhead" data-attention-total="{{ attention_total or 0 }}">
+    <span class="act-count" id="act-count">{{ schedules | length }} schedule{{ '' if schedules | length == 1 else 's' }}</span>
+  </div>
+  {{ state.panel('nothing_found', 'No schedules match',
+                 body='Try a shorter search, or take a filter off above.',
+                 cta_label='Clear search and filters', cta_attrs='data-fbar-reset',
+                 id='act-noresults', hidden=True) }}
+
+  <div class="data-table-wrap act-table-wrap" data-runs-available="{{ '1' if runs_available else '0' }}" data-viewer-admin="{{ '1' if _viewer_admin else '0' }}">
+    <table class="ds-table act-table">
+      <thead>
+        <tr>
+          <th scope="col">Schedule</th>
+          <th scope="col">Cadence</th>
+          <th scope="col">Next run</th>
+          <th scope="col">Last run</th>
+          <th scope="col" aria-label="Actions"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in schedules %}
+        {#- `needs_attention` is DERIVED (failed or asking, and not yet
+            acknowledged), so it clears when someone dismisses the run while
+            the run itself stays failed. That is the distinction the count
+            depends on: the tab's number and these dots are the same set. -#}
+        {#- ANY unseen failure of this schedule, not only its newest run — see
+            the note in `act_last_run`. -#}
+        {% set _needs = s.attention_count > 0 %}
+        {#- Dimmed for the same reason a paused row is: it is not going to run.
+            WHY differs, and the Next run cell is where that is said. -#}
+        <tr class="act-row{% if not s.enabled or s.agent_is_draft %} act-row--paused{% endif %}{% if _needs %} act-row--attn{% endif %}"
+            data-schedule-id="{{ s.id }}"
+            {#- What the toolbar filters and sorts by (filter_toolbar.js).
+                `data-item-id` pairs this row with its runs panel below
+                (`data-parent-id`) so a sort moves them together; `data-state`
+                is every state true of the row, `all` included, so the resting
+                "All" option matches everything; `data-attn` is the sort's
+                pinFirst. Search covers the prompt: "the one that reconciles
+                revenue" is how people remember a schedule. -#}
+            data-item-id="{{ s.id }}"
+            data-search="{{ (s.name ~ ' ' ~ agent_label(s.agent_kind, s.agent_name or '') ~ ' ' ~ (s.prompt or '')) | lower }}"
+            data-state="all{% if _needs %}|attention{% endif %}{% if s.last_run and s.last_run.status == 'failed' %}|failed{% endif %}{% if s.last_run and s.last_run.status in ['running', 'queued'] %}|running{% endif %}{% if s.last_run and s.last_run.status == 'succeeded' %}|succeeded{% endif %}{% if not s.enabled %}|paused{% endif %}{% if s.enabled and s.agent_is_draft %}|draft{% endif %}{% if not s.last_run and not s.last_dispatch_status %}|never{% endif %}{% if s.next_run_at and s.connection_issues %}|connection{% endif %}"
+            data-agent="{{ s.agent_slug }}"
+            data-agent-name="{{ agent_label(s.agent_kind, s.agent_name or '') | lower }}"
+            data-name="{{ s.name | lower }}"
+            data-next="{{ s.next_run_at or '9999' }}"
+            data-last="{{ s.last_run.started_at if s.last_run else '' }}"
+            {% if _needs %}data-attn="1"{% endif %}
+            {#- "Connection expired" is the set of rows whose NEXT RUN will hit
+                the lapsed connection — the rows that carry the Reconnect note
+                and the ones the card above counts. A paused schedule or a
+                draft's is not about to run into it, so it is not in the set. -#}
+            {% if s.next_run_at and s.connection_issues %}data-connection-name="{{ s.connection_issues[0].name }}" data-connection-href="{{ s.connection_issues[0].href }}"{% endif %}
+            {% if _needs %}data-needs-attention="1" data-attention-count="{{ s.attention_count }}" data-attention-run-ids="{{ s.attention_run_ids | join(',') }}"{% endif %}
+            data-agent-slug="{{ s.agent_slug }}"
+            {#- The schedule's OWN switch, which is NOT the same question as
+                whether the row is dimmed: a row held back because its agent is
+                a draft is dormant too, and its switch is still on. The menu
+                offers Pause/Resume off this, so reading the visual class
+                instead offered "Resume" on a schedule that was never paused. -#}
+            data-enabled="{{ 1 if s.enabled else 0 }}"
+            {#- What the Last run column already rendered. The opened body
+                fetches its own history, and the two must never contradict
+                each other: an empty list under a row that just said
+                "Succeeded 4d ago" is a failure to READ the history, not
+                evidence the schedule never ran. -#}
+            {% if s.last_run %}data-has-run="1" data-last-run-id="{{ s.last_run.id }}"{% endif %}
+            data-run-count="{{ s.run_count or 0 }}"
+            data-agent-id="{{ s.agent_id }}">
+          <td>
+            <div class="act-sched">
+            <button type="button" class="act-open" aria-expanded="false"
+                    aria-controls="act-runs-{{ s.id }}"
+                    {# The agent's NAME is hidden at narrow widths (its mark
+                       stays), so the control that opens the row has to carry it
+                       — for a hover and for a screen reader, which the mark is
+                       hidden from. #}
+                    title="{{ s.name }} — {{ agent_label(s.agent_kind, s.agent_name) }}"
+                    aria-label="{{ s.name }}, agent {{ agent_label(s.agent_kind, s.agent_name) }}{% if _needs %}, needs you{% endif %} — show recent runs"
+                    {% if not runs_available %}disabled title="Run history isn’t available on this deployment"{% endif %}>
+              {#- The end of the trail the rail badge starts. A dot, not a
+                  pill: the row already says "Failed" in the status column, so
+                  a second word would repeat it — what this adds is that nobody
+                  has SEEN it yet, which is exactly what the count counts. Same
+                  affordance as an unread marker, for the same reason. -#}
+              <span class="act-attn-dot" aria-hidden="true"></span>
+              <svg class="act-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              {# The agent mark that shipped with agent identity in chat — same
+                 component and the same three registers, so an agent looks the
+                 same wherever it appears. The glyph branch is not decoration:
+                 the DEFAULT agent has no monogram (a derived one would read
+                 "DE", for a word nothing displays), and a name that yields no
+                 letters at all would otherwise be an empty coloured tile. #}
+              <span class="agent-mark agent-mark--{{ s.agent_kind }}" aria-hidden="true">
+                {%- if s.agent_initials -%}{{ s.agent_initials }}
+                {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+                {%- endif -%}
+              </span>
+              <span class="act-name">{{ s.name }}</span>
+            </button>
+            {#- The agent is a LINK, outside the disclosure button (a link
+                inside a button is not markup anyone can operate). It lands on
+                the agent's builder, where the schedule is edited — the row
+                menu's "Edit schedule" goes to the same place, and a name that
+                looks like the way there and is not gets clicked anyway. -#}
+            <a class="act-agent" href="/agents?open={{ s.agent_id }}&amp;section=schedules"
+               title="Open {{ agent_label(s.agent_kind, s.agent_name) }} in the builder, at its schedules">{{ agent_label(s.agent_kind, s.agent_name) }}</a>
+            </div>
+          </td>
+          {#- The cadence as a person says it, with the stored expression as
+              its tooltip (and still a `code` chip when there is no plainer
+              way to say it). `data-act-cadence` lets the script add the
+              reader's own time beside a UTC one. -#}
+          <td>{% if s.schedule_label and s.schedule_label != s.schedule %}<span class="act-cadence-label" title="{{ s.schedule }}" data-act-cadence>{{ s.schedule_label }}</span>{% else %}<code class="act-cadence">{{ s.schedule }}</code>{% endif %}</td>
+          <td class="act-when">
+            {%- if s.next_run_at -%}
+              <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when data-act-next>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
+              {#- The run is going to happen AND it is going to hit a source the
+                  owner's sign-in to has lapsed. Said in the cell that promises
+                  the run — a confident "in 6h" over a run that cannot use its
+                  data is the one thing this page exists not to do. -#}
+              {#- The fix lives ONCE, on the card above the table, for every
+                  lapsed sign-in. A row repeats a link only for what the card
+                  does not list: a connection never set up (`not_connected`),
+                  whose way out is Connect, not Reconnect. -#}
+              {%- if s.connection_issues | length == 1 %}{% set c = s.connection_issues[0] %}
+              <span class="act-conn-note"><span class="act-conn-note__txt">{{ 'Connection to ' ~ c.name ~ ' expired' if c.kind == 'expired' else c.name ~ ' not connected' }}</span>{% if c.kind != 'expired' %} · <a class="act-conn-note__fix" href="{{ c.href }}">Connect</a>{% endif %}</span>
+              {%- elif s.connection_issues | length > 1 %}
+              {#- Several at once: one line, to My connections as a whole —
+                  a stack of one line per connection turned the row into a
+                  paragraph, and the card above names each of them. -#}
+              <span class="act-conn-note" title="{{ s.connection_issues | map(attribute='name') | join(', ') }}"><span class="act-conn-note__txt">{{ s.connection_issues | length }} connection{{ 's' if s.connection_issues | length != 1 }} {{ 'expired' if s.connection_issues | selectattr('kind', 'equalto', 'expired') | list | length == s.connection_issues | length else 'unavailable' }}</span>{% if s.connection_issues | rejectattr('kind', 'equalto', 'expired') | list %} · <a class="act-conn-note__fix" href="/me/connections">Connect</a>{% endif %}</span>
+              {%- endif -%}
+            {%- elif not s.enabled -%}
+              <span class="act-muted">Paused</span>
+            {%- elif s.agent_is_draft -%}
+              {#- Says what is true AND what fixes it. Without this the row
+                  showed a confident "in 2h" for a run the sweep refuses to
+                  dispatch, which is the one thing this page exists not to
+                  do. -#}
+              {#- Two lengths of the same fact. "Agent is a draft" is ~3x the
+                  width of "in 3h", and this table already overflows a phone —
+                  so at the narrow breakpoint the long form was pushing the
+                  LAST RUN column, the one that answers "did anything break",
+                  further off the right edge. The short form is the register
+                  the column already speaks in ("Paused"), and the full
+                  explanation stays on the title either way. -#}
+              <span class="act-muted" title="{{ agent_label(s.agent_kind, s.agent_name) }} is still a draft, so Agnes won’t run it unattended. Mark it Ready in the agent builder and this schedule resumes on its own."><span class="act-wide">Agent is a draft</span><span class="act-narrow">Draft</span></span>
+            {%- else -%}
+              <span class="act-muted">—</span>
+            {%- endif -%}
+          </td>
+          <td>{{ act_last_run(s, runs_available) }}</td>
+          <td class="act-actions"><span class="act-menu-slot"></span></td>
+        </tr>
+        <tr class="act-runs" id="act-runs-{{ s.id }}" data-parent-id="{{ s.id }}" hidden>
+          <td colspan="5"><div class="act-runs-inner">
+            {#- What the schedule DOES, first. The name is a label the owner
+                chose; the prompt is the instruction the agent is actually
+                given, and it appeared nowhere on this page — a reader looking
+                at a failed "Morning delivery check" had to open the builder to
+                learn what it had been trying to do. -#}
+            {#- One line, however long the prompt: this is a history, not the
+                editor, and a paragraph here pushed the runs — the reason the
+                row was opened — below the fold. "More" appears only when the
+                line is actually cut (agent_schedules.js measures it) and
+                unfolds it in place; the full text is also the tooltip. -#}
+            <p class="act-prompt" title="{{ s.prompt }}"><span class="act-prompt-k">Asks the agent to</span><span class="act-prompt-t">{{ s.prompt }}</span><button type="button" class="act-prompt-more" data-act-prompt-more aria-expanded="false" hidden>More</button></p>
+            <div data-act-runs-body>Loading…</div>
+          </div></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/filter_toolbar.js') }}" defer></script>
+<script src="{{ static_url('js/components/cadence_time.js') }}" defer></script>
+<script src="{{ static_url('js/components/run_status.js') }}" defer></script>
+<script src="{{ static_url('js/agent_schedules.js') }}" defer></script>
+{% endblock %}

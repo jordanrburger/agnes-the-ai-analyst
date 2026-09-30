@@ -256,6 +256,17 @@ def _humanbytes(value, precision: int = 2) -> str:
 
 templates.env.filters["humanbytes"] = _humanbytes
 
+# Knowledge-graph names and type labels, said the same way on the collection
+# page's Facts section and a file's graph card (TEAG-237): `client:northwind`
+# reads "Northwind", a `person` type counted twice reads "2 people".
+from app.web.file_graph_view import humanize_key as _graph_key_label  # noqa: E402
+from app.web.file_graph_view import humanize_slug as _graph_name  # noqa: E402
+from app.web.file_graph_view import plural_label as _graph_type_label  # noqa: E402
+
+templates.env.filters["graph_name"] = _graph_name
+templates.env.filters["graph_type_label"] = _graph_type_label
+templates.env.filters["graph_key_label"] = _graph_key_label
+
 
 def _expiry_date_input(value: object) -> str:
     """An artifact's stored ``expires_at`` (the exclusive UTC boundary
@@ -407,6 +418,40 @@ templates.env.globals["pager_href"] = _pager_href
 # URLs even on routes that build a minimal context (e.g. the studio pages).
 # Without this, base_ds.html emits <link href=""> and the page renders unstyled.
 templates.env.globals["static_url"] = _static_url
+
+
+def _agent_attention_count(user: dict | None) -> int:
+    """Unacknowledged agent runs that need this caller — failures today, and
+    parked questions once those are persisted.
+
+    Reads the same `list_attention_for_owner` predicate `GET /api/v1/agent-runs/
+    attention` serves, so the rail's number and the page it leads to can never
+    disagree.
+
+    Returns 0 for every reason it might not be answerable — agent profiles
+    switched off, `agent_runs` unavailable on a DuckDB-backed instance, or the
+    read simply failing. A badge is a claim that something needs you, and one
+    that might be wrong is worse than no badge: it trains the reader to ignore
+    the real one.
+    """
+    if not user or not get_agent_profiles_enabled():
+        return 0
+    try:
+        from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+        return int(agent_runs_repo().count_attention_for_owner(user["id"]))
+    except RequiresPostgresBackend:
+        # The frozen DuckDB backend cannot record runs. An ordinary state, not
+        # a fault — every instance on that backend hits it on every page.
+        logger.debug("rail: agent attention count needs the Postgres backend")
+        return 0
+    except Exception:
+        # Anything else — a dead pool, a half-applied migration, a timeout —
+        # produces a permanently-zero badge. The badge's whole premise is that
+        # a nightly failure finds you, so "the badge is broken" must not be the
+        # one failure nobody is told about.
+        logger.warning("rail: agent attention count failed", exc_info=True)
+        return 0
 
 
 def _data_apps_nav_enabled() -> bool:
@@ -1881,85 +1926,13 @@ async def me_connections_page(
     vault-backed per-user secrets table — same card, a Connect/Disconnect
     button in place of the paste-field (template branches on
     ``s.auth_kind``)."""
-    from app.api.mcp_passthrough import _visible_passthrough_tools
-    from app.markdown_render import render_safe
-    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo, per_user_secrets_repo
+    from app.services.per_user_connections import connection_statuses
+    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo
 
-    granted_ids = {t["source_id"] for t in _visible_passthrough_tools(user)}
-    # Caller-relative (`granted_ids`) and source-level (`sourced_ids`) are two
-    # different questions, and the card needs both: "this source has no tools
-    # yet" is a property of the source, while "no tools are granted to me" is a
-    # property of the viewer. They coincide for an admin, which is how the
-    # conflation survived — for a revoked non-admin, whose card this PR
-    # deliberately keeps visible, it told them the source was unfinished rather
-    # than that they had lost access (Devin Review on #1167).
-    from src.repositories import tool_registry_repo
-    from src.repositories.tool_registry import PASSTHROUGH
-
-    sourced_ids = {t["source_id"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True)}
     caller_is_admin = is_user_admin(user["id"], conn)
-    sources = []
-    for src in mcp_sources_repo().list_all(enabled_only=True):
-        if (src.get("scope") or "shared").lower() != "per_user":
-            continue
-        is_oauth = (src.get("auth_method") or "").lower() == "oauth"
-        if is_oauth:
-            from app.api.mcp_policy import oauth_connection_usable
-
-            token_row = mcp_user_oauth_tokens_repo().get(src["id"], user["id"])
-            # Same validity rule the server enforces at call time — a lapsed,
-            # unrenewable token must show Connect, not a green Connected pill
-            # (Devin Review on #1130).
-            has_secret = oauth_connection_usable(src["id"], user["id"])
-            # `stored` diverges from `has_secret` exactly for a lapsed,
-            # unrenewable token: not usable, but the row still exists and the
-            # user must be able to Disconnect it (Devin Review on #1130).
-            stored = token_row is not None
-            updated_at = token_row["updated_at"].isoformat() if token_row and token_row.get("updated_at") else None
-            expires_at = token_row["expires_at"].isoformat() if token_row and token_row.get("expires_at") else None
-        else:
-            has_secret = per_user_secrets_repo().has(src["id"], user["id"])
-            stored = has_secret
-            updated_at = per_user_secrets_repo().get_updated_at(src["id"], user["id"])
-            expires_at = None
-        # Visibility: granted tools, OR the caller's own stored credential
-        # (a connection you made must never be invisible — you need Test /
-        # Disconnect), OR admin (the register → connect → introspect
-        # bootstrap happens before any tools exist; hiding the source made
-        # a fresh connect look like nothing happened — UX round on #1130).
-        if src["id"] not in granted_ids and not stored and not caller_is_admin:
-            continue
-        sources.append(
-            {
-                "id": src["id"],
-                "name": src["name"],
-                "transport": src.get("transport"),
-                "hint_html": render_safe(src.get("connect_hint")),
-                "auth_kind": "oauth" if is_oauth else "secret",
-                "has_secret": has_secret,
-                "stored": stored,
-                "has_tools": src["id"] in granted_ids,
-                "source_has_tools": src["id"] in sourced_ids,
-                # One definition for "this viewer has authority here", used by
-                # every control whose endpoint calls `_require_source_grant`
-                # unconditionally — Connect/Reconnect, Test, and the paste
-                # field + Save. Deciding that per control is what let the same
-                # dead-end bug be reported three separate times on this PR;
-                # Disconnect/Remove stay outside it because their own-credential
-                # carve-out means they work without a grant.
-                "can_act": src["id"] in granted_ids or caller_is_admin,
-                "updated_at": updated_at,
-                "expires_at": expires_at,
-            }
-        )
-    # Both banners render only fixed text: connect_error arrives as a short
-    # code mapped through CONNECT_ERROR_MESSAGES (unknown → generic fallback),
-    # and connected only renders when the caller really has a stored OAuth
-    # connection for that id — a crafted link can never put its own words in
-    # an Agnes banner. Checked against the token row, NOT this page's
-    # tool-derived source list: a freshly registered source has no tools yet
-    # and the admin's post-connect banner must still show (Devin Review on
-    # #1130).
+    # The same assembly /agents/schedules reads to warn about a lapsed
+    # connection before a run hits it — see app/services/per_user_connections.
+    sources = connection_statuses(user, is_admin=caller_is_admin)
     from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
 
     error_code = request.query_params.get("connect_error") or ""
@@ -3508,6 +3481,7 @@ async def agents_page(
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
     from app.instance_config import get_agent_inbound_triggers_enabled
+    from app.services.agent_activity import attention_by_agent
 
     ctx = _build_context(
         request,
@@ -3515,9 +3489,141 @@ async def agents_page(
         knowledge_sources=knowledge_sources,
         chat_enabled=chat_enabled,
         can_chat_here=can_chat_here,
+        active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        # Which cards to mark "N schedules need you" — the rail badge's number,
+        # split by agent (decision D2 of the scheduled-agents UX plan: the
+        # badge lands here, so this page has to show where the problem is).
+        agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
+        daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
+    """The per-person daily spend cap and the viewer's spend against it, for
+    the builder's Boundaries section.
+
+    That cap (`chat.daily_anthropic_spend_usd`) is what stops a person
+    building an agent — the builder's preview and conversation are chat turns
+    keyed on them — yet no page named it, so a refusal read as coming from a
+    limit the page said was "No cap". The value is the RUNNING config the
+    send gate enforces (read once at boot, like the gate's), not the overlay
+    an admin may have saved since. `None` when this process has no readable
+    chat config; a cap of `0` is off and is not metered, exactly as the gate
+    skips it; a failed read keeps the cap and drops the figure, because a
+    courtesy readout must not take the page down. The figure is a page-load
+    snapshot: the page redraws it as reached when the gate refuses a turn
+    (`agnes:daily-limit-reached`, js/components/builder_preview.js).
+    """
+    raw_cap = getattr(getattr(request.app.state, "chat_config", None), "daily_anthropic_spend_usd", None)
+    try:
+        cap = float(raw_cap)
+    except (TypeError, ValueError):
+        return None
+    if cap <= 0:
+        return {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
+    spent: float | None = None
+    # Taken BEFORE the read: the counter is keyed on the UTC date at read
+    # time, so a read that straddles midnight must be dated to the earlier
+    # day — the page then drops it as stale — never to the new day, which
+    # would pass yesterday's balance off as today's for the rest of the day.
+    as_of = datetime.now(UTC)
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is not None and email:
+        from app.chat import manager as chat_manager
+
+        try:
+            spent = chat_manager.daily_spend_usd(repo, email)
+        except Exception:
+            logger.warning("agents page: daily spend read failed for %s", email, exc_info=True)
+    if spent is None:
+        return {"daily_cap_usd": cap, "spent_today_usd": None, "limit_reached": None, "as_of": None}
+    return {
+        "daily_cap_usd": cap,
+        # Cents are for display only. Whether the limit is reached is decided
+        # on the unrounded figure with the gate's own comparison: $7.496 of a
+        # $7.50 cap reads "$7.50" and is still admitted.
+        "spent_today_usd": round(spent, 2),
+        "limit_reached": spent >= cap,
+        # The day the figure belongs to — the counter clears at midnight UTC,
+        # so a tab left open past it must stop showing yesterday's spend.
+        "as_of": as_of.isoformat(timespec="seconds"),
+    }
+
+
+def _connection_statuses_or_none(user: dict) -> list[dict] | None:
+    """The owner's per-user connections for the schedules view's lapsed-
+    connection warning — or None when that read fails, so a broken
+    connections read costs the warning and never the page."""
+    try:
+        from app.services.per_user_connections import connection_statuses
+
+        return connection_statuses(user)
+    except Exception:
+        logger.exception("/agents/schedules: reading per-user connections failed")
+        return None
+
+
+@router.get("/agents/schedules", response_class=HTMLResponse)
+async def agents_activity_page(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Schedules — what the caller has scheduled, and how it has been going.
+
+    The second tab on /agents. The builder answers "what should this agent
+    be"; this answers "what has been happening", which is a different question
+    asked at a different time, and — unlike the builder — one that spans every
+    agent at once. Someone arriving in the morning asks "did anything break
+    overnight", not "how is agent number four".
+
+    SERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the
+    same assembly `GET /api/v1/agent-schedules` serves, so the first paint is
+    already the answer rather than a spinner over a fetch. Run history for one
+    schedule loads on demand when a row is opened (`agent_schedules.js`), which
+    is the only part that is worth a round trip.
+    """
+    if not get_agent_profiles_enabled():
+        return RedirectResponse("/", status_code=302)
+
+    from app.services.agent_activity import owner_agents, owner_schedules
+
+    owner_agent_rows: list[dict] = []
+    try:
+        activity = owner_schedules(user["id"], connections=_connection_statuses_or_none(user))
+        rows, runs_available, failed = activity.rows, activity.runs_available, False
+        lapsed_connections = activity.lapsed_connections
+        attention_total = activity.attention_total
+        # Which agent a schedule can go on: the empty state's door, and the
+        # toolbar's "New schedule" once there are rows. One small read.
+        owner_agent_rows = owner_agents(user["id"])
+    except Exception:
+        # The page still renders — as the `failed` state, never as an empty
+        # one. Collapsing a failed read into "you have nothing scheduled" is
+        # the exact confusion `macros/_state.html` exists to prevent.
+        logger.exception("/agents/schedules: assembling the schedule list failed")
+        rows, runs_available, failed = [], False, True
+        attention_total = 0
+        lapsed_connections = []
+
+    ctx = _build_context(
+        request,
+        user=user,
+        schedules=rows,
+        runs_available=runs_available,
+        # The page's own count of what it lists — the same predicate the rail
+        # badge reads, taken from the same assembly as the rows, so the
+        # sentence and the table cannot disagree.
+        attention_total=attention_total,
+        # Connections that used to work and no longer do — a warning BEFORE
+        # the next run fails on them, with Reconnect one click away.
+        lapsed_connections=lapsed_connections,
+        owner_agents=owner_agent_rows,
+        load_failed=failed,
+        active_tab="schedules",
+    )
+    return templates.TemplateResponse(request, "agents_schedules.html", ctx)
 
 
 @router.get("/skills", response_class=HTMLResponse)
@@ -4907,28 +5013,31 @@ async def catalog_package_detail(
     return templates.TemplateResponse(request, "catalog_package_detail.html", ctx)
 
 
-@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
-async def library_file_detail(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """One file inside a collection — its own detail page.
+def _refuse_restricted_principal(user: Any, detail: str) -> None:
+    """404 for a restricted principal (a live agent or co-session token).
+    It is not a user dict, and the Library's collection and file pages are a
+    person's view: it gets the same answer as no access instead of a 500 on
+    `user["id"]`."""
+    from app.auth.session_principal import PRINCIPAL_TYPES
 
-    A single-file artifact IS its collection, so it keeps using
-    ``/library/{slug}``; this route serves the files *inside* a folder, which
-    previously had no page of their own. Reachable by anyone who can reach the
-    parent collection OR who holds a grant on the file itself (per-file
-    sharing), so a file shared out of a folder is actually openable.
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail=detail)
 
-    404 for missing AND for no-access, matching the collection contract, so the
-    URL space can't be probed.
-    """
+
+def _resolve_library_file(
+    slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyConnection
+) -> tuple[dict, dict, bool, bool]:
+    """``(collection, file, is_admin, can_parent)`` for one file page, or a
+    404 — for a missing file AND for one the caller cannot open, so the URL
+    space cannot be probed. Open to anyone who can reach the parent
+    collection OR holds a grant on the file itself (per-file sharing).
+    ``can_parent`` False therefore means "reached through the file's own
+    share", which the graph card needs to know (TEAG-237). Shared by the page
+    and its lazy fragments so they can never disagree about who may look."""
     from app.auth.access import can_access_collection
     from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+
+    _refuse_restricted_principal(user, "file_not_found")
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
@@ -4949,6 +5058,32 @@ async def library_file_detail(
             file_granted = False
     if not (can_parent or file_granted):
         raise HTTPException(status_code=404, detail="file_not_found")
+    return col, row, is_admin, can_parent
+
+
+@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
+async def library_file_detail(
+    slug: str,
+    file_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One file inside a collection — its own detail page.
+
+    A single-file artifact IS its collection, so it keeps using
+    ``/library/{slug}``; this route serves the files *inside* a folder, which
+    previously had no page of their own. Reachable by anyone who can reach the
+    parent collection OR who holds a grant on the file itself (per-file
+    sharing), so a file shared out of a folder is actually openable.
+
+    404 for missing AND for no-access, matching the collection contract, so the
+    URL space can't be probed.
+    """
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import visibility_for
+
+    col, row, is_admin, _can_parent = _resolve_library_file(slug, file_id, user, conn)
 
     size = row.get("size_bytes")
     # A file inside a source-managed collection is a mirror of something at the
@@ -4979,6 +5114,14 @@ async def library_file_detail(
         # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
         source_managed_by=managing_name,
+        # The graph card (TEAG-237) is fetched after paint, like the
+        # collection page's Facts section; unset when the graph is off or the
+        # backend is DuckDB, so there is no placeholder either.
+        facts_lazy_url=(
+            f"/library/{quote(col['slug'], safe='')}/f/{quote(file_id, safe='')}/facts"
+            if _facts_repo_if_available() is not None
+            else None
+        ),
         # Publish button (plan Task 11, spec §13/§19) — only for the file
         # types an Artifact accepts, and only when the feature is on;
         # the endpoint itself (`POST /api/collections/{id}/files/{fid}/
@@ -4987,6 +5130,65 @@ async def library_file_detail(
         artifacts_enabled=_artifacts_nav_enabled(),
     )
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
+
+
+@router.get("/library/{slug}/f/{file_id}/facts", response_class=HTMLResponse)
+def library_file_graph_section(
+    slug: str,
+    file_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The file page's "Knowledge graph" card (what the graph learned from
+    this file), fetched after paint (TEAG-237). The file-scoped twin of
+    `library_graph_section`, with the same contract: an EMPTY body when the
+    graph is off, the backend is DuckDB, the read fails, or there is nothing
+    to say about this file (an uploaded file the graph never looks at), so
+    the client removes the placeholder and no empty shell is left behind.
+
+    Same gate as the page (`_resolve_library_file`). A caller who reached the
+    file through its own share rather than its collection is told so to the
+    repository, which then reads this file's evidence (and only this file's)
+    for them — the decision recorded on TEAG-237.
+
+    Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
+    (`tests/test_event_loop_offload_guard.py`).
+    """
+    from app.web.file_graph_view import build_view, extraction_status
+
+    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
+    graph_repo_ = _facts_repo_if_available()
+    if graph_repo_ is None:
+        return HTMLResponse("")
+    try:
+        summary = graph_repo_.file_graph_summary(user, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
+    except Exception as e:
+        # A read-out on a page that already rendered: a graph that cannot
+        # answer costs the reader this card, never the page.
+        logger.warning("/library/%s/f/%s/facts: file graph summary failed: %s", slug, file_id, e)
+        return HTMLResponse("")
+
+    has_facts = (summary.get("total_nodes") or 0) + (summary.get("total_edges") or 0) > 0
+    status = extraction_status(collection_id=col["id"], file_id=file_id, has_facts=has_facts, is_admin=is_admin)
+    if status is None:
+        return HTMLResponse("")
+
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_admin,
+        collection=col,
+        file=row,
+        graph=build_view(summary, status=status),
+    )
+    template = (
+        "library_file_graph_section.html"
+        if request.headers.get("X-Requested-With") == "fetch"
+        else "library_file_graph_standalone.html"
+    )
+    return templates.TemplateResponse(request, template, ctx)
 
 
 # Facts section page size (spec §13.2 "Collection detail" — a paged per-fact
@@ -5333,6 +5535,7 @@ def library_detail(
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     # Return 404 for both "missing" and "access denied" so an unprivileged
     # caller can't distinguish the two and probe for collection existence
@@ -5566,6 +5769,7 @@ def library_graph_section(
     """
     from app.auth.access import can_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -6338,6 +6542,15 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
         "can_agent_profiles": get_agent_profiles_enabled(),
+        # How many of this caller's agent runs are waiting on them — a failed
+        # run, or (later) one that asked a question. Server-rendered onto the
+        # rail's Agents row so it is right in the FIRST paint: the whole point
+        # of the badge is that a nightly failure finds you, and a badge that
+        # only appears after a fetch settles is one you can miss on the way
+        # past. `agent_activity_attention` is 0 whenever it cannot be answered
+        # (agent profiles off, `agent_runs` unavailable, or the read failing) —
+        # a badge that cannot be trusted to be right is worse than none.
+        "agent_attention_count": _agent_attention_count(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -6602,6 +6815,17 @@ async def me_issues_page(
     )
 
 
+#
+# /admin/store/lint itself is flipped to the React shell (web/spa-routes.json,
+# "spa": true); ``spa_router`` is registered before ``web_router`` (app/main.py)
+# so it wins that path and this Jinja handler now only actually answers at
+# /_legacy/admin/store/lint, the parity gates' reference rendering — same
+# pattern as admin_mcp_sources_page above.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/lint",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/lint", response_class=HTMLResponse)
 async def store_lint_admin_page(
     request: Request,
@@ -6706,6 +6930,11 @@ async def studio_index(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/studio/suggestions",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/studio/suggestions", response_class=HTMLResponse)
 async def studio_suggestions_admin(
     request: Request,
@@ -6714,10 +6943,19 @@ async def studio_suggestions_admin(
     """Admin moderation queue for authoring-studio suggestions.
 
     Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-    path wins over the dynamic domain matcher.
+    path wins over the dynamic domain matcher. A React build exists for this
+    page (``web/src/routes/admin/studio/suggestions.tsx``) but its
+    ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+    is still what answers `/admin/studio/suggestions` in production; the
+    ``/_legacy`` mirror above is the pre-flip parity target every other route
+    in the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to ``spa: True`` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
+    307 default, so the two twins' status codes agree.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(request, "admin_studio_suggestions.html", _chrome_ctx(request, user))
 
 
@@ -12272,24 +12510,56 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
         logger.exception("/chats: listing shared sessions failed")
         shared_with_me = []
 
-    # Agent id → its name, so the Agent column reads as a name rather than an id.
-    # A session predating the v96 `agents` table (or forked as a co-session) has
-    # no agent_id at all; those rows say "Default agent", which is what ran them.
-    from src.repositories import agents_repo
+    # WHO answered, for each session's Agent column. Resolved through the shared
+    # `app.chat.agent_display` rather than a local read, because this page had
+    # the bug that module exists to prevent: it resolved names through
+    # `list_for_user`, which filters SOFT-DELETED agents out, so every
+    # conversation with a removed agent fell through to a "Default agent" label
+    # — a false claim about who answered, made out of a name the database still
+    # holds. `GET /api/chat/sessions` renders the same fact for the rail, and
+    # the two must not be able to disagree about it again.
+    from app.chat.agent_display import (
+        hidden_session_agent_ids,
+        resolve_agent_display,
+        unattended_session_ids,
+    )
 
-    agent_names: dict[str, str] = {}
-    try:
-        for a in agents_repo().list_for_user(user.get("id") or ""):
-            agent_names[a["id"]] = a.get("name") or "Agent"
-    except Exception:
-        logger.exception("/chats: resolving agent names failed")
+    # A /skills Preview's scratch session is machinery, not a conversation —
+    # its agent row is invisible everywhere else, and the session was the one
+    # place it leaked into the caller's own history. Resolved once for both
+    # lists rather than per row (this page reads archived sessions too, so the
+    # list is the longest one in the product).
+    # Which conversations nobody started — from the run's own trigger, not the
+    # surface. Empty where runs cannot be read, which is the honest answer.
+    _unattended = unattended_session_ids([s.id for s in own] + [s.id for s in shared_with_me])
+    _hidden = hidden_session_agent_ids(
+        user.get("id") or "",
+        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
+    )
+    if _hidden:
+        own = [s for s in own if s.agent_id not in _hidden]
+        shared_with_me = [s for s in shared_with_me if s.agent_id not in _hidden]
+
+    agent_display = resolve_agent_display(
+        user.get("id") or "",
+        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
+    )
+    # What the DEFAULT agent is called here, matching the rail's own answer
+    # (`.rail[data-brand-short]`, read by js/components/agent_mark.js).
+    brand_short = get_instance_brand_short()
 
     SURFACE_LABELS = {
         "web": "Web",
         "slack_dm": "Slack DM",
         "slack_thread": "Slack thread",
         "teams_dm": "Teams DM",
-        "api": "API",
+        # The TRANSPORT, said plainly. It is emphatically not "Automated":
+        # `agnes chat <slug>` opens a session on this surface too, so the
+        # label would tell someone the conversation they were typing in their
+        # terminal was machine-generated. Whether nobody started it is a
+        # different question, answered per row below from the run's own
+        # trigger.
+        "api": "CLI / API",
     }
 
     rows: list[dict] = []
@@ -12323,7 +12593,46 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
         # two dimensions into one OR-group is what made combinations like
         # "All + Shared" mean nothing.
         status = ["all", "archived" if archived else "active"]
-        agent_label = agent_names.get(s.agent_id or "", "Default agent")
+        # The default agent is called by the instance's own name — its row is
+        # literally named "Default", which answers "who am I talking to" with
+        # the mechanism. A REMOVED agent keeps the name its owner gave it and
+        # says that it is gone. A session with no agent at all (one predating
+        # the column, or a Preview's scratch identity) claims nothing rather
+        # than being attributed to the default agent, which is what it used to
+        # do and what made a deleted agent's chats lie about their author.
+        shown = agent_display.get(s.agent_id or "")
+        if shown is not None and not shown.name and not shown.is_default:
+            # Resolved and came back empty: we tried to read this agent and
+            # could not (`agent_display.UNRESOLVED`). Say so, rather than
+            # falling through to the default agent below — that would be a
+            # confident claim about who answered, assembled out of a failed
+            # query, which is the exact bug this resolver exists to prevent.
+            agent_label = "Agent unavailable"
+            agent_initials = ""
+            agent_kind = "none"
+        elif shown is None:
+            # No agent recorded. Before `chat_sessions.agent_id` existed there
+            # was one chat and it was this one, so "not recorded" and "the
+            # default agent" describe the same conversation — which is what
+            # this page said, deliberately, before the shared resolver existed.
+            # Saying "we do not know" instead is true of the COLUMN and false
+            # about the world, and it cost every pre-agents conversation its
+            # mark and grew a "Not recorded" bucket in the agent filter.
+            agent_label = brand_short
+            agent_initials = ""
+            agent_kind = "default"
+        elif shown.is_default:
+            agent_label = brand_short
+            agent_initials = ""
+            agent_kind = "default"
+        elif shown.deleted:
+            agent_label = f"{shown.name} · removed"
+            agent_initials = shown.initials
+            agent_kind = "gone"
+        else:
+            agent_label = shown.name
+            agent_initials = shown.initials
+            agent_kind = "named"
         updated = s.last_message_at or s.started_at
         title = (s.title or "").strip() or "Untitled chat"
         rows.append(
@@ -12333,8 +12642,18 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
                 "href": f"/chat?session={quote(s.id, safe='')}",
                 "agent_label": agent_label,
                 "agent_key": agent_label.lower(),
+                # The 20px mark, drawn here in Jinja and by
+                # js/components/agent_mark.js on the rail's copy of this list.
+                # `agent_initials` is empty for the default agent and for a name
+                # carrying no identity of its own — both render the glyph.
+                "agent_initials": agent_initials,
+                "agent_kind": agent_kind,
                 "surface": s.surface.value,
                 "surface_label": SURFACE_LABELS.get(s.surface.value, "Web"),
+                # Nobody was at the keyboard for this one. Its own fact, kept
+                # apart from the surface: the two answer different questions
+                # and conflating them mislabelled interactive CLI sessions.
+                "unattended": s.id in _unattended,
                 # No message count: it says nothing about WHICH conversation a
                 # row is, and as a column of small numbers it was the kind of
                 # furniture that made the list read as a table.

@@ -49,6 +49,7 @@ from app.instance_config import (
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
@@ -72,7 +73,10 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
-GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
+GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge_digests": get_knowledge_digests_ui_enabled,
+    "studio": get_studio_enabled,
+}
 CHROMES: Final = frozenset({"admin", "app"})
 
 # A dev-server value that is a plain http(s) origin (+ optional path), host

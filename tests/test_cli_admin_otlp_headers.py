@@ -92,3 +92,52 @@ def test_status_prints_presence_only(monkeypatch):
 def test_an_unknown_action_is_refused():
     result = runner.invoke(app, ["otlp-headers", "rotate"])
     assert result.exit_code == 2
+
+
+# -- `otlp-test` / `otlp-status` (TEAG-176) ---------------------------------
+
+
+def test_otlp_test_posts_and_reports_success(monkeypatch):
+    paths = []
+    ok = _resp(200, {"ok": True, "status_code": 200, "error": None, "duration_ms": 12, "endpoint_host": "c.example"})
+    monkeypatch.setattr(admin_usage, "api_post", lambda path, **kw: paths.append(path) or ok)
+    result = runner.invoke(app, ["otlp-test"])
+    assert result.exit_code == 0, result.output
+    assert paths == ["/api/admin/observability/otlp-test"]
+    assert "c.example accepted" in result.output
+
+
+def test_otlp_test_exits_1_when_the_collector_refused(monkeypatch):
+    refused = _resp(
+        200, {"ok": False, "status_code": 401, "error": "the collector answered HTTP 401", "duration_ms": 5}
+    )
+    monkeypatch.setattr(admin_usage, "api_post", lambda path, **kw: refused)
+    result = runner.invoke(app, ["otlp-test"])
+    assert result.exit_code == 1
+    assert "HTTP 401" in result.output
+
+
+def test_otlp_status_prints_the_policy_summary(monkeypatch):
+    body = {
+        "source": "instance",
+        "endpoint_host": "c.example",
+        "endpoint_refused": False,
+        "headers_set": True,
+        "headers_valid": True,
+        "content_export": {
+            "mode": "off",
+            "requested_mode": "full",
+            "placement": "",
+            "approved_by": "",
+            "approved_at": "",
+            "basis_recorded": False,
+            "workloads": [],
+            "warnings": ["content export requested without a recorded basis; exporting sizes only"],
+        },
+    }
+    monkeypatch.setattr(admin_usage, "api_get", lambda path, **kw: _resp(200, body))
+    result = runner.invoke(app, ["otlp-status"])
+    assert result.exit_code == 0, result.output
+    assert "source=instance endpoint_host=c.example" in result.output
+    assert "mode=off requested_mode=full" in result.output
+    assert "warning: content export requested" in result.output
