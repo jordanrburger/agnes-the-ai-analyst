@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
+import { DEFAULT_FILTERS } from '../../../features/store-submissions/types'
 import { createAppRouter } from '../../../router'
+import { Route } from './submissions'
 
 const PILOT = '/admin/store/submissions'
 
@@ -203,5 +205,25 @@ describe('StoreSubmissionsPage', () => {
       'GET /api/admin/store/submissions': () => json({ detail: 'boom' }, 500),
     })
     await screen.findByText('Failed to load: boom')
+  })
+})
+
+describe('validateSearch', () => {
+  const validate = Route.options.validateSearch as (raw: Record<string, unknown>) => object
+
+  it('omits absent or invalid keys instead of returning them as undefined', () => {
+    const out = validate({ status: '', limit: 'x', skip: 'nope', order: 'sideways' })
+    expect(Object.keys(out)).toEqual([])
+    expect({ ...DEFAULT_FILTERS, ...out }).toEqual(DEFAULT_FILTERS)
+  })
+
+  it('keeps defaults for every key the URL does not carry', () => {
+    const out = validate({ status: 'approved', limit: '900' })
+    expect(out).toEqual({ status: 'approved', limit: 500 })
+    expect({ ...DEFAULT_FILTERS, ...out }).toEqual({
+      ...DEFAULT_FILTERS,
+      status: 'approved',
+      limit: 500,
+    })
   })
 })
