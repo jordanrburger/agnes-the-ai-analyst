@@ -1081,6 +1081,30 @@
         "title": "ArtifactCommentCounts",
         "type": "object"
       },
+      "ArtifactCommentMention": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ArtifactCommentMention",
+        "type": "object"
+      },
       "ArtifactCommentReply": {
         "properties": {
           "artifact_title": {
@@ -1138,6 +1162,20 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactCommentMention"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions"
           },
           "thread_id": {
             "anyOf": [
@@ -1266,6 +1304,20 @@
               }
             ],
             "title": "Kind"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactCommentMention"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions"
           },
           "mine": {
             "anyOf": [
@@ -3499,6 +3551,57 @@
           "view"
         ],
         "title": "ArtifactListResponse",
+        "type": "object"
+      },
+      "ArtifactMentionablePeopleResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactMentionablePerson"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ArtifactMentionablePeopleResponse",
+        "type": "object"
+      },
+      "ArtifactMentionablePerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ArtifactMentionablePerson",
         "type": "object"
       },
       "ArtifactOut": {
@@ -20150,6 +20253,21 @@
             "maxLength": 10000,
             "title": "Body",
             "type": "string"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).",
+            "title": "Mentions"
           }
         },
         "required": [
@@ -28294,6 +28412,21 @@
             "maxLength": 204800,
             "title": "Body",
             "type": "string"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
+            "title": "Mentions"
           },
           "selector": {
             "anyOf": [
@@ -61791,6 +61924,89 @@
           }
         },
         "summary": "Create Comment",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/comments/mentionable": {
+      "get": {
+        "description": "People matching ``q`` who can read ``thread`` (or a new thread). Backs the ``@`` autocomplete.",
+        "operationId": "mentionable_people_api_artifacts__artifact_id__comments_mentionable_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thread",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactMentionablePeopleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mentionable People",
         "tags": [
           "artifacts"
         ]

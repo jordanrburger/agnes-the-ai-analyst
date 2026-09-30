@@ -902,10 +902,14 @@ def comment(
     suffix: str = typer.Option("", "--suffix"),
     thread: str | None = typer.Option(None, "--thread", help="Reply to (or, with --delete, remove) an existing thread"),
     delete: bool = typer.Option(False, "--delete", help="Delete the thread named by --thread instead of replying"),
+    mention: list[str] | None = typer.Option(
+        None, "--mention", help="Email of a person to notify (repeatable); they must be able to read the thread"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Comment on an artifact: a document comment (--file or --body), a passage
-    comment (--quote --version), a reply (--thread), or remove one (--thread --delete)."""
+    comment (--quote --version), a reply (--thread), or remove one (--thread --delete).
+    --mention notifies people who can read the thread."""
     if delete:
         if thread is None:
             typer.echo("--thread is required with --delete.", err=True)
@@ -920,7 +924,10 @@ def comment(
         raise typer.Exit(2)
     text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
     if thread is not None:
-        resp = api_post(f"{_BASE}/{artifact_id}/comments/{thread}/replies", json={"body": text})
+        reply_payload: dict[str, Any] = {"body": text}
+        if mention:
+            reply_payload["mentions"] = mention
+        resp = api_post(f"{_BASE}/{artifact_id}/comments/{thread}/replies", json=reply_payload)
     else:
         payload: dict[str, Any] = {"body": text}
         if quote is not None:
@@ -932,6 +939,8 @@ def comment(
             payload["version"] = version
         if title is not None:
             payload["title"] = title
+        if mention:
+            payload["mentions"] = mention
         resp = api_post(f"{_BASE}/{artifact_id}/comments", json=payload)
     if resp.status_code != 201:
         _fail(resp, ref=artifact_id)

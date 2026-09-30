@@ -29,6 +29,7 @@ from src.models.agents import (
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
+    ArtifactCommentMention,
     ArtifactCommentReply,
     ArtifactCommentThread,
     ArtifactCounter,
@@ -181,6 +182,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
     "ArtifactCounter",

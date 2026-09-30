@@ -218,3 +218,9 @@ _Avoid_: Flea Market
 **Store Item**:
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity
+
+## Artifacts
+
+**Mention**:
+A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
+_Avoid_: Tag, ping

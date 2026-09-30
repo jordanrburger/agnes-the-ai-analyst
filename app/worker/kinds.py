@@ -2154,6 +2154,12 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_artifact_mention_deliver(payload: dict) -> None:
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+
+    run_mention_delivery(payload)
+
+
 def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     """``artifacts-expiry-reminders`` — see ``app.worker.kinds_artifact_expiry``."""
     from app.worker.kinds_artifact_expiry import run_expiry_reminders
@@ -2460,6 +2466,15 @@ def register_all_kinds() -> None:
             # default; the per-artifact coordination lease inside the
             # handler (not this job-claim lease) is what stops two runs for
             # the same artifact overlapping.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-mention-deliver",
+            handler=_run_artifact_mention_deliver,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )

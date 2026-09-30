@@ -837,6 +837,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
+                "mentions": thread.get("mentions") or [],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
                     {
@@ -844,6 +845,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
+                        "mentions": reply.get("mentions") or [],
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -2574,6 +2576,16 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
     return response
 
 
+@router.get("/p/{share_id}/comments/mentionable", dependencies=[Depends(_require_host_scope)])
+def mentionable_people(q: str = "", thread: str | None = None, ctx: ReaderContext = _READ) -> Response:
+    people = _service().mentionable_people(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, query=q, thread_id=thread
+    )
+    response = JSONResponse({"data": people})
+    apply_chrome_headers(response)
+    return response
+
+
 def _require_comment_gate(ctx: ReaderContext) -> None:
     """Refuse a write the reader plainly may not make, before the service.
 
@@ -2609,6 +2621,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     version = raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
+    mentions = body.get("mentions")
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -2626,6 +2639,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                     "prefix": body.get("prefix") or "",
                     "suffix": body.get("suffix") or "",
                 },
+                mentions=mentions,
             )
         else:
             thread = _service().create_comment(
@@ -2634,8 +2648,11 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 body=text,
                 version_number=version,
                 title=body.get("title") if isinstance(body.get("title"), str) else None,
+                mentions=mentions,
             )
-        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
+        _audit_comment(
+            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
+        )
         return thread
 
     thread = await asyncio.to_thread(_create)
@@ -2659,8 +2676,9 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
             artifact_id=ctx.artifact_id,
             thread_id=thread_id,
             body=body.get("body") or "",
+            mentions=body.get("mentions"),
         )
-        _audit_comment(ctx, "artifact.comment.reply", thread_id)
+        _audit_comment(ctx, "artifact.comment.reply", thread_id, mentions=len(row.get("mentions") or []))
         return row
 
     row = await asyncio.to_thread(_reply)

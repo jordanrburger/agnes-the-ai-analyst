@@ -136,6 +136,7 @@ class TestRegistration:
 
         assert set(JOB_KINDS) == {
             "data-refresh",
+            "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
             "corporate-memory",
