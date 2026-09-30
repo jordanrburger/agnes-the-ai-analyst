@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from tests.test_artifacts_detail_polish import _section, _section_tag
+from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
+    _make_pub,
+    fake_comments_repo,
+    fake_config,
+    fake_repo,
+    fake_service,
+    owner_headers,
+    viewer_headers,
+    web_client,
+)
+
+
+def test_context_card_is_collapsed_and_wired_to_the_context_endpoint(web_client, owner_headers, fake_service):  # noqa: F811
+    pub = _make_pub(fake_service, "Context doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    head = _section_tag(text, "pd-context-section")
+    assert 'data-collapse-key="artifact-context"' in head
+    assert "is-collapsed" in head and 'aria-expanded="false"' in head
+    body = _section(text, "pd-context-section")
+    assert f'data-context-url="/api/artifacts/{pub["id"]}/context"' in body
+    assert "vendor/cytoscape.min.js" in body
+    assert "No connections yet" in body
+    assert "js/artifact_context.js" in text
+    assert "css/artifact_context.css" in text
+
+
+def test_context_assets_use_tokens_only():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    css = Path("app/web/static/css/artifact_context.css").read_text(encoding="utf-8")
+    assert "#" not in css
+    assert "cdn" not in js.lower()
+    assert "NODE_TYPES" in js and "EDGE_KINDS" in js
+    assert "getComputedStyle" in js

@@ -177,6 +177,14 @@ has three lists:
 You only see links to artifacts you can open; the others are left out
 entirely.
 
+The **Context** card beside it draws the same connections as a map. Open it
+to see this artifact in the middle with the artifacts it is connected to
+around it: solid lines are related links, dashed arrows are references, and a
+draft is drawn lighter than a final one. Click an artifact to highlight its
+neighbours and see its title and status with an *Open* link, click the empty
+background to reset, and double-click to open it. *Rings* switches between a
+free layout and rings around the centre. With no connections the card says so.
+
 ## Following and presenting
 
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its

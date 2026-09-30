@@ -41,6 +41,7 @@
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_context.css') }}">
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
 {# `.fbar-select` — the design system's one styled select, which
@@ -858,6 +859,22 @@
   </div>
 {{ detail.section_close() }}
 
+{{ detail.section_open('Context', icon='link', id='pd-context-section', collapse='artifact-context',
+     status='how this sits among other artifacts', collapsed=True) }}
+  <div class="pd-context" id="pd-context-panel" data-artifact-id="{{ pub.id }}" data-context-url="/api/artifacts/{{ pub.id }}/context" data-cytoscape-url="{{ static_url('vendor/cytoscape.min.js') }}">
+    <div class="pd-context__bar">
+      <div class="pd-context__legend" id="pd-context-legend" hidden></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pd-context-layout" aria-pressed="false" hidden>Rings</button>
+    </div>
+    <div class="pd-context__stage">
+      <div class="pd-context__canvas" id="pd-context-canvas" role="img" aria-label="Map of artifacts connected to this one" hidden></div>
+      <div class="pd-context__side" id="pd-context-side" hidden></div>
+    </div>
+    <p class="pd-note" id="pd-context-empty" hidden>No connections yet — add a related artifact or link to one from the document.</p>
+    <p class="pd-note" id="pd-context-status" role="status"></p>
+  </div>
+{{ detail.section_close() }}
+
 {% if pub.url %}
 {{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw, review and presentation links', collapsed=True) }}
   <div class="pd-links">
@@ -1457,4 +1474,5 @@
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_links.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_context.js') }}" defer></script>
 {% endblock %}
