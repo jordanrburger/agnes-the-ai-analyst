@@ -18,6 +18,7 @@ export {
   countText,
   type ExclusiveFacet,
   type ExclusiveFacetOption,
+  type ExclusiveFacetOptionTone,
   type Facet,
   type FacetSelection,
 } from './facets'
@@ -43,4 +44,5 @@ export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { Note, type NoteProps } from './Note'
 export { PageHeader, type PageHeaderProps } from './PageHeader'
 export { SectionTabs, type SectionTab } from './SectionTabs'
+export { SidePanel, type SidePanelProps } from './SidePanel'
 export { StateView, type StateViewProps, type ViewState } from './StateView'

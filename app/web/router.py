@@ -875,6 +875,7 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     # to be read as "the agents I run", which live at /agents.
     "agent": ("/library?section=agent", "All agent templates"),
     "files": ("/library?section=files", "Library"),
+    "mcp_source": ("/library?section=mcp_source", "All connections"),
     # The flat metric/glossary registries are not a `type_key`: they are a
     # destination the Library links OUT to, not one of its bands, so they have
     # no `?section=` to open. They get the Definitions strip's anchor instead.
@@ -1838,6 +1839,24 @@ async def how_it_works_page(
         connect_agents=connect_agents(),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
+
+
+@router.get("/connections/{source_id}", response_class=HTMLResponse)
+async def connection_detail_page(
+    source_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """One MCP source the caller's agents can reach: its tools and, for a
+    personal connection, whether the caller is signed in. 404 for a source
+    the caller has no visible tool on."""
+    from app.api.mcp_passthrough import source_detail_payload
+
+    source = source_detail_payload(source_id, user)
+    if source is None:
+        raise HTTPException(status_code=404, detail="connection_not_found")
+    ctx = _build_context(request, user=user, source=source)
+    return templates.TemplateResponse(request, "connection_detail.html", ctx)
 
 
 @router.get("/me/ai-connector", response_class=HTMLResponse)
@@ -3481,6 +3500,7 @@ async def agents_page(
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
     from app.instance_config import get_agent_inbound_triggers_enabled
+    from app.services.agent_activity import attention_by_agent
 
     ctx = _build_context(
         request,
@@ -3490,6 +3510,10 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        # Which cards to mark "N schedules need you" — the rail badge's number,
+        # split by agent (decision D2 of the scheduled-agents UX plan: the
+        # badge lands here, so this page has to show where the problem is).
+        agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
@@ -3590,11 +3614,9 @@ async def agents_activity_page(
         rows, runs_available, failed = activity.rows, activity.runs_available, False
         lapsed_connections = activity.lapsed_connections
         attention_total = activity.attention_total
-        if not rows:
-            # The empty state's door: which agent to put the first schedule
-            # on. Only fetched when there is nothing to list — a page with
-            # rows links to each row's agent already.
-            owner_agent_rows = owner_agents(user["id"])
+        # Which agent a schedule can go on: the empty state's door, and the
+        # toolbar's "New schedule" once there are rows. One small read.
+        owner_agent_rows = owner_agents(user["id"])
     except Exception:
         # The page still renders — as the `failed` state, never as an empty
         # one. Collapsing a failed read into "you have nothing scheduled" is
@@ -6866,6 +6888,11 @@ async def store_lint_admin_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/issues", response_class=HTMLResponse)
 async def admin_issues_page(
     request: Request,
@@ -11704,6 +11731,11 @@ def _pending_agent_share_requests_for_admin() -> list:
     return out
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/submissions", response_class=HTMLResponse)
 async def admin_store_submissions_page(
     request: Request,
@@ -12201,6 +12233,11 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/tokens",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/tokens", response_class=HTMLResponse)
 async def admin_tokens_page(
     request: Request,

@@ -13993,7 +13993,41 @@ def run_jira_consistency_check(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/store/submissions")
+class StoreSubmissionAdminItem(BaseModel):
+    """One store submission with its entity lifecycle fields."""
+
+    id: str
+    entity_id: str | None = None
+    submitter_id: str
+    submitter_email: str | None = None
+    type: str
+    name: str
+    version: str | None = None
+    status: str
+    inline_checks: dict[str, Any] | None = None
+    llm_findings: dict[str, Any] | None = None
+    reviewed_by_model: str | None = None
+    override_by: str | None = None
+    override_reason: str | None = None
+    file_size: int | None = None
+    bundle_sha256: str | None = None
+    bundle_purged_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+    entity_visibility_status: str | None = None
+    entity_version_history: list[dict[str, Any]] = []
+    entity_version_no: int | None = None
+    version_no: int | None = None
+
+
+class StoreSubmissionsListResponse(BaseModel):
+    items: list[StoreSubmissionAdminItem]
+    total: int
+    limit: int
+    skip: int
+
+
+@router.get("/store/submissions", response_model=StoreSubmissionsListResponse)
 async def admin_list_store_submissions(
     status: str | None = None,
     submitter: str | None = None,

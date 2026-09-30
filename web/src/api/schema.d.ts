@@ -4231,11 +4231,12 @@ export interface paths {
          *     attached, so it takes the configuration-time url check whether or not a row
          *     exists yet.
          *
-         *     The secret is NOT in this payload and never should be: ``auth_secret_env``
-         *     names an environment variable, and the credential resolves out of the vault
-         *     exactly as it does for a registered source. A connection whose secret is not
-         *     stored yet fails here with the reason, which is the truthful answer — store
-         *     it, then check.
+         *     The optional ``secret_value`` is the credential the admin typed and has not
+         *     saved yet (Save is what stores it, and Save requires this check to pass).
+         *     It rides in the JSON body, is attached to the one dial and then dropped —
+         *     never persisted, logged, audited or echoed. Without it the credential
+         *     resolves from the env var ``auth_secret_env`` names; a stored vault secret
+         *     is never borrowed.
          *
          *     Audited like its registered sibling above, and for the same reason rather
          *     than for symmetry: writing nothing is what would make this endpoint the
@@ -21626,6 +21627,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-runs/attention/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Agent Run Attention
+         * @description Dismiss every run asking you, or one schedule's, in one request.
+         *
+         *     The same set `GET /agent-runs/attention` lists (the repo reuses its
+         *     predicate verbatim), so it can only clear what the badge is counting.
+         *     A `schedule_id` that is not yours clears nothing and says so
+         *     (`acknowledged: 0`), rather than a 404 that would confirm it exists.
+         *     Acknowledging never changes a run's status. `count` is the badge's
+         *     number afterwards — the same field the sibling GET returns.
+         *
+         *     An interactive session only — no PAT of any kind, and deliberately no CLI
+         *     or MCP surface (`_AGENT_RUN_ACK_REASON` in
+         *     tests/test_documentation_api_triple_surface.py). Dismissing is a reader's
+         *     "I have seen this"; a tool an agent can call would let it silence the
+         *     notices that exist to reach its owner, all of them in one call.
+         */
+        post: operations["acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-schedules": {
         parameters: {
             query?: never;
@@ -22100,6 +22134,47 @@ export interface paths {
         head?: never;
         /** Update Schedule */
         patch: operations["update_schedule_api_v1_agents__slug__schedules__schedule_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Schedule Now
+         * @description Run this schedule once, now — the way to test one without waiting for
+         *     its next tick (scheduled-agents UX plan, Task 8).
+         *
+         *     The same job the sweep would send (`_enqueue_schedule_job`: the
+         *     schedule's own prompt and `response_format`), with three differences,
+         *     each on purpose:
+         *
+         *     - it never touches the cadence: no claim, no `last_run_at` /
+         *       `last_status` write, so the next scheduled run happens when it would
+         *       have anyway (D4);
+         *     - it runs a DISABLED schedule, and one on a DRAFT agent (D3): a person is
+         *       testing it while they watch, and the draft rule exists to stop runs
+         *       nobody watches;
+         *     - the run records who started it (`triggered_by_user_id`), which keeps a
+         *       failure out of the owner's attention badge — the person who clicked is
+         *       looking at the result (D5).
+         *
+         *     `409 run_in_progress` while this schedule's newest run is still queued or
+         *     running. Owner only (404 for anyone else's agent, like every schedule
+         *     route), interactive session only. Postgres app-state only: without
+         *     `agent_runs` there is no run to record or to show, so the DuckDB backend
+         *     answers the typed `501`.
+         */
+        post: operations["run_schedule_now_api_v1_agents__slug__schedules__schedule_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/agents/{slug}/sessions": {
@@ -24147,6 +24222,28 @@ export interface paths {
          *     the path param is only compared against `_find_wheel().name`.
          */
         get: operations["cli_wheel_versioned_cli_wheel__wheel_name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connection Detail Page
+         * @description One MCP source the caller's agents can reach: its tools and, for a
+         *     personal connection, whether the caller is signed in. 404 for a source
+         *     the caller has no visible tool on.
+         */
+        get: operations["connection_detail_page_connections__source_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27591,6 +27688,46 @@ export interface components {
             /** Visible Chat Ids */
             visible_chat_ids: string[];
         };
+        /** AttentionAcknowledgeOut */
+        AttentionAcknowledgeOut: {
+            /** Acknowledged */
+            acknowledged: number;
+            /** Count */
+            count: number;
+        };
+        /**
+         * AttentionAcknowledgeRequest
+         * @description Body of `POST /api/v1/agent-runs/attention/acknowledge`.
+         */
+        AttentionAcknowledgeRequest: {
+            /** Schedule Id */
+            schedule_id?: string | null;
+        };
+        /**
+         * AttentionSummaryOut
+         * @description One schedule's line in the Needs-you panel — see
+         *     `app.services.agent_activity._attention_summary`.
+         */
+        AttentionSummaryOut: {
+            /**
+             * All Failed
+             * @default false
+             */
+            all_failed: boolean;
+            /** Count */
+            count: number;
+            /** First At */
+            first_at?: string | null;
+            fix?: components["schemas"]["RunFixOut"] | null;
+            /** Last At */
+            last_at?: string | null;
+            /** Last Error Code */
+            last_error_code?: string | null;
+            /** Last Message */
+            last_message?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+        };
         /**
          * AudienceClassIn
          * @description One per-scope audience-class row (2026-08-30 plan, Task 8; spec
@@ -30815,6 +30952,104 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * IssueQueueEnvelope
+         * @description One page of the admin issue queue.
+         */
+        IssueQueueEnvelope: {
+            /** Categorizes */
+            categorizes?: boolean | null;
+            /** Count */
+            count: number;
+            /** Data */
+            data: components["schemas"]["IssueQueueRow"][];
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        /**
+         * IssueQueueRow
+         * @description One report in the admin issue queue.
+         */
+        IssueQueueRow: {
+            /** Body */
+            body?: string | null;
+            /** Comment Count */
+            comment_count: number;
+            /** Context Json */
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** External Attempts */
+            external_attempts: number;
+            /** External Category */
+            external_category?: string | null;
+            /** External Error */
+            external_error?: string | null;
+            /** External Filed At */
+            external_filed_at?: string | null;
+            /** External Key */
+            external_key?: string | null;
+            /** External Updated At */
+            external_updated_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Number */
+            number: number;
+            /** Page Url */
+            page_url?: string | null;
+            /** Removed Attachment Ids */
+            removed_attachment_ids?: string[] | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Screenshot Expected */
+            screenshot_expected: boolean;
+            /** Screenshot Path */
+            screenshot_path?: string | null;
+            /** Source Surface */
+            source_surface: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Webhook Delivered At */
+            webhook_delivered_at?: string | null;
+        };
+        /** IssueQueueTruncated */
+        IssueQueueTruncated: {
+            /** Limit */
+            limit: number;
+            /** Total */
+            total: number;
+        };
         /** IssueResolve */
         IssueResolve: {
             /** Resolution Note */
@@ -32520,6 +32755,8 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /** Secret Value */
+            secret_value?: string | null;
             /** Transport */
             transport: string;
             /** Url */
@@ -33072,6 +33309,31 @@ export interface components {
             secret?: string | null;
         };
         /**
+         * RunFixOut
+         * @description The next step for a failed or waiting run — see `src.agent_runs.fix_for`.
+         */
+        RunFixOut: {
+            /** Href */
+            href?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "section" | "retry" | "admin" | "conversation" | "agent";
+            /** Label */
+            label: string;
+        };
+        /**
+         * RunNowOut
+         * @description Body of `POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs`.
+         */
+        RunNowOut: {
+            /** Job Id */
+            job_id: string;
+            /** Run Id */
+            run_id?: string | null;
+        };
+        /**
          * RunOutcomeRequest
          * @description Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
          */
@@ -33100,8 +33362,15 @@ export interface components {
             acknowledged_at?: string | null;
             /** Agent Id */
             agent_id: string;
+            /**
+             * Asks Owner
+             * @default false
+             */
+            asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /** Cleared By */
+            cleared_by?: ("person" | "later_success") | null;
             /** Cost Usd */
             cost_usd?: number | null;
             /** Duration Ms */
@@ -33114,6 +33383,7 @@ export interface components {
             feedback_id: string;
             /** Finished At */
             finished_at?: string | null;
+            fix?: components["schemas"]["RunFixOut"] | null;
             /** Id */
             id: string;
             /** Job Id */
@@ -33223,6 +33493,7 @@ export interface components {
             attention_count: number;
             /** Attention Run Ids */
             attention_run_ids: string[];
+            attention_summary?: components["schemas"]["AttentionSummaryOut"] | null;
             /** Connection Issues */
             connection_issues: components["schemas"]["ConnectionIssueOut"][];
             /** Enabled */
@@ -33249,6 +33520,8 @@ export interface components {
             run_count: number;
             /** Schedule */
             schedule: string;
+            /** Schedule Label */
+            schedule_label?: string | null;
         };
         /**
          * ScheduleRunOut
@@ -33258,6 +33531,11 @@ export interface components {
         ScheduleRunOut: {
             /** Acknowledged At */
             acknowledged_at?: string | null;
+            /**
+             * Asks Owner
+             * @default false
+             */
+            asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
             /** Cost Usd */
@@ -33270,6 +33548,7 @@ export interface components {
             error_message?: string | null;
             /** Finished At */
             finished_at?: string | null;
+            fix?: components["schemas"]["RunFixOut"] | null;
             /** Id */
             id: string;
             /** Job Id */
@@ -34048,6 +34327,82 @@ export interface components {
             version: string;
             /** Visibility Status */
             visibility_status?: string | null;
+        };
+        /**
+         * StoreSubmissionAdminItem
+         * @description One store submission with its entity lifecycle fields.
+         */
+        StoreSubmissionAdminItem: {
+            /** Bundle Purged At */
+            bundle_purged_at?: string | null;
+            /** Bundle Sha256 */
+            bundle_sha256?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Entity Id */
+            entity_id?: string | null;
+            /**
+             * Entity Version History
+             * @default []
+             */
+            entity_version_history: {
+                [key: string]: unknown;
+            }[];
+            /** Entity Version No */
+            entity_version_no?: number | null;
+            /** Entity Visibility Status */
+            entity_visibility_status?: string | null;
+            /** File Size */
+            file_size?: number | null;
+            /** Id */
+            id: string;
+            /** Inline Checks */
+            inline_checks?: {
+                [key: string]: unknown;
+            } | null;
+            /** Llm Findings */
+            llm_findings?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Override By */
+            override_by?: string | null;
+            /** Override Reason */
+            override_reason?: string | null;
+            /** Reviewed By Model */
+            reviewed_by_model?: string | null;
+            /** Status */
+            status: string;
+            /** Submitter Email */
+            submitter_email?: string | null;
+            /** Submitter Id */
+            submitter_id: string;
+            /** Type */
+            type: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version?: string | null;
+            /** Version No */
+            version_no?: number | null;
+        };
+        /** StoreSubmissionsListResponse */
+        StoreSubmissionsListResponse: {
+            /** Items */
+            items: components["schemas"]["StoreSubmissionAdminItem"][];
+            /** Limit */
+            limit: number;
+            /** Skip */
+            skip: number;
+            /** Total */
+            total: number;
         };
         /**
          * StoredExecutionProfile
@@ -42381,7 +42736,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -54713,7 +55068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionsListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75599,6 +75954,55 @@ export interface operations {
             };
         };
     };
+    acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AttentionAcknowledgeRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttentionAcknowledgeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_owner_schedules_api_v1_agent_schedules_get: {
         parameters: {
             query?: never;
@@ -77001,6 +77405,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_schedule_now_api_v1_agents__slug__schedules__schedule_id__runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunNowOut"];
                 };
             };
             /** @description Not authenticated */
@@ -80375,6 +80827,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connection_detail_page_connections__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */

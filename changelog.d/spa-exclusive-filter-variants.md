@@ -1,0 +1,2 @@
+### Internal
+- Unified the SPA's single-select list filter (`ExclusiveFacetFilter`) into two predefined variants, `segmented` (built on `@keboola/design`'s `ToggleGroup`) and `cards` (count tiles), replacing the hand-rolled `role=tab` control and its bespoke `.fbar-exclusive*` CSS. Migrated every consumer (`/admin/issues`, `/admin/studio/suggestions`, the store submissions filter bar, the tokens page's count strip) onto the shared pattern.

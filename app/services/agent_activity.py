@@ -34,14 +34,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.chat.agent_display import initials
-from src.agent_runs import needs_attention
+from src.agent_runs import asks_owner, fix_for, needs_attention
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
     agents_repo,
 )
-from src.scheduler import next_due_at
+from src.scheduler import describe_schedule, next_due_at
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,7 @@ def owner_schedules(
     *,
     now: datetime | None = None,
     connections: list[dict[str, Any]] | None = None,
+    only_agent_id: str | None = None,
 ) -> OwnerSchedules:
     """Assemble the activity view's rows for one owner.
 
@@ -129,6 +130,11 @@ def owner_schedules(
     """
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    # One agent's rows only (the builder's schedule list): the per-row reads
+    # below then cost that agent's schedules, not the owner's whole stack.
+    # The owner-level counts are single grouped queries either way.
+    if only_agent_id is not None:
+        rows = [r for r in rows if r["agent_id"] == only_agent_id]
     issues_by_agent, lapsed = _connection_issues(rows, connections or [])
     # What each Reconnect unblocks — the one number the card adds that the
     # rows cannot: how many schedules that are GOING TO RUN reach this
@@ -163,6 +169,10 @@ def owner_schedules(
     # How many runs each schedule has recorded at all — so an opened row can
     # say how many lie behind the few it shows.
     totals: dict[str, int] = {}
+    # When each schedule's unseen problems began and last happened — from the
+    # same unbounded predicate, so the Needs-you panel can say "since Monday"
+    # about a first failure the capped list above no longer holds.
+    spans: dict[str, tuple[Any, Any]] = {}
     runs_available = True
     try:
         repo = agent_runs_repo()
@@ -179,6 +189,16 @@ def owner_schedules(
         asking = {ref: runs for ref, runs in asking.items() if ref in known}
         counts = {ref: n for ref, n in repo.count_attention_by_schedule(owner_user_id).items() if ref in known}
         totals = {ref: n for ref, n in repo.count_runs_by_schedule(owner_user_id).items() if ref in known}
+        spans = {ref: v for ref, v in repo.attention_span_by_schedule(owner_user_id).items() if ref in known}
+        # A schedule counted as asking but pushed out of the capped list by
+        # another schedule's newer runs still gets its newest run, so its
+        # summary has a message and a next step (Devin Review on #3066).
+        missing = [ref for ref in counts if counts[ref] and not asking.get(ref)]
+        if missing:
+            newest = repo.newest_attention_by_schedule(owner_user_id)
+            for ref in missing:
+                if ref in newest:
+                    asking[ref] = [newest[ref]]
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
@@ -199,6 +219,7 @@ def owner_schedules(
                     now=now,
                     attention_count=counts.get(r["id"], 0),
                     run_count=totals.get(r["id"], 0),
+                    attention_span=spans.get(r["id"]),
                 )
                 for r in rows
             ),
@@ -210,6 +231,33 @@ def owner_schedules(
         attention_total=len(counts),
         lapsed_connections=lapsed,
     )
+
+
+def attention_by_agent(owner_user_id: str) -> dict[str, int]:
+    """``{agent_id: schedules of it that need you}`` — the agent cards' number.
+
+    Built from the badge's own per-schedule read (`count_attention_by_schedule`
+    — same predicate, no limit) mapped onto the owner's live schedules, so the
+    cards on `/agents` sum to exactly the rail's number: the reader who clicked
+    a "3" finds 3 across the cards, never a card saying 2 beside a badge
+    saying 3. Empty for every reason the count is unanswerable (DuckDB
+    backend, a failed read) — a card that might be wrong is worse than a card
+    that says nothing, the same rule the badge follows.
+    """
+    try:
+        counts = agent_runs_repo().count_attention_by_schedule(owner_user_id)
+        if not counts:
+            return {}
+        out: dict[str, int] = {}
+        for row in agent_schedules_repo().list_for_owner(owner_user_id):
+            if counts.get(row["id"]):
+                out[row["agent_id"]] = out.get(row["agent_id"], 0) + 1
+        return out
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:
+        logger.exception("agent activity: counting attention per agent for %s failed", owner_user_id)
+        return {}
 
 
 def _connection_issues(
@@ -307,7 +355,7 @@ def _order(row: dict[str, Any]) -> tuple:
     # where the reader looks first.
     # The newest run asking is normally IN that set; the fallback keeps the
     # order right for a caller that built the row without the set.
-    asking = bool(row.get("attention_count")) or bool(last_run.get("needs_attention"))
+    asking = bool(row.get("attention_count")) or bool(last_run.get("asks_owner"))
     not_failed = last_run.get("status") != "failed"
     dormant = not row["enabled"] or row["agent_is_draft"]
     return (not asking, dormant, not_failed, row.get("next_run_at") or "9999")
@@ -381,7 +429,45 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     out = {k: _iso(run.get(k)) for k in _RUN_FIELDS}
     out["needs_attention"] = needs_attention(run)
+    out["asks_owner"] = asks_owner(run)
+    out["fix"] = fix_for(run)
     return out
+
+
+def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) -> dict[str, Any] | None:
+    """What the Needs-you panel says about one schedule: how many runs are
+    asking, since when, and the newest one's own words.
+
+    ONE line per schedule, never per run — the badge counts schedules, and a
+    panel that listed seven identical hourly failures made one problem read
+    as seven. `count` is the unbounded per-schedule count (the badge's
+    predicate); `span` comes from the same predicate, so "since" survives a
+    first failure that scrolled out of the capped run list. `asking` is that
+    capped list, newest first: it supplies the newest run's message and
+    whether every asking run is a plain failure (the panel says "failed 7
+    times" only then, and "7 runs need you" for a mix of failures and
+    questions).
+    """
+    if not count:
+        return None
+    runs = list(asking)
+    newest = runs[0] if runs else {}
+    statuses = {r.get("status") for r in runs}
+    first, last = span if span else (None, None)
+    return {
+        "count": count,
+        "first_at": _iso(first or (runs[-1].get("started_at") if runs else None)),
+        "last_at": _iso(last or newest.get("started_at")),
+        "last_status": newest.get("status"),
+        "all_failed": bool(runs) and statuses == {"failed"},
+        "last_error_code": newest.get("error_code"),
+        # The newest run's own words: a failure's message, a question's text,
+        # a flagged run's refused tool. Model or driver text — escaped by
+        # every renderer, never interpreted.
+        "last_message": newest.get("error_message") or newest.get("attention_reason") or newest.get("summary"),
+        # What fixes the newest one — the panel's "Fix →" (`src.agent_runs.fix_for`).
+        "fix": fix_for(newest) if newest else None,
+    }
 
 
 def _row(
@@ -393,6 +479,7 @@ def _row(
     now: datetime,
     attention_count: int | None = None,
     run_count: int = 0,
+    attention_span: tuple[Any, Any] | None = None,
 ) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
@@ -407,6 +494,9 @@ def _row(
         "id": row["id"],
         "name": row["name"],
         "schedule": row["schedule"],
+        # The cadence as a person says it ("Weekdays at 06:00 UTC"); the raw
+        # expression above stays the tooltip and the thing you edit.
+        "schedule_label": describe_schedule(row["schedule"]),
         "prompt": row["prompt"],
         "enabled": enabled,
         "agent_id": row["agent_id"],
@@ -450,6 +540,11 @@ def _row(
         # page fetched — still a marked row, still one problem.
         "attention_count": attention_count if attention_count is not None else len(asking),
         "attention_run_ids": [r["id"] for r in asking],
+        # One line's worth of "what is wrong" for the Needs-you panel — see
+        # `_attention_summary`. None when nothing is asking.
+        "attention_summary": _attention_summary(
+            attention_count if attention_count is not None else len(asking), asking, attention_span
+        ),
         # Every run recorded for this schedule, so a client showing the newest
         # few can say how many more there are.
         "run_count": run_count,

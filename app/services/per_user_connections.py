@@ -110,3 +110,17 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
     # and the admin's post-connect banner must still show (Devin Review on
     # #1130).
     return sources
+
+
+def connection_state_by_source(user: Any) -> dict[str, str]:
+    if not isinstance(user, dict):
+        return {}
+    states: dict[str, str] = {}
+    for status in connection_statuses(user):
+        if status["has_secret"]:
+            states[status["id"]] = "connected"
+        elif status["stored"]:
+            states[status["id"]] = "expired"
+        else:
+            states[status["id"]] = "sign_in_needed"
+    return states

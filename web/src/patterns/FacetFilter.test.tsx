@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -289,13 +290,13 @@ describe('ExclusiveFacetFilter', () => {
     )
   }
 
-  it('renders one tab per option, selecting the default on load', () => {
+  it('renders one radio per option, selecting the default on load', () => {
     render(<Harness />)
-    const tabs = screen.getAllByRole('tab')
-    expect(tabs.map((t) => t.textContent)).toEqual(['Pending', 'Approved', 'Rejected'])
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('aria-selected', 'false')
-    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'false')
+    const radios = screen.getAllByRole('radio')
+    expect(radios.map((t) => t.textContent)).toEqual(['Pending', 'Approved', 'Rejected'])
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('radio', { name: 'Rejected' })).toHaveAttribute('aria-checked', 'false')
   })
 
   it.each([
@@ -303,12 +304,10 @@ describe('ExclusiveFacetFilter', () => {
     ['stale', 'archived'],
   ])('falls back to the default option when the value is %s', (_, initial) => {
     render(<Harness initial={initial} />)
-    const pending = screen.getByRole('tab', { name: 'Pending' })
-    expect(pending).toHaveAttribute('aria-selected', 'true')
-    expect(pending).toHaveAttribute('tabIndex', '0')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('reports the fallback to the parent, so the value matches the shown tab', () => {
+  it('reports the fallback to the parent, so the value matches the shown option', () => {
     const onChange = vi.fn()
     render(<ExclusiveFacetFilter facet={facet} value="archived" onChange={onChange} />)
     expect(onChange).toHaveBeenCalledWith('pending')
@@ -320,54 +319,214 @@ describe('ExclusiveFacetFilter', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('switches selection on click', () => {
+  it('switches selection on click', async () => {
+    const user = userEvent.setup()
     render(<Harness />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Approved' }))
-    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'false')
+    await user.click(screen.getByRole('radio', { name: 'Approved' }))
+    expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'false')
   })
 
-  it('cannot be cleared — clicking the already-selected option leaves it selected', () => {
+  it('cannot be cleared — clicking the already-selected option leaves it selected', async () => {
+    const user = userEvent.setup()
     render(<Harness />)
-    fireEvent.click(screen.getByRole('tab', { name: 'Pending' }))
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByRole('tab').some((t) => t.getAttribute('aria-selected') === 'true')).toBe(
-      true,
-    )
+    await user.click(screen.getByRole('radio', { name: 'Pending' }))
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('exposes role=tablist and one aria-controls target shared by every tab', () => {
+  it('exposes one aria-controls target shared by every option', () => {
     render(<Harness />)
-    expect(screen.getByRole('tablist')).toBeInTheDocument()
-    for (const tab of screen.getAllByRole('tab')) {
-      expect(tab).toHaveAttribute('aria-controls', 'sug-list')
+    for (const radio of screen.getAllByRole('radio')) {
+      expect(radio).toHaveAttribute('aria-controls', 'sug-list')
     }
   })
 
-  it('keeps only the selected option in tab order (roving tabIndex)', () => {
+  it('shows the count on an option when given', () => {
+    const withCounts: ExclusiveFacet = {
+      ...facet,
+      options: [
+        { value: 'pending', label: 'Pending', count: 3 },
+        { value: 'approved', label: 'Approved' },
+        { value: 'rejected', label: 'Rejected' },
+      ],
+    }
+    render(<ExclusiveFacetFilter facet={withCounts} value="pending" onChange={vi.fn()} />)
+    expect(screen.getByRole('radio', { name: 'Pending3' })).toBeInTheDocument()
+  })
+
+  it('disables an option and refuses the click', async () => {
+    const disabledFacet: ExclusiveFacet = {
+      ...facet,
+      options: [
+        { value: 'pending', label: 'Pending' },
+        { value: 'approved', label: 'Approved', disabled: true },
+        { value: 'rejected', label: 'Rejected' },
+      ],
+    }
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(<ExclusiveFacetFilter facet={disabledFacet} value="pending" onChange={onChange} />)
+    const approved = screen.getByRole('radio', { name: 'Approved' })
+    expect(approved).toBeDisabled()
+    await user.click(approved)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('ExclusiveFacetFilter — cards variant', () => {
+  const facet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Token counts',
+    options: [
+      { value: 'all', label: 'Total', count: 7 },
+      { value: 'active', label: 'Active', count: 5, tone: 'success' },
+      { value: 'expired', label: 'Expired', count: 0, disabled: true },
+    ],
+    defaultValue: 'all',
+  }
+
+  function Harness({ initial = 'all' }: { initial?: string }) {
+    const [value, setValue] = useState(initial)
+    return <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} variant="cards" />
+  }
+
+  it('renders each option as a tile with its count', () => {
     render(<Harness />)
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('tabIndex', '0')
-    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('tabIndex', '-1')
-    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('tabIndex', '-1')
+    expect(screen.getByRole('radio', { name: '7Total' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '5Active' })).toBeInTheDocument()
   })
 
-  it('moves and selects the next option on ArrowRight, wrapping past the end', () => {
-    render(<Harness initial="rejected" />)
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Rejected' }), { key: 'ArrowRight' })
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+  it('disables an empty option', () => {
+    render(<Harness />)
+    expect(screen.getByRole('radio', { name: '0Expired' })).toBeDisabled()
   })
 
-  it('moves and selects the previous option on ArrowLeft, wrapping before the start', () => {
-    render(<Harness initial="pending" />)
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Pending' }), { key: 'ArrowLeft' })
-    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'true')
+  it('selects the clicked card', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('radio', { name: '5Active' }))
+    expect(screen.getByRole('radio', { name: '5Active' })).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('Home selects the first option and End selects the last', () => {
-    render(<Harness initial="approved" />)
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Approved' }), { key: 'End' })
-    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'true')
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Rejected' }), { key: 'Home' })
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+  it('returns to defaultValue on a second click of the active card', async () => {
+    const user = userEvent.setup()
+    render(<Harness initial="active" />)
+    await user.click(screen.getByRole('radio', { name: '5Active' }))
+    expect(screen.getByRole('radio', { name: '7Total' })).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+describe('ExclusiveFacetFilter — an option whose value is empty', () => {
+  const facet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Status',
+    options: [
+      { value: '', label: 'All' },
+      { value: 'approved', label: 'Approved' },
+    ],
+    defaultValue: '',
+  }
+
+  function Harness({ variant }: { variant: 'segmented' | 'cards' }) {
+    const [value, setValue] = useState('')
+    return (
+      <>
+        <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} variant={variant} />
+        <output data-testid="value">{JSON.stringify(value)}</output>
+      </>
+    )
+  }
+
+  it.each(['segmented', 'cards'] as const)(
+    '%s: selects All on load and returns to it',
+    async (variant) => {
+      const user = userEvent.setup()
+      render(<Harness variant={variant} />)
+      const all = screen.getByRole('radio', { name: 'All' })
+      const approved = screen.getByRole('radio', { name: 'Approved' })
+      expect(all).toHaveAttribute('aria-checked', 'true')
+      await user.click(approved)
+      expect(screen.getByTestId('value')).toHaveTextContent('"approved"')
+      await user.click(all)
+      expect(all).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByTestId('value')).toHaveTextContent('""')
+    },
+  )
+})
+
+it('keeps every option distinct whatever string its value is', async () => {
+  const user = userEvent.setup()
+  const facet: ExclusiveFacet = {
+    key: 'k',
+    label: 'K',
+    options: [
+      { value: '', label: 'All' },
+      { value: '\u0000empty', label: 'Other' },
+      { value: '0', label: 'Zero' },
+    ],
+    defaultValue: '',
+  }
+  function Harness() {
+    const [value, setValue] = useState('')
+    return (
+      <>
+        <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} />
+        <output data-testid="value">{JSON.stringify(value)}</output>
+      </>
+    )
+  }
+  render(<Harness />)
+  const checked = () =>
+    screen
+      .getAllByRole('radio')
+      .filter((r) => r.getAttribute('aria-checked') === 'true')
+      .map((r) => r.textContent)
+  await user.click(screen.getByRole('radio', { name: 'Other' }))
+  expect(screen.getByTestId('value')).toHaveTextContent(JSON.stringify('\u0000empty'))
+  expect(checked()).toEqual(['Other'])
+  await user.click(screen.getByRole('radio', { name: 'Zero' }))
+  expect(screen.getByTestId('value')).toHaveTextContent('"0"')
+  expect(checked()).toEqual(['Zero'])
+})
+
+describe('ExclusiveFacetFilter — keyboard', () => {
+  const facet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Status',
+    options: [
+      { value: 'open', label: 'Open' },
+      { value: 'resolved', label: 'Resolved' },
+      { value: 'all', label: 'All' },
+    ],
+    defaultValue: 'open',
+  }
+  function Harness({ variant }: { variant?: 'segmented' | 'cards' }) {
+    const [value, setValue] = useState('open')
+    return (
+      <>
+        <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} variant={variant} />
+        <output data-testid="value">{value}</output>
+      </>
+    )
+  }
+
+  it('segmented: arrow keys select the option they move to, wrapping at the ends', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.tab()
+    expect(screen.getByRole('radio', { name: 'Open' })).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('value')).toHaveTextContent('resolved')
+    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByTestId('value')).toHaveTextContent('all')
+  })
+
+  it('cards: arrow keys only move focus', async () => {
+    const user = userEvent.setup()
+    render(<Harness variant="cards" />)
+    await user.tab()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('value')).toHaveTextContent('open')
   })
 })

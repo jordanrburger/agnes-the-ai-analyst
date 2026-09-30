@@ -27,7 +27,6 @@ GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
-GET /api/admin/issues
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools
@@ -103,7 +102,6 @@ GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
 GET /api/admin/sso/config
 GET /api/admin/sso/identities
-GET /api/admin/store/submissions
 GET /api/admin/store/submissions/{submission_id}
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost

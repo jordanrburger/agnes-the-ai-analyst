@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 #: What started the run. Closed set — the read surfaces label rows from it,
 #: so a new kind is a deliberate addition, never an ad-hoc string.
@@ -116,6 +117,121 @@ TERMINAL_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancel
 #: distinction that makes the signal worth acting on.
 ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
 
+#: The ``acknowledged_by`` a run gets when a LATER run of the same schedule
+#: succeeded — nobody dismissed it, the problem answered itself. Stored in the
+#: same column a person's dismissal uses, so every reader that already honours
+#: ``acknowledged_at`` (the badge, the rows, the list, the API) agrees without
+#: learning a second rule. Not a user id: it can never match one.
+SUPERSEDED_BY = "system:superseded"
+
+
+def asks_owner(row: Mapping[str, Any]) -> bool:
+    """Whether this run is one of those asking its OWNER — the per-row form of
+    the badge's own predicate (`agent_runs_pg._ATTENTION_SQL`).
+
+    `needs_attention` answers "is this run unresolved"; this answers "is it
+    in the set the rail badge, the Needs-you panel and every Dismiss count".
+    They differ on purpose for runs someone was present for — a chat turn, an
+    API call, a schedule run a person started with Run now — which are failed
+    and unacknowledged yet not news to anyone. Every surface that shows a
+    "needs you" mark or a Dismiss keys off THIS, so no page can mark a run the
+    badge is not counting. The one clause SQL has and this cannot — "its
+    schedule still exists" — is a join; a caller showing a deleted schedule's
+    run has no row for it anyway. `tests/db_pg/test_agent_runs_pg.py` pins
+    the two definitions to the same answer on the same runs.
+    """
+    if not needs_attention(row) or row.get("trigger_kind") not in ATTENTION_TRIGGER_KINDS:
+        return False
+    return not (row.get("trigger_kind") == "schedule" and row.get("triggered_by_user_id"))
+
+
+#: What fixes a failed or waiting run, by the code it ended with — the "Fix →"
+#: beside every failure on the Schedules tab. Each entry is
+#: ``(kind, label, section)``:
+#:
+#: - ``section``: a link into the agent's builder at that section (the owner
+#:   can change what caused it);
+#: - ``retry``: usually temporary — the way out is to try again, via Run now;
+#: - ``admin``: not the owner's to fix — say who can, with no link.
+#:
+#: The codes are the ones `app/chat/agent_run_close.py` records: its own
+#: (`schema_validation_failed`, `wait_exhausted`, `job_failed`) and the chat
+#: engine's error kinds it passes through. Anything not listed falls back to
+#: the conversation (when there is one) or the agent — see `fix_for`. Causes
+#: that reach a run only as free text (a refused data scope, an expired
+#: sign-in) are deliberately NOT guessed from the message.
+FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
+    "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
+    "budget_exhausted": ("section", "See its monthly token cap", "boundaries"),
+    # The approval DECISION could not be delivered to the engine (a transport
+    # failure, `kai_engine_provider`), not a tool that lacked approval: the
+    # approvals list would not change anything, a second run usually works.
+    "engine_approval_failed": ("retry", "Try again — the approval didn't reach the agent", None),
+    "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
+    "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),
+    "rate_limit": ("retry", "Try again — the model was busy", None),
+    "server_restarting": ("retry", "Try again — Agnes was restarting", None),
+    "subprocess_crashed": ("retry", "Try again — the run's sandbox stopped", None),
+    "runner_exception": ("retry", "Try again", None),
+    "engine_session_unusable": ("retry", "Try again", None),
+    "engine_error": ("retry", "Try again", None),
+    "turn_idle_timeout": ("retry", "Try again — the agent stopped responding", None),
+    "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
+    "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
+}
+
+
+def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, Any] | None:
+    """The one next step for a run that failed or is waiting, or None.
+
+    ``{"kind": "section"|"retry"|"admin"|"conversation"|"agent", "label", "href"}``
+    — ``href`` is null for ``retry`` (the client offers Run now) and ``admin``.
+    A question (`needs_input`) is answered in its conversation; a flagged run
+    (`needs_attention`: a tool call refused while nobody could approve it) is
+    fixed by allowing that tool. Everything else goes through `FIX_ACTIONS`,
+    then falls back to the conversation, then to the agent — so a failure
+    always has somewhere to go, even for a code nobody has mapped yet.
+    """
+    status = row.get("status")
+    if status not in ATTENTION_STATUSES:
+        return None
+    agent = agent_id or row.get("agent_id")
+    session = row.get("session_id")
+
+    def builder(section: str | None) -> str | None:
+        if not agent:
+            return None
+        return f"/agents?open={quote(str(agent), safe='')}" + (f"&section={section}" if section else "")
+
+    if status == "needs_input" and session:
+        return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={quote(str(session), safe='')}"}
+    if status == "needs_attention":
+        href = builder("approvals")
+        tool = row.get("attention_tool")
+        if href and tool:
+            # The approvals list opens on this tool rather than on all of them.
+            href += "&tool=" + quote(str(tool), safe="")
+        return {"kind": "section", "label": "Allow the tool it needed", "href": href}
+    action = FIX_ACTIONS.get(str(row.get("error_code") or ""))
+    if action is not None:
+        kind, label, section = action
+        href = builder(section) if kind == "section" else None
+        if kind == "retry" and row.get("error_code") == "wait_exhausted" and session:
+            return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
+        return {"kind": kind, "label": label, "href": href}
+    if session:
+        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={quote(str(session), safe='')}"}
+    return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
+
+
+def cleared_by(row: Mapping[str, Any]) -> str | None:
+    """Who stopped this run asking: ``"person"``, ``"later_success"``, or
+    ``None`` while it still asks (or never did). The wire form of
+    ``acknowledged_by`` — the raw user id stays off it."""
+    if row.get("acknowledged_at") is None:
+        return None
+    return "later_success" if row.get("acknowledged_by") == SUPERSEDED_BY else "person"
+
 
 def needs_attention(row: Mapping[str, Any]) -> bool:
     """Whether this run is asking for its owner.
@@ -127,6 +243,17 @@ def needs_attention(row: Mapping[str, Any]) -> bool:
     if row.get("status") not in ATTENTION_STATUSES:
         return False
     return row.get("acknowledged_at") is None
+
+
+def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None:
+    """The first tool a run's turn auto-denied, when that flagged the run —
+    stored as ``attention_tool`` so "Allow the tool it needed" can open the
+    approvals list on it. ``status`` is the one ``unattended_denial_outcome``
+    returned; any other run records none."""
+    if status != "needs_attention":
+        return None
+    tool = result.get("unattended_denied_tool")
+    return str(tool) if tool and tool != "unknown_tool" else None
 
 
 def unattended_denial_outcome(result: Mapping[str, Any], status: str) -> tuple[str, str | None]:

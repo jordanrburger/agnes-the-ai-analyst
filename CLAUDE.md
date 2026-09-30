@@ -91,7 +91,11 @@ a guard in CI) before it becomes another rule —
     and the git stash stack, so one session at a time writes DuckDB state
     (`agnes pull`, `agnes push`, migrations) and nobody uses a bare
     `git stash` — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
-17. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
+17. **Domain words come from `GLOSSARY.md`.** A term a user, admin or API caller
+    sees uses the glossary's word, and a change that introduces, renames or
+    redefines one updates the glossary in the same PR, so one concept keeps one
+    name — review · [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md).
+18. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
 
 ## Where the rules for each area live
@@ -138,6 +142,7 @@ Read the linked file before changing the area.
 | Implement one feature | `agnes-builder` with the [`agnes-conventions`](.claude/skills/agnes-conventions/SKILL.md) playbooks |
 | Chart an effort too open to plan | [`agnes-wayfinder`](.claude/skills/agnes-wayfinder/SKILL.md) |
 | Run for hours, or coordinate several agents | [`agnes-autonomous-runs`](.claude/skills/agnes-autonomous-runs/SKILL.md) |
+| Name, rename or redefine a user-visible concept | [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md) (`GLOSSARY.md`, `docs/adr/`) |
 | Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md) |
 

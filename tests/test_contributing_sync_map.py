@@ -34,6 +34,7 @@ REFERENCED_PATHS = [
     "tests/test_cli_api_parity.py",
     "scripts/dev/sync_codex_kit.py",
     "tests/test_codex_kit.py",
+    "GLOSSARY.md",
 ]
 
 
