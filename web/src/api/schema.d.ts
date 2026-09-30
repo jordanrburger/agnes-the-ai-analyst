@@ -26427,9 +26427,7 @@ export interface components {
             /** Needs Attention */
             needs_attention: boolean;
             /** Outcome */
-            outcome?: {
-                [key: string]: unknown;
-            } | null;
+            outcome?: unknown;
             /** Prompt */
             prompt?: string | null;
             /** Session Id */
