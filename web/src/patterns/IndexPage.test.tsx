@@ -171,9 +171,12 @@ describe('IndexPage — view switch', () => {
     window.localStorage.clear()
     const user = userEvent.setup()
     render(<IndexPage {...cardProps()} />)
-    expect(screen.getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('radio', { name: 'Table view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
     expect(screen.getByRole('table')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Cards' }))
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.getByText('alpha card').closest('article')).toHaveClass('index-card')
     expect(screen.getByText('beta card')).toBeInTheDocument()
@@ -189,7 +192,7 @@ describe('IndexPage — view switch', () => {
         body={{ ...cardProps().body, rowActions: (r: Row) => <button>Open {r.name}</button> }}
       />,
     )
-    await user.click(screen.getByRole('button', { name: 'Cards' }))
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
     const card = screen.getByText('alpha card').closest('article') as HTMLElement
     expect(within(card).getByRole('button', { name: 'Open alpha' })).toBeInTheDocument()
   })
@@ -197,7 +200,10 @@ describe('IndexPage — view switch', () => {
   it('restores the remembered view on the next mount', () => {
     window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
     render(<IndexPage {...cardProps()} />)
-    expect(screen.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
     expect(screen.queryByRole('table')).toBeNull()
     window.localStorage.clear()
   })

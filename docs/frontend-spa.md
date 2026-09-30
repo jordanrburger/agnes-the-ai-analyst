@@ -82,8 +82,8 @@ entry is still `spa: false` and React ships unflipped.
   `filter` (e.g. an `ExclusiveFacetFilter`), then a right-aligned group
   holding the view switch and the primary action — the legacy toolbars'
   `space-between` layout. `cards` (`{ card: (row) => ReactNode,
-  storageKey? }`) adds a Table/Cards switch: in cards mode each row becomes
-  a card in a fluid grid (`auto-fill`, 360px minimum track) with
+  storageKey? }`) adds a table/cards icon toggle (the design system's
+  `ToggleGroup`): in cards mode each row becomes a card in a fluid grid (`auto-fill`, 360px minimum track) with
   `body.rowActions` in its footer, and the loading/empty/failed states render
   as a plain message. The choice is kept per viewer in `localStorage` under
   `agnes.indexView:<storageKey>` when a key is given. `/admin/studio/

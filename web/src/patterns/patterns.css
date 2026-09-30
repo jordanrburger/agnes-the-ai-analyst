@@ -35,31 +35,7 @@
 }
 
 /* Table / Cards — a two-segment toggle, one bordered group. */
-.index-view {
-  display: inline-flex;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
-  overflow: hidden;
-}
-
-.index-view__opt {
-  padding: 5px 12px;
-  border: 0;
-  background: var(--ds-surface);
-  color: var(--ds-text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.index-view__opt + .index-view__opt {
-  border-left: 1px solid var(--ds-border);
-}
-
-.index-view__opt.is-active {
-  background: var(--ds-surface-dim);
-  color: var(--ds-text-primary);
-  font-weight: 600;
-}
+/* The view switch is the design system's ToggleGroup; nothing to restyle. */
 
 /* Cards view: a fluid grid — as many ~360px columns as the page fits, one on
    a phone. `min(100%, …)` keeps a single card from overflowing a narrow

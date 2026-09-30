@@ -1,4 +1,5 @@
-import { Button, SearchInput } from '@keboola/design'
+import { Button, SearchInput, ToggleGroup } from '@keboola/design'
+import { LayoutGrid, Menu } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -137,26 +138,36 @@ function writeView(storageKey: string | undefined, view: IndexView) {
   }
 }
 
-const VIEWS: { value: IndexView; label: string }[] = [
-  { value: 'table', label: 'Table' },
-  { value: 'cards', label: 'Cards' },
+// Icon-only, like the Library page's table/grid toggle (the same two glyphs):
+// the accessible name lives on each item, the title gives sighted users the
+// same words on hover.
+const VIEWS: { value: IndexView; label: string; icon: ReactNode }[] = [
+  { value: 'table', label: 'Table view', icon: <Menu aria-hidden size={16} /> },
+  { value: 'cards', label: 'Cards view', icon: <LayoutGrid aria-hidden size={16} /> },
 ]
+
+const isView = (v: string): v is IndexView => VIEWS.some((option) => option.value === v)
 
 function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexView) => void }) {
   return (
-    <div className="index-view" role="group" aria-label="View">
+    <ToggleGroup
+      type="single"
+      size="small"
+      className="index-view"
+      aria-label="View"
+      value={view}
+      // A single ToggleGroup reports "" when the active item is clicked again;
+      // one view is always shown, so that click keeps the current one.
+      onValueChange={(next) => {
+        if (isView(next)) onChange(next)
+      }}
+    >
       {VIEWS.map((v) => (
-        <button
-          key={v.value}
-          type="button"
-          className={v.value === view ? 'index-view__opt is-active' : 'index-view__opt'}
-          aria-pressed={v.value === view}
-          onClick={() => onChange(v.value)}
-        >
-          {v.label}
-        </button>
+        <ToggleGroup.Item key={v.value} value={v.value} aria-label={v.label} title={v.label}>
+          {v.icon}
+        </ToggleGroup.Item>
       ))}
-    </div>
+    </ToggleGroup>
   )
 }
 

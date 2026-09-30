@@ -221,7 +221,7 @@ describe('StudioSuggestionsPage', () => {
   it('switches to the cards view with the same actions and remembers it', async () => {
     mount()
     await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('button', { name: 'Cards' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards view' }))
     const card = screen.getByText('mcp').closest('article') as HTMLElement
     expect(card).toHaveClass('index-card')
     expect(screen.queryByRole('table')).toBeNull()
