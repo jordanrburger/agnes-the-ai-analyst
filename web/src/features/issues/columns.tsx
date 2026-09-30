@@ -14,8 +14,8 @@ export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
 }
 
-export function issueDetailHref(row: IssueQueueRow): string {
-  return '/_legacy/admin/issues?report=' + encodeURIComponent(issueRef(row))
+export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
+  return basePath + '?report=' + encodeURIComponent(issueRef(row))
 }
 
 function statusBadge(row: IssueQueueRow) {
@@ -39,22 +39,32 @@ function statusBadge(row: IssueQueueRow) {
   )
 }
 
-export function issueColumns(showCategory: boolean): Column<IssueQueueRow>[] {
+export interface IssueColumnsOptions {
+  basePath: string
+  showReporter?: boolean
+}
+
+export function issueColumns(
+  showCategory: boolean,
+  { basePath, showReporter = true }: IssueColumnsOptions,
+): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
     { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
     {
       id: 'title',
       header: 'Title',
       className: 'iss-title-cell',
-      cell: (r) => <a href={issueDetailHref(r)}>{r.title || ''}</a>,
+      cell: (r) => <a href={issueDetailHref(r, basePath)}>{r.title || ''}</a>,
     },
-    {
+  ]
+  if (showReporter) {
+    columns.push({
       id: 'reporter',
       header: 'Reporter',
       className: 'iss-reporter-cell',
       cell: (r) => r.created_by_email || r.created_by || '—',
-    },
-  ]
+    })
+  }
   if (showCategory) {
     columns.push({ id: 'category', header: 'Category', cell: (r) => r.external_category || '' })
   }

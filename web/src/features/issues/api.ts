@@ -7,6 +7,10 @@ export interface IssueQueuePage {
   categorizes?: boolean | null
 }
 
+function toPage(envelope: { data: IssueQueueRow[]; categorizes?: boolean | null }): IssueQueuePage {
+  return { rows: envelope.data, categorizes: envelope.categorizes }
+}
+
 export function issuesApi(api: ApiClient) {
   return {
     list: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
@@ -14,6 +18,12 @@ export function issuesApi(api: ApiClient) {
         api.GET('/api/admin/issues', {
           params: { query: { status, limit: 200 } },
         }),
-      ).then((envelope) => ({ rows: envelope.data, categorizes: envelope.categorizes })),
+      ).then(toPage),
+    mine: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+      unwrap(
+        api.GET('/api/issues/mine', {
+          params: { query: { status, limit: 200 } },
+        }),
+      ).then(toPage),
   }
 }

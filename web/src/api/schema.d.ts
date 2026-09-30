@@ -25421,7 +25421,8 @@ export interface paths {
          *     "Report a problem" button and dialog are: issue reports are a
          *     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
          *     instance redirects home rather than rendering a page that fetches a
-         *     501 on load.
+         *     501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+         *     pattern as ``admin_issues_page`` below.
          */
         get: operations["me_issues_page_me_issues_get"];
         put?: never;
