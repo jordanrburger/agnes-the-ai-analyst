@@ -24,6 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
+from app.api.admin_registry_models import RegistryListResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -7697,7 +7698,7 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
 _registry_read_lock = threading.Lock()
 
 
-@router.get("/registry")
+@router.get("/registry", response_model=RegistryListResponse, response_model_exclude_unset=True)
 def list_registry(
     request: Request,
     user: dict = Depends(require_admin),

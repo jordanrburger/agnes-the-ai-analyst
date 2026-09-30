@@ -47,7 +47,6 @@ GET /api/admin/ontology/drafts
 GET /api/admin/ontology/drafts/{draft_id}
 GET /api/admin/recipes
 GET /api/admin/recipes/{recipe_id}
-GET /api/admin/registry
 GET /api/admin/registry/{table_id}/policy/columns
 GET /api/admin/registry/{table_id}/policy/revisions
 GET /api/admin/reports/marketplace-digest
@@ -168,7 +167,6 @@ GET /api/issues/{issue_id}/attachments/{attachment_id}
 GET /api/issues/{issue_id}/screenshot
 GET /api/issues/{issue_id}/uploads/{upload_id}
 GET /api/jobs
-GET /api/jobs/{job_id}
 GET /api/knowledge/artifacts/{corpus_id}/download
 GET /api/knowledge/digests
 GET /api/knowledge/digests/{digest_id}/content
@@ -225,7 +223,6 @@ GET /api/store/entities/{entity_id}/status
 GET /api/studio/suggestions/mine
 GET /api/sync/manifest
 GET /api/sync/settings
-GET /api/sync/status
 GET /api/sync/table-subscriptions
 GET /api/telegram/status
 GET /api/v1/agent-runs/attention
@@ -472,7 +469,6 @@ POST /api/support/changes
 POST /api/sync/pull-confirm
 POST /api/sync/settings
 POST /api/sync/table-subscriptions
-POST /api/sync/trigger
 POST /api/telegram/unlink
 POST /api/telegram/verify
 POST /api/upload/artifacts
