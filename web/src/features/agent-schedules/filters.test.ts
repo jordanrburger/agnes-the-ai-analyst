@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyAgentSelection, applyShow, sortSchedules } from './filters'
+import { applyAgentSelection, applyShow, parseShow, sortSchedules } from './filters'
 import type { ScheduleRow } from './types'
 
 function row(overrides: Partial<ScheduleRow>): ScheduleRow {
@@ -39,7 +39,11 @@ describe('applyShow', () => {
     row({ id: 'paused', enabled: false }),
     row({ id: 'draft', agent_is_draft: true }),
     row({ id: 'never' }),
-    row({ id: 'conn', connection_issues: [{ id: 'c', name: 'x', kind: 'expired', href: '/x' }] }),
+    row({
+      id: 'conn',
+      next_run_at: '2026-09-30T09:00:00Z',
+      connection_issues: [{ id: 'c', name: 'x', kind: 'expired', href: '/x' }],
+    }),
   ]
   it('returns everything for all', () => {
     expect(applyShow(rows, 'all')).toEqual(rows)
@@ -51,6 +55,19 @@ describe('applyShow', () => {
     expect(applyShow(rows, 'draft').map((r) => r.id)).toEqual(['draft'])
     expect(applyShow(rows, 'connection').map((r) => r.id)).toEqual(['conn'])
   })
+  it('leaves a paused draft out of draft', () => {
+    const paused = row({ id: 'paused-draft', enabled: false, agent_is_draft: true })
+    expect(applyShow([paused], 'draft')).toEqual([])
+    expect(applyShow([paused], 'paused').map((r) => r.id)).toEqual(['paused-draft'])
+  })
+  it('counts a connection issue only on a schedule that will run', () => {
+    const idle = row({
+      id: 'idle',
+      next_run_at: null,
+      connection_issues: [{ id: 'c', name: 'x', kind: 'expired', href: '/x' }],
+    })
+    expect(applyShow([idle], 'connection')).toEqual([])
+  })
   it('never means no run and no dispatch status', () => {
     expect(applyShow(rows, 'never').map((r) => r.id)).toEqual([
       'attn',
@@ -59,6 +76,15 @@ describe('applyShow', () => {
       'never',
       'conn',
     ])
+  })
+})
+
+describe('parseShow', () => {
+  it('accepts a known filter and rejects anything else', () => {
+    expect(parseShow('attention')).toBe('attention')
+    expect(parseShow('all')).toBeUndefined()
+    expect(parseShow('bogus')).toBeUndefined()
+    expect(parseShow(3)).toBeUndefined()
   })
 })
 
@@ -96,5 +122,12 @@ describe('sortSchedules', () => {
   it('sorts by agent ascending', () => {
     const rows = [row({ id: 's1', agent_name: 'Zed' }), row({ id: 's2', agent_name: 'Ada' })]
     expect(sortSchedules(rows, 'agent_asc').map((r) => r.id)).toEqual(['s2', 's1'])
+  })
+  it('keeps rows that need you above the chosen order', () => {
+    const rows = [
+      row({ id: 'a', name: 'Alpha' }),
+      row({ id: 'z', name: 'Zulu', attention_count: 2 }),
+    ]
+    expect(sortSchedules(rows, 'name_asc').map((r) => r.id)).toEqual(['z', 'a'])
   })
 })

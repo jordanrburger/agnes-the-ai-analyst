@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type {
+  AgentRunDetail,
   AgentRunList,
   AttentionAcknowledge,
   OwnerSchedules,
@@ -38,6 +39,12 @@ export function agentSchedulesApi(api: ApiClient) {
             path: { slug },
             query: { trigger_kind: 'schedule', trigger_ref: scheduleId },
           },
+        }),
+      ),
+    getRun: (slug: string, runId: string): Promise<AgentRunDetail> =>
+      unwrap(
+        api.GET('/api/v1/agents/{slug}/runs/{run_id}', {
+          params: { path: { slug, run_id: runId } },
         }),
       ),
     acknowledgeAttention: (scheduleId?: string): Promise<AttentionAcknowledge> =>

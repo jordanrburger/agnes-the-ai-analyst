@@ -7,6 +7,7 @@ import {
   type Facet,
   type FacetSelection,
 } from '../../patterns'
+import { applyShow } from './filters'
 import type { ScheduleRow, ScheduleShowFilter, ScheduleSort } from './types'
 
 const SORT_OPTIONS: SelectItem[] = [
@@ -16,63 +17,50 @@ const SORT_OPTIONS: SelectItem[] = [
   { value: 'agent_asc', label: 'Agent, A–Z' },
 ]
 
-function runStatus(s: ScheduleRow): string | undefined {
-  return s.last_run?.status
-}
-
 const SHOW_ORDER: {
   value: Exclude<ScheduleShowFilter, 'all'>
   label: string
   tone: ExclusiveFacetOptionTone
-  count: (rows: ScheduleRow[]) => number
 }[] = [
   {
     value: 'attention',
     label: 'Needs you',
     tone: 'warn',
-    count: (rows) => rows.filter((s) => s.attention_count > 0).length,
   },
   {
     value: 'failed',
     label: 'Failed last time',
     tone: 'danger',
-    count: (rows) => rows.filter((s) => runStatus(s) === 'failed').length,
   },
   {
     value: 'running',
     label: 'Running or queued',
     tone: 'muted',
-    count: (rows) => rows.filter((s) => ['running', 'queued'].includes(runStatus(s) ?? '')).length,
   },
   {
     value: 'succeeded',
     label: 'Succeeded',
     tone: 'success',
-    count: (rows) => rows.filter((s) => runStatus(s) === 'succeeded').length,
   },
   {
     value: 'paused',
     label: 'Paused',
     tone: 'muted',
-    count: (rows) => rows.filter((s) => !s.enabled).length,
   },
   {
     value: 'draft',
     label: 'Held by a draft agent',
     tone: 'muted',
-    count: (rows) => rows.filter((s) => s.agent_is_draft).length,
   },
   {
     value: 'never',
     label: "Hasn't run yet",
     tone: 'muted',
-    count: (rows) => rows.filter((s) => !s.last_run && !s.last_dispatch_status).length,
   },
   {
     value: 'connection',
     label: 'Connection expired',
     tone: 'warn',
-    count: (rows) => rows.filter((s) => s.connection_issues.length > 0).length,
   },
 ]
 
@@ -110,13 +98,16 @@ export function ScheduleFilterBar({
     defaultValue: 'all',
     options: [
       { value: 'all', label: 'All', count: schedules.length },
-      ...SHOW_ORDER.map((o) => ({
-        value: o.value,
-        label: o.label,
-        tone: o.tone,
-        count: o.count(schedules),
-        disabled: show !== o.value && o.count(schedules) === 0,
-      })),
+      ...SHOW_ORDER.map((o) => {
+        const count = applyShow(schedules, o.value).length
+        return {
+          value: o.value,
+          label: o.label,
+          tone: o.tone,
+          count,
+          disabled: show !== o.value && count === 0,
+        }
+      }),
     ],
   }
 

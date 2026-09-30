@@ -51,7 +51,7 @@ function FixAction({
         {schedule.agent_slug ? (
           <a
             className="icon-btn"
-            href={`/agents?open=${encodeURIComponent(schedule.agent_id)}&section=schedules`}
+            href={`/agents?open=${encodeURIComponent(schedule.agent_id)}&section=schedules&schedule=${encodeURIComponent(schedule.id)}&focus=prompt`}
           >
             Edit the prompt
           </a>

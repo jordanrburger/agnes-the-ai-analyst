@@ -125,23 +125,30 @@ describe('last run column', () => {
 
 describe('scheduleRowActions', () => {
   it('enables actions when a slug exists', () => {
-    render(<>{scheduleRowActions(BASE, vi.fn(), vi.fn(), vi.fn(), [])}</>)
+    render(<>{scheduleRowActions(BASE, vi.fn(), vi.fn(), vi.fn(), [], true)}</>)
     expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled()
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute(
       'href',
-      '/agents?open=a1&section=schedules',
+      '/agents?open=a1&section=schedules&schedule=s1',
     )
   })
   it('disables mutating actions without a slug', () => {
-    render(<>{scheduleRowActions({ ...BASE, agent_slug: null }, vi.fn(), vi.fn(), vi.fn(), [])}</>)
+    render(
+      <>{scheduleRowActions({ ...BASE, agent_slug: null }, vi.fn(), vi.fn(), vi.fn(), [], true)}</>,
+    )
     expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
   })
   it('disables the action currently in flight', () => {
-    render(<>{scheduleRowActions(BASE, vi.fn(), vi.fn(), vi.fn(), ['run:s1'])}</>)
+    render(<>{scheduleRowActions(BASE, vi.fn(), vi.fn(), vi.fn(), ['run:s1'], true)}</>)
     expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+  })
+  it('omits Run now when the deployment keeps no run history', () => {
+    render(<>{scheduleRowActions(BASE, vi.fn(), vi.fn(), vi.fn(), [], false)}</>)
+    expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
   })
 })

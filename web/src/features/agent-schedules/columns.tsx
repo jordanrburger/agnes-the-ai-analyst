@@ -22,7 +22,7 @@ function formatTime(iso: string): string {
 
 function NextRun({ s }: { s: ScheduleRow }) {
   const [first] = s.connection_issues
-  if (first) {
+  if (s.next_run_at && first) {
     const label =
       s.connection_issues.length === 1
         ? `Connection to ${first.name} ${first.kind === 'expired' ? 'expired' : 'not connected'}`
@@ -123,19 +123,22 @@ export function scheduleRowActions(
   onTogglePause: (s: ScheduleRow) => void,
   onDelete: (s: ScheduleRow) => void,
   writing: readonly string[],
+  runsAvailable: boolean,
 ) {
   const disabled = !s.agent_slug
   const title = disabled ? NO_AGENT_TITLE : undefined
   return (
     <div className="row-actions" data-row-actions>
-      <button
-        className="icon-btn"
-        title={title}
-        disabled={disabled || writing.includes('run:' + s.id)}
-        onClick={() => onRunNow(s)}
-      >
-        Run now
-      </button>
+      {runsAvailable ? (
+        <button
+          className="icon-btn"
+          title={title}
+          disabled={disabled || writing.includes('run:' + s.id)}
+          onClick={() => onRunNow(s)}
+        >
+          Run now
+        </button>
+      ) : null}
       <button
         className="icon-btn"
         title={title}
@@ -147,7 +150,7 @@ export function scheduleRowActions(
       {s.agent_slug ? (
         <a
           className="icon-btn primary"
-          href={`/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules`}
+          href={`/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}`}
         >
           Edit
         </a>

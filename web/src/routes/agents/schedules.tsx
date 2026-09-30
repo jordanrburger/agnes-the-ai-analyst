@@ -1,5 +1,5 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createFileRoute, useRouterState } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { ConfirmAction, IndexPage, Note, SectionTabs, SidePanel, StateView } from '../../patterns'
@@ -12,9 +12,11 @@ import {
 import {
   applyAgentSelection,
   applyShow,
+  parseShow,
   sortSchedules,
 } from '../../features/agent-schedules/filters'
 import { NeedsYou } from '../../features/agent-schedules/NeedsYou'
+import { followRun, loadScheduleRuns, runOutcomeMessage } from '../../features/agent-schedules/runs'
 import { ScheduleFilterBar } from '../../features/agent-schedules/ScheduleFilterBar'
 import type {
   AgentRun,
@@ -24,6 +26,9 @@ import type {
 } from '../../features/agent-schedules/types'
 
 const QUERY_KEY = ['agent-schedules'] as const
+const runsKey = (scheduleId: string | undefined) => ['agent-schedule-runs', scheduleId] as const
+const HASH_PREFIX = 'schedule-'
+const FOLLOW = { firstDelayMs: 2000, delayMs: 3000, maxTries: 200 }
 
 const writeTarget = (kind: string, id: string) => kind + ':' + id
 const without = (targets: readonly string[], one: string) => {
@@ -31,9 +36,30 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
+type SchedulesSearch = { show?: ScheduleShowFilter }
+
+function validateSearch(raw: Record<string, unknown>): SchedulesSearch {
+  const show = parseShow(raw.show)
+  return show ? { show } : {}
+}
+
 export const Route = createFileRoute('/agents/schedules')({
+  validateSearch,
   component: AgentSchedulesRoute,
 })
+
+function RunList({ runs }: { runs: AgentRun[] }) {
+  return (
+    <ul className="act-runs-list">
+      {runs.map((r) => (
+        <li key={r.id}>
+          <span className={'status-pill status-' + r.status}>{r.status}</span>
+          {r.started_at ? <time dateTime={r.started_at}>{r.started_at}</time> : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 function AgentSchedulesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
@@ -42,7 +68,9 @@ function AgentSchedulesRoute() {
   const { toasts, toast } = useToasts()
 
   const [filter, setFilter] = useState('')
-  const [show, setShow] = useState<ScheduleShowFilter>('all')
+  const navigate = Route.useNavigate()
+  const requestedShow = validateSearch(Route.useSearch()).show ?? 'all'
+  const hash = useRouterState({ select: (state) => state.location.hash })
   const [agentSelection, setAgentSelection] = useState<readonly string[]>([])
   const [sort, setSort] = useState<ScheduleSort>('next_asc')
   const [deleting, setDeleting] = useState<ScheduleRow | null>(null)
@@ -55,6 +83,14 @@ function AgentSchedulesRoute() {
     setWriting((current) => without(current, target))
   }, [])
 
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
   const owner = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
 
   useEffect(() => {
@@ -64,20 +100,36 @@ function AgentSchedulesRoute() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   const runs = useQuery({
-    queryKey: ['agent-schedule-runs', openRunsFor?.id],
+    queryKey: runsKey(openRunsFor?.id),
     queryFn: () =>
-      openRunsFor && openRunsFor.agent_slug
-        ? client.listRuns(openRunsFor.agent_slug, openRunsFor.id)
-        : Promise.resolve({ data: [] as AgentRun[], has_more: false }),
+      openRunsFor
+        ? loadScheduleRuns(client, openRunsFor)
+        : Promise.resolve({ older: [] as AgentRun[], recent: [] as AgentRun[] }),
     enabled: openRunsFor !== null,
   })
+
+  const followOutcome = (s: ScheduleRow, runId: string) => {
+    const slug = s.agent_slug
+    if (!slug) return
+    void followRun(() => client.getRun(slug, runId), {
+      ...FOLLOW,
+      isCancelled: () => !alive.current,
+    }).then((run) => {
+      if (!run || !alive.current) return
+      const outcome = runOutcomeMessage(s.name, run)
+      toast(outcome.text, outcome.kind)
+      void invalidate()
+      void queryClient.invalidateQueries({ queryKey: runsKey(s.id) })
+    })
+  }
 
   const runNow = useMutation({
     onMutate: (s: ScheduleRow) => beginWrite(writeTarget('run', s.id)),
     onSettled: (_r, _e, s: ScheduleRow) => endWrite(writeTarget('run', s.id)),
     mutationFn: (s: ScheduleRow) => client.runNow(s.agent_slug as string, s.id),
-    onSuccess: () => {
+    onSuccess: (result, s: ScheduleRow) => {
       toast('Run started', 'success')
+      if (result.run_id) followOutcome(s, result.run_id)
       return invalidate()
     },
     onError: (e: Error) => toast('Could not start run: ' + e.message, 'error'),
@@ -114,7 +166,21 @@ function AgentSchedulesRoute() {
   })
 
   const all = owner.data?.data ?? []
+  const runsAvailable = owner.data?.runs_available ?? false
+  const show: ScheduleShowFilter =
+    owner.data && applyShow(all, requestedShow).length === 0 ? 'all' : requestedShow
+  const setShow = (next: ScheduleShowFilter) =>
+    void navigate({ search: next === 'all' ? {} : { show: next }, replace: true })
   const filtered = applyAgentSelection(applyShow(all, show), agentSelection)
+
+  const openedHash = useRef<string | null>(null)
+  useEffect(() => {
+    if (!owner.data || openedHash.current === hash) return
+    openedHash.current = hash
+    if (!owner.data.runs_available || !hash.startsWith(HASH_PREFIX)) return
+    const target = owner.data.data.find((s) => s.id === hash.slice(HASH_PREFIX.length))
+    if (target) setOpenRunsFor(target)
+  }, [owner.data, hash])
   const rows = sortSchedules(filtered, sort)
 
   const closeConfirm = useCallback(() => setDeleting(null), [])
@@ -203,9 +269,10 @@ function AgentSchedulesRoute() {
             (row) => togglePause.mutate(row),
             (row) => setDeleting(row),
             writing,
+            runsAvailable,
           ),
         pinnedActions: true,
-        onRowActivate: owner.data?.runs_available ? (s) => setOpenRunsFor(s) : undefined,
+        onRowActivate: runsAvailable ? (s) => setOpenRunsFor(s) : undefined,
         messages: {
           loading: 'Loading schedules…',
           empty: (
@@ -229,14 +296,18 @@ function AgentSchedulesRoute() {
       >
         {runs.isPending ? <div>Loading…</div> : null}
         {runs.isError ? <div>Failed to load run history.</div> : null}
-        <ul className="act-runs-list">
-          {(runs.data?.data ?? []).map((r) => (
-            <li key={r.id}>
-              <span className={'status-pill status-' + r.status}>{r.status}</span>
-              {r.started_at ? <time dateTime={r.started_at}>{r.started_at}</time> : null}
-            </li>
-          ))}
-        </ul>
+        {runs.data && runs.data.older.length > 0 ? (
+          <>
+            <div className="act-runs-cap">
+              {runs.data.older.length === 1
+                ? 'Still asking for you — older than the runs below'
+                : `${runs.data.older.length} still asking for you — older than the runs below`}
+            </div>
+            <RunList runs={runs.data.older} />
+            <div className="act-runs-cap">Recent</div>
+          </>
+        ) : null}
+        <RunList runs={runs.data?.recent ?? []} />
       </SidePanel>
       <ConfirmAction
         open={deleting !== null}

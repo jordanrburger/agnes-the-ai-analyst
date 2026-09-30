@@ -76,7 +76,7 @@ describe('NeedsYou', () => {
     expect(screen.getByRole('link', { name: 'Answer in chat' })).toHaveAttribute('href', '/chat/1')
     expect(screen.getByRole('link', { name: 'Edit the prompt' })).toHaveAttribute(
       'href',
-      '/agents?open=a1&section=schedules',
+      '/agents?open=a1&section=schedules&schedule=s1&focus=prompt',
     )
   })
 

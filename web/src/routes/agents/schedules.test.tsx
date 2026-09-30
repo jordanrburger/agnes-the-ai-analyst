@@ -77,7 +77,7 @@ function rowOf(name: string) {
   return screen.getByText(name).closest('tr') as HTMLElement
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   handlers.set('GET /api/v1/agent-schedules', () =>
     json({ data: [MORNING], lapsed_connections: [], runs_available: true }),
   )
@@ -93,7 +93,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -250,5 +250,69 @@ describe('AgentSchedulesPage', () => {
     const panel = document.querySelector('[data-state-kind="blocked"]')
     expect(panel).not.toBeNull()
     expect(panel).toHaveTextContent(/doesn't keep a record of what each run did/)
+    expect(within(rowOf('Morning digest')).queryByRole('button', { name: 'Run now' })).toBeNull()
+  })
+
+  it('narrows the list to the filter named in ?show=', async () => {
+    mount(
+      {
+        'GET /api/v1/agent-schedules': () =>
+          json({ data: [MORNING, NEEDS_YOU], lapsed_connections: [], runs_available: true }),
+      },
+      PILOT + '?show=attention',
+    )
+    await screen.findAllByText('Weekly report')
+    expect(screen.queryByText('Morning digest')).toBeNull()
+  })
+
+  it('ignores a ?show= filter that would match nothing', async () => {
+    mount(
+      {
+        'GET /api/v1/agent-schedules': () =>
+          json({ data: [MORNING, NEEDS_YOU], lapsed_connections: [], runs_available: true }),
+      },
+      PILOT + '?show=paused',
+    )
+    await screen.findByText('Morning digest')
+    expect(rowOf('Morning digest')).not.toBeNull()
+  })
+
+  it('opens the runs named in the hash and shows older runs still asking first', async () => {
+    mount(
+      {
+        'GET /api/v1/agent-schedules': () =>
+          json({
+            data: [MORNING, { ...NEEDS_YOU, attention_run_ids: ['r-old'] }],
+            lapsed_connections: [],
+            runs_available: true,
+          }),
+        'GET /api/v1/agents/bea/runs': () =>
+          json({
+            data: [
+              {
+                id: 'r-new',
+                agent_id: 'a2',
+                status: 'succeeded',
+                asks_owner: false,
+                needs_attention: false,
+              },
+            ],
+            has_more: false,
+          }),
+        'GET /api/v1/agents/bea/runs/r-old': () =>
+          json({
+            id: 'r-old',
+            agent_id: 'a2',
+            status: 'needs_input',
+            asks_owner: true,
+            needs_attention: true,
+          }),
+      },
+      PILOT + '#schedule-s2',
+    )
+    await screen.findByText('Still asking for you — older than the runs below')
+    expect(screen.getByText('Recent')).toBeInTheDocument()
+    expect(screen.getByText('needs_input')).toBeInTheDocument()
+    expect(screen.getByText('succeeded')).toBeInTheDocument()
   })
 })
