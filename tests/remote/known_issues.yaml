@@ -46,3 +46,7 @@ test_route_sweep.py::test_get_route[admin:/api/me/artifact-watches]:
   finding: C8-003
   issue: ""
   note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/me/artifact-watch-channels]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
