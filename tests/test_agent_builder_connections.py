@@ -131,3 +131,30 @@ def test_non_admin_cannot_attach_a_source_they_cannot_reach(env):
 def test_unknown_source_id_is_not_scoped(env):
     created = _create(env, connections=["asana", "does-not-exist"])
     assert _scope_connections(created["id"]) == {"asana"}
+
+
+def test_refused_connection_on_create_leaves_no_agent(env):
+    r = env["client"].post(
+        "/api/v1/agents", json={"name": "Orphan", "connections": ["secret"]}, headers=_auth(env["token"])
+    )
+    assert r.status_code == 403, r.text
+    listed = env["client"].get("/api/v1/agents", headers=_auth(env["token"])).json()
+    assert "Orphan" not in [a["name"] for a in listed["data"]]
+
+
+def test_refused_connection_on_update_changes_nothing(env):
+    created = _create(env, connections=["asana"])
+    r = env["client"].put(
+        f"/api/v1/agents/{created['id']}",
+        json={"name": "Renamed", "connections": ["secret"]},
+        headers=_auth(env["token"]),
+    )
+    assert r.status_code == 403, r.text
+    got = env["client"].get(f"/api/v1/agents/{created['id']}", headers=_auth(env["token"])).json()
+    assert got["name"] == "Ticketer"
+    assert got["connections"] == ["asana"]
+
+
+def test_card_counts_connections_as_tools(env):
+    created = _create(env, connections=["asana", "jira"])
+    assert created["card"]["counts"]["tools"] == 2

@@ -643,6 +643,12 @@ async def create_agent(
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
 
+    # Refuse an unreachable connection BEFORE the insert: the scope write below
+    # would 403 after the row exists, leaving an agent behind for a failed create.
+    from app.api.agents_builder_shared import _validated_connections
+
+    _validated_connections(payload.connections, user["id"])
+
     agent_id = str(uuid.uuid4())
     try:
         # API-created agents default all four scope modes to 'selected'
@@ -922,6 +928,12 @@ async def update_agent(
     new_slug = _draft_slug_rename(before, updates.get("name"), before.get("owner_user_id") or user["id"])
     if new_slug:
         updates["slug"] = new_slug
+
+    # Same reason as create: a refused connection must not follow committed edits.
+    if "connections" in supplied:
+        from app.api.agents_builder_shared import _validated_connections
+
+        _validated_connections(supplied["connections"], user["id"])
 
     if updates:
         agents_repo().update(agent_id, **updates)

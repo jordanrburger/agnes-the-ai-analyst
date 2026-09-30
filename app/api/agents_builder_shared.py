@@ -291,16 +291,7 @@ def _sync_builder_scope(
     declared = _classify_knowledge(knowledge or [])
     declared += [("plugin", p.strip()) for p in (plugins or []) if (p or "").strip()]
     if connections is not None:
-        from src.repositories import mcp_sources_repo
-
-        for raw in connections:
-            source_id = (raw or "").strip()
-            if not source_id:
-                continue
-            if mcp_sources_repo().get(source_id) is None:
-                logger.warning("agents: connection id %s matches no MCP source — not scoped", source_id)
-                continue
-            declared.append(("connection", source_id))
+        declared += [("connection", c) for c in (_validated_connections(connections, writer_user_id) or [])]
 
     from src.agent_scope_intersection import first_inaccessible_data_item
 
@@ -381,6 +372,41 @@ def _hydrate_builder_axes(
     if not plugins:
         plugins = [r["item_id"] for r in rows if r.get("item_type") == "plugin"]
     return knowledge, plugins
+
+
+def _validated_connections(connections: list[str] | None, writer_user_id: str) -> list[str] | None:
+    """Clean a declared ``connections`` list and run the D-C2 write-gate on it.
+
+    Callable BEFORE the agent row is written, so a refused connection cannot
+    leave a created agent or half-applied settings behind. ``None`` (unsent)
+    passes through untouched. Ids matching no registered MCP source are
+    dropped, like unresolvable knowledge ids.
+    """
+    if connections is None:
+        return None
+    from src.agent_scope_intersection import first_inaccessible_data_item
+    from src.repositories import mcp_sources_repo
+
+    out: list[str] = []
+    for raw in connections:
+        source_id = (raw or "").strip()
+        if not source_id or source_id in out:
+            continue
+        if mcp_sources_repo().get(source_id) is None:
+            logger.warning("agents: connection id %s matches no MCP source — not scoped", source_id)
+            continue
+        out.append(source_id)
+    offender = first_inaccessible_data_item(writer_user_id, [("connection", c) for c in out])
+    if offender is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "scope_item_not_accessible",
+                "message": f"you do not currently have access to {offender[0]} '{offender[1]}' — "
+                "grant yourself access first, or ask an admin to grant it to this agent",
+            },
+        )
+    return out
 
 
 def _connection_ids(rows: list[dict]) -> list[str]:

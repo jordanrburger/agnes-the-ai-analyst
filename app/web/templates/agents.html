@@ -537,7 +537,7 @@
      could not call. */
   function conns(a) { return a.connections || (a.connections = []); }
   function loadConnections() {
-    if (connSources !== null) return Promise.resolve();
+    if (connSources !== null && !connErr) return Promise.resolve();
     return fetch('/api/mcp/passthrough/tools', { credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function (tools) {
@@ -549,6 +549,7 @@
         });
         out.sort(function (x, y) { return String(x.name).localeCompare(String(y.name)); });
         connSources = out;
+        connErr = false;
       })
       .catch(function () { connSources = []; connErr = true; });
   }
@@ -1482,7 +1483,8 @@
     if (!list.length) {
       return '<p class="ag-emptyrows">' + (plugins.length
         ? 'No plugins or skills match “' + esc(q) + '”.'
-        : 'No plugins or skills are available to you yet — browse the <a href="/catalog?kind=plugins">Catalog</a>.') + '</p>';
+        : 'No plugins or skills are available to you yet — browse the <a href="/catalog?kind=plugins">Catalog</a>.') + '</p>' +
+        (!plugins.length && !(connSources || []).length ? connectionEmpty() : '');
     }
     return list.map(function (p) { return capabilityRow(a, p, 'pick'); }).join('') +
       (!(connSources || []).length && !(q || '').trim() ? connectionEmpty() : '');
