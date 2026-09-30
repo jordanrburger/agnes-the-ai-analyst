@@ -1233,6 +1233,22 @@ everyone else comments. Two kinds of comment, one object:
   200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
   sends, e.g. its complete suggested text or a long structured reply.
 
+The created thread (and a created reply) also carries `artifact_title` and
+`url` — the HEAD's review page opened on that thread,
+`https://<reader host>/p/<share_id>/review#rv-thread-<id>`, a fragment the
+review page focuses once the threads have loaded (every thread is listed
+there; an older version's is badged with its number) — so whoever posted it
+(the CLI, an MCP tool, the chat agent) can say WHICH document it landed on,
+by title and link, rather than by a thread id (#2983). Deliberately not
+`?v=<the thread's version>`: the review page's composer posts to the head
+whatever version its frame shows, so a link opening an older version would
+have readers comment on a version they were not looking at. A stale
+`/review?v=N` (a hand-made link, or one saved while the link still carried
+the version) for a version that is no longer live — only OPEN PASSAGE
+comments pin a version against deletion — redirects (302) to the head's
+review page, and browsers carry the `#rv-thread-<id>` fragment across a
+redirect whose Location has none, so the thread stays focused.
+
 The loop:
 
 1. The author publishes v1 and sends a colleague the reader link.
@@ -1448,7 +1464,12 @@ loop, and the reader host's `/context` (`comments` and `roles` sections) and
   once and accept the certificate.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
-  scripts running, inside a sandboxed same-host iframe. Its side list shows
+  scripts running, inside a sandboxed same-host iframe
+  (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
+  `allow-same-origin`). A link in the document opens in a new tab —
+  `review-helper.js` sends every http(s) link that is not a same-document
+  fragment there, because a link navigating the frame lands on a page that
+  refuses to be framed; the visual diff's two frames behave the same. Its side list shows
   both kinds of comment with their status (Editors get *Addressed in vN* /
   *Dismiss* / *Reopen*, an author *Withdraw*), plus a box for a document
   comment. Selecting text posts `{exact, prefix, suffix}` up to the parent
@@ -1509,9 +1530,10 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
 | *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
-The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`; `agnes artifact
-settings --chat/--no-chat --chat-agent <slug|id|none>`) is documented under
-[Companion chat ("Ask Agnes")](#companion-chat-ask-agnes).
+The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`,
+`chat_suggested_questions`; `agnes artifact settings --chat/--no-chat
+--chat-agent <slug|id|none> --chat-question … / --no-chat-questions`) is
+documented under [Companion chat ("Ask Agnes")](#companion-chat-ask-agnes).
 
 With `enforce` on every final artifact uses `default_days`, whatever it
 stored. Expiry marks the content as out of date; it does not remove access
@@ -1984,6 +2006,180 @@ into a new version* on an open comment, see [Comments](#comments)) the
 pre-filled text is that request instead, built on the page from the comment
 it fetches — the URL carries only the id.
 
+**Approving a write from chat.** A comment, a reply or a new version still
+goes through the ordinary approval card, but the card is written for the
+person deciding, not for the tool (#2983): one plain sentence — "Agnes wants
+to **post a comment** on *<title>* (version N)" — then the text it is about
+to post: a comment rendered as Markdown, a Markdown version rendered, an HTML
+version shown as source (never rendered on the card), with the title, quoted
+passage, note and a compact what-changes line for a version, a link to the
+current version, and the raw arguments behind a "Technical details"
+disclosure. The title and link
+are resolved by the SERVER for the session's **effective** identity — the
+same `content_principal` the delivered content and the broker's tool calls
+resolve for, so a co-session or a scoped agent sees its intersection, never
+the owner's whole authority — through `resolve_agent_artifact` and the write
+route's own predicate, `effective_level` (what `require_artifact_level("read")`
+applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
+which opens a public artifact by its share id for reading and would preview a
+write the run then refuses); never taken from the model's arguments, which can
+say anything. An artifact the session cannot
+open is named "an artifact you cannot open", gets no link, and contributes
+nothing else from the registry (no head version, no size of the current
+version, no title comparison). Every bound the card cuts text at is the
+SERVER'S OWN validation limit, imported — `preview_limits(kind)`: a
+comment body up to `CommentCreate.body`'s 200 KiB, a reply up to the
+selector module's `MAX_BODY_CHARS`, a comment title / a version title and
+note at the pydantic `max_length`, a quote at `MAX_QUOTE_CHARS`, its
+context at `MAX_CONTEXT_CHARS` (512), a summary and keywords at
+`src/artifacts/summaries.py`'s, a query's SQL at `MAX_SQL_CHARS` — never a
+number of the card's own (`test_preview_limits_are_the_servers_own_
+validation_limits` pins each), so every comment or reply the route accepts
+is shown WHOLE and a cut always means the run would refuse the input; a
+cut is still said (`title_truncated` / `quote_truncated` / …), never shown
+as if whole. The one excerpt is a version body (and the Markdown source
+beside an HTML one), which can be far larger than a card:
+`PREVIEW_TEXT_MAX_CHARS` (20 000), and the notice says exactly how many
+characters are not shown and that they cannot be inspected on the card —
+the raw `command` is itself truncated, so it does not hold the rest. The
+card previews the EFFECTIVE payload, built by the very functions the MCP
+tools send (`_artifact_content_payload`, `_artifact_comment_payload` in
+`app/api/mcp/foundation_tools.py`), not the raw arguments: a
+`markdown_source` sent with `markdown` is dropped by the tool (the
+retained source is the body itself) and the card says "Ignored:
+markdown_source (not used for a Markdown version)" instead of promising an
+export that never publishes; `prefix`/`suffix` without a `quote` are never
+sent and are said as ignored the same way. A `markdown_source` beside
+`html` is shown whenever the effective payload carries one — the service
+retains any non-blank source as `source.md`, equal to the page or not — and
+equality only changes the block's label ("Markdown export (same text as the
+page)"). And the card runs the SERVER'S OWN validators on that effective
+payload at preview time — the routes' pydantic request models
+(`CommentCreate`, `ReplyCreate`, `VersionSubmit`), `parse_selector`, the
+passage-body cap, `normalize_summary` / `normalize_keywords` — and when the
+write would be refused says so plainly at the top ("This comment will be
+refused: the text around the quote is longer than 512 characters"), while
+every cut field (`title_truncated`, `quote_truncated`,
+`quote_prefix_truncated` / `quote_suffix_truncated`, `note_truncated`) is
+named in the notice — cut input is never presented as complete only for
+the run to fail after the approval. The service-level checks are the
+SERVICE'S OWN, not a re-implementation: `ArtifactsService.validate_comment_
+input` / `validate_reply_input` / `validate_version_input` are
+side-effect-free dry runs that `create_comment`, `reply` and
+`submit_version` run FIRST and the card runs on the effective payload — one
+validator, two callers, so they cannot drift (a 70 000-emoji comment is
+under the route's character cap and over the service's 200 KB UTF-8 byte
+cap, and is refused on the card exactly as it would be by the write).
+Likewise the live-data comparison is over the bundle validator's own
+published form — `_shape`'s `Query.as_dict()` on both sides, no
+normalisation of the card's own, so `description: ''` and an absent one
+differ as they do in the stored manifest. The version dry run runs
+EVERYTHING the write runs on its input, the FULL `validate_manifest`
+included (structure, the SQL rules, the remote-table rule against the
+catalog, the artifact's `remote_allowed`): a disallowed statement or a
+bundle over 50 queries is a refusal on the card, per query or bundle-wide,
+never swallowed, and a catalog that cannot be read is said as "could not be
+checked" rather than passed. And what passes is shown NORMALISED, as the
+write stores it — the dry run returns the effective input (a
+whitespace-collapsed comment title, the selector as stored, the trimmed
+summary, the lower-cased de-duplicated keywords, the validated manifest)
+and the card renders that; raw input is shown only alongside a refusal.
+`tests/artifacts/test_service.py::test_the_approval_card_agrees_with_the_
+real_*_write` pins the two on the REAL write path over a table of accepted
+and refused payloads: refusals exactly when the write raises, and every
+shown value equal to the stored one. The publish rules from #3020 are in
+the same dry run: `require_head` is checked against the newest version the
+registry knows (`_refuse_stale_base`, the one function the write's
+transactional check also calls) and a stale base is a refusal on the card;
+a version submitted WITHOUT `queries` shows the BASE version's bundle
+carried forward (`live_data.inherited_from`, through the service's own
+`_inherited_queries`, whose refusals for a missing or unreadable bundle
+reach the card too), compared with the head by name and per field exactly
+like a sent bundle, and the card says when the `require_head` rule is on.
+Nothing on the card is DERIVED by the card itself where the write has a
+function for it: the version dry run also runs the builder
+(`ArtifactsService._build`, whose output `submit_version` then stores), so
+the title shown is the builder's cleaned one, the rename verdict is the
+write's own rule (`title.strip()` against the artifact's title), the sizes
+are the bytes `_write_version` records (the built page and the retained
+source, against the head's stored `html_bytes` / `source_bytes`), and
+`require_head` is checked against `_latest_version_number` (live or
+reserved — a deleted newest version does not count, as it does not for the
+write). `test_the_approval_card_derives_nothing_the_write_does_not` pins each
+of these on the real write path. A version
+also says what it does to **live data** and the **design system**, because
+both are published with it and the truncated raw `command` hides them after
+a long body: the submitted `queries` are compared BY NAME with the head's
+`queries.json` (read through the service's store as the same principal), a
+same-named query over every field `_shape` publishes — SQL, description,
+`max_rows` (normalised as stored: SQL stripped, the limit defaulted) — with
+what changed said per query ("changes revenue (row limit 10 → 50,000)",
+"SQL changed", "description changed"), so a version that only raises a limit
+never reads as unchanged — "adds the query x; removes y; changes z (SQL
+changed)", "Removes live data: …" when `queries` is `[]` over a head that
+has some (an omitted or `null` bundle keeps the base version's — shown as
+carried forward), and each submitted query's SQL is listed under the
+card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
+the rest counted, each with its description and "Up to N rows"). When the
+head's bundle cannot be read the card does not
+guess: "could not be compared — review before allowing". `design_system` is
+compared with the artifact's `design_system_ref` and an omitted reference
+over a branded artifact is said as clearing it (a blank or unknown reference
+is a refusal: the dry run runs the write's own `_check_design_system_ref`
+against the same design-systems repository). A Markdown update over an
+HTML-only head (which keeps no source, `source_bytes` 0) is sized against
+the HTML page and says so, never "0 B". `ChatManager._pump_frames` derives
+the `preview` in one place for both providers (`app/chat/approval_preview.py`),
+and the pending registry a reconnect replays carries it too; the AG-UI
+stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
+chat` client gets the plain reason and the truncated `command` only. The
+seam understands both tool namings (`mcp__agnes__<tool>` for the native
+runner, `mcp__host__<tool>` for the kai engine), but today only the kai
+engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
+tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
+does not register `artifact_comment`, `artifact_comment_reply` or
+`artifact_update`, so an agent on the native runner reaches artifacts
+through the `agnes artifact` CLI in Bash and gets the plain Bash card.
+Registering the tools on the stdio server would light the card there
+without a change here. Exactly three tools are previewed — `artifact_comment`,
+`artifact_comment_reply`, `artifact_update`; a share, unshare, password,
+rotate-link, trash, purge or version-delete call keeps the engine's reason and
+its visible arguments, because the recipients, level and confirm flags are
+the decision there. A new version is described by the artifact's own numbers
+(`head_version` / `next_version` — the service publishes the next number
+whatever `base_version` the model built on), and a base that is not the head
+is said: "Built on version 3; the current version is 5." A pinned head is
+said too — "readers keep seeing pinned version 3" — because publishing then
+replaces nothing a reader sees; an `html` + `markdown_source` submission
+previews the HTML that is published AND the source as its own bounded
+"Markdown export" text block (it is what the Markdown export returns
+verbatim, so a boolean "source kept" would let an approver publish text
+they never saw); `summary` and `keywords` — the listing metadata the
+artifacts list and search show — are one "Listing: summary … · keywords …"
+line, bounded at the route's limits and said when cut; a passage comment's
+`prefix` / `suffix` context is said ("Found after … and before …"). The
+rule behind all of this, and what ends the field-by-field review loop: for
+each previewed tool the card represents EVERY argument the tool accepts.
+`PREVIEWED_ARGUMENTS` (a rendering of its own) and `GENERIC_ARGUMENTS`
+(deliberately shown as "Also sets <name>: <bounded value>") together must
+equal the tool's MCP input schema — `tests/test_chat_approval_preview.py::
+test_every_parameter_of_each_previewed_tool_has_a_rendering` introspects
+the schema and fails on a parameter in neither, so a parameter added later
+cannot ship unrendered — and at runtime any argument outside both is still
+listed generically (`extra`), so a newer server's argument is never silent;
+a reply
+names the comment it answers (the thread's title or first words, resolved
+through the service's own visibility rule). The arguments remain the truth of what runs; the preview is a
+reading aid derived from them. The companion chat draws the same card. After
+the write, the result's `artifact_title` and `url` (see [Comments](#comments))
+let the agent confirm "Your comment is on [<title>](<url>) (version 1)" — the
+`artifact-discuss` persona instructs it to answer with that link (in another
+chat the link is in the tool result, which the transcript's tool row shows,
+and whether the answer repeats it is up to the model); the persona also tells
+it to write the comment itself for the document's readers: short title, conclusion first, numbers with unit and
+period, sources in words with a link by title, no ids, tool names or
+boilerplate, no signature (the author is recorded).
+
 **Attaching an artifact to the conversation you are in** (#2983 PR D) is the
 other direction: the chat composer's "+" menu has an **Artifact** item
 ("Attach a document you can read") that opens a searchable picker over the
@@ -2070,6 +2266,40 @@ pinned agent's display name, resolved server-side because another Editor
 cannot look up an agent they do not own; `null` when unpinned or the agent
 is gone) are manager-only, like the expiry-reminder recipient.
 
+**Suggested questions** (issue #2983, migration `0176`, Postgres-only). An
+Editor can write a few questions a reader would ask about the artifact —
+`chat_suggested_questions`, a list of at most five one-line questions of at
+most 200 characters each (trimmed, blank lines dropped, duplicates dropped
+case-insensitively, and a line separator anywhere in an item — leading or
+trailing too — is refused; anything else is `422 invalid_chat_questions`; an
+empty list or an explicit `null` clears them; setting a non-empty list answers
+the same `409 artifact_chat_disabled` while the instance switch is off, while
+clearing is always allowed, so an Editor can take back what readers would be
+offered again the moment the switch is on). On all four surfaces: `PATCH
+/api/artifacts/{id}` (`chat_suggested_questions`), MCP `artifact_settings`
+(`chat_suggested_questions=[...]`), `agnes artifact settings --chat-question
+"…"` (repeatable, replaces the list) / `--no-chat-questions`, and a
+one-question-per-line field in the detail page's **Ask Agnes** panel. Every
+reader's artifact row carries the list (`chat_suggested_questions`, possibly
+empty) — empty for everyone while the instance switch is off, when no
+surface renders chat and none offers questions either (the stored list is
+kept): the companion page and a "Discuss in Agnes" conversation
+(`/chat?artifact=…`, through the session's `subject.suggested_questions`)
+offer them as one-click chips above the composer while the conversation is
+empty — a click puts the question in the box, focused, for the reader to edit
+and send as their own message (never sent on the click, and no special
+treatment by the agent) — and hide them once the conversation has a message
+or the conversation is reset. With none defined the Ask page shows no chips
+and `/chat` keeps pre-filling its fixed starter question. The text is
+author-controlled and rendered as text only (`textContent`), never as HTML.
+The list does not depend on the artifact's `chat_enabled` opt-in (a Discuss
+conversation offers the questions without it) but it does follow the
+instance switch: while `artifacts.chat.enabled` is off every reader — over
+the API, on the detail and Ask pages, and in a Discuss conversation's
+subject — gets an empty list, the stored list is kept, setting a non-empty
+list answers `409 artifact_chat_disabled`, and clearing (`[]` / `null`) is
+allowed.
+
 Two entry points open the companion page, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
 menu and the detail page never disagree on its shape; the share id, like
@@ -2084,9 +2314,16 @@ menu and the detail page never disagree on its shape; the share id, like
   the same conditions for the viewing user.
 
 Ask-mode embed codes (`POST .../embed-codes` with `purpose: "ask"`) are
-minted only under the same two gates — `409 artifact_chat_disabled`
-otherwise — so a code and the companion session are refused by one rule.
-Who may mint one is the rule the companion page and the binding use
+minted only while the instance switch is on — `409 artifact_chat_disabled`
+otherwise. The artifact's own `chat_enabled` is **not** a gate on the frame
+(issue #2983): an ask frame is a live view of an artifact the caller can
+already read, so a conversation may dock any readable artifact beside it,
+with its live data and selection helper. The per-artifact toggle keeps
+governing the Ask Agnes entry point, the pinned agent and the suggested
+questions — the conversation's own binding checks it. Everything else about
+the code is unchanged: single use, 120 s, one version, bound to the minting
+credential, and the reader host re-checks the caller's access and the
+instance switch when it is spent. Who may mint one is the rule the companion page and the binding use
 (`resolve_agent_artifact` + `agent_read_level`): a grant, or — by the
 CURRENT share id only — a signed-in reader of a public link with no grant
 of their own; the page therefore mints by the ref it was opened with, and a
@@ -2206,11 +2443,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
   compare modal builds its frames; a reload mints afresh, and a `409
   artifact_chat_disabled` from the mint turns the page into the refusal in
-  place. The reader host re-checks both chat gates when the code is
-  redeemed: a code minted before the instance switch or the artifact's
-  `chat_enabled` went off renders the plain read-only preview (no data
-  tail, no selection helper), exactly as a request that never asked for
-  ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
+  place. The reader host re-checks the instance switch when the code is
+  redeemed: a code minted before the switch went off renders the plain
+  read-only preview (no data tail, no selection helper), exactly as a
+  request that never asked for ask mode. The artifact's own `chat_enabled`
+  is not re-checked there (see *Ask-mode embed codes* above). The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
 - *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
   Region: highlighting a passage stages it at once, Off is the toggle for a
@@ -2470,6 +2707,86 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the companion (`501 requires_postgres_backend` on the frozen DuckDB
   app-state backend).
 
+#### Artifact-bound Discuss conversations (server side of #2983)
+
+Ask Agnes and "Discuss in Agnes" are being unified into ONE conversation
+about an artifact, held in the full chat. The server half is in place; no
+page sends the opt-in yet, so nothing a reader sees has changed.
+
+An `artifact-discuss` session is **bound** when it is created with
+`POST /api/chat/sessions`, `profile: "artifact-discuss"` and
+`profile_context: {"artifact_id": <id or share id>, "ask": true}`. Without
+`ask` the session is the unbound Discuss conversation described above,
+unchanged. A bound conversation is created under the companion's rules —
+web surface only, never with an `agent_slug`, the context exactly those two
+keys (a client-sent `agent_id` or `version` is `400
+profile_context_invalid`), `404 artifact_not_found` for a reader who cannot
+see the artifact, `409 artifact_chat_disabled` while the instance switch or
+the artifact's `chat_enabled` is off, and the typed `501
+requires_postgres_backend` on the frozen DuckDB app-state backend. The
+server stores a binding in `chat_sessions.profile_context` (the 0171 column,
+no new migration): `{"kind": "artifact_chat", "artifact_id", "agent_id",
+"pin_fingerprint"}` — the reference as given, the pin read from the same
+artifact snapshot and a hash of its instructions. No version is bound: the
+conversation follows the head (`app/chat/artifact_chat.py`).
+
+What it runs as: the Discuss persona (write-capable — comment, publish, pin
+the head, each through its approval card), then the pinned agent's
+instructions in the same nonce-fenced third-party block as the companion,
+then the companion's fixed rules **minus** the read-only one, then a session
+context naming identifiers only. The pin lends instructions only: no
+memories are materialized (neither the pin owner's nor the reader's default
+agent's), no memory writes (`403 companion_memory_writes_disabled`), no
+delegation, no co-presence invite (`409 companion_session`), and the token
+API answers `404 session_not_found` for it — the same privacy the
+companion has.
+
+Every seam that re-validates a companion re-validates a bound conversation,
+through one predicate (`is_artifact_bound`): session creation, every turn
+(both ingress paths), delivery, spawn, resume, reconnect, the crash respawn,
+an affirmative approval or answer, and the kai-agent workspace fetch. The
+validator runs the companion's order without the version check — readable
+(404) → instance switch and `chat_enabled` (409) → pin unchanged → pinned
+agent alive. When chat is turned off or the pin changes, the conversation
+**closes** with the typed refusal (`companion_access`), exactly as a
+companion does; it is never downgraded to an unbound Discuss conversation or
+a plain chat.
+
+Listing rows and the create response carry `artifact_chat: {"bound": bool}`
+for every `artifact-discuss` / `artifact-companion` row (absent on any other
+row); nothing of the binding itself leaves the server. `GET
+/api/chat/sessions?profile=artifact-discuss&subject=<ref>` answers the
+caller's NEWEST live bound conversation about that artifact, matching the
+subject by the internal id AND the current share id, and adds
+`artifact_chat.refused: <reason>` when the per-turn gate would refuse it now
+— so a page adopts the conversation or starts a new one.
+
+**Approvals in any artifact conversation** (companion or Discuss, bound or
+not): "Allow for session" is honoured as a one-off *allow* (downgraded by
+`ChatManager.deliver_approval_decision` before the audit row and before any
+cross-gateway publish, and again where a forwarded decision is delivered),
+and a reader's standing unattended approvals never answer a card. Every
+`approval_request` frame of such a conversation carries `allow_session:
+false`, and the web chat's card then offers no "Allow for session". The
+`chat.approvals_enabled` kill-switch applies to these conversations like to
+every other chat: switched off, the runner's gate denies every gated tool
+instantly — no card, and nothing runs unasked.
+
+**Selections** on a bound conversation name their target:
+`selection.target = {"artifact": <ref>, "version": <n>}` on the `user_msg`
+frame, any kind (text, pick, region). The conversation's own binding is
+validated first; then the sender must be the conversation's owner
+(`selection_sender_not_owner`), the target readable by them
+(`artifact_not_found`, the same answer whether it exists or not), the
+instance switch on (`artifact_chat_disabled`) and the version live
+(`selection_version_unavailable`). The target's own `chat_enabled` is **not**
+checked: a reader may do in the conversation whatever they could do through
+the API with an artifact they can read. Only the conversation's subject
+lends a persona — a docked artifact's pin contributes nothing. The grounded
+block names the target (`… version 2 of the artifact <ref>`) and the audit
+row `chat.companion_selection` records its reference. On a companion a
+`target`, when sent, must name exactly its bound artifact and version.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace
@@ -2703,7 +3020,7 @@ reader response that carries author content (verbatim, `app/artifacts/
 headers.py::CONTENT_CSP`):
 
 ```
-Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Content-Security-Policy: sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 X-Frame-Options: DENY
 X-Content-Type-Options: nosniff
 X-DNS-Prefetch-Control: off
@@ -2726,16 +3043,32 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`; popups inherit the
-sandbox) or `fetch` the main origin (`connect-src`), so the only request it
-can cause there is a top-level GET navigation, and main-origin GETs do not
+(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+origin (`connect-src`), so the only request it can cause there is a GET
+navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
 signed, single-use, user-bound state). Every cookie-authenticated
 `POST`/`PUT`/`PATCH`/`DELETE` that a browser labels `Sec-Fetch-Site:
 same-site|cross-site` (or carries a foreign `Origin`) is refused by
 `CsrfOriginMiddleware` before any route runs, and HTML form POSTs also need
 the double-submit `web_csrf` token. Pinned by
-`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`. Keep the
+`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`, which sweeps
+every mutating route the app registers.
+
+A tab the document opens (`target="_blank"`, `window.open`) is an ordinary
+tab: `allow-popups-to-escape-sandbox` (2026-09-29). Before it the new tab
+inherited the opaque origin, so an Agnes page opened from an artifact could
+not reach its own API ("Couldn't load your conversations") and a reader-host
+page refused to open at all (its `Cross-Origin-Opener-Policy` against a
+sandboxed opener). The trade is deliberate: the 2026-09-24 audit's "not even
+a popup can submit a form" no longer holds, so a page opened from an artifact
+is exactly as capable as a link the reader follows from an e-mail, and the
+origin gate above is what refuses a cookie-borne state change from it. It
+widens no data channel — the sandboxed document could always navigate a tab
+to a URL carrying data. A separate registrable domain for author content
+(what claude.ai does with `*.claudeusercontent.com`) would make the browser
+itself keep the session cookie off such requests; it is the recorded target
+if artifacts ever gain write actions or forms. Keep the
 reader host out of `CORS_ORIGINS` and `AGNES_CSRF_ORIGIN_ENFORCE` on — either
 would reopen this.
 
@@ -2810,7 +3143,11 @@ single-use code (60 seconds, coordination-backend TTL, bound to
 `{user_id, share_id, nonce_hash, host}`, never logged) and redirects back to
 `/_handoff?c=<code>` on the reader host. Redemption verifies the nonce,
 mints a host-only viewer cookie (`pub_session`, signed JWT, 12 hours) and
-clears the nonce cookie (`pub_hs`). Every subsequent request re-checks the
+clears the nonce cookie (`pub_hs`). Over HTTPS every reader-host cookie
+(`pub_session`, `pub_hs`, `pub_hs_next`, `pub_unlock_*`, `pub_csrf`) is `__Host-`
+prefixed (`reader_auth.cookie_name`), so a sibling subdomain, such as a hosted
+data app, cannot plant one with `Domain=<parent>`; the bare, unprefixed names
+are not read on HTTPS. Every subsequent request re-checks the
 caller's CURRENT access against grants — the cookie only proves identity,
 revocation takes effect immediately, and a 12-hour ceiling bounds exposure
 even though logging out on the main origin doesn't itself reach the host.
@@ -2836,7 +3173,7 @@ public artifact.
 
 **Password unlock.** `POST /unlock` checks `password_hash` and sets
 `pub_unlock_<share_id>` (signed JWT, `epoch=
-password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
+password_epoch`, 12 hours, `Path=/`, one cookie per share) — the epoch is checked on
 every request, so a password change or link rotation invalidates every
 existing unlock cookie by construction, not by a revocation list.
 `X-Artifact-Password` is the machine equivalent for CLI/agents. Every
@@ -3042,7 +3379,8 @@ object-store bucket, which must not be changed from a live panel. Edit
 
 | Limit | Default |
 |---|---|
-| built HTML per version | 30 MiB (`max_html_bytes`) |
+| built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
+| request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |
@@ -3082,7 +3420,10 @@ recording counts in its job row:
   are never touched.
 - **`artifacts-reconcile`** — the belt-and-braces sweep: lists every
   object actually in the bucket and diffs it against what the metadata
-  database says should exist. An orphaned key is deleted; a key the
+  database says should exist. An orphaned key is deleted once its
+  last-modified time is readable and older than the grace period; a key
+  whose age cannot be read (a failed HEAD) is kept for the next pass, since
+  it may belong to a publish that committed after the sweep started. A key the
   database references but the bucket is missing surfaces as
   `artifact.blob_missing`, which this job cannot fix on its own.
 

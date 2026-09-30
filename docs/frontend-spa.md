@@ -177,6 +177,7 @@ decided on measured numbers rather than estimates.
 |---|---|---|---|---|---|---|
 | **Decision gate #2** | `/admin/data-packages/{package_id}` | Built 2026-09-25, merged 2026-09-28 (a weekend between), 1 PR (#2942) for Tasks 5–8, stacked on 2 prerequisite PRs (#2940 param routes + structural gate, #2938 `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action); then 4 Devin rounds, 11 findings (4 flagged as bugs). Prerequisites: #2940 3 rounds / 12, #2938 2 / 4 | 58 Vitest `it` + 18 pytest functions at merge, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
 | **Decision gate #2** | `/admin/data-packages` | 2 calendar days (2026-09-28–29), 1 PR (#3025) for Tasks 8–9 (route + flip), stacked on the same 2 prerequisite PRs plus `FacetFilter`/`IndexSection` (#3011), the overview API/columns module (#3013) and the section tab strip (#3019) | 1 Devin round, 2 findings (1 flagged as a bug, fixed in the next commit). Prerequisites: #3011 3 rounds / 11, #3013 1 / 2, #3019 1 / 1 | 16 Vitest `it` (route test) + 1 Playwright gate spec (`data-packages-filters.spec.ts`, filtered/nothing-found states); ~87 existing pytest assertions re-pointed to `/_legacy/admin/data-packages` | 12 vs. 12, the same rules on the same elements (baseline re-keyed by the React shell's DOM, not regressed) | `main` 44.98 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 2.88 kB |
+| **Decision gate #4** | `/admin/mcp-sources` | Built in one agent session, 2026-09-29 (~50 min to a green fast lane), 1 PR plus a typed-API prerequisite commit in the same PR | #3074, merged 2026-09-30: **1 round / 2 findings**, both fixed in that round (a second toggle click could not reverse the first until the list refetch landed; the tool count fetched the whole tool registry). Under the > 2 rounds / ≥ 6 findings fail line, so #4 holds | 12 Vitest `it` (route test); 2 existing pytest assertions re-pointed to `/_legacy/admin/mcp-sources`; structural parity, a11y (incl. legacy-twin) and advisory pixel-parity gates all green with one stale allowlist entry (`.btn-primary`, no longer present now that the primary action renders via the DS `Button`) removed | 10 vs. 10 on `/admin/mcp-sources` (the header-cell contrast findings this page already carried), 0 new violations vs. `/_legacy/admin/mcp-sources` | shared chunks unchanged (`main` 45.08 kB, `styles` 70.04 kB, `patterns` 31.55 kB); the page's own lazy chunk 2.07 kB. No new pattern was added — the whole page composes from `IndexPage`/`ConfirmAction`, and its one header tooltip is `Column.headTitle`, an existing `IndexBody` prop, not a new element. |
 
 The number includes building `DetailPage` once. The next single-record page
 composes it instead of building it, so it should cost less.
@@ -227,6 +228,11 @@ agent time including review, under the 1-agent-day bound. The detail page's
 PRs are below the Jinja median and pattern-building PRs are above it, so #4 is
 re-read on the next page that adds no new pattern, and that PR above 2 rounds
 or 5.5 findings would be a fail.
+
+**The condition, measured.** The next page that adds no new pattern,
+`/admin/mcp-sources` (#3074), took 1 round and 2 findings, the same as the
+earlier page PRs and below the Jinja median of 2 rounds and 5.5 findings. #4
+holds on that reading.
 
 Gate #3 is still incomplete for two reasons. `@keboola/validate-ui` scores
 runtime health 0 on both twins because its overlay check matches the raw HTML,

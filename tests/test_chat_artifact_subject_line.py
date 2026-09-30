@@ -94,6 +94,9 @@ def test_the_deep_link_prefills_but_never_sends():
 
     deep_link = _slice(_chat(), "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
     assert "_prefillArtifactStarter(" in deep_link
+    # (Whether the Editor's suggested questions stand in for the starter is
+    # decided inside `_prefillArtifactStarter` — issue #2983,
+    # tests/test_suggested_questions_chips.py.)
     # Only once a session actually exists: `newChat` can swallow a failure.
     # (The two arguments are the `&comment=` fold request's — see
     # tests/test_artifacts_fold_comment.py; without one the starter is as before.)

@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
+import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 
 const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
   id: '/admin/knowledge-digests',
   path: '/admin/knowledge-digests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
+  id: '/admin/mcp-sources',
+  path: '/admin/mcp-sources',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDataPackagesIndexRoute = AdminDataPackagesIndexRouteImport.update({
@@ -32,17 +38,20 @@ const AdminDataPackagesPackage_idRoute =
 
 export interface FileRoutesByFullPath {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRoutesByTo {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
@@ -50,22 +59,26 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/admin/knowledge-digests'
+    | '/admin/mcp-sources'
     | '/admin/data-packages/$package_id'
     | '/admin/data-packages/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/admin/knowledge-digests'
+    | '/admin/mcp-sources'
     | '/admin/data-packages/$package_id'
     | '/admin/data-packages'
   id:
     | '__root__'
     | '/admin/knowledge-digests'
+    | '/admin/mcp-sources'
     | '/admin/data-packages/$package_id'
     | '/admin/data-packages/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
+  AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
 }
@@ -77,6 +90,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/knowledge-digests'
       fullPath: '/admin/knowledge-digests'
       preLoaderRoute: typeof AdminKnowledgeDigestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/mcp-sources': {
+      id: '/admin/mcp-sources'
+      path: '/admin/mcp-sources'
+      fullPath: '/admin/mcp-sources'
+      preLoaderRoute: typeof AdminMcpSourcesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/data-packages/': {
@@ -98,6 +118,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
+  AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
 }

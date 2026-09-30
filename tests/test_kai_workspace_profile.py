@@ -421,3 +421,79 @@ def test_a_companion_never_ships_without_its_overlay_on_any_error(companion_worl
     with pytest.raises(CompanionRefused) as refused:
         _build_workspace_archive(companion_world["session"])
     assert refused.value.reason == "companion_persona_unavailable"
+
+
+# ---------------------------------------------------------------------------
+# artifact-bound Discuss (#2983): the same fail-closed workspace as a companion
+# ---------------------------------------------------------------------------
+
+BOUND_DISCUSS_BINDING = {
+    "kind": "artifact_chat",
+    "artifact_id": "shr_cur",
+    "agent_id": PIN_ID,
+    "pin_fingerprint": PIN_FP,
+}
+
+
+@pytest.fixture
+def bound_discuss_world(companion_world):
+    """The companion world's reader, artifact and pin, on an
+    ``artifact-discuss`` row carrying the ``artifact_chat`` binding."""
+    companion_world["session"] = dataclasses.replace(
+        companion_world["session"], profile=ARTIFACT_DISCUSS_SLUG, profile_context=BOUND_DISCUSS_BINDING
+    )
+    return companion_world
+
+
+def test_the_bound_discuss_persona_reaches_the_engine_without_memories(bound_discuss_world):
+    from app.chat.artifact_chat import ARTIFACT_CHAT_FIXED_RULES_HEADING
+    from app.chat.artifact_companion import COMPANION_FIXED_RULES_HEADING, PIN_BLOCK_OPEN
+
+    members = _build(bound_discuss_world["session"])
+    prof = get_profile(ARTIFACT_DISCUSS_SLUG)
+
+    claude_md = members["CLAUDE.md"].decode("utf-8")
+    assert claude_md.startswith(prof.claude_md.rstrip())
+    assert PIN_PROMPT in claude_md and PIN_BLOCK_OPEN in claude_md
+    assert claude_md.index(PIN_BLOCK_OPEN) < claude_md.index(ARTIFACT_CHAT_FIXED_RULES_HEADING)
+    assert COMPANION_FIXED_RULES_HEADING not in claude_md
+    assert "DEFAULT AGENT PERSONA" not in claude_md
+    assert ".claude/agent-memory.md" not in members, "no notebook for a conversation an artifact's pin steers"
+    assert b"READER DEFAULT AGENT MEMORY" not in b"".join(members.values())
+    skills = {n.split("/")[2] for n in members if n.startswith(".claude/skills/")}
+    assert skills == {prof.skill_name}
+
+
+@pytest.mark.parametrize("flip", ["level", "switch", "chat_enabled", "pin_changed", "malformed"])
+def test_a_bound_discuss_whose_binding_no_longer_holds_is_refused_never_the_plain_persona(bound_discuss_world, flip):
+    """Never the unbound Discuss persona, never an empty overlay: the
+    workspace refuses, so the engine treats the fetch as fatal."""
+    from app.api.kai import _build_workspace_archive, _profile_workspace_members
+    from app.chat.artifact_companion import CompanionRefused
+
+    session = bound_discuss_world["session"]
+    if flip == "level":
+        bound_discuss_world["level"] = None
+    elif flip == "switch":
+        bound_discuss_world["switch"] = False
+    elif flip == "chat_enabled":
+        bound_discuss_world["artifacts"] = _ArtifactsRepo(_pub(chat_enabled=False))
+    elif flip == "pin_changed":
+        bound_discuss_world["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
+    else:
+        session = dataclasses.replace(session, profile_context={"kind": "artifact_chat", "artifact_id": "shr_cur"})
+
+    with pytest.raises(CompanionRefused):
+        _profile_workspace_members(session)
+    with pytest.raises(CompanionRefused):
+        _build_workspace_archive(session)
+
+
+def test_a_bound_discuss_is_refused_before_the_missing_root_early_return(bound_discuss_world, monkeypatch, tmp_path):
+    import app.api.kai as kai_mod
+    from app.chat.artifact_companion import CompanionRefused
+
+    monkeypatch.setattr(kai_mod, "_workspace_source", lambda: (tmp_path / "does-not-exist", False))
+    with pytest.raises(CompanionRefused) as missing:
+        kai_mod._build_workspace_archive(bound_discuss_world["session"])
+    assert missing.value.reason == "companion_workspace_unavailable"

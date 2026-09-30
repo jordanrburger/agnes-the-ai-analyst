@@ -1184,6 +1184,62 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
         )
 
 
+def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Allow ``observability.otlp.endpoint`` and nothing else.
+
+    ``observability.content_export`` is a recorded decision (mode, basis,
+    approver) and ``conversation_export`` a push sink; neither is edited from
+    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
+    (https, a host, no credentials, query or fragment), the only form the
+    exporter sends to; an empty value clears it (the deprecated
+    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
+    are a vault secret (``/api/admin/observability/otlp-headers``), never a
+    field here.
+    """
+    patch = sections.get("observability")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="observability must be an object")
+    unknown = sorted(k for k in patch if k != "otlp")
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"observability.{unknown[0]} cannot be changed here; only observability.otlp.endpoint is. "
+                "The rest of observability is set in instance.yaml."
+            ),
+        )
+    otlp = patch.get("otlp")
+    if not isinstance(otlp, dict):
+        raise HTTPException(status_code=422, detail="observability.otlp must be an object")
+    extra = sorted(k for k in otlp if k != "endpoint")
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"observability.otlp.{extra[0]} cannot be changed here; only observability.otlp.endpoint is. "
+                "The collector's auth headers are a vault secret: PUT /api/admin/observability/otlp-headers "
+                "(`agnes admin telemetry otlp-headers set`)."
+            ),
+        )
+    if "endpoint" not in otlp:
+        return
+    endpoint = otlp["endpoint"]
+    if endpoint is None or (isinstance(endpoint, str) and not endpoint.strip()):
+        return
+    if not isinstance(endpoint, str):
+        raise HTTPException(status_code=422, detail="observability.otlp.endpoint must be a string (a URL)")
+    from src.observability.otel import endpoint_refusal
+
+    refusal = endpoint_refusal(endpoint.strip().rstrip("/"))
+    if refusal is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"observability.otlp.endpoint {refusal}, e.g. https://collector.example.com",
+        )
+
+
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
@@ -1872,6 +1928,9 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
     "artifacts",
+    # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
+    # refuses the rest, `content_export` included.
+    "observability",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -1912,6 +1971,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
     ),
+    "observability": (("otlp", "endpoint"),),
 }
 
 
@@ -2075,6 +2135,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -2519,6 +2580,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "turning the mirror on for the first time, is retried on the new footing only "
                 "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
+        },
+    },
+    "observability": {
+        "otlp": {
+            "kind": "object",
+            "hint": (
+                "OTLP/HTTP trace export: LLM completions, generations and agent turns as spans "
+                "(docs/observability.md). The collector's auth headers are a separate vault "
+                "secret (PUT/DELETE /api/admin/observability/otlp-headers, "
+                "`agnes admin telemetry otlp-headers set`), never a field here."
+            ),
+            "fields": {
+                "endpoint": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
+                        "appended. https to a public address only (the vault headers are sent there). "
+                        "Read per span and per batch, so a save takes effect without a "
+                        "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
+                        "those variables if the deployment sets them, else no trace export."
+                    ),
+                },
+            },
         },
     },
     # Only `web_journeys_days` is declared here; the other opt-in retention
@@ -3241,6 +3326,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "links the column already carries. Hides UI only: the store APIs "
                 "and /api/admin/share-requests* keep serving, so a queued agent "
                 "share stays decidable by API."
+            ),
+        },
+        "issue_reports_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_reports_enabled", False),
+            "hint": (
+                'The "Report a problem" rail/user-menu entry, its dialog, '
+                "/me/issues and /admin/issues (TCRD-396). OFF by default: the "
+                "feature shipped ahead of an agreed support channel and reached "
+                "every instance with no way to withhold it. Also requires a "
+                "Postgres-backed instance (issue_reports/issue_comments are a "
+                "PG-only table pair, A3 ratchet) — turning this on does nothing "
+                "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
+                "report already filed stays visible to its author and to admins "
+                "via the API."
             ),
         },
     },
@@ -5606,6 +5706,7 @@ async def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
+    _validate_observability_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
     from starlette.concurrency import run_in_threadpool
 
