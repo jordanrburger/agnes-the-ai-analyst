@@ -36,7 +36,6 @@ _POLICY = ExecutionPolicy(
     run_budget_usd_ceiling=10.0,
 )
 
-#: Every host allowed, so only the engine grammar decides.
 _WIDE_POLICY = ExecutionPolicy(allowed_templates=(), allowed_egress_hosts=("*",))
 
 
@@ -262,9 +261,6 @@ class TestEngineClaim:
         assert claim == {"allow_out": [], "max_turns": 5}
 
     def test_limits_are_clamped_to_the_engine_bounds(self):
-        # An instance ceiling may exceed what the engine accepts; the engine
-        # rejects the whole JWT on an out-of-bounds value instead of using
-        # its default, so the claim must never carry one.
         claim = engine_claim(
             {
                 "egress_allow": [],
@@ -287,7 +283,7 @@ class TestEngineClaim:
 
 class TestEngineHostLength:
     def test_a_host_longer_than_a_dns_name_is_refused_at_write(self):
-        host = ".".join(["a" * 63] * 4) + ".com"  # 259 chars, every label valid
+        host = ".".join(["a" * 63] * 4) + ".com"
         assert len(host) > ENGINE_MAX_HOST_LENGTH
         with pytest.raises(ProfileValidationError) as exc:
             validate_profile({"egress_allow": [host]}, _WIDE_POLICY)

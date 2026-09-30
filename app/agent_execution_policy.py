@@ -53,12 +53,6 @@ DEFAULT_RUN_BUDGET_USD_CEILING = 50.0
 #: claim (every engine call carries it) stays small.
 MAX_EGRESS_HOSTS = 50
 
-#: The kai engine's own bounds on the ``sandbox_profile`` claim
-#: (``apps/kai-agent/src/services/sandbox-profile.ts`` in keboola/ui). The
-#: engine REJECTS a JWT whose claim is out of bounds rather than falling back
-#: to its defaults, so an instance ceiling above one of these would fail every
-#: turn of that agent. ``engine_claim`` clamps to them; the native runner has
-#: no such limits and keeps the instance's own ceilings.
 ENGINE_MAX_TURNS = 1000
 ENGINE_MAX_TOOL_TIMEOUT_MS = 7_200_000
 ENGINE_MAX_TURN_BUDGET_USD = 1000.0
@@ -180,10 +174,10 @@ def _engine_acceptable_host(host: str) -> bool:
     — at least two after a leading ``*.`` — whose last label carries a
     letter, so no bare ``*``, no ``*.com``, no single label like
     ``localhost``, and no IP literal (link-local metadata and RFC 1918
-    included), and no longer than a DNS name may be (253 characters)."""
+    included)."""
     if len(host) > ENGINE_MAX_HOST_LENGTH:
         return False
-    name = host[2:] if host.startswith("*.") else host
+    name = host.removeprefix("*.")
     labels = name.split(".")
     if len(labels) < 2 or not any(c.isalpha() for c in labels[-1]):
         return False
@@ -423,11 +417,6 @@ def engine_claim(profile: dict[str, Any] | None) -> dict[str, Any] | None:
     validates the claim with optional fields, where an absent key means "use
     your default" and a null would be a type error. ``allow_out`` is always a
     list (possibly empty: no extra egress).
-
-    Limits are clamped to the engine's own bounds (``ENGINE_MAX_*``), which
-    an instance ceiling may exceed: the engine rejects the whole JWT on an
-    out-of-bounds value, so a clamped limit is the only way that agent still
-    runs there.
     """
     if not profile:
         return None
