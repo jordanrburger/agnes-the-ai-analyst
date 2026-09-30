@@ -484,13 +484,25 @@
    into the toolbar's (non-wrapping) flex row it gets only its content width,
    so `auto-fit` resolves to ONE 150px column and the five cards stack
    vertically. Inside the toolbar it is a row of compact chips instead; the
-   chips wrap onto a second line only when the toolbar is genuinely narrow. */
+   chips wrap onto a second line only when the toolbar is genuinely narrow.
+   The bar itself wraps too: a nowrap chip cannot fit a strip squeezed below
+   its own width, so without it the strip shrank under the fixed-width sort
+   select and its chips painted over it on a phone. */
 .tok-filterbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   flex: 0 1 auto;
   min-width: 0;
+}
+/* Below the toolbar's own wrap breakpoint (patterns.css, 760px) the bar takes
+   a full line and the counts a full row of it, with sorting beneath. */
+@media (max-width: 760px) {
+  .tok-filterbar,
+  .tok-filterbar .tokens-counts {
+    flex-basis: 100%;
+  }
 }
 .tok-filterbar .tokens-counts {
   display: flex;
