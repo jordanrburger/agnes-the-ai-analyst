@@ -211,3 +211,33 @@ def test_snapshot_fallback_includes_uncheckpointed_wal_changes(tmp_path):
     finally:
         holder.kill()
         holder.wait()
+
+
+def test_snapshot_is_retried_when_the_live_extract_changes_mid_copy(tmp_path, monkeypatch):
+    """A checkpoint between the database copy and the WAL copy would leave a
+    stale database with no WAL. The pair is only accepted if the live files did
+    not change while copying."""
+    import shutil
+
+    from connectors.keboola import extractor
+
+    live = tmp_path / "extract.duckdb"
+    live.write_bytes(b"v1")
+    Path(str(live) + ".wal").write_bytes(b"w1")
+    snap = tmp_path / "extract.duckdb.carry"
+    real_copy = shutil.copy2
+    state = {"n": 0}
+
+    def racing_copy(src, dst, *a, **kw):
+        state["n"] += 1
+        out = real_copy(src, dst, *a, **kw)
+        if state["n"] == 1:  # the writer checkpoints right after the first copy
+            live.write_bytes(b"v2-folded")
+            Path(str(live) + ".wal").unlink()
+        return out
+
+    monkeypatch.setattr(shutil, "copy2", racing_copy)
+    extractor._snapshot_extract(live, snap)
+
+    assert snap.read_bytes() == b"v2-folded"
+    assert not Path(str(snap) + ".wal").exists()

@@ -1006,6 +1006,42 @@ def _persist_materialized_inner_view(
         )
 
 
+def _file_signature(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _snapshot_extract(previous_db: Path, snapshot: Path, attempts: int = 5) -> None:
+    """Copy ``previous_db`` and its WAL to ``snapshot`` as one consistent pair.
+
+    Committed changes of a writer that has not checkpointed live only in the
+    WAL, which DuckDB replays on open when it sits beside the database copy —
+    so both files are needed. They are two copies of files another process may
+    still change (a checkpoint folds the WAL into the database and deletes
+    it), so the pair is accepted only if neither file's signature moved while
+    copying, and retried otherwise.
+    """
+    import shutil
+
+    live_wal = Path(str(previous_db) + ".wal")
+    snap_wal = Path(str(snapshot) + ".wal")
+    for attempt in range(attempts):
+        before = (_file_signature(previous_db), _file_signature(live_wal))
+        shutil.copy2(str(previous_db), str(snapshot))
+        snap_wal.unlink(missing_ok=True)
+        if before[1] is not None:
+            try:
+                shutil.copy2(str(live_wal), str(snap_wal))
+            except FileNotFoundError:
+                continue  # checkpointed away mid-copy: take the folded database
+        if before == (_file_signature(previous_db), _file_signature(live_wal)):
+            return
+    logger.warning("extract %s kept changing while it was snapshotted; using the last copy", previous_db)
+
+
 def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path) -> int:
     """Copy the previous extract's ``query_mode='materialized'`` ``_meta`` rows
     into the extract being built and rebuild their inner views (#3077).
@@ -1030,8 +1066,6 @@ def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path)
     process holds it read-write and never takes the extractor's lock) is a
     snapshot copy read instead, the same way the merge path seeds its build.
     """
-    import shutil
-
     if not previous_db.exists():
         return 0
     data_dir = previous_db.parent / "data"
@@ -1046,13 +1080,7 @@ def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path)
         try:
             _attach(previous_db)
         except Exception:
-            shutil.copy2(str(previous_db), str(snapshot))
-            # Committed changes of a writer that has not checkpointed yet live
-            # only in the WAL; DuckDB replays it on open when it sits beside
-            # the copy.
-            live_wal = Path(str(previous_db) + ".wal")
-            if live_wal.exists():
-                shutil.copy2(str(live_wal), str(snapshot) + ".wal")
+            _snapshot_extract(previous_db, snapshot)
             _attach(snapshot)
         attached = True
         rows = conn.execute(
