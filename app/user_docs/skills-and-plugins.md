@@ -49,6 +49,8 @@ Once something is in your stack, it follows you:
   Type `/` in the chat composer to see the skills and commands your chat
   has — the built-in ones plus, where your instance delivers them to chat,
   the ones in your stack — and pick one directly.
+  A plugin arrives there whole: a helper script or command-line tool it
+  ships beside its skills is available to the chat agent too.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date

@@ -1657,7 +1657,7 @@ def _plugin_root_members(
     return {
         arcname: payload
         for arcname, payload in {**plugin_roots.members, **rendered}.items()
-        if arcname not in synthesized
+        if arcname not in synthesized and not _is_workspace_junk(arcname)
     }
 
 

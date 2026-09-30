@@ -138,3 +138,27 @@ def test_no_owner_means_no_plugin_roots(seeded_app):
     import app.api.kai as kai_mod
 
     assert kai_mod._marketplace_plugin_roots(None, None) is None
+
+
+def test_cache_files_the_archive_drops_do_not_count_against_the_plugin_roots(seeded_app, stack, monkeypatch):
+    kai_mod, _skill, roots = stack
+    monkeypatch.setattr(kai_mod, "_marketplace_plugin_roots", lambda conn, owner: None)
+    flattened_only = sum(len(payload) for payload, _mode in _build(kai_mod).values())
+    with_cache = PluginRoots(
+        members={
+            **roots.members,
+            f"{ROOT}/scripts/__pycache__/migrate.cpython-313.pyc": b"x" * 65536,
+            f"{ROOT}/scripts/stale.pyc": b"x" * 65536,
+        },
+        executables=roots.executables,
+        rendered=roots.rendered,
+        executable_dirs=roots.executable_dirs,
+    )
+    monkeypatch.setattr(kai_mod, "_marketplace_plugin_roots", lambda conn, owner: with_cache)
+    monkeypatch.setattr(kai_mod, "_WORKSPACE_ARCHIVE_HEADROOM_BYTES", 0)
+    monkeypatch.setattr(kai_mod, "_MAX_WORKSPACE_ARCHIVE_BYTES", flattened_only + 8192)
+
+    members = _build(kai_mod)
+
+    assert members[f"{ROOT}/scripts/migrate.py"][0] == b"print('migrate')\n"
+    assert not any(name.endswith(".pyc") for name in members)
