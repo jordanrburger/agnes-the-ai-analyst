@@ -2982,3 +2982,179 @@ class TestBothBackendsCoverTheListingVocabulary:
         column, _, direction = DEFAULT_SESSION_SORT.partition(":")
         assert column in SESSION_SORT_KEYS
         assert direction in SESSION_SORT_DIRECTIONS
+
+
+def _seed_turns(repo, backend, session_file, turns):
+    if backend != "pg":
+        return
+    from src.repositories.usage_turns_pg import UsageTurnsPgRepository
+
+    UsageTurnsPgRepository(repo._engine).insert_batch(
+        [
+            {
+                "session_file": session_file,
+                "turn_uuid": f"{session_file}#{n}",
+                "model": model,
+                "input_tokens": i,
+                "output_tokens": o,
+                "cache_read_tokens": cr,
+                "cache_creation_tokens": cc,
+            }
+            for n, (model, i, o, cr, cc) in enumerate(turns)
+        ]
+    )
+
+
+def _mixed_session(repo, backend, *, session_file="pm/mixed.jsonl", turn_key=None, turns=None, **seed):
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo,
+        session_file=session_file,
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+        cache_read_tokens=40,
+        cache_creation_tokens=8,
+        **seed,
+    )
+    _seed_turns(
+        repo,
+        backend,
+        turn_key or session_file,
+        turns
+        or [
+            ("claude-opus-4-7", 100, 10, 40, 0),
+            ("claude-haiku-4-5", 150, 15, 0, 8),
+            ("claude-haiku-4-5", 50, 5, 0, 0),
+        ],
+    )
+    return {"since": now - timedelta(days=1)}
+
+
+def _strip(groups):
+    return sorted(
+        (
+            g["model"],
+            g["basis"],
+            g["input_tokens"],
+            g["output_tokens"],
+            g["cache_read_tokens"],
+            g["cache_creation_tokens"],
+            g["measured_sessions"],
+        )
+        for g in groups
+    )
+
+
+def test_priced_groups_without_turns_price_each_session_at_its_primary_model(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo, session_file="pg/a.jsonl", username="a@x", started_at=now, primary_model="claude-opus-4-7", input_tokens=5
+    )
+    _seed_summary(
+        repo,
+        session_file="pg/b.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-haiku-4-5",
+        output_tokens=7,
+    )
+    _seed_summary(repo, session_file="pg/blank.jsonl", username="a@x", started_at=now, primary_model="claude-haiku-4-5")
+    filters = {"since": now - timedelta(days=1)}
+
+    assert _strip(repo.sessions_priced_token_groups(filters)) == [
+        ("claude-haiku-4-5", "primary_model", 0, 7, 0, 0, 1),
+        ("claude-opus-4-7", "primary_model", 5, 0, 0, 0, 1),
+    ]
+    assert {g["bucket"] for g in repo.sessions_priced_token_groups(filters)} == {None}
+    daily = repo.sessions_priced_token_groups(filters, unit="day")
+    assert _strip(daily) == _strip(repo.sessions_priced_token_groups(filters))
+    assert {g["bucket"] for g in daily} == {g["bucket"] for g in repo.sessions_bucketed_series(filters, unit="day")}
+    assert repo.sessions_cost_basis_counts(filters, ["claude-haiku-4-5"]) == {
+        "per_model_sessions": 0,
+        "default_priced_sessions": 1,
+    }
+    assert repo.sessions_cost_basis_counts(filters, []) == {"per_model_sessions": 0, "default_priced_sessions": 0}
+    assert repo.sessions_model_split(["pg/a.jsonl", "pg/b.jsonl"]) == {}
+    assert repo.sessions_model_split([]) == {}
+
+
+def test_priced_groups_refuse_an_unknown_unit(usage_repo):
+    repo, _raw, _backend = usage_repo
+    with pytest.raises(ValueError):
+        repo.sessions_priced_token_groups({}, unit="fortnight")
+
+
+def test_a_reconciled_mixed_model_session_is_priced_per_model(usage_repo):
+    """Postgres holds the turns, so a session that switched models is billed
+    per model. DuckDB has no turns and keeps the whole session on its
+    primary model — the approximation the honesty marker names."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(repo, backend)
+
+    groups = _strip(repo.sessions_priced_token_groups(filters))
+    split = repo.sessions_model_split(["pm/mixed.jsonl"])
+    counts = repo.sessions_cost_basis_counts(filters, [])
+    if backend == "pg":
+        assert groups == [
+            ("claude-haiku-4-5", "per_model", 200, 20, 0, 8, 1),
+            ("claude-opus-4-7", "per_model", 100, 10, 40, 0, 1),
+        ]
+        assert [m["model"] for m in split["pm/mixed.jsonl"]] == ["claude-haiku-4-5", "claude-opus-4-7"]
+        assert split["pm/mixed.jsonl"][0] == {
+            "model": "claude-haiku-4-5",
+            "input_tokens": 200,
+            "output_tokens": 20,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 8,
+        }
+        assert counts["per_model_sessions"] == 1
+    else:
+        assert groups == [("claude-opus-4-7", "primary_model", 300, 30, 40, 8, 1)]
+        assert split == {}
+        assert counts["per_model_sessions"] == 0
+
+
+def test_turns_that_do_not_add_up_keep_the_primary_model(usage_repo):
+    """A split that does not reconcile to the summary's own counters is a
+    partial record, and pricing it would bill a number nobody measured."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo,
+        backend,
+        turns=[("claude-opus-4-7", 100, 10, 40, 0), ("claude-haiku-4-5", 150, 15, 0, 8)],
+    )
+
+    assert _strip(repo.sessions_priced_token_groups(filters)) == [
+        ("claude-opus-4-7", "primary_model", 300, 30, 40, 8, 1)
+    ]
+    assert repo.sessions_model_split(["pm/mixed.jsonl"]) == {}
+    assert repo.sessions_cost_basis_counts(filters, [])["per_model_sessions"] == 0
+
+
+def test_a_chat_export_finds_its_turns_under_the_bare_file_name(usage_repo):
+    """The chat manager keys live turns `chat-<id>.jsonl`; the export's
+    summary is `<dir>/chat-<id>.jsonl`."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo, backend, session_file="dir/chat-abc.jsonl", turn_key="chat-abc.jsonl", session_id="abc"
+    )
+
+    bases = {g["basis"] for g in repo.sessions_priced_token_groups(filters)}
+    assert bases == ({"per_model"} if backend == "pg" else {"primary_model"})
+    assert bool(repo.sessions_model_split(["dir/chat-abc.jsonl"])) is (backend == "pg")
+
+
+def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo,
+        backend,
+        turns=[("mystery-a", 100, 10, 40, 0), ("mystery-b", 200, 20, 0, 8)],
+    )
+    unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
+
+    assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1

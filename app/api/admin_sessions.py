@@ -77,10 +77,7 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: So a session that switched models mid-run is charged entirely at its
 #: primary model's rates: exact for the overwhelmingly common single-model
 #: session, an approximation for a mixed one, and the summary carries
-#: nothing that would let this layer tell the two apart. Pricing each
-#: (session, model) pair exactly needs the per-turn `usage_turns` rows,
-#: which exist only on the Postgres app-state backend — tracked as a
-#: follow-up on #2649 rather than smuggled in behind an unmarked number.
+#: nothing that would let this layer tell the two apart.
 #:
 #: `default_rate` is the OTHER case: the session's model is missing or not in
 #: the price table, so `cost_usd` charged it at `DEFAULT_PRICE`. That
@@ -92,6 +89,7 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: the row and the window say which one they are.
 _COST_BASIS = "primary_model"
 _COST_BASIS_DEFAULT = "default_rate"
+_COST_BASIS_PER_MODEL = "per_model"
 
 #: The second honesty marker, and the reason every figure here is a FLOOR.
 #:
@@ -129,6 +127,30 @@ def _cost_of(model: str | None, counts: dict[str, int]) -> float:
     )
 
 
+def _split_pricing(split: list[dict]) -> tuple[float, str, str | None, list[dict]]:
+    models = []
+    keys: list[str] = []
+    guessed = False
+    for part in split:
+        counts = _token_counts(part)
+        key = resolve_price_key(part.get("model"))
+        guessed = guessed or key is None
+        if key and key not in keys:
+            keys.append(key)
+        models.append(
+            {
+                "model": part.get("model"),
+                "priced_as": key,
+                "total_tokens": sum(counts.values()),
+                "cost_usd": round(_cost_of(part.get("model"), counts), 6),
+            }
+        )
+    cost = round(sum(m["cost_usd"] for m in models), 6)
+    if guessed:
+        return cost, _COST_BASIS_DEFAULT, None, models
+    return cost, _COST_BASIS_PER_MODEL, " + ".join(keys), models
+
+
 def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     """``(total tokens, USD)`` for one summary row — or ``(None, None)``.
 
@@ -149,6 +171,14 @@ def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
     if total == 0:
         return None, None
     return total, round(_cost_of(row.get("primary_model"), counts), 6)
+
+
+def _window_cost_basis(measured: int, default_priced: int, per_model_sessions: int) -> str:
+    if default_priced:
+        return _COST_BASIS_DEFAULT if default_priced == measured else "mixed"
+    if measured and per_model_sessions == measured:
+        return _COST_BASIS_PER_MODEL
+    return _COST_BASIS
 
 
 def _trend_unit(since_minutes: int) -> str:
@@ -194,6 +224,7 @@ def _trend_points(
     since: datetime | None = None,
     until: datetime | None = None,
     unit: str = "day",
+    priced: list[dict] | None = None,
 ) -> list[dict]:
     """Per-model bucket rows -> one point per bucket, cost priced per model.
 
@@ -229,15 +260,26 @@ def _trend_points(
             "cost_usd": 0.0,
         }
 
-    for g in groups:
+    def _key(g: dict) -> str:
         bucket = g.get("bucket")
-        key = bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
+        return bucket.isoformat() if hasattr(bucket, "isoformat") else str(bucket)
+
+    for g in groups:
+        key = _key(g)
         point = by_bucket.setdefault(key, _blank(key))
-        counts = _token_counts(g)
         point["sessions"] += int(g.get("sessions") or 0)
         point["measured_sessions"] += int(g.get("measured_sessions") or 0)
         point["tool_calls"] += int(g.get("tool_calls") or 0)
         point["tool_errors"] += int(g.get("tool_errors") or 0)
+        if priced is None:
+            counts = _token_counts(g)
+            point["tokens"] += sum(counts.values())
+            point["cost_usd"] += _cost_of(g.get("model"), counts)
+
+    for g in priced or []:
+        key = _key(g)
+        point = by_bucket.setdefault(key, _blank(key))
+        counts = _token_counts(g)
         point["tokens"] += sum(counts.values())
         point["cost_usd"] += _cost_of(g.get("model"), counts)
 
@@ -370,9 +412,7 @@ def _annotation_availability(store: Any | None, *, read_failed: bool = False) ->
     return {"available": available, "reason": reason}
 
 
-def _annotation_filter_terms(
-    store: Any | None, *, tag: str | None, review: str | None, rating: str | None
-) -> dict:
+def _annotation_filter_terms(store: Any | None, *, tag: str | None, review: str | None, rating: str | None) -> dict:
     """The annotation filters, as terms the sessions query applies itself.
 
     Nothing is pre-resolved: `session_annotations` lives in the same database
@@ -398,9 +438,7 @@ def _annotation_filter_terms(
             # A caller asked to filter by something that means nothing. Left
             # alone this filters on whitespace and returns an empty list that
             # looks like an answer.
-            raise HTTPException(
-                status_code=422, detail="tag must contain at least one non-whitespace character"
-            )
+            raise HTTPException(status_code=422, detail="tag must contain at least one non-whitespace character")
         tag = normalized[0]
         # Bounded HERE, on the normalized value, because that is what a write
         # bounds. Enforcing the cap on the raw query string instead made a
@@ -439,13 +477,14 @@ def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: s
     return {"outcome": outcome, "facet_category": category}
 
 
-def _decorate_rows(rows: list[dict]) -> list[dict]:
+def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
     """The listing's row shape, derived once for every endpoint that serves it.
 
     `/list` and `/search` hand the same rows to the same renderer, so the
     derivations — timestamps, the on-disk directory, tokens, the price basis
     — live here instead of in each endpoint.
     """
+    splits = repo.sessions_model_split([d["session_file"] for d in rows if d.get("session_file")])
     out = []
     for d in rows:
         for k in ("started_at", "ended_at"):
@@ -473,6 +512,9 @@ def _decorate_rows(rows: list[dict]) -> list[dict]:
         model = d.get("primary_model")
         d["cost_basis"] = _cost_basis_of(model)
         d["priced_as"] = resolve_price_key(model)
+        split = splits.get(sf)
+        if split and d["total_tokens"] is not None:
+            d["cost_usd"], d["cost_basis"], d["priced_as"], d["cost_models"] = _split_pricing(split)
         d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
     return out
@@ -581,7 +623,7 @@ def list_sessions(
         limit=limit,
         offset=offset,
     )
-    out = _decorate_rows(rows)
+    out = _decorate_rows(rows, repo)
     verdict_read_failed = _attach_verdicts(store, out)
     annotation_read_failed = _attach_annotations(annotations, out)
 
@@ -733,7 +775,8 @@ def search_sessions(
             direction=direction,
             limit=_SEARCH_CANDIDATE_CAP,
             offset=0,
-        )
+        ),
+        repo,
     )
     verdict_read_failed = _attach_verdicts(store, rows)
     annotation_read_failed = _attach_annotations(annotations, rows)
@@ -913,7 +956,9 @@ def kpis(
     # charge a window of mixed models at whichever one won.
     by_model = repo.sessions_token_totals_by_model(filters)
     tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
-    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
+    trend_unit = _trend_unit(since_minutes)
+    priced = repo.sessions_priced_token_groups(filters, unit=trend_unit)
+    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in priced)
 
     # How many SESSIONS in the window carry usage at all. The rows already
     # price a session with no counters to `None`; summing the same sessions
@@ -925,20 +970,18 @@ def kpis(
     # `_CACHE_ACCOUNTING` for the half this table cannot answer.
     measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
     sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
-    # How much of this total is a guess at the guardrail tier. Counted over
-    # MEASURED sessions only: an unmeasured one contributes no cost, so
-    # counting it here would inflate the caveat instead of sizing it.
-    default_priced = sum(
-        int(g.get("measured_sessions") or 0) for g in by_model if not resolve_price_key(g.get("model"))
+    unpriced_models = sorted(
+        {g.get("model") for g in priced if g.get("measured_sessions") and not resolve_price_key(g.get("model"))},
+        key=lambda m: (m is not None, m or ""),
     )
-    # The window's basis is the honest summary of its groups': a window that
-    # priced even one session at the guardrail rate is `mixed`, and one where
-    # nothing resolved is `default_rate`. Reporting a constant `primary_model`
-    # here — as this did — said every token was charged at a session's own
-    # model while `default_priced_sessions` said otherwise two lines down.
-    window_basis = (
-        _COST_BASIS if not default_priced else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+    basis_counts = (
+        repo.sessions_cost_basis_counts(filters, unpriced_models)
+        if unpriced_models or any(g.get("basis") == _COST_BASIS_PER_MODEL for g in priced)
+        else {"per_model_sessions": 0, "default_priced_sessions": 0}
     )
+    default_priced = basis_counts["default_priced_sessions"]
+    per_model_sessions = basis_counts["per_model_sessions"]
+    window_basis = _window_cost_basis(measured, default_priced, per_model_sessions)
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
@@ -947,9 +990,9 @@ def kpis(
     # them in one render, and two round trips for one view is a slower page
     # and a second chance for the halves to disagree about the window. Same
     # reasoning as `/api/admin/session-analysis/summary`.
-    trend_unit = _trend_unit(since_minutes)
     trend = _trend_points(
         repo.sessions_bucketed_series(filters, unit=trend_unit),
+        priced=priced,
         # The window the caller asked for, so a quiet period is drawn as a
         # quiet period rather than skipped — the same closed interval the
         # four reads above share.
@@ -977,6 +1020,7 @@ def kpis(
         "unmeasured_sessions": unmeasured,
         "cost_basis": window_basis,
         "default_priced_sessions": default_priced,
+        "per_model_sessions": per_model_sessions,
         "cache_accounting": _CACHE_ACCOUNTING,
         "duration_seconds": percentiles,
         "trend": {"bucket": trend_unit, "points": trend},
@@ -1077,9 +1121,7 @@ def _annotation_key(username: str, session_file: str, *, store: Any | None = Non
         raise HTTPException(status_code=400, detail="invalid session_file")
 
     candidates = [
-        name
-        for name in _resolve_dir_candidates(username)
-        if _USERNAME_RE.match(name) and name.strip(".") != ""
+        name for name in _resolve_dir_candidates(username) if _USERNAME_RE.match(name) and name.strip(".") != ""
     ]
     if not candidates:
         raise HTTPException(status_code=400, detail="invalid session directory")
@@ -1374,9 +1416,7 @@ def _validate_view_query(query: dict) -> None:
     if "window" in query:
         window = query["window"]
         if not isinstance(window, int) or isinstance(window, bool) or not (1 <= window <= 525600):
-            raise HTTPException(
-                status_code=422, detail="window must be a number of minutes between 1 and 525600"
-            )
+            raise HTTPException(status_code=422, detail="window must be a number of minutes between 1 and 525600")
     if "only_errors" in query and not isinstance(query["only_errors"], bool):
         raise HTTPException(status_code=422, detail="only_errors must be true or false")
     for key in ("username", "model", "tag", "q"):
@@ -1455,9 +1495,7 @@ def save_view(
     if not name:
         raise HTTPException(status_code=422, detail="name is required")
     if len(name) > MAX_VIEW_NAME_LENGTH:
-        raise HTTPException(
-            status_code=422, detail=f"name must be at most {MAX_VIEW_NAME_LENGTH} characters"
-        )
+        raise HTTPException(status_code=422, detail=f"name must be at most {MAX_VIEW_NAME_LENGTH} characters")
     query = body.get("query")
     if query is None:
         query = {}
@@ -1469,9 +1507,7 @@ def save_view(
     # exist to remove.
     _validate_view_query(query)
     try:
-        saved = store.upsert(
-            user.get("id") or "", name, query, limit=MAX_VIEWS_PER_USER
-        )
+        saved = store.upsert(user.get("id") or "", name, query, limit=MAX_VIEWS_PER_USER)
     except SavedViewLimitReached:
         raise HTTPException(
             status_code=409,
