@@ -153,6 +153,44 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
+def test_listing_skips_an_operators_own_template_tree(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, tmp_path: Path
+) -> None:
+    """The engine sandbox holds the WHOLE template the archive packs, so a
+    tree the operator's ``initial_workspace`` ships — one this repo never
+    heard of — lands there too. The skip set is derived from that same
+    template, so the tree is not even requested; a directory the template
+    only reserved (a lone ``.gitkeep``) is, because that is where the turn
+    writes."""
+    from app.api import kai
+
+    template = tmp_path / "template"
+    (template / "data" / "pkg").mkdir(parents=True)
+    (template / "data" / "pkg" / "_brief.md").write_text("reference")
+    (template / "deliverables").mkdir()
+    (template / "deliverables" / ".gitkeep").write_text("")
+    monkeypatch.setattr(kai, "_workspace_template_root", lambda: template)
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.params.get("path") or ""
+        requested.append(path)
+        if path == "data":
+            raise AssertionError("walked into the operator's own template tree")
+        if path == "deliverables":
+            return _entries({"name": "answer.md", "path": "deliverables/answer.md", "type": "file", "size": 10})
+        return _entries(
+            {"name": "data", "path": "data", "type": "dir"},
+            {"name": "deliverables", "path": "deliverables", "type": "dir"},
+            {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert [f["path"] for f in body["files"]] == ["deliverables/answer.md"]
+    assert "data" not in requested and "scaffolds" not in requested
+
+
 def test_listing_never_walks_the_sandbox_uploads_dir(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:
