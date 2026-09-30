@@ -87,6 +87,7 @@ default turn, which names the others.
 | ------------------ | -------------------------------------------------------------- |
 | `everything`       | EVERY renderable shape in one turn — a lone step, a group with failures in it, all four result renderers, both language arg panels, the full markdown vocabulary, and the sources / next_actions trailers. Start here when eyeballing the chat surface as a whole. (`approval` and `deliverable` stay separate: one blocks on a human decision, the other needs the sandbox file store.) |
 | `interleaved`      | text → tool → text → tool → text; an MCP envelope and a 6-row table. The #1504 shape. |
+| `composing`        | a tool call announced (`tool-input-start`) well before its arguments arrive — the gap where the wait indicator names the tool beside the dots instead of leaving a caret on a finished sentence |
 | `wall`             | six CONSECUTIVE calls, three failing, before the first sentence — the #1974 shape: the tool-call group, the failure diagnosis on the header line, and an internal endpoint that must stay text |
 | `table`            | a 400-row result, to see the preview cap and the "show all rows" route |
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |

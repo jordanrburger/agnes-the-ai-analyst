@@ -528,3 +528,32 @@ def test_propose_scenario_streams_two_tool_calls_with_a_patch_argument(stub_env)
     assert calls[0]["args"]["patch"]["name"] == "Finance helper"
     assert "instructions" in calls[1]["args"]["patch"]
     assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
+
+
+def test_every_tool_call_is_announced_before_its_arguments(stub_env):
+    """The real engine emits `tool-input-start` the moment the model begins a
+    tool call, then `tool-input-available` once the arguments are complete. A
+    stub that skipped the first would leave the `activity` frame — and the
+    chat's wait indicator that reads it — unreachable locally."""
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    shape = [f for f in frames if f["type"] in ("activity", "tool_call")]
+    assert [f["type"] for f in shape] == ["activity", "tool_call", "activity", "tool_call"]
+    for announced, call in zip(shape[0::2], shape[1::2]):
+        assert announced["kind"] == "tool_input"
+        assert announced["tool"] == call["tool"]
+        assert announced["tool_use_id"] == call["tool_use_id"]
+
+
+def test_composing_scenario_announces_the_call_once_then_makes_the_reader_wait(stub_env):
+    """The shape the wait indicator exists for: the call is announced, the
+    arguments take a while, and only then does the card's frame arrive. The
+    scripted announcement must not be doubled by the automatic one."""
+    frames = asyncio.run(_turn(stub_env, "composing"))
+    shape = [f["type"] for f in frames if f["type"] in ("token", "activity", "tool_call", "tool_result")]
+    collapsed: list[str] = []
+    for kind in shape:
+        if not collapsed or collapsed[-1] != kind:
+            collapsed.append(kind)
+    assert collapsed == ["token", "activity", "tool_call", "tool_result", "token"], collapsed
+    assert shape.count("activity") == 1
+    assert not any(f["type"] == "stub-pause" for f in frames), "the pause is pacing, never a frame"

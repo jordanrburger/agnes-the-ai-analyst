@@ -433,6 +433,21 @@ const REPLAYABLE_FRAME_TYPES = new Set([
   "question_request",
   "question_resolved",
 ]);
+// Frame types that end the gap an `activity` frame described (see
+// `_activityHint`): the announced call became a card, the answer started, the
+// turn is waiting on the reader, or it is over.
+const _HINT_ENDING_FRAME_TYPES = new Set([
+  "token",
+  "tool_call",
+  "tool_result",
+  "assistant_message",
+  "done",
+  "error",
+  "cancelled",
+  "approval_request",
+  "question_request",
+  "confirmation_required",
+]);
 // Approval cards the user has not answered yet, keyed by request_id. Same
 // reason the server keeps them outside its turn buffer: a pending approval
 // is not part of the transcript, so it must be re-rendered after ANY redraw
@@ -5878,6 +5893,10 @@ function handleFrame(frame) {
   // server is alive: a late `runner_ready`, another turn's tokens or a
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
+  //
+  // The activity hint describes the gap BEFORE this frame; a frame that ends
+  // the gap drops it here, so the case below paints from a clean state.
+  if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
   switch (frame.type) {
     case "ready":
     case "runner_ready":
@@ -5961,6 +5980,18 @@ function handleFrame(frame) {
     case "token":
       _noteIncomingActivity();
       appendToken(frame.text);
+      break;
+    case "activity":
+      // Engine provider only (the native runner sends none): the model has
+      // begun a tool call whose arguments are still being generated. The
+      // engine closed the text stream before announcing it, so the bubble is
+      // finished — left open it keeps its caret for as long as the arguments
+      // take, which reads as a sentence that stopped mid-stream.
+      _noteIncomingActivity();
+      if (frame.kind === "tool_input") _sealStreamingSegment();
+      noteActivityHint(frame);
+      // A call being written proves a running turn, as a running one does.
+      setTurnInFlight(true);
       break;
     case "tool_call":
       _noteIncomingActivity();
@@ -7859,7 +7890,9 @@ function showThinkingPlaceholder() {
   body.innerHTML =
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
-    '<span class="msg-thinking-dot"></span>';
+    '<span class="msg-thinking-dot"></span>' +
+    '<span class="msg-thinking-label"></span>';
+  _syncThinkingLabel();
   $("chat-messages").appendChild(thinkingEl);
   maybeScrollToBottom();
 }
@@ -7868,6 +7901,52 @@ function clearThinkingPlaceholder() {
   if (!thinkingEl) return;
   thinkingEl.remove();
   thinkingEl = null;
+}
+
+// The wait says what it is for. A first answer on the engine provider is
+// mostly the model generating — reasoning, then a tool call's arguments, then
+// the next — and the dots said "alive" for all of it and nothing else. The
+// engine announces a tool call the moment the model starts writing it (an
+// `activity` frame), so the placeholder names the wait: one muted word beside
+// the dots, swapped in place, gone with the placeholder. No row is added to
+// the transcript and the model's reasoning is never shown.
+
+/** The tool whose call the agent has started writing, while nothing of that
+ *  call is on screen yet — or null. It describes a GAP, so the next frame of
+ *  the turn drops it (`_HINT_ENDING_FRAME_TYPES`): by then the call is a card,
+ *  or the answer is streaming, or the turn is over. */
+let _activityHint = null;
+
+/** A question card and the data-app preview pane are their tools' whole UI
+ *  (`handleFrame`'s `tool_call` case) — naming one would announce a row that
+ *  is not coming. */
+function _becomesAToolCard(tool) {
+  return tool !== "AskUserQuestion" && !_isPreviewTool(tool);
+}
+
+function noteActivityHint(frame) {
+  const tool = frame && frame.kind === "tool_input" && typeof frame.tool === "string" ? frame.tool : "";
+  _activityHint = tool && _becomesAToolCard(tool) ? tool : null;
+  _syncThinkingLabel();
+}
+
+function clearActivityHint() {
+  if (_activityHint === null) return;
+  _activityHint = null;
+  _syncThinkingLabel();
+}
+
+/** The card's own headline, so the word and the card it turns into never
+ *  disagree about what the agent is doing. */
+function _activityLabel() {
+  return _activityHint ? `${_toolLabel(_activityHint, null)}…` : "Thinking…";
+}
+
+function _syncThinkingLabel() {
+  if (!thinkingEl) return;
+  const label = thinkingEl.querySelector(".msg-thinking-label");
+  // textContent, never markup: the tool name comes off an engine frame.
+  if (label) label.textContent = _activityLabel();
 }
 
 // Streaming state — captured per turn so finalize knows what to

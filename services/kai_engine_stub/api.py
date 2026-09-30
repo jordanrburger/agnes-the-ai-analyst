@@ -150,6 +150,20 @@ def _tool_call(call_id: str, name: str, args: dict) -> dict:
     return {"type": "tool-input-available", "toolCallId": call_id, "toolName": name, "input": args}
 
 
+def _tool_start(call_id: str, name: str) -> dict:
+    """The engine's announcement that the model has begun a tool call, sent
+    before the arguments exist. `_stream` adds one ahead of every
+    `tool-input-available` on its own; script it only to put a wait between
+    the two, as `composing` does."""
+    return {"type": "tool-input-start", "toolCallId": call_id, "toolName": name}
+
+
+def _pause(steps: int) -> dict:
+    """Pacing only — `_stream` sleeps this many step delays and emits nothing,
+    the way a real turn goes quiet while the model writes a long argument."""
+    return {"type": "stub-pause", "steps": steps}
+
+
 def _tool_output(call_id: str, output: Any) -> dict:
     return {"type": "tool-output-available", "toolCallId": call_id, "output": output}
 
@@ -190,6 +204,19 @@ SCENARIOS: dict[str, list[dict]] = {
             },
         ),
         _text("\n\n**CZ leads** with 1204 sessions, ahead of DE at 998."),
+        {"type": "finish"},
+    ],
+    # A call announced well before its arguments are complete — what a turn
+    # looks like while the model writes a long script. The gap is where the
+    # chat's wait indicator names the tool ("Running a command…") instead of
+    # leaving a caret blinking at the end of a finished sentence.
+    "composing": [
+        _text("I'll compute that with a short script. "),
+        _tool_start("call_compose", "Bash"),
+        _pause(10),
+        _tool_call("call_compose", "Bash", {"command": "python revenue_by_week.py"}),
+        _tool_output("call_compose", {"columns": ["week", "revenue"], "rows": [["W38", 1204], ["W39", 1311]]}),
+        _text("\n\nRevenue rose from 1204 to 1311 week over week."),
         {"type": "finish"},
     ],
     # The turn shape from #1974: a research question that opens with a RUN of
@@ -806,7 +833,19 @@ async def chat(request: Request, authorization: str | None = Header(default=None
         # and `finish`, and emitting them anyway keeps the stub honest about
         # what the real stream contains.
         yield _record({"type": "start"})
+        announced: set[str] = set()
         for event in events:
+            if event.get("type") == "stub-pause":
+                await asyncio.sleep(_STEP_DELAY_SECONDS * int(event.get("steps", 1)))
+                continue
+            if event.get("type") == "tool-input-start":
+                announced.add(event["toolCallId"])
+            elif event.get("type") == "tool-input-available" and event["toolCallId"] not in announced:
+                # The real engine announces every call the moment the model
+                # starts writing it (deduped per call), then sends the
+                # arguments once they are complete.
+                announced.add(event["toolCallId"])
+                yield _record(_tool_start(event["toolCallId"], event["toolName"]))
             if event.get("type") == "tool-approval-request":
                 if not approvals_supported:
                     # The real engine parks the approval on a UI heuristic
