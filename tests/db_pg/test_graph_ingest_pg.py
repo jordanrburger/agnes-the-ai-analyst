@@ -1056,6 +1056,63 @@ def test_different_date_edge_attribute_succession_creates_no_review_item(pg_env,
     assert not any(ri["type"] == "attribute_conflict" for ri in report["review_items"])
 
 
+def test_a_later_dated_claim_retires_an_edge_attribute_conflict(pg_env, repo):
+    same_day = "2026-03-01T00:00:00Z"
+    first = repo.ingest_batch(
+        documents=_seed_two_edge_docs(date_a=same_day, date_b=same_day),
+        edges=[
+            _role_edge("doc1", "lead", "Alice Adams is the lead"),
+            _role_edge("doc2", "sponsor", "Alice Adams is the sponsor"),
+        ],
+    )
+    assert sum(ri["type"] == "attribute_conflict" for ri in first["review_items"]) == 1
+
+    _seed_corpus_file(file_id="cf_a3")
+    _seed_chunk(file_id="cf_a3", text="Alice Adams is the manager on the rollout.")
+    _seed_source_mapping(file_id="cf_a3", source_doc_id="doc3")
+    second = repo.ingest_batch(
+        documents=[{"doc_id": "doc3", "corpus_id": CORPUS_A, "modified": "2026-06-01T00:00:00Z"}],
+        edges=[_role_edge("doc3", "manager", "Alice Adams is the manager")],
+    )
+    assert second["claims_written"] == 1
+    assert not any(ri["type"] == "attribute_conflict" for ri in second["review_items"])
+
+
+def test_a_later_dated_claim_retires_a_node_attribute_conflict(pg_env, repo):
+    _seed_collection(collection_id=CORPUS_A)
+    for n in (1, 2, 3):
+        _seed_corpus_file(file_id=f"cf_a{n}")
+        _seed_chunk(file_id=f"cf_a{n}", text="The sponsor changed.")
+        _seed_source_mapping(file_id=f"cf_a{n}", source_doc_id=f"doc{n}")
+
+    def sponsor(doc_id: str, name: str) -> dict:
+        return {
+            "id": "engagement:acme-rollout",
+            "type": "engagement",
+            "attrs": {"sponsor": name},
+            "evidence": [{"doc_id": doc_id, "quote": "The sponsor changed."}],
+        }
+
+    same_day = "2026-03-01T00:00:00Z"
+    first = repo.ingest_batch(
+        documents=[
+            {"doc_id": "doc1", "corpus_id": CORPUS_A, "modified": same_day},
+            {"doc_id": "doc2", "corpus_id": CORPUS_A, "modified": same_day},
+        ],
+        nodes=[sponsor("doc1", "Alice Adams"), sponsor("doc2", "Bob Brown")],
+    )
+    assert sum(ri["type"] == "attribute_conflict" for ri in first["review_items"]) == 1
+
+    second = repo.ingest_batch(
+        documents=[{"doc_id": "doc3", "corpus_id": CORPUS_A, "modified": "2026-06-01T00:00:00Z"}],
+        nodes=[sponsor("doc3", "Carol Cole")],
+    )
+    assert second["claims_written"] == 1
+    assert not any(ri["type"] == "attribute_conflict" for ri in second["review_items"])
+    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    assert subject["attrs"]["sponsor"] == {"value": "Carol Cole", "document_date": "2026-06-01"}
+
+
 def test_same_date_edge_agreeing_values_creates_no_review_item(pg_env, repo):
     same_day = "2026-03-01T00:00:00Z"
     report = repo.ingest_batch(
