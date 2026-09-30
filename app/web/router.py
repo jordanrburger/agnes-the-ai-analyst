@@ -11261,6 +11261,17 @@ async def admin_initial_workspace_page(
 # REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
 # parallel; contract pinned in the RFC §5). Keeping the server side this
 # thin means a contract drift only requires touching the templates' JS.
+#
+# /admin/mcp-sources itself is flipped to the React shell (web/spa-routes.json,
+# "spa": true); ``spa_router`` is registered before ``web_router`` (app/main.py)
+# so it wins that path and this Jinja handler now only actually answers at
+# /_legacy/admin/mcp-sources, the parity gates' reference rendering — same
+# pattern as admin_data_packages above.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-sources", response_class=HTMLResponse)
 async def admin_mcp_sources_page(
     request: Request,

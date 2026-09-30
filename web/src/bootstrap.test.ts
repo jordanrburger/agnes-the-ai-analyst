@@ -4,7 +4,7 @@ import { parseBootstrap, sectionTabsFor } from './bootstrap'
 const BASE = {
   user: { id: '1', email: 'a@example.com', name: 'A', is_admin: true },
   csrf_token: 'tok',
-  instance: { name: 'Acme Analyst' },
+  instance: { name: 'Acme Analyst', brand: 'Agnes' },
   route: '/admin/data-packages',
 }
 

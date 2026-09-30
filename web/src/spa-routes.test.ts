@@ -8,7 +8,7 @@ import { templateToRouterPath } from './routePattern'
 const BOOTSTRAP: Bootstrap = {
   user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
   csrf_token: 'tok',
-  instance: { name: 'Agnes' },
+  instance: { name: 'Agnes', brand: 'Agnes' },
   route: '/',
   routes: [],
 }

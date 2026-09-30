@@ -29,7 +29,7 @@ function mountAt(path: string, routes: Bootstrap['routes']) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'tok',
-    instance: { name: 'Agnes' },
+    instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     routes,
   }

@@ -30851,6 +30851,70 @@ export interface components {
             /** Content */
             content: string;
         };
+        /**
+         * MCPSourceSummary
+         * @description ``_serialize_source``'s shape, exactly — used as the list/update
+         *     ``response_model``. Every field but ``id`` carries a default so the rare
+         *     ``update_mcp_source`` fallback (``{"id": source_id}``, when the row
+         *     vanished between the write and the re-read) still validates.
+         */
+        MCPSourceSummary: {
+            /**
+             * Args
+             * @default []
+             */
+            args: string[];
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Connect Hint */
+            connect_hint?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Env
+             * @default {}
+             */
+            env: {
+                [key: string]: string;
+            };
+            /**
+             * Has Vault Secret
+             * @default false
+             */
+            has_vault_secret: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Scope
+             * @default shared
+             */
+            scope: string;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
+            /** Vault Secret Updated At */
+            vault_secret_updated_at?: string | null;
+        };
         /** MagicLinkRequest */
         MagicLinkRequest: {
             /** Email */
@@ -34413,6 +34477,19 @@ export interface components {
          * @enum {string}
          */
         UploadKind: "data" | "image" | "document";
+        /**
+         * UrlPolicyVerdict
+         * @description ``_url_policy_report``'s shape — ``None`` for a ``stdio`` source.
+         */
+        UrlPolicyVerdict: {
+            /**
+             * Reasons
+             * @default []
+             */
+            reasons: string[];
+            /** Verdict */
+            verdict: string;
+        };
         /**
          * UseCase
          * @description One "When to use it" example from marketplace-metadata.json.
@@ -42253,7 +42330,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -42498,7 +42575,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceSummary"];
                 };
             };
             /** @description Not authenticated */
