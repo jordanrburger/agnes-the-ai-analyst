@@ -1026,15 +1026,28 @@ def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path)
 
     Fail-soft: the parquet stays the canonical artifact, so a problem here is
     logged and the affected rows are skipped. The old file is attached
-    read-only in place (no copy of a possibly large file).
+    read-only in place; only when that is refused (a materialize in another
+    process holds it read-write and never takes the extractor's lock) is a
+    snapshot copy read instead, the same way the merge path seeds its build.
     """
+    import shutil
+
     if not previous_db.exists():
         return 0
     data_dir = previous_db.parent / "data"
+    snapshot = previous_db.with_name(previous_db.name + ".carry")
     carried = 0
     attached = False
+
+    def _attach(path: Path) -> None:
+        conn.execute(f"ATTACH '{str(path).replace(chr(39), chr(39) * 2)}' AS _prev (READ_ONLY)")
+
     try:
-        conn.execute(f"ATTACH '{str(previous_db).replace(chr(39), chr(39) * 2)}' AS _prev (READ_ONLY)")
+        try:
+            _attach(previous_db)
+        except Exception:
+            shutil.copy2(str(previous_db), str(snapshot))
+            _attach(snapshot)
         attached = True
         rows = conn.execute(
             "SELECT table_name, description, rows, size_bytes, extracted_at "
@@ -1062,6 +1075,8 @@ def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path)
                 conn.execute("DETACH _prev")
             except Exception:
                 pass
+        snapshot.unlink(missing_ok=True)
+        Path(str(snapshot) + ".wal").unlink(missing_ok=True)
     return carried
 
 

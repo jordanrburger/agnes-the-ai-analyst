@@ -137,3 +137,39 @@ def test_carry_over_never_replays_stored_view_sql(tmp_path, monkeypatch):
     finally:
         c.close()
     assert not list(tmp_path.glob("extract.duckdb.carry*"))
+
+
+def test_carry_over_falls_back_to_a_copy_when_the_live_file_is_write_locked(tmp_path, monkeypatch):
+    """A materialize in another process holds extract.duckdb read-write (and
+    never takes the extractor's lock), so a direct read-only ATTACH is refused;
+    the rows must still be carried, via a snapshot copy."""
+    import subprocess
+    import sys
+
+    from connectors.keboola import extractor
+
+    _seed_materialized(tmp_path, "mrr")
+    live = tmp_path / "extract.duckdb"
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import duckdb,sys,time; c=duckdb.connect(sys.argv[1]); print('locked', flush=True); time.sleep(60)",
+            str(live),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        _fake_attach(monkeypatch, {"in.c-a": ["orders"]})
+
+        target = duckdb.connect(":memory:")
+        extractor._create_meta_table(target)
+        assert extractor._carry_over_materialized(target, live) == 1
+        assert target.execute("SELECT table_name FROM _meta").fetchall() == [("mrr",)]
+        target.close()
+        assert not list(tmp_path.glob("extract.duckdb.carry*"))
+    finally:
+        holder.kill()
+        holder.wait()
