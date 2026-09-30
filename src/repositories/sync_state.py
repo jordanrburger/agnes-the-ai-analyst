@@ -67,6 +67,8 @@ class SyncStateRepository:
         bump_last_sync: bool = True,
         parts: Optional[List[Dict[str, Any]]] = None,
         key_kind: Optional[str] = None,
+        history_status: Optional[str] = None,
+        history_error: Optional[str] = None,
     ) -> None:
         """Upsert the row's sync bookkeeping.
 
@@ -91,6 +93,12 @@ class SyncStateRepository:
         parameter exists so the two repos keep identical signatures
         (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
         the provenance once, for whichever backend can keep it.
+
+        ``history_status`` / ``history_error`` (#3077) override what the
+        ``sync_history`` row records, leaving ``sync_state`` as written. The
+        filesystem-fallback publish uses them: the table is healthy in
+        ``sync_state`` (its parquet is served) yet the audit trail must not
+        read as an ordinary ``ok`` sync.
 
         With nothing stored, this backend also cannot do what the Postgres
         sibling does with it: refuse a write whose provenance the existing
@@ -121,7 +129,15 @@ class SyncStateRepository:
         self.conn.execute(
             """INSERT INTO sync_history (id, table_id, synced_at, rows, duration_ms, status, error)
             VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            [str(uuid.uuid4()), table_id, now or datetime.now(timezone.utc), rows, duration_ms, status, error],
+            [
+                str(uuid.uuid4()),
+                table_id,
+                now or datetime.now(timezone.utc),
+                rows,
+                duration_ms,
+                history_status or status,
+                history_error if history_status else error,
+            ],
         )
 
     def get_sync_history(self, table_id: str, limit: int = 10) -> List[Dict[str, Any]]:
