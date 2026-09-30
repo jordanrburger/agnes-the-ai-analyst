@@ -152,7 +152,12 @@
    inline `<script>` tags below into flex items and prints their source as
    visible text in the bar. #}
 <nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
-     data-rail-context="{{ 'admin' if _admin_page else 'app' }}">
+     data-rail-context="{{ 'admin' if _admin_page else 'app' }}"
+     {# What to call the DEFAULT agent in the conversation list. Its row is
+        literally named "Default", so the instance's own short brand is the
+        answer — and it has to be readable from a rail page that loads none of
+        chat.html's markup. js/components/agent_mark.js reads it here. #}
+     data-brand-short="{{ instance_brand_short or 'Agnes' }}">
     <script>
       (function () {
         // Two remembered widths, not one: `admin` and `app`. A single global
@@ -376,15 +381,36 @@
                              _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
                          )))
                          and not (_on_marketplace or _on_data_packages or _on_memory) %}
-    {% set _on_agents = _path == '/agents' %}
+    {# Both halves of the Agents surface light the same row — /agents/schedules
+       is its second tab, not a different destination. #}
+    {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
        in the browse zone otherwise. One element, one id, whichever zone. #}
     {% set _agents_row %}
-        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"{% if _on_agents %} aria-current="page"{% endif %}>
+        {# One destination, always /agents — a rail row whose target moves with
+           state is a row you cannot learn. What the badge promises is delivered
+           one step in: /agents carries a notice straight to Activity whenever
+           something is waiting (see agents.html). #}
+        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"{% if _on_agents %} aria-current="page"{% endif %}
+           {% if agent_attention_count %}aria-label="Agents — {{ agent_attention_count }} schedule{{ 's' if agent_attention_count != 1 }} need{{ '' if agent_attention_count != 1 else 's' }} you"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
             <span class="rail-i-label">Agents</span>
+            {# A nightly run that failed has to FIND its owner — nobody was
+               watching when it happened, and nothing else on the screen would
+               ever mention it. Server-rendered so it is right in the first
+               paint rather than appearing a beat later, and a COUNT rather
+               than a dot because "three things broke" and "one thing broke"
+               are different mornings.
+
+               The row collapses to a 56px glyph strip, where the label is
+               hidden and this is not — rail.css pins it to the icon's corner
+               there, which is the only way the strip can carry the signal at
+               all. #}
+            {% if agent_attention_count %}
+            <span class="rail-i-attn" aria-hidden="true">{{ agent_attention_count if agent_attention_count < 10 else '9+' }}</span>
+            {% endif %}
         </a>
     {% endset %}
     {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
@@ -1755,6 +1781,7 @@
    left running in another tab reach you where you actually are. #}
 <script src="{{ static_url('js/chat_session_status.js') }}" defer></script>
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply

@@ -21,6 +21,12 @@ from starlette.websockets import WebSocketState
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
+from app.chat.agent_display import (
+    AgentDisplay,
+    hidden_session_agent_ids,
+    resolve_agent_display,
+    unattended_session_ids,
+)
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -587,11 +593,16 @@ SESSIONS_MAX_PAGE_SIZE = 200
 
 def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     """The web page's label for ``agent_id`` — the agent's own name, or
-    ``_DEFAULT_AGENT_LABEL`` when there is no agent, the lookup fails, or the
-    agent has since been deleted. CROSS-PLAN REQUEST (desktop step): the
-    desktop's rail shows this next to ``agent_id``. Memoized per-request in
-    ``cache`` — a caller's session list often repeats the same agent_id many
-    times over, and this would otherwise be an N+1 lookup per listing.
+    ``_DEFAULT_AGENT_LABEL`` when there is no agent or the lookup fails.
+    CROSS-PLAN REQUEST (desktop step): the desktop's rail shows this next to
+    ``agent_id``. Memoized per-request in ``cache`` — a caller's session list
+    often repeats the same agent_id many times over, and this would otherwise
+    be an N+1 lookup per listing.
+
+    A DELETED agent keeps its name here. Agents are soft-deleted, so the name
+    is still held, and relabelling its conversations as the default agent's
+    is a false claim about who answered — the same row's `agent_deleted`
+    says it is gone. Two fields on one row must not disagree about that.
     """
     if not agent_id:
         return _DEFAULT_AGENT_LABEL
@@ -602,12 +613,92 @@ def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     except Exception:  # noqa: BLE001 - a lookup failure degrades to the default label, never a 500
         agent = None
     label = _DEFAULT_AGENT_LABEL
-    if agent and agent.get("deleted_at") is None:
+    if agent:
         name = agent.get("name")
         if isinstance(name, str) and name.strip():
             label = name
     cache[agent_id] = label
     return label
+
+
+def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
+    """Drop the conversations of agents that must not be listed at all.
+
+    A /skills Preview runs as a deliberately invisible scratch agent; its
+    SESSION was the one place that machinery reached the caller's own list,
+    where it read as an ordinary chat with nothing beside it. Resolved for
+    the whole list at once — this endpoint is fetched on every rail page and
+    its unpaged session list has no LIMIT, so a per-row lookup was a round
+    trip per conversation the caller has ever had.
+    """
+    hidden = hidden_session_agent_ids(user_id, (s.agent_id for s in rows))
+    if not hidden:
+        return rows
+    return [s for s in rows if s.agent_id not in hidden]
+
+
+def _project_sessions(
+    user_id: str,
+    rows: list[Any],
+    agent_label_cache: dict[str, str],
+    subject_of: Callable[[Any], dict | None] | None = None,
+) -> list[dict]:
+    """Project a list of conversations onto the wire, resolving WHO answered
+    and WHICH nobody started once for the whole list rather than per row.
+
+    `unattended` is keyed on the run's own trigger, never on the surface:
+    `agnes chat <slug>` opens a `Surface.API` session exactly as a schedule
+    does, so keying on transport told a person the conversation they were
+    typing was machine-generated. Empty where runs cannot be read.
+
+    `display` is the agent's name, ready to render. The bare `agent_id` is an
+    opaque string, so every client that wanted to show the agent had to fetch
+    `/api/v1/agents` itself and join — which `rail_history.js` (this list's
+    other renderer) does not do, and which silently drops a DELETED agent on
+    the floor because that endpoint filters tombstones out. See
+    `app.chat.agent_display` for why that mattered.
+    """
+    unattended = unattended_session_ids(s.id for s in rows)
+    display = resolve_agent_display(user_id, (s.agent_id for s in rows))
+    return [_session_row(s, agent_label_cache, subject_of) | _attribution_fields(s, display, unattended) for s in rows]
+
+
+def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: set[str]) -> dict:
+    """The fields that say WHO answered a conversation and WHETHER anybody
+    started it — resolved for the whole page by `_project_sessions` and merged
+    onto `_session_row`'s base shape. Kept apart from that row so the base
+    projection stays exactly what the paging tests exercise."""
+    shown = display.get(s.agent_id) if s.agent_id else None
+    return {
+        # The same answer, ready to render. `agent_name` is null for a
+        # session that predates the column, for a /skills Preview's scratch
+        # identity, and for an agent that no longer resolves — all three
+        # mean "say nothing", which is what a client must do rather than
+        # guess. `agent_is_default` is what a client keys the instance's own
+        # brand name on (the seeded default row is literally named
+        # "Default", which answers "who am I talking to" with the
+        # mechanism). `agent_deleted` keeps a removed agent's name on
+        # screen instead of silently reattributing its conversations.
+        "agent_name": shown.name if shown else None,
+        # No agent recorded is the DEFAULT agent's conversation: before this
+        # column existed there was one chat and it was that one. Saying "we
+        # do not know" is true of the column and false about the world, and
+        # it left every pre-agents conversation unmarked in the list.
+        # True for a session with NO agent recorded — but NOT for one whose
+        # agent we tried to read and could not, which resolves to an empty
+        # `AgentDisplay` and must stay unknown rather than claiming the
+        # default agent answered.
+        "agent_is_default": shown.is_default if shown else True,
+        "agent_unresolved": bool(shown and not shown.name and not shown.is_default),
+        # Derived here, not in the browser: three renderers draw this mark
+        # and only two of them are JavaScript. See `agent_display.initials`.
+        "agent_initials": shown.initials if shown else "",
+        "agent_deleted": shown.deleted if shown else False,
+        # Nobody was at the keyboard for this one — a schedule came due, or
+        # another agent delegated to it. NOT "it arrived over the API":
+        # see `unattended_session_ids`.
+        "unattended": s.id in unattended,
+    }
 
 
 #: How many DISTINCT artifact-discuss subjects one session listing resolves.
@@ -954,7 +1045,7 @@ async def list_sessions(
 
         def _project() -> dict:
             subject_map = _resolve_session_subjects([found], user)
-            row = _session_row(found, {}, _subject_resolver(subject_map))
+            row = _project_sessions(user["id"], [found], {}, _subject_resolver(subject_map))[0]
             # A companion row the per-turn gate would refuse (the pin moved,
             # chat switched off, the version gone) is still THE row for
             # this subject — but a page that adopts it is trapped: every
@@ -971,10 +1062,9 @@ async def list_sessions(
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        sessions = repo.list_sessions(user["email"])
+        sessions = _without_hidden_agents(user["id"], repo.list_sessions(user["email"]))
         subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
-        subject_of = _subject_resolver(subject_map)
-        return [_session_row(s, agent_label_cache, subject_of) for s in sessions]
+        return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -1008,12 +1098,16 @@ async def list_sessions(
     )
     more = len(rows) > size
     window = rows[:size]
+    # The cursor is minted from the LAST FETCHED row of the window, before the
+    # visibility filter below — a hidden row is still a position in the
+    # underlying list, and dropping it from the boundary would re-serve or
+    # skip its neighbours.
+    next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
+    window = _without_hidden_agents(user["id"], window)
     subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
-    subject_of = _subject_resolver(subject_map)
-    page = [_session_row(s, agent_label_cache, subject_of) for s in window]
-    next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
+    page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}
 
 

@@ -352,11 +352,30 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     (a failed enqueue still records `last_status='failed_enqueue'` so the
     row isn't silently stuck). Returns False for every other outcome
     (disabled — filtered by the caller already, agent missing/soft-deleted,
-    not due yet, or lost the claim race). Never raises: the caller wraps
-    this per-row and keeps sweeping regardless.
+    still a draft, not due yet, or lost the claim race). Never raises: the
+    caller wraps this per-row and keeps sweeping regardless.
     """
     agent = agents_repo().get_by_id(row["agent_id"])
     if agent is None or agent.get("deleted_at") is not None:
+        return False
+
+    # A draft is unfinished by its author's own say-so, and `status` is a
+    # toggle both ways — an agent that was Ready and carried schedules can be
+    # switched back to Draft. Firing it anyway is the one place the label
+    # turns into an action nobody watched: an unattended run, every cadence
+    # tick, of a configuration its owner has said isn't done. The composer's
+    # agent picker already withholds drafts for the same reason.
+    #
+    # The tick is NOT claimed and no dispatch is recorded: `last_run_at` must
+    # keep meaning "last actually ran", and the schedule resumes on its own
+    # the moment the agent is marked Ready. `/agents/schedules` derives the
+    # explanation from the same `status`, so the row says why instead of
+    # showing a Next run that will never arrive.
+    #
+    # Only the literal 'draft' stops a run. An unrecognised status on some
+    # instance is not evidence of intent, and silently stopping a schedule
+    # that works today would be the worse failure of the two.
+    if (agent.get("status") or "") == "draft":
         return False
 
     last_run_at = row.get("last_run_at")

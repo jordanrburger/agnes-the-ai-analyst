@@ -44,6 +44,13 @@ ROUTER = Path("app/web/router.py")
 DYNAMIC_CHROME_LINKS = {
     # The rail logo's href is `{{ home_route or '/dashboard' }}`.
     "/home",
+    # Two real doors, neither a literal the scan above can see: the Agents
+    # tab strip (`macros/_agent_tabs.html`, which passes the href to
+    # `ds.tabs` in a dict) and the attention notice on /agents (which passes
+    # it to `ds.button`). `tests/test_web_agents_schedules.py` asserts both
+    # render, so this is an exemption from the TEXTUAL sweep only — the doors
+    # themselves stay proven.
+    "/agents/schedules",
 }
 
 # Live user-facing pages deliberately absent from the chrome. Each needs a
