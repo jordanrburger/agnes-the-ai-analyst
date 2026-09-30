@@ -4596,6 +4596,7 @@
         // Same routing as Discover: a project picked in the modal is probed
         // through its own connection (vault token first); only the
         // "Instance-level (legacy)" choice falls back to the instance probe.
+        try { if (_editKbPickerReady) await _editKbPickerReady; } catch (_) { /* picker stays hidden → legacy path */ }
         var connId = _kbSelectedConnectionId(prefix || 'editKb');
         var url = connId
             ? '/api/admin/source-connections/' + encodeURIComponent(connId) + '/test'
@@ -4670,6 +4671,10 @@
     // call sites (`_populateKbProjectPicker('kb')` /
     // `_populateKbProjectPicker('editKb', preselectId)`) keep working
     // unchanged; other source types (e.g. 'snowflake') pass it explicitly.
+    // The Edit modal opens before this fetch resolves; Test connection awaits
+    // it so an early click reads the real selection, not the empty picker.
+    var _editKbPickerReady = null;
+
     async function _populateKbProjectPicker(prefix, preselectId, sourceType) {
         sourceType = sourceType || 'keboola';
         var group = document.getElementById(prefix + 'ProjectPickerGroup');
@@ -5282,7 +5287,7 @@
         // field (an admin can re-pin a row via `agnes admin update-table
         // --connection-id` or a direct PUT), but this Edit modal doesn't
         // wire the picker's selection into `_buildKeboolaEditPayload` yet.
-        _populateKbProjectPicker('editKb', table.connection_id || null);
+        _editKbPickerReady = _populateKbProjectPicker('editKb', table.connection_id || null);
         var bucket = table.bucket || '';
         var sourceTable = table.source_table || '';
         var sourceQuery = table.source_query || '';
