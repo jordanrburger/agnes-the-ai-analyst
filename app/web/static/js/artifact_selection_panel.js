@@ -2,8 +2,6 @@
  * artifact_selection_panel.js — the trusted, parent-side half of "Ask
  * Agnes" selections (design spec 2026-09-27 §5.6), as one reusable module.
  *
- * The /chat page's docked artifact pane (`artifact_dock.js`) uses it; nothing
- * here touches a specific page's DOM. What it owns:
  *
  *  - the MODE the reader chose — Off, Text, Pick or Region — which is the
  *    gate every frame message passes: the mode check inside the frame runs

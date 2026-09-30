@@ -2,10 +2,6 @@
  * artifact_dock.js — the artifact docked beside a /chat conversation
  * (#2983, the unified Ask Agnes / Discuss conversation).
  *
- * The ONE place an artifact is framed for a conversation: Ask Agnes opens
- * the chat with the document docked here. The selection itself lives in
- * the shared module (`artifact_selection_panel.js`).
- *
  *  1. THE FRAME. One artifact version at a time, shown through the reader
  *     host's ask-mode embed with a one-time code minted per load
  *     (`POST /api/artifacts/{ref}/embed-codes`, purpose "ask", exactly one

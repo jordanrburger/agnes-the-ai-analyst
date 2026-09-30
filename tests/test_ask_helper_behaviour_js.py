@@ -261,10 +261,6 @@ def _node_plain(script: str) -> dict:
 
 
 def test_the_helper_locates_a_cell_selection_ignoring_whitespace():
-    """`selection.toString()` puts a tab between cells and a newline between
-    rows where the flattened text nodes have nothing; the loose locate maps
-    the browser's string back onto the flattened text so the quote AND its
-    prefix/suffix are sliced from the string the server checks."""
     out = _node_plain(
         _locate_loose()
         + r"""

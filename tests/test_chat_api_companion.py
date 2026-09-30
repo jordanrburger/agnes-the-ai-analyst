@@ -1,15 +1,3 @@
-"""``POST /api/chat/sessions`` with ``profile=artifact-companion`` is
-retired (#2983: Ask Agnes opens the artifact's conversation in the chat) and
-refused with a typed 410; with ``profile=artifact-discuss`` and
-``{artifact_id, ask: true}`` — the bound conversation that replaced it — what
-the route refuses before a session exists (web surface only; no client
-``agent_id``, no ``agent_slug``), how it maps the validator's refusals, and
-the typed 501 the frozen DuckDB app-state backend answers (A3).
-
-Legacy companion rows (created before the retirement) are exercised on the
-Postgres backend in ``tests/db_pg/test_chat_companion_api_pg.py``.
-"""
-
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
@@ -105,10 +93,6 @@ def _sessions_of(api, email: str) -> list:
     ids=["plain", "agent-slug", "non-web", "no-context", "explicit-version"],
 )
 def test_a_new_companion_session_is_refused_as_retired(api, extra):
-    """Ask Agnes is the artifact's conversation in the chat now (#2983): a
-    NEW `artifact-companion` session is refused whatever it carries — a
-    typed 410 naming the replacement, before any validation, no row and no
-    audit. Existing companion rows keep working under their own gates."""
     resp = _post(api, _companion_body(**extra))
     assert resp.status_code == 410, resp.text
     detail = resp.json()["detail"]
@@ -119,8 +103,6 @@ def test_a_new_companion_session_is_refused_as_retired(api, extra):
 
 
 def test_a_new_companion_session_is_refused_even_for_an_unreadable_artifact(api):
-    """The same 410 whatever the artifact — the refusal is about the
-    profile, so it says nothing about the artifact's existence."""
     api["state"]["level"] = None
     assert _post(api, _companion_body()).status_code == 410
 

@@ -1,9 +1,3 @@
-"""The shared client parser of a grounded selection block
-(`app/web/static/js/grounded_selection.js`) agrees with the server's
-`split_grounded` on every shape the server renders — the chat shows a
-grounded row through it, and a drift between the two would show a reader
-the raw fenced block instead of the chip."""
-
 from __future__ import annotations
 
 import json

@@ -4250,7 +4250,8 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/next-actions/memory
 - /api/chat/sessions/{chat_id}/open-in-full-chat — `POST`. Legacy only:
   copies an `artifact-companion` conversation (the retired "Ask Agnes"
-  page's chat — none is created any more), whole,
+  page's chat — none is created any more; `/chat` offers it as "Continue in
+  a new chat" on such a row), whole,
   into a NEW `artifact-discuss` session on the same artifact — the reader's
   default agent, full policy — and answers `201 {id, url, messages_copied}`
   with the `/chat?session=<id>` page to open. Owner-only; the companion's

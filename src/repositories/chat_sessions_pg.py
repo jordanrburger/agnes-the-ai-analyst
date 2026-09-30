@@ -208,9 +208,6 @@ class ChatSessionPgRepository:
             # nowhere else and stays in the rail (Devin Review, #2736).
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
-            # A legacy `artifact-companion` conversation (#2983 retired the
-            # companion page that used to find it again) is listed like any
-            # other chat: the rail is the only way back to it.
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:

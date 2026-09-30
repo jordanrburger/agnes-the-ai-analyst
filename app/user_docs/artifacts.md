@@ -249,7 +249,8 @@ already in hand.
 **Older Ask {{ brand }} conversations.** Conversations started on the
 separate Ask {{ brand }} page that earlier versions had are in your chat
 history and can be continued there under the rules they started with;
-*Open in full chat* still copies one into a regular chat.
+**Continue in a new chat** beside its *Discussing:* line copies one into a
+regular chat with the full set of tools.
 
 **Attach it to any chat.** In a conversation you are already in, the **+**
 menu next to the message box has **Artifact**: pick a document you can

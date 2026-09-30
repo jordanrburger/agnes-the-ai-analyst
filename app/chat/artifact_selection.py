@@ -87,8 +87,6 @@ __all__ = [
     "squash",
 ]
 
-#: The caps the page and the helper apply too (``artifact_selection_panel.js``,
-#: ``ask-helper.js``); re-applied here because the frame's are not evidence.
 SELECTION_MAX_EXACT = 2000
 SELECTION_MAX_CONTEXT = 64
 

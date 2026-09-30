@@ -1,15 +1,3 @@
-"""`/chat?artifact=<ref>` — "Discuss in Agnes" — reaches the SAME
-conversation as Ask Agnes when the artifact is askable (#2983).
-
-The reader menu, the detail page's "Incorporate into a new version", the
-Ask Agnes refusal page and any saved link all open `/chat?artifact=<ref>`.
-When the artifact is askable for this reader (the instance switch, the
-artifact's own opt-in, the chat grant) on the Postgres app-state backend,
-the chat page answers with a redirect to `…&ask=1`, the adopt-or-create
-path of the one bound conversation. Otherwise the page renders as before
-and the chat starts today's unbound Discuss conversation.
-"""
-
 from __future__ import annotations
 
 import pytest

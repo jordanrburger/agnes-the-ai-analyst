@@ -68,7 +68,7 @@ const mk = (tag, id) => (ids[id] = new El(tag, id));
 const dockEl = mk('aside', 'chat-artifact-dock');
 dockEl.appendChild(mk('iframe', 'chat-artifact-dock-frame'));
 ['chat-artifact-dock-status', 'chat-artifact-dock-title', 'chat-artifact-selection-label', 'chat-artifact-selection-text', 'chat-artifact-selection-full'].forEach((id) => mk('span', id));
-['chat-artifact-dock-close', 'chat-subject-dock', 'chat-subject-new', 'chat-artifact-selection-more', 'chat-artifact-selection-clear'].forEach((id) => mk('button', id));
+['chat-artifact-dock-close', 'chat-subject-dock', 'chat-subject-new', 'chat-subject-legacy', 'chat-artifact-selection-more', 'chat-artifact-selection-clear'].forEach((id) => mk('button', id));
 mk('fieldset', 'chat-artifact-dock-mode');
 mk('div', 'chat-artifact-selection');
 const bodyClasses = new Set();
@@ -331,9 +331,12 @@ def test_the_ask_deep_link_is_opt_in_and_plain_artifact_links_are_unchanged():
     link = js[js.index("const _artifactAsk = _takeArtifactAskFromUrl();") :]
     link = link[: link.index("// Chat-driven onboarding")]
     # Under the ONE deep-link guard: the ask branch or the plain one, never both.
-    assert link.index("if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {") < link.index(
-        "if (_artifactId && _artifactAsk) {"
-    ) < link.index("_adoptOrCreateBoundArtifactChat(_artifactId,") < link.index("} else {")
+    assert (
+        link.index("if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {")
+        < link.index("if (_artifactId && _artifactAsk) {")
+        < link.index("_adoptOrCreateBoundArtifactChat(_artifactId,")
+        < link.index("} else {")
+    )
     # The plain branch still creates an unbound Discuss conversation.
     assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in js
     body = _function("newChat")
@@ -345,17 +348,7 @@ def test_the_approval_card_still_offers_no_allow_for_session_in_artifact_convers
     assert re.search(r"frame\.allow_session !== false && !_isArtifactConversation\(\)", js)
 
 
-# ---------------------------------------------------------------------------
-# One conversation from every entry point (#2983, PR 3): Ask Agnes redirects
-# here with `&ask=1[&v=N]`; so does a plain "Discuss in Agnes" link on an
-# askable artifact (the server adds `ask=1`).
-# ---------------------------------------------------------------------------
-
-
 def test_a_fold_request_starts_a_fresh_bound_conversation_without_adopting():
-    """"Incorporate into a new version" pre-fills its request into a NEW
-    bound conversation: adopting one that already has turns would drop the
-    request (a started conversation is never pre-filled over)."""
     out = _node(
         """
 finderRows = [{ id: 'old', artifact_chat: { bound: true }, subject: null }];
@@ -368,9 +361,6 @@ console.log(JSON.stringify({ res, calls }));
 
 
 def test_without_a_postgres_backend_the_ask_link_falls_back_to_unbound_discuss():
-    """A saved `&ask=1` link on the frozen DuckDB app-state backend: the
-    bound create answers 501, and the reader still gets a conversation
-    about the artifact — today's unbound Discuss."""
     out = _node(
         """
 newChat = async function (slug, ref, opts) {
@@ -402,9 +392,6 @@ console.log(JSON.stringify({ status, n: calls.filter((c) => c[0] === 'newChat').
 
 
 def test_the_requested_version_is_docked_once_the_conversation_is_open():
-    """`&v=N` from Ask Agnes on an older version: the conversation is the
-    artifact's one conversation (it follows the head), and the dock shows
-    the version the reader asked from."""
     out = _node(
         """
 finderRows = [BOUND];
@@ -439,16 +426,22 @@ def test_the_deep_link_reads_the_version_and_routes_a_fold_to_a_fresh_conversati
     link = link[: link.index("// Chat-driven onboarding")]
     assert "const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;" in js
     assert (
-        "_adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })"
-        in link
+        "_adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })" in link
     )
-    # Prefilled only into a conversation it created (the fold's is always new).
     assert "if (created && sessionId) _prefillArtifactStarter(" in link
 
 
 @pytest.mark.parametrize(
     ("query", "expected"),
-    [("?artifact=a&ask=1&v=2", 2), ("?artifact=a&v=0", None), ("?artifact=a&v=2x", None), ("?artifact=a", None)],
+    [
+        ("?artifact=a&ask=1&v=2", 2),
+        ("?artifact=a&v=0", None),
+        ("?artifact=a&v=2x", None),
+        ("?artifact=a", None),
+        ("?artifact=a&v=2147483647", 2147483647),
+        ("?artifact=a&v=2147483648", None),
+        ("?artifact=a&v=12345678901", None),
+    ],
 )
 def test_the_version_is_read_as_a_positive_integer_and_stripped(query, expected):
     node = shutil.which("node")
@@ -457,6 +450,7 @@ def test_the_version_is_read_as_a_positive_integer_and_stripped(query, expected)
     fn = _function("_takeArtifactVersionFromUrl")
     script = (
         "global.window = global;\n"
+        + "const ARTIFACT_VERSION_MAX = 2147483647;\n"
         + f"window.location = {{ href: 'https://agnes.example.com/chat{query}' }};\n"
         + "let replaced = null;\n"
         + "window.history = { replaceState: (a, b, u) => { replaced = u; } };\n"
@@ -475,9 +469,6 @@ def test_the_version_is_read_as_a_positive_integer_and_stripped(query, expected)
 
 
 def test_new_conversation_is_offered_only_in_a_bound_conversation_and_starts_a_bound_one():
-    """PM decision 3: the reader's newest bound conversation is adopted, so
-    starting over is an explicit "New conversation" — a NEW bound
-    conversation about the same artifact, the old one kept as it is."""
     out = _node(
         """
 const seen = {};
@@ -498,3 +489,58 @@ console.log(JSON.stringify({ seen, created: calls.filter((c) => c[0] === 'newCha
     )
     assert out["seen"] == {"bound": False, "unbound": True, "companion": True, "none": True}
     assert out["created"] == [["newChat", None, "shr_q3", {"ask": True}]]
+
+
+def test_the_requested_version_is_not_docked_into_a_conversation_the_reader_moved_to():
+    out = _node(
+        """
+_sessionsCache = [BOUND];
+currentChatId = 'b1';
+await _adoptOrCreateBoundArtifactChat('shr_q3', { fresh: true, version: 2 });
+console.log(JSON.stringify({ target: _artifactDock.target() }));
+"""
+    )
+    assert out["target"] is None
+
+
+def test_a_legacy_companion_offers_continue_in_a_new_chat():
+    out = _node(
+        """
+const seen = {};
+for (const [name, row] of [['companion', COMPANION], ['bound', BOUND], ['unbound', UNBOUND]]) {
+  _sessionsCache = [row]; currentChatId = row.id;
+  _syncArtifactDock(row.subject);
+  seen[name] = $('chat-subject-legacy').hidden;
+}
+_sessionsCache = [COMPANION]; currentChatId = 'k1';
+_syncArtifactDock(SUBJECT);
+api = async function (url, init) { calls.push(['api', url, init && init.method]); return { id: 'copy-1', url: '/chat?session=copy-1', messages_copied: 4 }; };
+$('chat-subject-legacy').listeners.click[0]();
+await tick(); await tick();
+console.log(JSON.stringify({ seen, calls, href: window.location.href || null }));
+"""
+    )
+    assert out["seen"] == {"companion": False, "bound": True, "unbound": True}
+    assert ["api", "/api/chat/sessions/k1/open-in-full-chat", "POST"] in out["calls"]
+    assert out["href"] == "/chat?session=copy-1"
+
+
+def test_a_failed_copy_of_a_legacy_companion_is_said_and_never_navigates():
+    out = _node(
+        """
+_sessionsCache = [COMPANION]; currentChatId = 'k1';
+_syncArtifactDock(SUBJECT);
+api = async function () { const e = new Error('companion_busy'); e.status = 409; e.code = 'companion_busy'; throw e; };
+$('chat-subject-legacy').listeners.click[0]();
+await tick(); await tick();
+console.log(JSON.stringify({ toasts, href: window.location.href || null }));
+"""
+    )
+    assert out["href"] is None
+    assert out["toasts"] and out["toasts"][0][1] == "error"
+
+
+def test_the_version_bound_is_the_servers():
+    from app.web.router import ARTIFACT_VERSION_MAX
+
+    assert f"const ARTIFACT_VERSION_MAX = {ARTIFACT_VERSION_MAX};" in _chat()

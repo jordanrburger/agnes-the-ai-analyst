@@ -1,12 +1,4 @@
 {% extends "base_ds.html" %}
-{#
-  `/artifacts/{ref}/ask` when Ask Agnes is NOT available for this reader
-  (route: `artifact_ask_page` in app/web/router.py). An askable artifact
-  never renders this template: the route redirects into the one artifact
-  conversation in the chat (`/chat?artifact=<ref>&ask=1`). Readable but not
-  askable — the instance switch off, the artifact not opted in, or a reader
-  who may not start a chat — is this sentence and the ways back. No script.
-#}
 {% block title %}Ask {{ instance_brand_short or 'Agnes' }} — {{ title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block head_extra %}
 <style>

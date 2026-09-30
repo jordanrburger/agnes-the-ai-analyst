@@ -1,19 +1,4 @@
 # ruff: noqa: F811  (fixtures re-exported from tests/test_artifacts_web.py)
-"""`GET /artifacts/{ref}/ask` — the "Ask Agnes" entry point (#2983).
-
-Ask Agnes no longer has a page of its own: an askable artifact is answered
-with a redirect into the ONE artifact conversation in the chat
-(`/chat?artifact=<ref>&ask=1`, carrying `?v=N`), which continues the
-reader's newest conversation about the artifact or starts one, with the
-document docked beside it. What stays here is the gate and the refusal.
-
-Same service-faked idiom as `tests/test_artifacts_web.py` (whose fixtures
-this file imports), but the READ GATE runs for real: the route resolves
-``ref`` with ``resolve_agent_artifact`` + ``agent_read_level`` — the same
-rule "Discuss in Agnes" uses, under which a grantless signed-in reader opens
-a public artifact by its CURRENT share id only — so that rule, not a fake of
-it, is what the matrix below exercises.
-"""
 
 from __future__ import annotations
 
@@ -57,8 +42,6 @@ def _real_read_rule(monkeypatch, fake_repo):
 
 @pytest.fixture
 def on_pg(monkeypatch):
-    """The bound conversation is Postgres-only (its binding is a
-    `chat_sessions.profile_context` row); most tests run on that backend."""
     monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: True)
 
 
@@ -107,8 +90,6 @@ def test_anonymous_is_sent_to_login(web_client, fake_service, chat_on, on_pg):
 
 
 def test_a_non_reader_gets_the_normal_404(web_client, viewer_headers, fake_service, chat_on, on_pg):
-    """Existence non-leak: the same 404 page an unknown ref gets — never a
-    redirect that would confirm the artifact exists."""
     pub = _ask_pub(fake_service, visibility="instance", audience="shared")
     r = _get(web_client, f"/artifacts/{pub['id']}/ask", viewer_headers)
     assert r.status_code == 404
@@ -117,10 +98,6 @@ def test_a_non_reader_gets_the_normal_404(web_client, viewer_headers, fake_servi
 
 
 def test_a_public_link_opens_by_the_current_share_id_only(web_client, viewer_headers, fake_service, chat_on, on_pg):
-    """The discuss rule: a grantless signed-in reader reaches a public
-    artifact by its share id — never by the internal id, which outlives a
-    link rotation. The redirect carries the ref AS GIVEN, so the chat
-    resolves it under the same rule."""
     pub = _ask_pub(fake_service, visibility="public")
     by_share = _get(web_client, f"/artifacts/{pub['share_id']}/ask", viewer_headers)
     assert by_share.status_code == 302, by_share.text
@@ -129,22 +106,18 @@ def test_a_public_link_opens_by_the_current_share_id_only(web_client, viewer_hea
     assert by_id.status_code == 404
 
 
-@pytest.mark.parametrize("v", ["9", "0", "abc"])
+@pytest.mark.parametrize("v", ["9", "0", "abc", "-1", "2147483648", "99999999999999999999"])
 def test_a_version_the_reader_cannot_read_is_a_404(web_client, owner_headers, fake_service, chat_on, on_pg, v):
     pub = _ask_pub(fake_service)
     r = _get(web_client, f"/artifacts/{pub['share_id']}/ask?v={v}", owner_headers)
     assert r.status_code == 404
 
 
-# ---------------------------------------------------------------------------
-# Askable → the one conversation in the chat
-# ---------------------------------------------------------------------------
 def test_an_askable_artifact_redirects_into_the_chat(web_client, owner_headers, fake_service, chat_on, on_pg):
     pub = _ask_pub(fake_service)
     r = _get(web_client, f"/artifacts/{pub['share_id']}/ask", owner_headers)
     assert r.status_code == 302
     assert r.headers["location"] == f"/chat?artifact={pub['share_id']}&ask=1"
-    # By internal id too, for a reader with a level of their own.
     r = _get(web_client, f"/artifacts/{pub['id']}/ask", owner_headers)
     assert r.headers["location"] == f"/chat?artifact={pub['id']}&ask=1"
 
@@ -167,10 +140,6 @@ def test_the_ref_is_percent_encoded_in_the_redirect(web_client, owner_headers, f
 def test_on_the_duckdb_backend_ask_opens_the_unbound_discuss_conversation(
     web_client, owner_headers, fake_service, chat_on, monkeypatch
 ):
-    """A bound conversation needs the Postgres app-state backend; on the
-    frozen DuckDB backend Ask Agnes still lands in a working chat about the
-    artifact — today's unbound Discuss — instead of a create that answers
-    501."""
     monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: False)
     pub = _ask_pub(fake_service)
     r = _get(web_client, f"/artifacts/{pub['share_id']}/ask?v=1", owner_headers)
@@ -192,7 +161,6 @@ def _assert_refusal(r, pub: dict):
     assert r.status_code == 200, r.text
     assert "is not enabled for this artifact" in r.text
     assert f'href="/artifacts/{pub["id"]}"' in r.text
-    # No chat on this page any more, not even its scripts.
     for gone in ("ask-frame", "ask-chat", "artifact_ask.js", "builder_preview.js"):
         assert gone not in r.text, gone
 
@@ -229,8 +197,6 @@ def test_a_reader_who_may_not_chat_gets_the_refusal_without_a_discuss_link(
 
 
 def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_headers, fake_service, chat_on, on_pg):
-    """`/artifacts/{id}` answers a grantless public-link reader 404, so the
-    refusal's back links point at the reader-host URL instead."""
     pub = _ask_pub(fake_service, visibility="public")
     fake_service.repo.update_settings(pub["id"], chat_enabled=False)
     r = _get(web_client, f"/artifacts/{pub['share_id']}/ask", viewer_headers)
@@ -241,8 +207,6 @@ def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_he
 
 
 def test_the_refusal_template_loads_no_script():
-    """The page is a sentence and two links now: nothing on it needs a
-    script, and the chat half it used to carry is gone with its module."""
     text = TEMPLATE.read_text()
     assert "<script" not in text
     assert not Path("app/web/static/js/artifact_ask.js").exists()
@@ -256,9 +220,6 @@ def test_the_page_is_declared_in_read_posture_and_smoke_inventory():
     assert '"GET /artifacts/{artifact_id}/ask"' in smoke
 
 
-# ---------------------------------------------------------------------------
-# The entry points still point here
-# ---------------------------------------------------------------------------
 def test_the_detail_page_ask_entry_points_at_the_ask_route(web_client, owner_headers, fake_service, chat_on, on_pg):
     pub = _ask_pub(fake_service)
     r = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers)
@@ -270,3 +231,9 @@ def test_the_reader_menu_ask_entry_points_at_the_ask_route():
     from app.artifacts import pages
 
     assert pages.ask_page_path("shr_1") == "/artifacts/shr_1/ask"
+
+
+def test_the_version_bound_is_the_version_columns():
+    from app.web.router import ARTIFACT_VERSION_MAX
+
+    assert ARTIFACT_VERSION_MAX == 2**31 - 1

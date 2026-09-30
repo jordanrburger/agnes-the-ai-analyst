@@ -1,13 +1,3 @@
-"""Suggested-question chips (issue #2983) — the shared client component
-``app/web/static/js/suggested_questions.js`` and where it is used: the web
-chat's conversation about an artifact (js/chat.js) — the one conversation
-Ask Agnes and Discuss in Agnes both open.
-
-The component is executed under node against a minimal DOM stub (no
-headless browser in CI); the hook points are static-source guards in the
-style of tests/test_chat_artifact_subject_line.py.
-"""
-
 from __future__ import annotations
 
 import json

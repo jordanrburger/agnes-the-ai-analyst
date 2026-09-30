@@ -330,11 +330,6 @@ def test_every_other_session_carries_no_binding(repo):
 
 
 def test_a_legacy_companion_session_is_listed_in_the_rail(repo):
-    """Ask Agnes opens the artifact's conversation in the chat now (#2983)
-    and no companion page is left to find a companion conversation again:
-    the rows created before that are ordinary rail entries — reachable in
-    ``/chat``, still under their own per-turn gates. (Not a resumable
-    builder profile either, so nothing else hides them.)"""
     from app.chat.profiles import RESUMABLE_PROFILES
 
     assert COMPANION not in RESUMABLE_PROFILES

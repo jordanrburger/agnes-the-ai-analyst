@@ -1,15 +1,3 @@
-"""The readable approval card for artifact writes (Ask Agnes in Artifacts,
-#2983) — client side.
-
-`components/approval_preview.js` turns the server's `preview` into one plain
-sentence plus the comment / version text; /chat draws it for every
-conversation, an artifact conversation included. `describe()` is pure, so node runs the shipped function
-(pattern of tests/test_chat_tool_rendering_ui.py); the DOM half is pinned
-structurally (this repo carries no jsdom), and the security property — every
-preview string is a text node, the body goes only through the caller's
-sanitising renderer — is asserted on the source.
-"""
-
 from __future__ import annotations
 
 import json
@@ -469,9 +457,6 @@ def test_a_cut_title_or_quote_is_said_never_silent():
     assert 'el(doc, "p", prefix + "-truncated", d.fieldNotice)' in code
 
 
-# ── a DOM stub for the renderer (node) ──────────────────────────────────────
-
-
 _DOM_STUB = r"""
 function makeNode(tag) {
   return {
@@ -558,8 +543,6 @@ def test_render_executes_with_hostile_input_and_only_text_nodes():
 
 
 def test_sentence_uses_the_instance_brand():
-    """White-labelled instances never introduce the agent as "Agnes": the
-    caller hands in the brand from its own seam (`_brandName()` in chat.js)."""
     script = (
         f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
         "const p = {kind: 'comment', tool: 'artifact_comment', readable: false, version: 1};\n"

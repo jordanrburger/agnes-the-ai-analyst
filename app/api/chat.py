@@ -436,12 +436,6 @@ async def create_session(
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
     if body.profile == ARTIFACT_COMPANION_SLUG:
-        # Retired (#2983): Ask Agnes is the artifact's conversation in the
-        # chat — `artifact-discuss` with `{artifact_id, ask: true}`. No new
-        # companion session is created; the rows that already exist keep
-        # working under their own gates (and open-in-full-chat). Refused
-        # before anything about the artifact is read, so the answer says
-        # nothing about it.
         raise HTTPException(
             status_code=410,
             detail={
@@ -485,10 +479,6 @@ async def create_session(
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
-            # The artifact binding (0171) — distinct from the
-            # rendered text above, which is spawn-time only. On the frozen
-            # DuckDB app-state backend the facade refuses it with the typed
-            # RequiresPostgresBackend (→ 501), so no half-bound row exists.
             profile_context_json=bound.binding.as_dict() if bound is not None else None,
         )
     except ConcurrencyCapHit as exc:
@@ -515,7 +505,6 @@ async def create_session(
         body.profile,
         profile_subject_id(body.profile or "", body.profile_context),
         user,
-        # A bound conversation binds no version: its line shows the head.
     )
     # From the request, not the row: the frozen DuckDB backend drops the
     # `profile` marker, and whether the conversation is bound is decided

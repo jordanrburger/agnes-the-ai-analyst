@@ -259,9 +259,9 @@ templates.env.filters["humanbytes"] = _humanbytes
 # Knowledge-graph names and type labels, said the same way on the collection
 # page's Facts section and a file's graph card (TEAG-237): `client:northwind`
 # reads "Northwind", a `person` type counted twice reads "2 people".
-from app.web.file_graph_view import humanize_key as _graph_key_label
-from app.web.file_graph_view import humanize_slug as _graph_name
-from app.web.file_graph_view import plural_label as _graph_type_label
+from app.web.file_graph_view import humanize_key as _graph_key_label  # noqa: E402
+from app.web.file_graph_view import humanize_slug as _graph_name  # noqa: E402
+from app.web.file_graph_view import plural_label as _graph_type_label  # noqa: E402
 
 templates.env.filters["graph_name"] = _graph_name
 templates.env.filters["graph_type_label"] = _graph_type_label
@@ -12781,8 +12781,6 @@ async def chat_page(
 
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         return RedirectResponse("/")
-    # "Discuss in Agnes" on an askable artifact is the SAME conversation as
-    # Ask Agnes (#2983): send it down the bound adopt-or-create path.
     upgraded = _upgrade_discuss_to_bound(request, user)
     if upgraded is not None:
         return RedirectResponse(upgraded, status_code=302)
@@ -15975,24 +15973,16 @@ def _chat_questions_limits() -> dict[str, int]:
     return {"max": CHAT_QUESTIONS_MAX, "max_chars": CHAT_QUESTION_MAX_CHARS}
 
 
-def _bound_artifact_chat_supported() -> bool:
-    """Whether this instance can hold an artifact-bound conversation at all.
+ARTIFACT_VERSION_MAX = 2_147_483_647
 
-    The binding is a ``chat_sessions.profile_context`` row, Postgres-only
-    under the A3 ratchet: on the frozen DuckDB app-state backend a bound
-    create answers 501, so every entry point sends the reader to the
-    unbound Discuss conversation there instead. Its own seam so the web
-    tests can choose the backend without switching the whole app to PG."""
+
+def _bound_artifact_chat_supported() -> bool:
     from src.repositories import use_pg
 
     return use_pg()
 
 
 def _artifact_askable(request: Request, user: dict, pub: dict) -> bool:
-    """Ask Agnes is offered for ``pub`` to ``user``: the instance switch
-    (read per call), the artifact's own opt-in, and a caller who may start
-    a chat at all — the reader menu's and the detail page's guard. The
-    caller has already established that ``user`` can read ``pub``."""
     from app.api.chat import user_may_start_chat
     from app.instance_config import artifact_chat_enabled
 
@@ -16000,25 +15990,11 @@ def _artifact_askable(request: Request, user: dict, pub: dict) -> bool:
 
 
 def _bound_artifact_chat_url(ref: str, version: int | None) -> str:
-    """``/chat?artifact=<ref>&ask=1[&v=N]`` — the chat's adopt-or-create
-    path for the ONE conversation about an artifact (#2983): the reader's
-    newest bound conversation about it, or a new one, with the document
-    docked beside it (at version ``N`` when given). ``ref`` is carried as
-    the caller addressed the artifact, so a share-id reader stays on the
-    share-id rule and a rotated link cuts the conversation off with it."""
     url = f"/chat?artifact={quote(str(ref), safe='')}&ask=1"
     return url if version is None else f"{url}&v={int(version)}"
 
 
 def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
-    """Where a plain ``/chat?artifact=<ref>`` ("Discuss in Agnes", the
-    detail page's "Incorporate into a new version", a saved link) should go
-    instead: the bound conversation's ``…&ask=1`` URL when the artifact is
-    askable for this reader on a backend that can bind it, so Discuss and
-    Ask Agnes open the SAME conversation. ``None`` keeps today's unbound
-    Discuss — not askable, not readable (the chat's own create then answers
-    as before), a URL that already says ``ask`` or names a session, or any
-    failure deciding it (never worse than the page it would have been)."""
     params = request.query_params
     ref = params.get("artifact")
     if not ref or "ask" in params or "session" in params:
@@ -16094,7 +16070,7 @@ async def artifact_ask_page(
         except ValueError:
             number = None
         live = {int(row["number"]) for row in svc.repo.list_versions(pub["id"])}
-        if number is None or number not in live:
+        if number is None or not 1 <= number <= ARTIFACT_VERSION_MAX or number not in live:
             raise HTTPException(status_code=404, detail={"error": "version_not_found"})
 
     if head is not None and _artifact_askable(request, user, pub):
@@ -16115,12 +16091,8 @@ async def artifact_ask_page(
         "artifact_ask.html",
         {
             **_chrome_ctx(request, user),
-            # Only what the refusal prints: the title and the ways on.
             "title": str(pub.get("title") or ""),
             "back_url": back_url,
-            # The full-chat door, offered to a reader who could use it — the
-            # same link the reader menu's "Discuss in Agnes" carries, by
-            # share id.
             "discuss_url": (
                 f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
             ),

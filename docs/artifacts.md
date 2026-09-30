@@ -2621,8 +2621,9 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   `GroundedRich.audit_params`), never a key or a row.
 - *"Open in full chat"* (spec §11 P3), for LEGACY companion rows only. The
   retired page's toolbar button called `POST /api/chat/sessions/{id}/
-  open-in-full-chat` and navigated to the `/chat` URL it answers; the route
-  stays for API callers holding a companion conversation. The route is owner-only and re-validates the companion's binding
+  open-in-full-chat` and navigated to the `/chat` URL it answers. In `/chat`
+  a legacy companion row now offers **Continue in a new chat** beside its
+  "Discussing" line, which calls the same route and opens the copy. The route is owner-only and re-validates the companion's binding
   first (the same `404 artifact_not_found` / `409` every companion turn
   answers; `409 not_a_companion_session` for any other conversation; `409
   companion_busy` while an answer is still being written — the copy would
