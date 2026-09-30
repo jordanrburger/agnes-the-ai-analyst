@@ -5232,6 +5232,112 @@ class TestAclSiteGroupMap:
         assert _audit_params(rows[0]) == {"site_groups": 1, "group_ids": [group_id]}
 
 
+class TestAclSiteGroupMapScrubOnGroupDelete:
+    def _map(self, conn_id):
+        from src.repositories import source_connections_repo
+
+        return source_connections_repo().get(conn_id)["config"].get("acl_site_group_map")
+
+    def _make_group(self, c, token, name):
+        return c.post("/api/admin/groups", json={"name": name}, headers=_auth(token)).json()["id"]
+
+    def _set_map(self, c, token, conn_id, mapping):
+        r = c.patch(f"{BASE}/{conn_id}/acl-site-group-map", json={"mapping": mapping}, headers=_auth(token))
+        assert r.status_code == 200, r.text
+
+    def test_delete_scrubs_id_and_later_patch_is_not_blocked(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-basic")
+        keep = self._make_group(c, token, "scrub-keep")
+        gone = self._make_group(c, token, "scrub-gone")
+        self._set_map(c, token, conn_id, {"Owners": [keep, gone], "Members": [keep]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(conn_id) == {"Owners": [keep], "Members": [keep]}
+        r = c.patch(
+            f"{BASE}/{conn_id}/acl-site-group-map",
+            json={"mapping": {"Owners": [keep], "Members": [keep]}},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200, r.text
+
+    def test_site_group_mapped_only_to_the_deleted_id_is_dropped(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-only")
+        keep = self._make_group(c, token, "scrub-only-keep")
+        gone = self._make_group(c, token, "scrub-only-gone")
+        self._set_map(c, token, conn_id, {"Owners": [gone], "Members": [keep]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(conn_id) == {"Members": [keep]}
+
+    def test_every_sharepoint_connection_is_scrubbed_and_others_untouched(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_a = _create_connection(c, token, name="scrub-multi-a")
+        conn_b = _create_connection(c, token, name="scrub-multi-b")
+        conn_c = _create_connection(c, token, name="scrub-multi-c")
+        keep = self._make_group(c, token, "scrub-multi-keep")
+        gone = self._make_group(c, token, "scrub-multi-gone")
+        self._set_map(c, token, conn_a, {"Owners": [gone]})
+        self._set_map(c, token, conn_b, {"Visitors": [gone, keep]})
+        self._set_map(c, token, conn_c, {"Members": [keep]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(conn_a) == {}
+        assert self._map(conn_b) == {"Visitors": [keep]}
+        assert self._map(conn_c) == {"Members": [keep]}
+
+    def test_connection_without_a_map_is_left_alone(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-no-map")
+        gone = self._make_group(c, token, "scrub-no-map-gone")
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert "acl_site_group_map" not in source_connections_repo().get(conn_id)["config"]
+
+    def test_delete_still_audits_and_scrub_is_audited(self, seeded_app):
+        from src.repositories import audit_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-audit")
+        gone = self._make_group(c, token, "scrub-audit-gone")
+        self._set_map(c, token, conn_id, {"Owners": [gone]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        deleted, _ = audit_repo().query(action="user_group.deleted", limit=10)
+        assert [r for r in deleted if r["resource"] == f"group:{gone}"]
+        scrubbed, _ = audit_repo().query(action="sharepoint_connection.acl_site_group_map_scrubbed", limit=10)
+        assert len(scrubbed) == 1
+        assert scrubbed[0]["resource"] == f"source_connection:{conn_id}"
+        assert _audit_params(scrubbed[0]) == {"group_id": gone, "site_groups_changed": 1}
+
+    def test_a_failing_scrub_never_fails_the_delete(self, seeded_app, monkeypatch):
+        from connectors.sharepoint import site_group_map
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        gone = self._make_group(c, token, "scrub-boom-gone")
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(site_group_map, "scrub_group_from_connections", _boom)
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+
 class TestConnectionClone:
     """``POST …/clone`` — a sibling SharePoint connection wired to the same
     credential material, no scopes, feeding the same split-a-large-site
