@@ -3053,14 +3053,16 @@ with), stored as `system_secrets` rows `jira/api_token` and
 `jira/webhook_secret`. `GET` returns
 `{"secrets": [{name, source, has_value, usable}], "settings": [{name, source}]}`:
 `source` is `vault` / `env` / `unset` for a secret (`usable: false` marks a
-vault row the current `AGNES_VAULT_KEY` cannot decrypt) and `config` / `env` /
+vault row the current `AGNES_VAULT_KEY` cannot decrypt, or a vault that could
+not be read) and `config` / `env` /
 `unset` for each non-secret `jira.*` setting, so an operator can see which
 values still come from the legacy `JIRA_*` environment variables (never a
 value). `PUT {name}` with `{"value": "..."}` stores or rotates it (204; 400
 `unknown_jira_secret`, 400 for an empty value, 409 `vault_key_not_configured`
 without `AGNES_VAULT_KEY`); `DELETE {name}` clears it (204). A stored value wins
-over the environment variable, which is read only while the vault holds
-nothing. Read on every request, so a write takes effect without a restart.
+over the environment variable, which is read only once the vault confirms it
+holds no row: an unreadable row or a failed lookup fails closed and never
+falls back to the environment. Read on every request, so a write takes effect without a restart.
 Audit actions `jira.secret.set|clear|read`, params always empty. CLI:
 `agnes admin jira-secret status|set|clear` (the value comes from a hidden
 prompt). Deliberately not MCP-exposed. The non-secret settings are the `jira`

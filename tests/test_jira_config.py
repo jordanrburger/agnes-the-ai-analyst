@@ -94,6 +94,34 @@ def test_undecryptable_vault_row_reports_vault_unusable(instance_yaml, monkeypat
     assert jira_config.secret_status("api_token") == ("vault", False)
 
 
+def test_undecryptable_vault_row_never_falls_back_to_env(instance_yaml, monkeypatch):
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+    monkeypatch.setenv("JIRA_WEBHOOK_SECRET", "retired-env-secret")
+    _store("webhook_secret", "rotated-vault-secret")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    assert jira_config.resolve_secret("webhook_secret") == ("", "vault")
+    assert jira_config.webhook_secret() == ""
+
+
+def test_failed_vault_lookup_never_falls_back_to_env(instance_yaml, monkeypatch):
+    import src.repositories as repositories
+
+    def _unreachable():
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setenv("JIRA_WEBHOOK_SECRET", "retired-env-secret")
+    monkeypatch.setattr(repositories, "system_secrets_repo", _unreachable)
+    assert jira_config.resolve_secret("webhook_secret") == ("", "vault")
+    assert jira_config.secret_status("webhook_secret") == ("vault", False)
+
+
+def test_env_secret_is_used_byte_for_byte(instance_yaml, monkeypatch):
+    monkeypatch.setenv("JIRA_WEBHOOK_SECRET", " secret-with-spaces ")
+    assert jira_config.webhook_secret() == " secret-with-spaces "
+
+
 def test_load_settings_combines_sources(instance_yaml, monkeypatch):
     instance_yaml["jira"] = {"domain": "yaml.atlassian.net", "cloud_id": "cloud-1"}
     monkeypatch.setenv("JIRA_EMAIL", "bot@example.com")

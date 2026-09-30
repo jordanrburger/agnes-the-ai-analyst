@@ -61,18 +61,18 @@ def _config_value(key: str) -> str:
         return ""
 
 
-def _vault_value(name: str) -> str:
+def _vault_lookup(name: str) -> tuple[str, bool]:
     try:
         from src.repositories import system_secrets_repo
 
-        return (system_secrets_repo().get(VAULT_KEYS[name]) or "").strip()
-    except Exception:  # noqa: BLE001 - an unreadable vault reads as unset and the webhook fails closed
+        repo = system_secrets_repo()
+        value = (repo.get(VAULT_KEYS[name]) or "").strip()
+        if value:
+            return value, True
+        return "", bool(repo.has(VAULT_KEYS[name]))
+    except Exception:  # noqa: BLE001 - a failed lookup must not fall back to a possibly retired env secret
         _warn_once(f"vault_lookup_failed:{name}", "vault lookup for %s failed; treating it as unset", VAULT_KEYS[name])
-        return ""
-
-
-def _env_value(env_name: str) -> str:
-    return (os.environ.get(env_name) or "").strip()
+        return "", True
 
 
 def _require_setting(key: str) -> None:
@@ -90,7 +90,7 @@ def resolve_setting(key: str) -> tuple[str, str]:
     configured = _config_value(key)
     if configured:
         return configured, "config"
-    env = _env_value(SETTING_ENV_NAMES[key])
+    env = (os.environ.get(SETTING_ENV_NAMES[key]) or "").strip()
     if env:
         return env, "env"
     return "", "unset"
@@ -102,10 +102,10 @@ def setting(key: str) -> str:
 
 def resolve_secret(name: str) -> tuple[str, str]:
     _require_secret(name)
-    stored = _vault_value(name)
-    if stored:
+    stored, vault_owns_it = _vault_lookup(name)
+    if vault_owns_it:
         return stored, "vault"
-    env = _env_value(SECRET_ENV_NAMES[name])
+    env = os.environ.get(SECRET_ENV_NAMES[name]) or ""
     if env:
         return env, "env"
     return "", "unset"
@@ -115,20 +115,8 @@ def secret(name: str) -> str:
     return resolve_secret(name)[0]
 
 
-def vault_has_row(name: str) -> bool:
-    _require_secret(name)
-    try:
-        from src.repositories import system_secrets_repo
-
-        return bool(system_secrets_repo().has(VAULT_KEYS[name]))
-    except Exception:  # noqa: BLE001 - an unreadable vault reports no row
-        return False
-
-
 def secret_status(name: str) -> tuple[str, bool]:
     value, source = resolve_secret(name)
-    if source == "unset" and vault_has_row(name):
-        return "vault", False
     return source, bool(value)
 
 

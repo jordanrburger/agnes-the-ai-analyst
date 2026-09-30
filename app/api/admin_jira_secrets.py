@@ -39,7 +39,7 @@ def _require_known(name: str) -> None:
 
 
 @router.get("/jira-secrets", response_model=JiraSecretsStatus)
-async def list_jira_secrets(user: dict = Depends(require_admin)) -> JiraSecretsStatus:
+def list_jira_secrets(user: dict = Depends(require_admin)) -> JiraSecretsStatus:
     secrets = []
     for name in jira_config.SECRET_NAMES:
         source, usable = jira_config.secret_status(name)
@@ -52,7 +52,7 @@ async def list_jira_secrets(user: dict = Depends(require_admin)) -> JiraSecretsS
 
 
 @router.put("/jira-secrets/{name}", status_code=204)
-async def set_jira_secret(name: str, body: JiraSecretBody, user: dict = Depends(require_admin)) -> None:
+def set_jira_secret(name: str, body: JiraSecretBody, user: dict = Depends(require_admin)) -> None:
     _require_known(name)
     value = body.value.strip()
     if not value:
@@ -68,7 +68,7 @@ async def set_jira_secret(name: str, body: JiraSecretBody, user: dict = Depends(
 
 
 @router.delete("/jira-secrets/{name}", status_code=204)
-async def delete_jira_secret(name: str, user: dict = Depends(require_admin)) -> None:
+def delete_jira_secret(name: str, user: dict = Depends(require_admin)) -> None:
     _require_known(name)
     system_secrets_repo().delete(jira_config.VAULT_KEYS[name])
     log_safe(user_id=user["id"], action="jira.secret.clear", resource=f"jira_secret:{name}", params={})

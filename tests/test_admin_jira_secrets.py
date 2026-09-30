@@ -162,6 +162,36 @@ def test_an_unknown_key_is_refused(seeded_app):
     assert "unknown jira key" in r.text
 
 
+@pytest.mark.parametrize(
+    ("patch", "message"),
+    [
+        ({"domain": ["example.atlassian.net"]}, "jira.domain must be a string"),
+        ({"refresh_fields": {"customfield_1": "sla"}}, "jira.refresh_fields must be a string"),
+        ({"domain": "https://example.atlassian.net/"}, "jira.domain must be a bare host name"),
+        ({"cloud_id": "abc/../x"}, "jira.cloud_id must be a cloud id"),
+    ],
+)
+def test_a_malformed_value_is_refused(seeded_app, patch, message):
+    r = _post_section(seeded_app, patch)
+    assert r.status_code == 422
+    assert message in r.text
+    assert "jira" not in _overlay()
+
+
+def test_well_formed_and_blank_values_are_accepted(seeded_app):
+    r = _post_section(
+        seeded_app, {"domain": "jira.example.com:8443", "cloud_id": "1a2b-3c4d", "email": "", "refresh_fields": None}
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_an_empty_stored_value_renders_the_value_in_force(seeded_app, monkeypatch):
+    monkeypatch.setenv("JIRA_CLOUD_ID", "cloud-9")
+    assert _post_section(seeded_app, {"cloud_id": ""}).status_code == 200
+    r = seeded_app["client"].get("/api/admin/server-config", headers=_admin(seeded_app))
+    assert r.json()["sections"]["jira"]["cloud_id"] == "cloud-9"
+
+
 def test_the_page_renders_the_section_and_the_secrets_card(seeded_app):
     c = seeded_app["client"]
     c.cookies.set("access_token", seeded_app["admin_token"])

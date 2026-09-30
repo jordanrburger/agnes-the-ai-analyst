@@ -931,6 +931,13 @@ _SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 
 _JIRA_SETTING_KEYS = frozenset(jira_config.SETTING_ENV_NAMES)
 _JIRA_SECRET_KEYS = frozenset(jira_config.SECRET_NAMES)
+_JIRA_VALUE_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
+    "domain": (
+        re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$"),
+        "a bare host name such as your-org.atlassian.net",
+    ),
+    "cloud_id": (re.compile(r"^[A-Za-z0-9-]+$"), "a cloud id such as 1a2b3c4d-..."),
+}
 
 
 #: The only `artifacts` leaves this editor writes: the model the security check
@@ -1367,6 +1374,24 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=f"unknown jira key(s): {', '.join(unknown)}. Editable: {', '.join(sorted(_JIRA_SETTING_KEYS))}",
         )
+    for key in sorted(_JIRA_SETTING_KEYS & patch.keys()):
+        value = patch[key]
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"jira.{key} must be a string")
+        shape = _JIRA_VALUE_SHAPES.get(key)
+        if shape and value.strip() and not shape[0].match(value.strip()):
+            raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}, got {value!r}")
+
+
+def _apply_jira_in_force(sections: dict[str, Any]) -> None:
+    jira = sections.get("jira")
+    if not isinstance(jira, dict):
+        return
+    for key in _JIRA_SETTING_KEYS:
+        if key in jira and not str(jira[key] or "").strip():
+            jira[key] = jira_config.setting(key)
 
 
 def _resolve_jira_defaults(fields: dict[str, Any]) -> None:
@@ -5525,6 +5550,7 @@ async def get_server_config(
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
     _apply_support_env_overrides(sections)
+    _apply_jira_in_force(sections)
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
