@@ -7,7 +7,16 @@ import { docCard } from '../features/documentation/columns'
 import { groupBySection } from '../features/documentation/sections'
 import type { DocumentationEntry } from '../features/documentation/types'
 
-export const Route = createFileRoute('/documentation')({ component: DocumentationRoute })
+type DocumentationSearch = { q?: string }
+
+function validateSearch(raw: Record<string, unknown>): DocumentationSearch {
+  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+}
+
+export const Route = createFileRoute('/documentation')({
+  validateSearch,
+  component: DocumentationRoute,
+})
 
 const rowKey = (page: DocumentationEntry) => page.slug
 
@@ -108,8 +117,10 @@ function BrowseSections({ query }: { query: QueryLike<DocumentationEntry[]> }) {
 function DocumentationRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => documentationApi(api), [api])
-  const [term, setTerm] = useState('')
-  const [submitted, setSubmitted] = useState('')
+  const navigate = Route.useNavigate()
+  const { q: initialQuery } = Route.useSearch()
+  const [term, setTerm] = useState(initialQuery ?? '')
+  const [submitted, setSubmitted] = useState(initialQuery ?? '')
   const q = useQuery({
     queryKey: ['documentation', submitted],
     queryFn: () => client.list(submitted || undefined),
@@ -123,9 +134,15 @@ function DocumentationRoute() {
   const brandShort = bootstrap.instance.brand_short ?? bootstrap.instance.brand
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setSubmitted(term.trim())
+    const trimmed = term.trim()
+    setSubmitted(trimmed)
+    void navigate({ search: trimmed ? { q: trimmed } : {}, replace: true })
   }
-  const changeTerm = (event: ChangeEvent<HTMLInputElement>) => setTerm(event.target.value)
+  const changeTerm = (event: ChangeEvent<HTMLInputElement>) => {
+    const value = event.target.value
+    setTerm(value)
+    void navigate({ search: value.trim() ? { q: value } : {}, replace: true })
+  }
 
   return (
     <IndexPage

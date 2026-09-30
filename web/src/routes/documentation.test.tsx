@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
@@ -56,7 +56,7 @@ const SYNCING = {
 }
 const PAGES = [QUICKSTART, SYNCING]
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   handlers.set('GET /api/documentation?limit=100', () =>
     json({ query: null, pages: PAGES, count: 2 }),
   )
@@ -72,12 +72,13 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
-  return render(
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { router, ...result }
 }
 
 describe('DocumentationRoute', () => {
@@ -133,5 +134,47 @@ describe('DocumentationRoute', () => {
       'href',
       '/documentation/quickstart',
     )
+  })
+
+  it('lands on the same results as the Jinja page from a bookmarked ?q=', async () => {
+    mount(
+      {
+        'GET /api/documentation?q=pull&limit=100': () =>
+          json({
+            query: 'pull',
+            count: 1,
+            pages: [{ ...SYNCING, score: 5, snippet: 'agnes pull downloads changed parquets.' }],
+          }),
+      },
+      `${PILOT}?q=pull`,
+    )
+    expect(await screen.findByText('1 result for “pull”')).toBeInTheDocument()
+    expect(screen.getByLabelText('Search the documentation')).toHaveValue('pull')
+  })
+
+  it('writes the typed term back into the URL as ?q=, like tokens.tsx / store/lint.tsx read it', async () => {
+    const { router } = mount({
+      'GET /api/documentation?q=sync&limit=100': () => json({ query: 'sync', count: 0, pages: [] }),
+    })
+    await screen.findByText('Quickstart')
+    await userEvent.type(screen.getByLabelText('Search the documentation'), 'sync')
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: 'sync' }))
+  })
+
+  it('clears ?q= from the URL once the box is cleared back to empty', async () => {
+    const { router } = mount(
+      {
+        'GET /api/documentation?q=pull&limit=100': () =>
+          json({
+            query: 'pull',
+            count: 1,
+            pages: [{ ...SYNCING, score: 5, snippet: 'agnes pull downloads changed parquets.' }],
+          }),
+      },
+      `${PILOT}?q=pull`,
+    )
+    await screen.findByText('1 result for “pull”')
+    await userEvent.clear(screen.getByLabelText('Search the documentation'))
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
   })
 })
