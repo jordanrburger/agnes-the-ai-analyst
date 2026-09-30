@@ -30,7 +30,7 @@ class _FakeRunner:
         return {"status": "ok"}
 
     def status(self, *a, **kw):
-        return {"container": "running"}
+        return {"container": "running", "ready": True}
 
 
 class _DeadRunner(_FakeRunner):
@@ -253,3 +253,19 @@ def test_contested_op_lease_refuses_before_writing_anything(tmp_path, monkeypatc
     assert client.get("/api/data-apps/ident-app", headers=_auth(owner_token)).json()["data_identity"] == "owner"
     assert fake.up_calls == []
     assert _audit_actions() == []
+
+
+def test_redeployed_app_is_not_running_until_the_container_is_healthy(tmp_path, monkeypatch, pg_engine):
+    """#2816 — the identity flip's redeploy must not write `running` ahead of
+    the healthcheck either: a slow start leaves the row in `deploying`."""
+    import app.api.data_apps as data_apps_api
+
+    monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.0)
+    client, _admin, fake = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    _create_app(state="running")
+
+    r = client.patch("/api/data-apps/ident-app", json={"data_identity": "viewer"}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+    assert r.json()["redeploy"] == {"triggered": True, "ok": True}
+    assert r.json()["state"] == "deploying"

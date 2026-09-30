@@ -9,6 +9,7 @@
   blocks until the app serves and exits non-zero if it never does; the
   `data_app_deploy` MCP tool returns the same `state`/`ready` fields.
 - **Data app responses carry a `state_label` in plain words**: an app that is
-  still coming up reads `starting` (stored state `deploying`) and one that was
-  never deployed reads `not deployed` (stored state `created`). `agnes app
+  never deployed reads `not deployed` (stored state `created`); `running` is
+  shown only once the container is healthy, including after a data-identity
+  redeploy. `agnes app
   list|show|deploy` print the label; the stored `state` values are unchanged.

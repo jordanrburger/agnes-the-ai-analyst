@@ -263,7 +263,7 @@ def _detail(resp) -> str:
 
 
 def _state_word(obj: dict) -> str:
-    """The friendly state word (``starting``, ``not deployed``) when the server
+    """The friendly state word (``not deployed``) when the server
     sent one, else the raw stored state — an older server has no label."""
     return obj.get("state_label") or obj.get("state", "")
 

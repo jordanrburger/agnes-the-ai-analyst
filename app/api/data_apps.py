@@ -655,11 +655,11 @@ REACHABLE_STATES: frozenset[str] = frozenset({"running", "sleeping", "deploying"
 
 #: What a person reads for each stored `state`. The stored values are the
 #: lifecycle machine's (the proxy, the reaper and `/readiness` all key on them
-#: and are left alone); the label is only the wording — "deploying" and
-#: "created" told people nothing about whether the app was usable (#2816).
+#: and are left alone); `created` reads as "not deployed" so an app that was
+#: never deployed cannot be mistaken for a live one (#2816). `deploying` is
+#: already the honest word for an app that is not live yet.
 _STATE_LABELS: dict[str, str] = {
     "created": "not deployed",
-    "deploying": "starting",
 }
 
 
@@ -1670,7 +1670,16 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
         # running the old mode IS the failure here, so record it.
         repo.set_state(row["id"], "error", f"data_identity redeploy failed: {exc}")
         return {"triggered": True, "ok": False, "detail": str(exc)}
-    repo.set_state(row["id"], "running")
+    # Same rule as `deploy_data_app`: `running` only once the container's
+    # healthcheck says so; otherwise `deploying` until `/readiness` flips it.
+    readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
+    if readiness == "failed":
+        repo.set_state(row["id"], "error", "container exited during redeploy")
+        return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
+    if readiness == "ready":
+        repo.set_state(row["id"], "running")
+    else:
+        repo.set_state(row["id"], "deploying", "starting")
     return {"triggered": True, "ok": True}
 
 

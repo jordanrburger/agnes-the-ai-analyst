@@ -2670,14 +2670,14 @@ class TestDeployWaitsForReadiness:
 
 class TestStateLabel:
     """A user should never read `deploying` or `created` as a lifecycle word
-    they have to decode: `state_label` says \"starting\" while a deploy is in
-    flight and \"not deployed\" before the first one (#2816)."""
+    they have to decode: `state_label` says \"not deployed\" before the first
+    deploy, and never \"running\" until the app is live (#2816)."""
 
     @pytest.mark.parametrize(
         "state,label",
         [
             ("created", "not deployed"),
-            ("deploying", "starting"),
+            ("deploying", "deploying"),
             ("running", "running"),
             ("sleeping", "sleeping"),
             ("stopped", "stopped"),
@@ -2696,7 +2696,7 @@ class TestStateLabel:
         assert body["state"] == "created"
         assert body["state_label"] == "not deployed"
 
-    def test_slow_deploy_reads_starting_then_running(
+    def test_slow_deploy_reads_deploying_then_running(
         self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
     ):
         import app.api.data_apps as data_apps_api
@@ -2706,8 +2706,8 @@ class TestStateLabel:
         fake_runner._status = {"container": "running", "ready": False}
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 202
-        assert r.json()["state_label"] == "starting"
-        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "starting"
+        assert r.json()["state_label"] == "deploying"
+        assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "deploying"
         fake_runner._status = {"container": "running", "ready": True}
         assert client_as_user.get("/api/data-apps/sapp/readiness").json()["state"] == "running"
         assert client_as_user.get("/api/data-apps/sapp").json()["state_label"] == "running"

@@ -135,7 +135,7 @@ agnes app tables list <slug>                    # the app's own tables
 ```
 
 `agnes app deploy` reports what actually happened. **running** means the app
-passed its health check and is serving. **starting** means it is still
+passed its health check and is serving. **deploying** means it is still
 coming up — a first deploy installs and builds, which takes a minute or two —
 so add `--wait` to block until it serves. An app that was never deployed
 shows **not deployed**. If the app's container exits during
