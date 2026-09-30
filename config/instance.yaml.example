@@ -396,7 +396,7 @@ auth:
 #   sampling:
 #     chat.tool_call: 0.1   # keep 1 in 10 chat tool-call rows
 
-# --- Observability: content export policy (LLM observability design, 2026-09-08) ---
+# --- Observability: OTLP trace export and the content export policy (LLM observability design, 2026-09-08) ---
 # Prompt and completion TEXT leaves this instance (on OTLP spans, and through
 # the embedded engine's telemetry relay) only under a recorded decision. Sizes
 # and token counts are always exported; text never is unless `mode` is set AND
@@ -405,6 +405,14 @@ auth:
 # no longer enables content on its own. The effective policy is written to the
 # audit trail once per start (`observability.content_export`).
 # observability:
+#   otlp:
+#     endpoint: ""          # OTLP/HTTP trace collector base URL (/v1/traces is
+#                           # appended); blank = no trace export. Editable in
+#                           # /admin/server-config, read per span and per batch,
+#                           # so no restart. Its auth headers are the vault row
+#                           # `otlp/headers` (`agnes admin telemetry otlp-headers
+#                           # set`), never a key here. Wins over the deprecated
+#                           # OTEL_EXPORTER_OTLP_* env fallback.
 #   content_export:
 #     mode: off             # off | pseudonymized | full
 #                           # pseudonymized = every exported text goes through

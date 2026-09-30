@@ -30,6 +30,22 @@
         "css/catalog_card.css",
         "css/admin_data_packages.css"
       ]
+    },
+    {
+      "path": "/admin/mcp-sources",
+      "spa": true,
+      "title": "MCP sources",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
+    },
+    {
+      "path": "/admin/store/lint",
+      "spa": true,
+      "title": "Store lint",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_lint.css"]
     }
   ]
 }

@@ -128,6 +128,38 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestOtlpHeadersSmoke:
+    """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
+    (a frozen pre-A3 pair), so the round trip works on both backends.
+    Behaviour is in tests/test_admin_otlp_headers.py."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/observability/otlp-headers",
+        "PUT /api/admin/observability/otlp-headers",
+        "DELETE /api/admin/observability/otlp-headers",
+    }
+    _PATH = "/api/admin/observability/otlp-headers"
+
+    def test_headers_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+            assert c.put(self._PATH, json={"value": "authorization=Bearer smoke-tok"}, headers=h).status_code == 204
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert "smoke-tok" not in r.text
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestArtifactsUsageTelemetrySmoke:
     """Workspace usage telemetry admin surface. The auth-header vault row is
     ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both

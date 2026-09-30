@@ -18,10 +18,8 @@ import type { Page } from '@playwright/test'
  *
  * Reaching the connect page first pins the state instead of racing it. It pins it to "connected",
  * because that is the direction a seed can reach: nothing resets a journey row, so the opposite
- * would last exactly until the first run. The banner's own WCAG contrast finding — white on the
- * paper theme's emerald `--ds-primary`, ~2.5:1 — is therefore out of this gate's sight; it is real,
- * it is pre-existing, and it is the same instance-wide token decision the allowlist already records
- * for `#0284c7`.
+ * would last exactly until the first run. The banner's own contrast is therefore out of this
+ * gate's sight.
  */
 export async function seed(page: Page): Promise<void> {
   await page.goto('/how-it-works', { waitUntil: 'load' })

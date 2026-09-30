@@ -202,6 +202,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_reports",
+        config_keys=("features", "issue_reports_enabled"),
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources — an env var here
+        # would let a fleet-wide export outrank the admin-editable switch
+        # this exists to be.
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The "Report a problem" rail/user-menu entry, its dialog, /me/issues '
+            "and /admin/issues. Off by default (TCRD-396): the feature shipped ahead "
+            "of an agreed support channel and reached every instance, including ones "
+            "that already had one, with no way to withhold it. Hides UI only: "
+            "/api/issues/* keeps serving, so a report already filed stays visible to "
+            "its author and to admins via the API, and turning this on restores the "
+            "surface with nothing lost. Still requires a Postgres-backed instance "
+            "underneath (issue_reports/issue_comments are a PG-only table pair, A3 "
+            "ratchet) — opting in on DuckDB keeps the button hidden."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",

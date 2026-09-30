@@ -121,6 +121,10 @@ class ArtifactOut(ArtifactReaderUrls):
     chat_available: bool | None = None
     chat_agent_id: str | None = None
     chat_agent_name: str | None = None
+    # The Editor's suggested questions (migration 0176, issue #2983): a list
+    # (possibly empty) for every reader — the Ask page and a Discuss
+    # conversation offer them as one-click chips.
+    chat_suggested_questions: list[str] | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None
@@ -500,6 +504,11 @@ class ArtifactCommentReply(_Out):
     author_user_id: str | None = None
     author_name: str | None = None
     created_at: Stamp | None = None
+    # On the CREATED reply only (``POST .../replies``): which document it
+    # landed on and the review-page link focused on its thread, so an agent
+    # can confirm the write by title and link rather than by a bare id.
+    artifact_title: str | None = None
+    url: str | None = None
 
 
 class ArtifactCommentThread(_Out):
@@ -520,6 +529,10 @@ class ArtifactCommentThread(_Out):
     kind: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mine: bool | None = None
+    # On the CREATED thread only (``POST .../comments``) — see
+    # ``ArtifactCommentReply``.
+    artifact_title: str | None = None
+    url: str | None = None
 
 
 class ArtifactCommentCounts(_Out):

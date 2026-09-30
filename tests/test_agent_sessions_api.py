@@ -2804,8 +2804,31 @@ def test_an_audit_failure_does_not_fail_the_mutation(env, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _mark_companion(monkeypatch, session_id: str) -> None:
+#: The artifact-bound rows these refusals cover (#2983): a companion, and an
+#: `artifact-discuss` conversation bound to the artifact's chat settings.
+_ARTIFACT_BOUND_ROWS = [
+    pytest.param(
+        "artifact-companion",
+        {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+        id="companion",
+    ),
+    pytest.param(
+        "artifact-discuss",
+        {"kind": "artifact_chat", "artifact_id": "shr_1", "agent_id": None, "pin_fingerprint": None},
+        id="bound_discuss",
+    ),
+]
+
+
+def _mark_companion(
+    monkeypatch,
+    session_id: str,
+    profile: str = "artifact-companion",
+    context: dict | None = None,
+) -> None:
     """Overlay the PG-only companion columns on the DuckDB harness's row."""
+    if context is None:
+        context = {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None}
     import dataclasses
 
     from app.api import agent_sessions
@@ -2818,9 +2841,9 @@ def _mark_companion(monkeypatch, session_id: str) -> None:
             if row is not None and sid == session_id:
                 return dataclasses.replace(
                     row,
-                    profile="artifact-companion",
+                    profile=profile,
                     profile_subject_id="shr_1",
-                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+                    profile_context=context,
                 )
             return row
 
@@ -2838,7 +2861,10 @@ def _mark_companion(monkeypatch, session_id: str) -> None:
         ("post", "/questions/q-1", {"answers": {"k": "v"}}),
     ],
 )
-def test_a_companion_session_cannot_be_driven_by_the_agent_session_api(env, monkeypatch, method, path, body):
+@pytest.mark.parametrize(("profile", "context"), _ARTIFACT_BOUND_ROWS)
+def test_a_companion_session_cannot_be_driven_by_the_agent_session_api(
+    env, monkeypatch, method, path, body, profile, context
+):
     """Ask Agnes phase 2 (B4): a companion exists on the interactive web
     surface only. Driving it by PAT/token through the agent-session API
     would let a turn (or an affirmative continuation) bypass the companion's
@@ -2846,7 +2872,7 @@ def test_a_companion_session_cannot_be_driven_by_the_agent_session_api(env, monk
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager()
     _patch_manager(monkeypatch, manager)
-    _mark_companion(monkeypatch, session_id)
+    _mark_companion(monkeypatch, session_id, profile, context)
 
     r = getattr(env["client"], method)(
         f"/api/v1/sessions/{session_id}{path}", json=body, headers=_auth(env["owner_token"])

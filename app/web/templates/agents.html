@@ -412,6 +412,10 @@
   function saveAgent() {
     var a = current();
     if (!a || !a.id) return Promise.resolve(null);
+    /* What this request sends, taken now: an edit typed while the PUT is in
+       flight never reaches the server, so it must still read as unsaved
+       when the save resolves (see the baseline below). */
+    var sentSnap = snapshot(a);
     saving = true; syncHeaderState();
     // `PUT /api/v1/agents/{id}` — re-pointed from this page's own now-deleted
     // `PATCH /api/agents/{id}` (Task C1.2). v1 takes the same builder wire
@@ -438,7 +442,12 @@
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
-      setBaseline();
+      /* The baseline is what was SENT, not the live object: re-snapshotting
+         here marked an edit made during the PUT as saved. `snapshot` covers
+         the editable fields only, so the slug the server re-derived does not
+         read as a change. Only for the agent this save was for — the owner
+         may have opened another one meanwhile. */
+      if (current() === a) baseline = sentSnap;
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -1918,14 +1927,38 @@
        archives it like Restart does. Not the builder conversation below: its
        session is re-adopted when this agent is reopened. */
     archiveOnLeave: true,
+    /* The agent, not its slug: a draft rename re-derives the slug, and a
+       slug key opened a second session under the first one's transcript.
+       The server binds a session to the agent's id, so a send while stale
+       keeps its session — only Restart replaces it. */
+    sessionKey: function () { var a = current(); return a ? a.id : ''; },
     resolveSlug: function () {
       var a = current(); if (!a) return null;
-      return saveAgent().then(function () {
-        /* Taken after the save, so the slug is the one the session runs
-           under — and only COMMITTED when the service reports a fresh
-           session (`onSession`): a send on a live session must not move the
-           snapshot the banner compares against. */
-        pendingConfigKey = runtimeFingerprint(a);
+      /* What the save SENDS, copied before it is sent: an edit made while
+         the PUT is in flight never reached the server, so it must read as a
+         change rather than be folded into the snapshot. */
+      var sent = deepCopy(a);
+      return saveAgent().then(function (saved) {
+        /* `saveAgent` resolves null on failure, and the server is then still
+           on the previous configuration — a preview OPENED on it would run
+           that while the pane shows the new one, so a fresh open fails and
+           the message comes back to the composer. A session that is already
+           running ON AN OPEN SOCKET keeps taking messages: it runs its own
+           snapshot anyway, and the stale banner already says the edits are
+           not in it. A session whose socket dropped is refused too — its
+           reticket can fail and fall through to a fresh session on the
+           previous configuration. */
+        if (!saved && !(preview.state.session && preview.state.socket)) {
+          throw new Error('The configuration could not be saved, so the preview did not start.');
+        }
+        /* The slug is the one the save returned (a draft's is re-derived
+           from its name). The snapshot is only COMMITTED when the service
+           reports a fresh session (`onSession`): a send on a live session
+           must not move what the banner compares against. */
+        if (saved) {
+          sent.slug = a.slug;
+          pendingConfigKey = runtimeFingerprint(sent);
+        }
         return a.slug;
       });
     },
@@ -2121,13 +2154,17 @@
       var shown = BuilderShell.clipMsg(body.reply || '');
       conv.push({ role: 'assistant', text: shown });
       conv = BuilderShell.trimHistory(conv);
+      /* Before the merge, not after: `mergePatch` → `touch()` repaints the
+         pane when it withdraws a turn card, and the service keeps the
+         streamed text through `processing` — a repaint while still busy
+         would draw this final row AND the busy row with the same text. */
+      convBusy = false;
       mergePatch(a, body.patch || {}, sent);
       noteIfFileTurnChangedNothing();
       /* What the session actually saw this turn: the dispatched draft plus
          its own writes — NOT an edit the owner made meanwhile, which the
          next hand-edit note therefore relays. */
       lastSentCfg = deepCopy(sent); turnSent = null;
-      convBusy = false;
       return shown;
     }, function (err) {
       /* The reply reached the page and only its parsing failed: show it as
@@ -2723,9 +2760,22 @@
     if (p.busy()) return;
     // On Create, a file with nothing typed is a complete request.
     if (!text && !(kind === 'create' && convFile)) return;
-    if (box) { box.value = ''; box.style.height = 'auto'; }
+    /* Cleared only once the pane has TAKEN the message: an oversized one
+       that cannot become an attachment is refused with a toast, and must
+       still be in the box to shorten. */
     p.setDraft('');
-    p.send(text);
+    if (p.send(text) === false) { p.setDraft(text); return; }
+    if (box) { box.value = ''; box.style.height = 'auto'; }
+  }
+
+  /* A click on Send or Stop focuses that button, which the busy toggle then
+     hides (`data-busy`), so the focus fell to the page body and the author
+     could no longer type the next message while the agent worked (#2823).
+     Enter never moved it. Called only from those two clicks: a message
+     handed back (`handBack`) deliberately takes no focus. */
+  function focusComposer(kind) {
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    if (box && !box.disabled) box.focus();
   }
 
   /* A message that never reached its turn comes back into the composer —
@@ -3204,16 +3254,16 @@
   function sendBuilderTurn(text) {
     /* The file leaves the composer with the turn that carries it, and comes
        back to it if that turn fails (see `handBack`). */
-    if (convBusy || !current()) return;
+    if (convBusy || !current()) return false;
     /* Typed (or pasted before a file was attached) past the message limit:
        the same conversion a long paste gets, rather than a refusal on the
        fallback path and an unbounded wall of text on the engine one. */
     if (text.length > BuilderShell.MAX_MSG_CHARS) {
-      if (!longTextToFile(text)) return;
+      if (!longTextToFile(text)) return false;
       text = ''; convDraft = '';
     }
     var file = convFile;
-    if (!text && !file) return;
+    if (!text && !file) return false;
     convFile = null;
     turnSeq++;
     turnFile = file ? file.name : null;
@@ -3227,8 +3277,9 @@
        cleared at send, a turn that then FAILED took the only way back with
        it. The card is hidden while a turn runs, so keeping it costs nothing
        on screen. */
-    if (engineTransport) return sendEngineTurn(text, file);
-    return sendOneShotTurn(text, file);
+    if (engineTransport) sendEngineTurn(text, file);
+    else sendOneShotTurn(text, file);
+    return true;
   }
 
   /* What the transcript shows for a message that carried a file: the owner's
@@ -3539,7 +3590,9 @@
       mergePatch(a, body.patch || {}, sent);
       noteIfFileTurnChangedNothing();
     }).catch(function (err) {
-      console.error('agents: builder turn failed', err);
+      /* A Stop is the author's own doing (kind `stopped`), not a failure:
+         nothing for the console. The message still comes back below. */
+      if (err.kind !== 'stopped') console.error('agents: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = err.message;
       /* The author's own doing, not a failure to report back at them — the
@@ -3772,6 +3825,7 @@
     if (t.hasAttribute('data-ag-stop')) {
       var stopKind = t.getAttribute('data-ag-stop');
       if (paneFor(stopKind).busy()) paneFor(stopKind).stop();
+      focusComposer(stopKind);
       return;
     }
     if (t.hasAttribute('data-ag-restart')) { restartPreview(); return; }
@@ -3799,6 +3853,7 @@
     }
     if (t.hasAttribute('data-ag-send')) {
       submitComposer(t.getAttribute('data-ag-send'));
+      focusComposer(t.getAttribute('data-ag-send'));
       return;
     }
     if (t.hasAttribute('data-ag-new')) {

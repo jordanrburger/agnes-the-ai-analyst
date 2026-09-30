@@ -15,6 +15,13 @@ A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
   questions based on what you have access to. Click one to use it.
+- **Discussing an artifact.** A conversation opened from an artifact says
+  what it is about ("Discussing: …"), and if the artifact's Editor wrote
+  suggested questions they appear as chips there while the conversation is
+  empty. Clicking one fills the question into the message box for you to
+  edit and send — nothing is sent on its own — and the chips go away once
+  the conversation has its first message. See
+  [Artifacts](/documentation/artifacts#suggested-questions).
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
@@ -31,7 +38,37 @@ Some actions pause and ask you first. The request appears in the
 conversation with buttons such as **Allow once**, **Allow for session** and
 **Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
 wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you.
+action and tells you. In a conversation about an artifact, every write asks
+for approval; there is no **Allow for session**.
+
+When {{ brand }} uses its built-in artifact tools to write to an
+[artifact](/documentation/artifacts) — posting a comment, replying to one,
+or publishing a new version — the card reads as one sentence naming the
+document: "{{ brand }} wants to **post a
+comment** on *Q3 review* (version 2)", with the title linked to the document
+and a reply naming the comment it answers. Below it you see the text it is
+about to post: a comment, or a new version — Markdown rendered, an HTML page
+shown as its source — with its title, the quoted passage, and for a version
+a short line on what changes (a version built on an older number, or a
+document pinned to an earlier version, is said too). A version that adds,
+removes or changes the document's live-data queries says so by query name
+(a changed row limit or description counts, and is named) and lists their
+SQL, description and row limit, and one that changes or clears the design system says
+that; when the current version's queries cannot be checked, the card asks
+you to review them before allowing. An HTML version's Markdown source, the
+version's listing summary and keywords, and anything else the write sets
+are shown too, so nothing is hidden in the raw call. A document you cannot
+open is named as such and gets no link. The raw call
+stays behind **Technical details**. If a write would be refused — a quote
+context that is too long, a comment over the size limit — the card says so
+at the top instead of letting it fail after you allow it. If {{ brand }}
+runs the `agnes artifact` command instead of using its built-in tools, you
+see and approve that command as shown, like any other command. Nothing is
+posted until you allow it.
+Once it is, the result carries a link to where the comment or version
+landed: in a conversation opened from the artifact, {{ brand }} answers
+with it; in any other chat you find it in the tool's result in the
+conversation.
 
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
@@ -52,6 +89,15 @@ another conversation meanwhile, the text is still there to send again. What you
 are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
+
+### If you hit your conversation limit
+
+Each instance limits how many conversations you can have running at the same
+time. Only conversations that are genuinely doing something count against
+it — one that has finished, or is waiting on your answer to a question,
+does not hold a slot even if you leave it open in a tab. If you reach the
+limit, {{ brand }} tells you and lets you either wait for one of your running
+conversations to finish or delete one to free a slot.
 
 ## The chats list
 

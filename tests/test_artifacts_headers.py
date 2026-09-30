@@ -52,7 +52,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
-    assert csp.startswith("sandbox allow-scripts allow-popups allow-downloads;")
+    assert csp.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads;")
     # The absence of allow-same-origin is the whole mechanism: without it
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
@@ -320,7 +320,7 @@ def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
-    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
+    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
     reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
@@ -374,7 +374,7 @@ def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_clie
     assert 'data-reason="sign_in"' in body
     # No handoff is started from inside a frame: the main origin's handoff
     # page cannot be framed, so a nonce cookie here would be a dead end.
-    assert "pub_hs" not in (response.headers.get("set-cookie") or "")
+    assert "pub_hs=" not in (response.headers.get("set-cookie") or "")
     assert reader_state["service"].closed == []
 
 

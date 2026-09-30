@@ -87,15 +87,11 @@ export function DeckPreviewIsland({ mount, api }: { mount: HTMLElement; api: Dec
   }, [mount])
 
   useEffect(() => {
-    const shell = mount.closest('.cloud-chat-shell')
     mount.hidden = target === null
-    if (target) shell?.classList.add('has-preview-pane')
-    // The data-app pane shares the class; only drop it when that pane is gone too.
-    else if (!shell?.querySelector('.cloud-chat-preview-pane'))
-      shell?.classList.remove('has-preview-pane')
   }, [target, mount])
 
-  // Tell the page which deck is on screen, so its chip can say so.
+  // Tell the page which deck is on screen, so it can make room for the pane and
+  // mark that deck's chip.
   const shownChat = target?.chatId
   const shownPath = target?.path
   useEffect(() => {

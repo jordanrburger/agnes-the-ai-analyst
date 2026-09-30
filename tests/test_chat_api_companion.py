@@ -246,3 +246,82 @@ def test_kill_can_skip_the_preview_token_revocation_and_reports_local_liveness(a
     assert looked_up == []
     asyncio.run(mgr.kill(created["id"], reason="test"))
     assert looked_up == [ANALYST["email"]]
+
+
+# ---------------------------------------------------------------------------
+# artifact-discuss with {artifact_id, ask: true} — the artifact-bound opt-in
+# (#2983): the companion's creation rules, then the same typed 501 here
+# ---------------------------------------------------------------------------
+
+
+def _bound_body(**extra):
+    body = {"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "shr_cur", "ask": True}}
+    body.update(extra)
+    return body
+
+
+def test_bound_discuss_agent_slug_is_400(api):
+    resp = _post(api, _bound_body(agent_slug="my-agent"))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "companion_agent_slug_unsupported"
+    assert _sessions_of(api, ANALYST["email"]) == []
+
+
+@pytest.mark.parametrize("surface", ["slack_dm", "api", "telegram"])
+def test_bound_discuss_is_web_only(api, surface):
+    resp = _post(api, _bound_body(surface=surface))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "companion_surface_unsupported"
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"artifact_id": "shr_cur", "ask": True, "agent_id": PIN_ID},
+        {"artifact_id": "shr_cur", "ask": True, "version": 3},
+        {"artifact_id": "shr_cur", "ask": False},
+        {"artifact_id": "shr_cur", "ask": "yes"},
+    ],
+)
+def test_bound_discuss_refuses_a_client_pin_or_a_malformed_opt_in(api, context):
+    resp = _post(api, _bound_body(profile_context=context))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "profile_context_invalid"
+    assert _sessions_of(api, ANALYST["email"]) == []
+
+
+@pytest.mark.parametrize(
+    ("flip", "status", "error"),
+    [
+        ("level", 404, "artifact_not_found"),
+        ("switch", 409, "artifact_chat_disabled"),
+        ("chat_enabled", 409, "artifact_chat_disabled"),
+    ],
+)
+def test_bound_discuss_maps_the_validator(api, flip, status, error):
+    if flip == "level":
+        api["state"]["level"] = None
+    elif flip == "switch":
+        api["state"]["switch"] = False
+    else:
+        api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_enabled=False))
+    resp = _post(api, _bound_body())
+    assert resp.status_code == status, resp.text
+    assert resp.json()["detail"] == {"error": error}
+
+
+def test_bound_discuss_on_the_duckdb_backend_is_a_typed_501(api):
+    resp = _post(api, _bound_body())
+    assert resp.status_code == 501, resp.text
+    assert resp.json()["error"] == "requires_postgres_backend"
+    assert _sessions_of(api, ANALYST["email"]) == []
+
+
+def test_an_unbound_discuss_is_unchanged_and_says_so(api):
+    """No `ask`: today's Discuss conversation, created on either backend,
+    and the create response says it is not bound."""
+    resp = _post(api, {"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "shr_cur"}})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["artifact_chat"] == {"bound": False}
+    plain = _post(api, {"surface": "web"})
+    assert "artifact_chat" not in plain.json()
