@@ -835,6 +835,15 @@ def _run_materialized_pass(
             hash=parquet_hash,
             key_kind=sync_kind,
         )
+        # #3077: the pass summary only counts tables. One line per table is
+        # what lets an operator prove afterwards that a given table refreshed.
+        logger.info(
+            "Materialized %s: %d rows, %d bytes (source=%s)",
+            ref_name,
+            stats["rows"],
+            stats["size_bytes"],
+            row_source_type,
+        )
         summary["materialized"].append(ref_name)
 
     return summary
