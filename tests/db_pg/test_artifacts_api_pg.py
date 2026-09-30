@@ -576,6 +576,41 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
     assert c.get(f"/api/design-systems/{ds['slug']}", headers=tok).status_code == 404
 
 
+def test_list_design_systems_includes_owner_email_and_guide_url(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    created = c.post("/api/design-systems", json={"slug": "with-guide", "name": "With guide"}, headers=tok)
+    assert created.status_code == 201, created.text
+
+    listed = c.get("/api/design-systems", headers=tok)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["reader_host_configured"] is True
+    row = next(r for r in body["data"] if r["slug"] == "with-guide")
+    assert row["owner_email"] == "analyst@test.com"
+    assert row["guide_url"] == "https://hub.agnes.example.com/ds/with-guide"
+
+
+def test_list_design_systems_guide_url_is_null_without_a_reader_host(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import app.instance_config as ic
+
+    original = ic.artifacts_config
+    monkeypatch.setattr(ic, "artifacts_config", lambda: {**original(), "host": None})
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    created = c.post("/api/design-systems", json={"slug": "no-guide", "name": "No guide"}, headers=tok)
+    assert created.status_code == 201, created.text
+
+    listed = c.get("/api/design-systems", headers=tok)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["reader_host_configured"] is False
+    row = next(r for r in body["data"] if r["slug"] == "no-guide")
+    assert row["guide_url"] is None
+
+
 def test_routes_no_other_test_reaches_answer_through_their_response_models(state_backend, seeded_app_both):
     """Every artifact route declares a response model (the typing ratchet),
     and a model that disagrees with the payload is a 500 at runtime, not a
