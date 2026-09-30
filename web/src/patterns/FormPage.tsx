@@ -107,7 +107,11 @@ function useSectionForm(section: FormSection) {
     onSubmit: async ({ value, formApi }) => {
       try {
         await section.onSubmit(value)
+        const current = formApi.state.values
         formApi.reset(value)
+        for (const [name, newer] of Object.entries(current)) {
+          if (newer !== value[name]) formApi.setFieldValue(name, newer)
+        }
       } catch (error) {
         const names = new Set(section.fields.map((f) => f.name))
         const mapped =
@@ -180,9 +184,10 @@ function DangerZone({ actions }: { actions: DangerAction[] }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const cancel = useCallback(() => {
+    if (busy) return
     setPending(null)
     setError(null)
-  }, [])
+  }, [busy])
   const confirm = async () => {
     if (!pending) return
     setBusy(true)

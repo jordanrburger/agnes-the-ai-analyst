@@ -119,6 +119,29 @@ describe('FormPage — sections', () => {
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
   })
 
+  it('keeps edits made while a save is in flight, still marked unsaved', async () => {
+    const user = userEvent.setup()
+    let finish: () => void = () => {}
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    renderPage(props({ sections: () => [section(onSubmit)] }))
+    const name = await screen.findByLabelText(/Name/)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    await user.type(name, ' Ltd')
+    finish()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(name).toHaveValue('Acme Ltd')
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
+      'is-open',
+    )
+  })
+
   it('maps a 422 field error onto the field it names', async () => {
     const user = userEvent.setup()
     const onSubmit = vi
@@ -217,6 +240,25 @@ describe('FormPage — danger zone', () => {
     expect(onConfirm).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(dialog).not.toHaveClass('is-open'))
+  })
+
+  it('ignores cancel while the action is running', async () => {
+    const user = userEvent.setup()
+    let finish: () => void = () => {}
+    const onConfirm = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    renderPage(props({ danger: () => [reset(onConfirm)] }))
+    await user.click(await screen.findByRole('button', { name: 'Reset…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Reset all settings?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(dialog).toHaveClass('is-open')
+    finish()
     await waitFor(() => expect(dialog).not.toHaveClass('is-open'))
   })
 
