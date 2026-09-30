@@ -37,6 +37,17 @@ def sweep_env(tmp_path, monkeypatch):
     close_system_db()
 
 
+@pytest.fixture(autouse=True)
+def scope_roots(monkeypatch):
+    roots: dict = {}
+
+    async def fake_get_item_rel_path(token, drive_id, item_id):
+        return roots.get(item_id, "")
+
+    monkeypatch.setattr(graph_client, "get_item_rel_path", fake_get_item_rel_path)
+    return roots
+
+
 # ---------------------------------------------------------------------------
 # fixture builders — direct repo writes, no HTTP
 # ---------------------------------------------------------------------------
@@ -535,11 +546,7 @@ class TestPermissionZones:
         assert scope["excluded_subtrees"][0]["kind"] == "folder"
         assert _zones(conn_id) == []
 
-    def test_rel_path_is_drive_relative(self, sweep_env, monkeypatch):
-        """rel_path computation (`scope_rel_root`) on an EXCLUDED entry —
-        a FILE, since a broken-inheritance FOLDER now zones instead of
-        excluding (see `TestPermissionZones`'s own rel_path coverage for
-        the zone-candidate path)."""
+    def test_rel_path_is_drive_relative(self, sweep_env, monkeypatch, scope_roots):
         conn_id = _make_connection()
         col_id = _make_collection("Rel Path Col")
         _add_scope(
@@ -548,6 +555,7 @@ class TestPermissionZones:
             collection_id=col_id,
             display_path="Site/Documents/Team",
         )
+        scope_roots["root2"] = "Team"
 
         monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
 
@@ -939,3 +947,121 @@ class TestRetroactiveCleanupAnonymizedScope:
         assert _last_run(conn_id)["removed_files"] == 1
         assert "anonymization key unavailable" in caplog.text
         assert "matching real paths only" in caplog.text
+
+
+class TestScopeRootFromGraph:
+    @pytest.mark.parametrize(
+        "display_path, graph_root",
+        [
+            ("Acme/Client", "Acme/Client"),  # bulk-add style: drive-relative
+            ("Client", "Client"),  # split style: bare top-level folder name
+            ("Site/Documents/Acme/Client", "Acme/Client"),  # wizard breadcrumb
+        ],
+    )
+    def test_exclusions_and_zones_are_rooted_at_the_graph_path(
+        self, sweep_env, monkeypatch, scope_roots, display_path, graph_root
+    ):
+        conn_id = _make_connection()
+        col_id = _make_collection("Graph Root Col")
+        _add_scope(conn_id, source_scope_id="root", collection_id=col_id, display_path=display_path)
+        scope_roots["root"] = graph_root
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+
+        async def fake_children(token, drive_id, item_id):
+            if item_id == "root":
+                return [
+                    {"id": "Zone", "name": "Zone", "is_folder": True, "child_count": 0},
+                    {"id": "Locked", "name": "Locked.docx", "is_folder": False, "child_count": 0},
+                ]
+            return []
+
+        async def fake_probe(token, drive_id, item_ids):
+            return {i: True for i in item_ids}
+
+        monkeypatch.setattr(graph_client, "list_item_children", fake_children)
+        monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
+
+        result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"] == []
+        scope = _connection_scope(conn_id, "root")
+        assert [e["rel_path"] for e in scope["excluded_subtrees"]] == [f"{graph_root}/Locked.docx"]
+        assert [z["rel_path"] for z in _zones(conn_id)] == [f"{graph_root}/Zone"]
+
+    def test_graph_lookup_failure_keeps_previous_state_and_does_not_advance(self, sweep_env, monkeypatch):
+        conn_id = _make_connection()
+        col_id = _make_collection("Lookup Fail Col")
+        previous = [{"item_id": "X", "path": "Root/X", "rel_path": "X", "kind": "folder", "detected_at": "t"}]
+        _add_scope(
+            conn_id,
+            source_scope_id="root",
+            collection_id=col_id,
+            display_path="Acme/Client",
+            excluded_subtrees=previous,
+        )
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+
+        async def boom(token, drive_id, item_id):
+            raise graph_client.SharePointGraphError("lookup down", status_code=503)
+
+        async def never(*args, **kwargs):
+            raise AssertionError("must not walk when the scope root is unknown")
+
+        monkeypatch.setattr(graph_client, "get_item_rel_path", boom)
+        monkeypatch.setattr(graph_client, "list_item_children", never)
+
+        result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"]
+        assert _connection_scope(conn_id, "root")["excluded_subtrees"] == previous
+
+    def test_drive_and_site_scopes_make_no_root_lookup(self, sweep_env, monkeypatch):
+        conn_id = _make_connection()
+        col_id = _make_collection("Drive Scope Col")
+        _add_scope(conn_id, source_scope_id="b!driveid", collection_id=col_id, display_path="Site/Documents")
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+
+        async def no_lookup(token, drive_id, item_id):
+            raise AssertionError("a drive scope's root is the drive root; no Graph call")
+
+        async def fake_children(token, drive_id, item_id):
+            return [{"id": "F", "name": "F.docx", "is_folder": False, "child_count": 0}]
+
+        async def fake_probe(token, drive_id, item_ids):
+            return {i: True for i in item_ids}
+
+        monkeypatch.setattr(graph_client, "get_item_rel_path", no_lookup)
+        monkeypatch.setattr(graph_client, "list_item_children", fake_children)
+        monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
+
+        result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"] == []
+        assert _connection_scope(conn_id, "b!driveid")["excluded_subtrees"][0]["rel_path"] == "F.docx"
+
+    def test_retroactive_cleanup_removes_a_leaked_document_once_rel_path_is_correct(
+        self, sweep_env, monkeypatch, scope_roots
+    ):
+        conn_id = _make_connection()
+        col_id = _make_collection("Leak Col")
+        _add_scope(conn_id, source_scope_id="root", collection_id=col_id, display_path="Acme/Client")
+        scope_roots["root"] = "Acme/Client"
+        _add_corpus_file(col_id, path="Acme/Client/Secret/a.docx")
+        _add_corpus_file(col_id, path="Acme/Client/open/keep.docx")
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+
+        async def fake_children(token, drive_id, item_id):
+            if item_id == "root":
+                return [{"id": "Secret", "name": "Secret", "is_folder": True, "child_count": 0}]
+            return []
+
+        async def fake_probe(token, drive_id, item_ids):
+            return {i: True for i in item_ids}
+
+        monkeypatch.setattr(graph_client, "list_item_children", fake_children)
+        monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
+
+        result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"] == []
+        assert _corpus_file_paths(col_id) == {"Acme/Client/open/keep.docx"}

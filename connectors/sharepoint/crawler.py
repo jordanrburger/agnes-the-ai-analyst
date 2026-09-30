@@ -93,7 +93,6 @@ import logging
 import multiprocessing
 import os
 import random
-import re
 import signal
 import sys
 import tempfile
@@ -110,7 +109,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from connectors.sharepoint import graph_client
-from connectors.sharepoint.acl_sync import active_zone_rows, scope_rel_root
+from connectors.sharepoint.acl_sync import active_zone_rows
+from connectors.sharepoint.drive_paths import drive_relative_path, nested_under, scope_kind, under_prefix
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.shard_plan import (
@@ -504,10 +504,6 @@ _PROGRESS_CHECKPOINT_INTERVAL_S = 5.0
 _PROGRESS_CHECKPOINT_EVERY_ITEMS = 10
 #: Streaming download chunk.
 _DOWNLOAD_CHUNK = 1 << 20
-
-#: ``parentReference.path`` prefix Graph puts in front of a drive-relative
-#: path. Linear-time, anchored, bounded — no ReDoS surface (playbook §5).
-_DRIVE_ROOT_PREFIX_RE = re.compile(r"^/drives/[^/]+/root:?")
 
 
 class CrawlError(RuntimeError):
@@ -2988,16 +2984,6 @@ class DriveTarget:
     drive_name: Optional[str]
     #: ``None`` for a whole drive; a folder item id for a folder scope.
     root_item_id: Optional[str] = None
-    #: This target's own drive-relative path prefix — ``""`` when
-    #: ``root_item_id`` is ``None`` (the target IS the drive root), else
-    #: the folder scope's own path (``acl_sync.scope_rel_root``'s output).
-    #: Consumed only by the shard planner (``connectors.sharepoint.
-    #: shard_plan.compute_shard_plan``), to build a folder-scoped
-    #: remainder's ``exclude_prefixes`` as full drive-relative paths — the
-    #: same shape ``_drive_relative_path`` computes for an item at crawl
-    #: time — instead of paths relative to this target's own root, which
-    #: would silently fail to match and let the remainder re-walk its own
-    #: already-packed siblings.
     root_path: str = ""
 
     @property
@@ -3011,21 +2997,30 @@ class DriveTarget:
         return f"{GRAPH_BASE}/drives/{self.drive_id}/root/delta"
 
 
-def _scope_kind(source_scope_id: str) -> str:
-    """Site / drive / folder, decided STRUCTURALLY from the Graph id shape —
-    it must work for scope rows confirmed before this module existed, with
-    no Graph round trip."""
-    if "," in source_scope_id:
-        return "site"
-    if source_scope_id.startswith("b!"):
-        return "drive"
-    return "folder"
+async def _item_rel_path(transport: GraphTransport, drive_id: str, item_id: str) -> str:
+    body = await transport.get_json(f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,name,parentReference")
+    return drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))
+
+
+async def _scope_rel_root(transport: GraphTransport, scope: Dict[str, Any]) -> str:
+    source_scope_id = str(scope.get("source_scope_id") or "")
+    if scope_kind(source_scope_id) != "folder":
+        return ""
+    drive_id = scope.get("drive_id")
+    if not drive_id:
+        raise CrawlError(f"folder scope {source_scope_id!r} has no drive_id on its scope row")
+    try:
+        return await _item_rel_path(transport, str(drive_id), source_scope_id)
+    except (SharePointGraphError, GraphGone) as exc:
+        raise CrawlError(
+            f"could not resolve the drive-relative root of folder scope {source_scope_id!r}: {exc}"
+        ) from exc
 
 
 async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> List[DriveTarget]:
     """Resolve one confirmed scope row to the drives to delta-enumerate."""
     source_scope_id = str(scope.get("source_scope_id") or "")
-    kind = _scope_kind(source_scope_id)
+    kind = scope_kind(source_scope_id)
     if kind == "drive":
         return [DriveTarget(drive_id=source_scope_id, drive_name=scope.get("display_path"))]
     if kind == "folder":
@@ -3040,7 +3035,7 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
                 drive_id=str(drive_id),
                 drive_name=scope.get("display_path"),
                 root_item_id=source_scope_id,
-                root_path=scope_rel_root(scope.get("display_path") or ""),
+                root_path=await _scope_rel_root(transport, scope),
             )
         ]
 
@@ -3060,7 +3055,7 @@ class _ExclusionIndex:
     * ``kind=="folder"`` (or a legacy entry with no ``kind`` at all — the
       exclusion semantics every entry had before kinds existed) excludes
       everything AT OR UNDER its path — component-safe prefix, same rule
-      :func:`_under_prefix` already applied.
+      :func:`under_prefix` already applied.
     * ``kind=="file"`` excludes EXACTLY that one item — matched by
       drive-relative path AND by its stable id, never as a prefix, so a
       sibling whose name merely starts with the excluded file's name is
@@ -3081,7 +3076,7 @@ def _excluded_file(path: str, stable_id: str, index: _ExclusionIndex) -> bool:
     stable id (the entry's own ``item_id``, the identifier this crawler
     already keys everything on) OR by exact drive-relative path, per the
     module's matching semantics. Never a prefix test: that is
-    :func:`_under_prefix`'s job, reserved for folder-kind entries."""
+    :func:`under_prefix`'s job, reserved for folder-kind entries."""
     return stable_id in index.file_ids or (bool(path) and path in index.file_paths)
 
 
@@ -3111,6 +3106,7 @@ async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, An
     if not isinstance(excluded, list) or not excluded:
         return _ExclusionIndex()
     drive_id = scope.get("drive_id")
+    scope_root: Optional[str] = None
 
     folder_prefixes: List[str] = []
     file_paths: set = set()
@@ -3122,16 +3118,19 @@ async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, An
         item_id = str(entry["item_id"])
         rel_path = entry.get("rel_path")
 
+        if rel_path and entry.get("kind") != "file":
+            if scope_root is None:
+                scope_root = await _scope_rel_root(transport, scope)
+            if scope_root and not nested_under(str(rel_path), scope_root):
+                rel_path = None
+
         if not rel_path:
             if not drive_id:
                 raise CrawlError(
                     f"scope {scope.get('source_scope_id')!r} has excluded subtrees but no drive_id — "
                     "cannot resolve them to paths, refusing to crawl it"
                 )
-            body = await transport.get_json(
-                f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,name,parentReference"
-            )
-            rel_path = _drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))
+            rel_path = await _item_rel_path(transport, str(drive_id), item_id)
         rel_path = str(rel_path)
         if not rel_path:
             continue
@@ -3153,7 +3152,7 @@ def _exclusion_index_with_extra_prefixes(index: _ExclusionIndex, extra: Sequence
     excludes — the remainder-shard mechanism (2026-09-03 auto-parallel-crawl
     design §4.1 point 3): a remainder shard's ``exclude_prefixes`` (every
     folder path a sibling shard already owns) must be respected the SAME way
-    an ordinary ``kind=="folder"`` exclusion is (:func:`_under_prefix`,
+    an ordinary ``kind=="folder"`` exclusion is (:func:`under_prefix`,
     applied in :func:`_process_item`), never a second, separate check.
     ``extra`` empty (every caller before sharding existed) returns ``index``
     unchanged, not a copy."""
@@ -3173,19 +3172,6 @@ def _exclusion_index_with_extra_prefixes(index: _ExclusionIndex, extra: Sequence
 
 def _should_skip_name(name: str) -> bool:
     return name in _SKIP_NAMES or name.startswith(_SKIP_PREFIXES)
-
-
-def _drive_relative_path(parent_reference: Dict[str, Any], name: str) -> str:
-    """``parentReference.path`` + item name, with Graph's
-    ``/drives/<id>/root:`` prefix stripped — the DRIVE-relative path the
-    zone router and the collections ``path`` key both speak."""
-    parent = str(parent_reference.get("path") or "")
-    rel = _DRIVE_ROOT_PREFIX_RE.sub("", parent).strip("/")
-    return f"{rel}/{name}".strip("/") if rel else name.strip("/")
-
-
-def _under_prefix(path: str, prefixes: Sequence[str]) -> bool:
-    return any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
 
 
 #: Sibling of ``connectors.sharepoint.facts_extraction``'s ``retry_mode``
@@ -3348,7 +3334,9 @@ def _item_modified_at(item: Dict[str, Any]) -> Optional[datetime]:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
-def _zone_routes_for_scope(connection: Dict[str, Any], source_scope_id: str) -> Dict[str, List[Tuple[str, str]]]:
+async def _zone_routes_for_scope(
+    transport: GraphTransport, connection: Dict[str, Any], scope: Dict[str, Any]
+) -> Dict[str, List[Tuple[str, str]]]:
     """This scope's ACTIVE permission zones (2026-08-31 plan, Task 3/4;
     TCRD-284 wires them into the builtin crawler's own routing), grouped by
     drive and sorted DEEPEST-``rel_path``-first — so :func:`_route_collection`
@@ -3367,7 +3355,9 @@ def _zone_routes_for_scope(connection: Dict[str, Any], source_scope_id: str) -> 
     so matching on ``target.drive_id`` at lookup time is the correct join
     key regardless of the scope's own kind.
     """
+    source_scope_id = str(scope.get("source_scope_id") or "")
     by_drive: Dict[str, List[Tuple[str, str]]] = {}
+    scope_root: Optional[str] = None
     for zone in active_zone_rows(connection):
         if zone.get("parent_scope_id") != source_scope_id:
             continue
@@ -3376,6 +3366,10 @@ def _zone_routes_for_scope(connection: Dict[str, Any], source_scope_id: str) -> 
         collection_id = zone.get("collection_id")
         if not drive_id or not rel_path or not collection_id:
             continue
+        if scope_root is None:
+            scope_root = await _scope_rel_root(transport, scope)
+        if scope_root and not nested_under(str(rel_path), scope_root) and zone.get("zone_item_id"):
+            rel_path = await _item_rel_path(transport, str(drive_id), str(zone["zone_item_id"]))
         by_drive.setdefault(str(drive_id), []).append((str(rel_path), str(collection_id)))
     for routes in by_drive.values():
         routes.sort(key=lambda pair: -len(pair[0]))
@@ -5357,11 +5351,11 @@ async def _process_item(
     if "file" not in item or _should_skip_name(name):
         return
 
-    path = _drive_relative_path(item.get("parentReference") or {}, name)
+    path = drive_relative_path(item.get("parentReference") or {}, name)
     if _excluded_file(path, stable_id, ctx.exclusions):
         stats.add(excluded_subtree_skips=1)
         return
-    if ctx.exclusions.folder_prefixes and _under_prefix(path, ctx.exclusions.folder_prefixes):
+    if ctx.exclusions.folder_prefixes and under_prefix(path, ctx.exclusions.folder_prefixes):
         stats.add(excluded_subtree_skips=1)
         return
 
@@ -7239,7 +7233,8 @@ async def _run_crawl_async(
                 try:
                     targets = await _drive_targets(transport, scope)
                     exclusions = await _excluded_path_prefixes(transport, scope)
-                except (CrawlError, SharePointGraphError) as exc:
+                    zone_routes = await _zone_routes_for_scope(transport, connection, scope)
+                except (CrawlError, SharePointGraphError, GraphGone) as exc:
                     # One scope's misconfiguration (or one site's outage) must not
                     # cost the connection's other scopes their pass — the same
                     # per-unit failure isolation `acl_sync` applies per connection.
@@ -7253,7 +7248,7 @@ async def _run_crawl_async(
                     collection_id=str(scope["collection_id"]),
                     anonymize=bool(scope.get("anonymize")),
                     exclusions=exclusions,
-                    zone_routes_by_drive=_zone_routes_for_scope(connection, source_scope_id),
+                    zone_routes_by_drive=zone_routes,
                     min_modified=min_modified,
                 )
                 stats.add(scopes=1)
@@ -7939,7 +7934,7 @@ def _known_folder_counts(scopes: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, in
 
     for scope in scopes:
         source_scope_id = str(scope.get("source_scope_id") or "")
-        if _scope_kind(source_scope_id) != "drive":
+        if scope_kind(source_scope_id) != "drive":
             continue
         collection_id = scope.get("collection_id")
         if not collection_id:
@@ -7962,31 +7957,18 @@ def _known_folder_counts(scopes: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, in
     return known_totals, known_folder_counts
 
 
-def _predates_remainder_scope_fix(shard: Dict[str, Any]) -> bool:
-    """True when a persisted ``shard_defs`` entry has the exact shape a
-    PRE-2026-09-06 ``shard_plan.plan_shards`` produced for a FOLDER scope's
-    remainder: ``root_item_id=None`` (the whole drive) instead of the
-    scope's own root (finding: "the remainder shard must be scoped to the
-    same subtree its scope covers, never to the drive root"). A genuine
-    WHOLE-DRIVE scope's remainder legitimately has ``root_item_id=None``
-    too — this only flags the combination that is never legitimate: a
-    ``kind=="folder"`` scope's own remainder pointing at the drive root.
+PLAN_FORMAT_VERSION = 2
 
-    The test is the SCOPE KIND and the target, NOT the label. Requiring
-    ``label == "remainder"`` missed the unsplit plan entirely: ``plan_shards``
-    answers a subtree it cannot split — its total already under
-    ``target_docs``, or a flat listing with no subfolders — with exactly ONE
-    shard labelled ``"whole drive"``, and before the fix that shard carried
-    the drive root for a folder scope too. A connection whose folder scopes
-    were each small enough to stay unsplit therefore persisted a plan with no
-    ``remainder`` shard in it at all, which the label check waved straight
-    through; reusing it, or re-running it by index, crawled the entire drive
-    per scope — this predicate's own incident, reached by the other door
-    (2026-09-10 review finding on #2321). So for a folder scope NO shard may
-    target the drive root, whatever it is called."""
-    if _scope_kind(str(shard.get("scope_id") or "")) != "folder":
-        return False
-    return any(t.get("root_item_id") is None for t in shard.get("targets") or ())
+
+def _plan_version(plan: Any) -> int:
+    try:
+        return int((plan or {}).get("plan_format_version") or 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _plan_is_current(plan: Any) -> bool:
+    return _plan_version(plan) >= PLAN_FORMAT_VERSION
 
 
 def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -8013,7 +7995,7 @@ def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -
         return None
     if persisted.get("scope_set_hash") != _scope_set_hash(scopes):
         return None
-    if any(_predates_remainder_scope_fix(shard) for shard in shards):
+    if not _plan_is_current(persisted):
         return None
     return dict(persisted)
 
@@ -8411,6 +8393,7 @@ def _enqueue_shard_plan(
     # a fresh plan on the NEXT trigger, not this one.
     state = load_state(connection_id)
     state["shard_plan"] = {
+        "plan_format_version": PLAN_FORMAT_VERSION,
         "parent_run_id": parent_run_id,
         "shards_total": shards_total,
         "planned_at": _now_iso(),
@@ -8435,6 +8418,7 @@ def _enqueue_shard_plan(
             "parent_run_id": parent_run_id,
             "shard_index": index,
             "run_generation": run_generation,
+            "plan_format_version": PLAN_FORMAT_VERSION,
             "shard": {**shard, "shard_index": index},
             "concurrency": payload.get("concurrency"),
             "timeout_s": payload.get("timeout_s"),
@@ -8509,6 +8493,28 @@ def run_shard_crawl(payload: dict) -> dict:
     connection = source_connections_repo().get(connection_id)
     if connection is None or connection.get("source_type") != "sharepoint":
         raise CrawlError(f"sharepoint crawl: connection {connection_id!r} not found or not a sharepoint connection")
+
+    if not _plan_is_current(payload):
+        reason = (
+            f"shard plan format {_plan_version(payload)} is older than the current "
+            f"{PLAN_FORMAT_VERSION}; the next run re-plans"
+        )
+        logger.warning(
+            "sharepoint crawl: connection %s shard %s — %s; doing nothing",
+            connection_id,
+            payload.get("shard_index"),
+            reason,
+        )
+        _finish_shard_and_maybe_finalize(
+            connection, str(parent_run_id), run_generation=_payload_run_generation(payload), abandon_reason=reason
+        )
+        return {
+            "mode": "stale_plan_format",
+            "connection_id": str(connection_id),
+            "parent_run_id": str(parent_run_id),
+            "shard_index": payload.get("shard_index"),
+            "reason": reason,
+        }
 
     superseded = _superseded_reason(str(connection_id), payload.get("run_generation"))
     if superseded is not None:
@@ -8623,7 +8629,7 @@ async def _run_shard_crawl_async(
         collection_id=str(scope["collection_id"]),
         anonymize=bool(scope.get("anonymize")),
         exclusions=exclusions,
-        zone_routes_by_drive=_zone_routes_for_scope(connection, scope_id),
+        zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
         min_modified=min_modified,
         legacy_ctags=legacy_ctags,
     )
@@ -8712,7 +8718,11 @@ async def _run_shard_crawl_async(
 
 
 def _finish_shard_and_maybe_finalize(
-    connection: Dict[str, Any], parent_run_id: str, *, run_generation: Optional[int] = None
+    connection: Dict[str, Any],
+    parent_run_id: str,
+    *,
+    run_generation: Optional[int] = None,
+    abandon_reason: Optional[str] = None,
 ) -> None:
     """Bump the PARENT's ``shards_done``; the child that observes
     ``shards_done == shards_total`` wins the :meth:`claim_finalize` race and
@@ -8756,7 +8766,7 @@ def _finish_shard_and_maybe_finalize(
                 # Read as LATE as possible — only the winner of the race
                 # needs the answer, and the later it is read the narrower
                 # the window between it and the write it guards.
-                superseded = _superseded_reason(str(connection.get("id") or ""), run_generation)
+                superseded = abandon_reason or _superseded_reason(str(connection.get("id") or ""), run_generation)
                 if superseded is not None:
                     _abandon_site_run(connection, parent_run_id, reason=superseded)
                 else:
@@ -9058,8 +9068,8 @@ async def preview_shard_plan(
     an actual trigger reuses it (see :func:`_reusable_shard_plan`) purely
     for speed, never for correctness. Unlike :func:`_plan_or_run_inline`
     this never falls back to "inline" on a Graph error — a scope-resolution
-    or Graph failure propagates as :class:`CrawlError`/
-    :class:`SharePointGraphError` for the caller
+    or Graph failure propagates as
+    :class:`CrawlError`/:class:`SharePointGraphError` for the caller
     (``app.api.admin_sharepoint``) to translate into its own typed ``502``,
     rather than a preview that silently looks like a small, healthy site.
 
@@ -9105,6 +9115,7 @@ async def preview_shard_plan(
             "signal": SIGNAL_NONE,
             "shards": [],
             "loose_root_files": [],
+            "scope_errors": [],
         }
 
     scopes = _confirmed_scopes(connection)
@@ -9118,6 +9129,7 @@ async def preview_shard_plan(
             "signal": SIGNAL_NONE,
             "shards": [],
             "loose_root_files": [],
+            "scope_errors": [],
         }
 
     settings = resolve_sharepoint_settings(connection)
@@ -9133,8 +9145,12 @@ async def preview_shard_plan(
     transport = GraphTransport(auth, stats)
 
     all_targets: List[DriveTarget] = []
+    scope_errors: List[Dict[str, str]] = []
     for scope in scopes:
-        all_targets.extend(await _drive_targets(transport, scope))
+        try:
+            all_targets.extend(await _drive_targets(transport, scope))
+        except (CrawlError, SharePointGraphError, GraphGone) as exc:
+            scope_errors.append({"scope": str(scope.get("source_scope_id")), "error": str(exc)})
 
     if not all_targets:
         return {
@@ -9143,6 +9159,7 @@ async def preview_shard_plan(
             "signal": SIGNAL_NONE,
             "shards": [],
             "loose_root_files": [],
+            "scope_errors": scope_errors,
         }
 
     known_totals, known_folder_counts = _known_folder_counts(scopes)
@@ -9165,6 +9182,7 @@ async def preview_shard_plan(
             "signal": plan["signal"],
             "shards": [],
             "loose_root_files": [],
+            "scope_errors": scope_errors,
         }
 
     shards_out: List[Dict[str, Any]] = []
@@ -9191,4 +9209,5 @@ async def preview_shard_plan(
         "signal": plan["signal"],
         "shards": shards_out,
         "loose_root_files": loose_root_files,
+        "scope_errors": scope_errors,
     }

@@ -38,6 +38,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
+from connectors.sharepoint.drive_paths import drive_relative_path
+
 logger = logging.getLogger(__name__)
 
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
@@ -650,6 +652,13 @@ async def get_item_by_path(access_token: str, drive_id: str, item_path: str) -> 
         path = f"/drives/{drive_id}/root"
     body = await _graph_get(access_token, path, params={"$select": "id,name,folder,file"})
     return _map_child_rows([body])[0]
+
+
+async def get_item_rel_path(access_token: str, drive_id: str, item_id: str) -> str:
+    body = await _graph_get(
+        access_token, f"/drives/{drive_id}/items/{item_id}", params={"$select": "id,name,parentReference"}
+    )
+    return drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))
 
 
 async def _list_children(access_token: str, drive_id: str, item_id: Optional[str]) -> List[Dict[str, Any]]:

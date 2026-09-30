@@ -32,6 +32,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from connectors.sharepoint.crawler import PLAN_FORMAT_VERSION
+
 BASE = "/api/admin/sharepoint/connections"
 
 
@@ -62,8 +64,8 @@ def _self_signed_pem() -> str:
         .issuer_name(issuer)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+        .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
     cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -3257,6 +3259,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [
@@ -3325,6 +3328,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 1,
                     "shards": [
@@ -3501,6 +3505,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [shard_a, shard_b],
@@ -3593,7 +3598,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3670,7 +3680,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3790,7 +3805,7 @@ class TestRetryEmptyExtraction:
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="retry-empty-dup")
-        first = c.post("{base}/{cid}/extract".format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
+        first = c.post(f"{BASE}/{conn_id}/extract", headers=_auth(seeded_app["admin_token"]))
         assert first.status_code == 202, first.text
 
         second = c.post(self.RETRY_EMPTY.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
