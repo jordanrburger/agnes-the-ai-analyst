@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-rules
-description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, issue economy, clean commits. Fast, runs on every PR.
+description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, issue economy, clean commits. Fast, runs on every PR.
 tools: Read, Bash
 model: haiku
 ---
@@ -141,11 +141,11 @@ Missing — main agent must remove it before opening the PR.
 
 ### 4. Issue economy
 
-Read the PR body and any new `TODO`/`FIXME` comments in the diff. Red flag:
-filing a follow-up issue for something that is either fixable in this PR
-(≤30 min, ≤1 file) or moot on current `main`. If found, report as Warning
-with a recommendation: fix now, close as moot, or leave a `TODO` in the
-touching diff.
+Read the PR body. Red flag: filing a follow-up issue for something that is
+either fixable in this PR (≤30 min, ≤1 file) or moot on current `main`. If
+found, report as Warning with a recommendation: fix now, close as moot, or
+record the follow-up in the PR description (never a `TODO` in the code — see
+check 8).
 
 ### 5. Commit hygiene
 
@@ -190,6 +190,58 @@ PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
 fragment is enough; drop the version-bump/rename hunks and let the
 daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
+
+### 8. No comments in code
+
+`CLAUDE.md` → *No comments in code*. Added or changed lines carry no
+comments in any language, tests included; the why belongs in the PR body.
+
+    git diff -U0 <base>...HEAD -- '*.py' '*.ts' '*.tsx' '*.js' '*.mjs' '*.sh' '*.sql' '*.tf' '*.yml' '*.yaml' '*.toml' '*.css' '*.html' 'Dockerfile*' \
+        | grep '^+' | grep -v '^+++' \
+        | grep -E '^\+\s*(#|//|/\*|\*|<!--|\{#)|\S\s+(#|//)\s' \
+        | grep -vE '#!|noqa|type: ignore|pragma: no cover|nosec|eslint-(disable|enable)|@ts-expect-error|SPDX-License-Identifier'
+
+Read every hit — the trailing-comment alternative also matches `#` or `//`
+inside a string or URL, which is not a finding. Also read each added
+docstring: one on a FastAPI route or model, an MCP tool, or a Typer/Click
+command is runtime text and allowed; any other is a comment. A new `TODO`,
+`FIXME` or commented-out block is always a finding. Report each as Missing
+with `file:line`; a comment the change made wrong must be deleted, not
+reworded.
+
+### 9. Cloud-provider dependency (on-prem parity)
+
+`CLAUDE.md` → *Cloud-agnostic by default — on-prem parity*.
+
+    git diff -U0 <base>...HEAD -- . ':(exclude)connectors' ':(exclude)infra' ':(exclude)tests' ':(exclude)docs' ':(exclude).claude' \
+        | grep '^+' | grep -v '^+++' \
+        | grep -inE 'google\.cloud|google-cloud-|googleapiclient|boto3|botocore|aioboto|azure[.-]|secretmanager|pubsub|metadata\.google\.internal|169\.254\.169\.254|vertexai'
+
+A match outside `src/object_store.py` (the approved S3-compatible seam) and
+`connectors/llm/` (the provider-agnostic model client) is a new
+cloud-provider dependency. It is Done only when the PR body names the
+approval and one of the three outcomes (same code path, an on-prem
+alternative behind the same interface, or deliberately unavailable on-prem
+with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B);
+otherwise Missing. A new outbound destination without a row in that
+document's Appendix A is a Warning.
+
+### 10. Configuration values and secrets
+
+`CLAUDE.md` → *New configuration values and secrets*.
+
+    git diff -U0 <base>...HEAD -- app src services connectors config infra \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE 'os\.environ|os\.getenv|runtime_secret_env|_env"?\s*[:=]|\$\{[A-Z_]+\}|^\+[A-Z][A-Z0-9_]+=|variable "'
+
+Each hit that introduces a new setting or secret — an env read, a
+`config/.env.template` line, a Terraform variable or `runtime_secret_env`
+entry, a `${VAR}` or `*_env` field in `instance.yaml` — is Missing unless it
+is one of the tier-0 values listed in that section and the PR body says why.
+Also Missing: a `get_value(...)` or vault read hoisted to import time, a
+module-level constant, `create_app()` or an `lru_cache`. A new non-secret key
+must be declared in `app/api/admin.py` `_KNOWN_FIELDS`; a new secret needs a
+`system_secrets` row name `<feature>/<name>` and a write-only admin endpoint.
 
 ## Output format
 
