@@ -38,6 +38,14 @@
       "chrome": "admin",
       "admin": true,
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
+    },
+    {
+      "path": "/admin/studio/suggestions",
+      "spa": false,
+      "title": "Studio suggestions",
+      "chrome": "admin",
+      "guard": "studio",
+      "admin": true
     }
   ]
 }

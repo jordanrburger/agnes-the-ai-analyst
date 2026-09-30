@@ -109,9 +109,21 @@ closing the menu. The menu's height is clamped to the room below its button, so
 Clear/Done stay on screen, and the Filter button takes `is-active` while any
 facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
 
-`Facet` models the legacy toolbar's basic multi-select only. Its exclusive,
-default-selection, search-spanning and toggle modes are not there yet; the
-first page that needs one adds it to `web/src/patterns/` as a pattern change.
+`Facet` models the legacy toolbar's basic multi-select only. Its
+search-spanning and toggle modes are not there yet; the first page that needs
+one adds it to `web/src/patterns/` as a pattern change.
+
+An **exclusive** facet — single-choice, always one value selected, no way to
+clear it, modeled on the ARIA APG automatic-activation Tabs pattern rather
+than the multi-select menu above — is `ExclusiveFacet`/`ExclusiveFacetFilter`
+in `web/src/patterns/facets.ts` / `FacetFilter.tsx`. It renders a `tablist` of
+status tabs (roving `tabIndex`, arrow-key + Home/End navigation), takes an
+optional `controls` prop to point a shared `aria-controls` at a single
+tabpanel-like target and is safe to omit when the page has nothing single to
+point at (e.g. an `IndexBody` table, which exposes no `id` to attach to). Its
+pilot, `/admin/studio/suggestions`, is built and tested as
+`web/src/routes/admin/studio/suggestions.tsx` but ships `spa: false`: the
+legacy Jinja page keeps serving that path until a follow-up flips it.
 
 When search or facets match nothing, the body's `messages.nothingFound` fills
 a row inside the table by default. Pass `nothingFound` instead to keep the

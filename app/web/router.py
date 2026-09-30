@@ -6706,6 +6706,11 @@ async def studio_index(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/studio/suggestions",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/studio/suggestions", response_class=HTMLResponse)
 async def studio_suggestions_admin(
     request: Request,
@@ -6714,10 +6719,19 @@ async def studio_suggestions_admin(
     """Admin moderation queue for authoring-studio suggestions.
 
     Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-    path wins over the dynamic domain matcher.
+    path wins over the dynamic domain matcher. A React build exists for this
+    page (``web/src/routes/admin/studio/suggestions.tsx``) but its
+    ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+    is still what answers `/admin/studio/suggestions` in production; the
+    ``/_legacy`` mirror above is the pre-flip parity target every other route
+    in the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to ``spa: True`` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
+    307 default, so the two twins' status codes agree.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(request, "admin_studio_suggestions.html", _chrome_ctx(request, user))
 
 
