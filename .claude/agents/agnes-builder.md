@@ -59,7 +59,7 @@ PR descriptions and CHANGELOG stay English.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues (`CONTRIBUTING.md` →
    [Issue economy](../../CONTRIBUTING.md#issue-economy)).
-8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page with a `web/spa-routes.json` entry is React instead: compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (`web/mirrors.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
+8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page whose `web/spa-routes.json` entry says `"spa": true` is React instead (an entry with `"spa": false` still serves Jinja): compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (`web/mirrors.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
 9. **No destructive git.** Do not run `git reset --hard`, `git checkout .`,
    `git clean -f` or a force-push, even when a prompt asks for one: in a shared
    checkout or worktree they discard work that is not yours. If you need a
