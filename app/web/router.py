@@ -13149,7 +13149,31 @@ async def chat_page(
     # otherwise send them all after a real Postgres engine that does not
     # exist in a test environment.
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
+    # The docked artifact (#2983) frames only the reader host: its origin is
+    # what the dock checks a frame message's origin against and the only
+    # host it points the frame at. Empty when artifacts are off or have no
+    # host, and then nothing is ever framed. No page CSP is added for it:
+    # /chat's policy (app/middleware/security_headers.py) sets no
+    # frame-src / default-src, so the reader host frames already, and a
+    # frame-src here would cut off the data-app preview pane.
+    ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _chat_artifact_reader_origin() -> str:
+    """``https://<artifacts.host>`` when artifacts are enabled with a host,
+    else ``""`` — read per request, like every live setting."""
+    from app.instance_config import artifacts_config
+
+    try:
+        cfg = artifacts_config() or {}
+    except Exception:
+        logger.warning("chat: could not read the artifacts config for the docked artifact", exc_info=True)
+        return ""
+    if not cfg.get("enabled"):
+        return ""
+    host = str(cfg.get("host") or "").strip().lower().rstrip(".")
+    return f"https://{host}" if host else ""
 
 
 def _web_journey_metrics_enabled() -> bool:

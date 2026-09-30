@@ -16,7 +16,7 @@
 
 {% block title %}Chat — {{ config.INSTANCE_NAME or (instance_brand or 'Agnes') }}{% endblock %}
 
-{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}"{% endblock %}
+{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}"{% endblock %}
 
 {% block head_extra %}
   {# Shared markdown typography (.msg-body) — before chat.css, whose later
@@ -179,6 +179,9 @@
          commenter text, set with textContent by chat.js and never part of
          the request itself. Empty otherwise. #}
       <span id="chat-subject-comment" class="cloud-chat-subject-comment"></span>
+      {# Brings the docked artifact back after the reader hid it (#2983);
+         shown only for a conversation bound to its artifact. #}
+      <button type="button" id="chat-subject-dock" class="cloud-chat-artifact-dock-btn" hidden>Show beside chat</button>
     </p>
     {# Suggested questions (issue #2983) — the artifact Editor's chips under
        the "Discussing" line of an EMPTY Discuss conversation, from the
@@ -203,6 +206,46 @@
       <span id="chat-artifacts-list" class="cloud-chat-artifacts-list"></span>
       <button type="button" id="chat-artifacts-more" class="cloud-chat-artifacts-more" aria-expanded="false" hidden></button>
     </div>
+
+    {# The artifact docked BESIDE the conversation (#2983) — shown for a
+       conversation bound to an artifact's chat settings (`artifact_chat.
+       bound`), and for any readable artifact the reader puts there with
+       "Show beside chat". The files-drawer pattern: docked to the trailing
+       edge where there is room (pushing the conversation), stacked above
+       the transcript where there is not. js/artifact_dock.js owns it.
+
+       Trust boundary: the frame is the reader host's ask-mode embed,
+       opened with a one-time code minted per load; the author's document
+       runs sandboxed with scripts only (no allow-same-origin, so an opaque
+       origin) and sends no referrer. It can reach this page only by
+       postMessage, which counts only from THIS frame's window; a selection
+       is staged as a text-only chip above the composer and leaves only when
+       the reader presses Send. #}
+    <aside id="chat-artifact-dock" class="cloud-chat-artifact-dock" hidden
+           role="complementary" aria-labelledby="chat-artifact-dock-title">
+      <header class="cloud-chat-artifact-dock-head">
+        <h2 id="chat-artifact-dock-title" class="cloud-chat-artifact-dock-title">Artifact</h2>
+        <button type="button" id="chat-artifact-dock-close"
+                class="cloud-chat-files-drawer-close" aria-label="Hide the artifact"
+                data-tip="Hide">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+               stroke-linecap="round" aria-hidden="true" width="14" height="14">
+            <path d="M4 4l8 8"/>
+            <path d="M12 4l-8 8"/>
+          </svg>
+        </button>
+      </header>
+      <fieldset id="chat-artifact-dock-mode" class="cloud-chat-artifact-dock-mode">
+        <legend>Select:</legend>
+        <label><input type="radio" name="chat-artifact-dock-mode" value="off"> Off</label>
+        <label><input type="radio" name="chat-artifact-dock-mode" value="text" checked> Text</label>
+        <label title="Click an element or a chart"><input type="radio" name="chat-artifact-dock-mode" value="pick"> Pick</label>
+        <label title="Drag a box around part of the document"><input type="radio" name="chat-artifact-dock-mode" value="region"> Region</label>
+      </fieldset>
+      <p id="chat-artifact-dock-status" class="cloud-chat-artifact-dock-status" role="status" hidden></p>
+      <iframe id="chat-artifact-dock-frame" class="cloud-chat-artifact-dock-frame"
+              title="Docked artifact" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+    </aside>
 
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
@@ -626,6 +669,17 @@
          author-written strings, never innerHTML). #}
       <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attached artifacts"></div>
+      {# The selection staged in the docked artifact (#2983): what rides
+         with the next message, shown in full before Send — text only
+         (`textContent`), the full text behind "Show all" when the excerpt
+         cut it. Filled by js/artifact_dock.js. #}
+      <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
+        <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
+        <span id="chat-artifact-selection-text" class="cloud-chat-artifact-selection-text"></span>
+        <button type="button" id="chat-artifact-selection-more" class="btn btn-secondary btn-sm" aria-expanded="false" hidden>Show all</button>
+        <button type="button" id="chat-artifact-selection-clear" class="btn btn-secondary btn-sm" aria-label="Remove the selection">&times;</button>
+        <pre id="chat-artifact-selection-full" class="cloud-chat-artifact-selection-full" hidden></pre>
+      </div>
       {# Agnes-branded placeholder + an inner .cloud-chat-composer wrapper
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
@@ -1202,6 +1256,11 @@
      quote chip + the question. Classic script, defined before the module. #}
   <script src="{{ static_url('js/grounded_selection.js') }}"></script>
   <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
+  {# The docked artifact (#2983): the shared selection panel, then the dock
+     that frames the artifact beside the conversation. Classic scripts,
+     defined before the chat.js module reads window.ArtifactDock. #}
+  <script src="{{ static_url('js/artifact_selection_panel.js') }}"></script>
+  <script src="{{ static_url('js/artifact_dock.js') }}"></script>
 
   {# Suggested-question chips for a Discuss conversation (issue #2983); a classic
      script, before chat.js, which reads window.suggestedQuestionChips. #}

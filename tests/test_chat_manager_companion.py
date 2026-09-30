@@ -366,6 +366,9 @@ def test_a_turn_is_refused_before_persist_when_the_binding_no_longer_holds(manag
         frames = [f for f in ws.sent if f.get("type") == "error" and f.get("kind") == "companion_access"]
         assert len(frames) == 1 and frames[0]["message"]
         denied = _denials(world)
+        # The frame names the reason, so a client can word the closure itself
+        # (the full chat does not say "Ask Agnes"); the same reason the audit row records.
+        assert frames[0]["reason"] == denied[0]["params"]["reason"]
         assert len(denied) == 1
         assert denied[0]["resource"] == f"session:{s.id}"
         assert denied[0]["params"]["reason"] and denied[0]["params"]["stage"] == "turn"
@@ -674,7 +677,7 @@ def test_crash_recovery_terminates_on_refusal_instead_of_respawning_plain(manage
         handles[0].killed = True
         await _wait_until(lambda: live.state == SessionState.DEAD)
         assert manager._provider.spawn.await_count == 1, "no second runner for a refused companion"
-        assert any(f.get("kind") == "companion_access" for f in ws.sent)
+        assert any(f.get("kind") == "companion_access" and f.get("reason") == "companion_pin_changed" for f in ws.sent)
         assert _denials(world)[-1]["params"]["stage"] == "respawn"
         await attach_task
 
@@ -854,6 +857,7 @@ def test_on_the_kai_provider_a_pin_edit_refuses_the_turn_instead_of_pretending_t
         assert manager._provider.spawn.await_count == 0
         frames = [f for f in ws.sent if f.get("kind") == "companion_access"]
         assert frames and "start a new conversation" in frames[0]["message"]
+        assert frames[0]["reason"] == "companion_persona_changed"
         assert _denials(world)[-1]["params"]["reason"] == "companion_persona_changed"
         # The stored binding is never rewritten to the new text: the refusal repeats.
         assert manager._repo.get_session(s.id).profile_context == BINDING

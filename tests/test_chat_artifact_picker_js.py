@@ -256,3 +256,30 @@ console.log(JSON.stringify({ state, under, twoOver: { two, count: P.count(), lab
     assert got["under"] == {"count": 5, "overCap": False, "label": ""}
     # Staging over a full list is refused, so the restore of three adds three.
     assert got["twoOver"] == {"two": True, "count": 8, "label": "8 of 5 — remove three to send"}
+
+
+def test_a_listed_chip_keeps_its_reader_url_for_the_dock_but_never_sends_it():
+    """"Show beside chat" on a staged chip (#2983) frames the artifact's
+    reader URL, which a list row carries. The wire stays refs only, and the
+    chip gets whatever the page adds through `bindStrip`'s third argument."""
+    got = _run(
+        r"""
+const row = { id: 'art1', title: 'One', head_version: 2, url: 'https://reader.example.com/p/shr1' };
+const bad = { id: 'art2', title: 'Two', head_version: 1, url: 'javascript:alert(1)' };
+P.stage(P.itemFromRow(row));
+P.stage(P.itemFromRow(bad));
+class El { constructor(t) { this.tag = t; this.children = []; this.dataset = {}; this.textContent = ''; } appendChild(c) { this.children.push(c); return c; }
+  removeChild(c) { this.children = this.children.filter((x) => x !== c); } get firstChild() { return this.children[0] || null; }
+  setAttribute() {} addEventListener() {} }
+const doc = { createElement: (t) => new El(t) };
+const strip = new El('div'); strip.ownerDocument = doc;
+const seen = [];
+P.bindStrip(strip, null, (item) => { seen.push(item.url || null); const b = new El('button'); b.textContent = 'Show beside chat'; return item.url ? b : null; });
+console.log(JSON.stringify({ staged: P.list().map((i) => i.url || null), wire: P.toWire(P.list()), seen,
+  extras: strip.children.map((c) => c.children.filter((x) => x.textContent === 'Show beside chat').length) }));
+"""
+    )
+    assert got["staged"] == ["https://reader.example.com/p/shr1", None]
+    assert got["wire"] == [{"ref": "art1"}, {"ref": "art2"}]
+    assert got["seen"] == ["https://reader.example.com/p/shr1", None]
+    assert got["extras"] == [1, 0]

@@ -6667,3 +6667,130 @@ span.cloud-chat-cite-ref.is-dead {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
+
+/* ---- Docked artifact (#2983) ------------------------------------------
+   The artifact beside a bound conversation: the files-drawer pattern —
+   docked to the trailing edge where there is room (the conversation is
+   pushed, never covered), stacked above the transcript where there is not. */
+.cloud-chat-artifact-dock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-md);
+  height: 45vh;
+  min-height: 280px;
+}
+.cloud-chat-artifact-dock[hidden] { display: none; }
+@media (min-width: 1100px) {
+  .cloud-chat-artifact-dock {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(46vw, 760px);
+    height: auto;
+    z-index: 30;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+    box-shadow: var(--ds-shadow-lg);
+  }
+  body.chat-artifact-dock-open .cloud-chat-main { padding-right: min(46vw, 760px); }
+}
+.cloud-chat-artifact-dock-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  border-bottom: none;
+}
+.cloud-chat-artifact-dock-title {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-artifact-dock-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-sm);
+}
+.cloud-chat-artifact-dock-mode legend {
+  float: left;
+  padding: 0;
+  margin-right: var(--space-1);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-artifact-dock-mode label { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }
+.cloud-chat-artifact-dock-status {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-artifact-dock-status[hidden] { display: none; }
+.cloud-chat-artifact-dock-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+}
+.cloud-chat-artifact-dock-frame[hidden] { display: none; }
+.cloud-chat-artifact-dock-btn {
+  border: none;
+  background: transparent;
+  padding: 0 var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--ds-primary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.cloud-chat-artifact-dock-btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+/* The selection staged in the docked artifact, above the composer. */
+.cloud-chat-artifact-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-artifact-selection[hidden] { display: none; }
+.cloud-chat-artifact-selection-label { flex-shrink: 0; font-weight: var(--font-semibold); color: var(--ds-text-muted); }
+.cloud-chat-artifact-selection-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-primary);
+}
+.cloud-chat-artifact-selection-full {
+  flex-basis: 100%;
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-artifact-selection-full[hidden] { display: none; }
+/* A remote image in an artifact conversation's answer, shown as its link. */
+.msg-image-link { overflow-wrap: anywhere; }

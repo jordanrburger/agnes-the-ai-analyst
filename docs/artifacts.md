@@ -2787,6 +2787,65 @@ block names the target (`… version 2 of the artifact <ref>`) and the audit
 row `chat.companion_selection` records its reference. On a companion a
 `target`, when sent, must name exactly its bound artifact and version.
 
+#### The artifact docked beside the conversation (web chat side of #2983)
+
+The web chat shows a bound Discuss conversation's artifact **beside** the
+transcript (`app/web/static/js/artifact_dock.js`, markup in `chat.html` as
+`<aside id="chat-artifact-dock">`). Nothing links to it yet: a bound
+conversation exists only when a client asks for one, and the entry that will
+(`/artifacts/{ref}/ask` redirecting to the chat) is the next step. What is
+there:
+
+- **Opening one.** `/chat?artifact=<ref>&ask=1` continues the reader's newest
+  bound conversation about the artifact (the finder,
+  `GET /api/chat/sessions?profile=artifact-discuss&subject=<ref>`), or creates
+  one with `profile_context: {artifact_id, ask: true}`. A row the finder flags
+  `artifact_chat.refused` is not adopted — every turn on it would be refused —
+  so a new one is created. `/chat?artifact=<ref>` without `ask` is unchanged:
+  a new unbound Discuss conversation, no dock.
+- **What is docked.** By default the conversation's subject at its head. On a
+  bound conversation, every row of "Artifacts in this conversation" and every
+  staged "+ → Artifact" chip that carries a reader URL offers **Show beside
+  chat**, for any artifact the reader can read (PM decision 2 — not gated by
+  that artifact's own `chat_enabled`). The mint decides: a `404` or `409` from
+  `POST /api/artifacts/{ref}/embed-codes` frames nothing and the dock says why.
+  The dock can be hidden, and **Show beside chat** on the "Discussing" line
+  brings it back; a sidebar refresh neither reloads the frame nor reopens a
+  dock the reader hid.
+- **The frame.** The reader host's ask-mode embed, minted per load for ONE
+  version (`purpose: "ask"`, single-use, 120 s), in an iframe with
+  `sandbox="allow-scripts"` (no `allow-same-origin`) and
+  `referrerpolicy="no-referrer"`; only a URL on the reader host's origin
+  (`data-artifact-reader-origin` on the page's `<body>`, from
+  `artifacts.host`) is ever framed. /chat's page CSP sets no `frame-src` or
+  `default-src`, so the reader host frames without the policy being widened;
+  a `frame-src` would also have cut off the data-app preview pane.
+- **Messages.** A frame message counts only when `event.source` is the
+  CURRENT frame's window and `event.origin` is `"null"` or the reader host's.
+  Showing another artifact replaces the iframe element, so a message still
+  in flight from the previous document is dropped; it also resets the mode
+  to Text and clears the staged chip, and a mint still in flight for the
+  previous target frames nothing. Mode, validation, caps, capture ids and the
+  user-activation gate are `ArtifactSelectionPanel`'s, unchanged.
+- **Sending.** The staged selection is shown above the composer as text only,
+  with the full text behind "Show all", and rides the next message as
+  `selection: {...panel payload, target: {artifact, version}}` — the reference
+  the frame was minted with (the share id when there is one) and its version,
+  which the server re-checks as the sender. Every path that does not send puts
+  it back; a refused selection (`selection_*`, `artifact_*`) turns the message
+  into a "Not sent" row whose **Restore** stages it again, but only onto the
+  same artifact and version.
+- **Closed conversations.** The server's `companion_access` error frame now
+  carries `reason` (the refusal code) beside the Ask Agnes page's `message`.
+  On a bound Discuss conversation the chat words the closure itself — "This
+  conversation about “<title>” was closed because …" — and offers **Start a
+  new conversation**, a new bound conversation about the same artifact.
+- **Answers.** In any artifact conversation, a remote image in the rendered
+  answer (and any other element that would fetch from another origin) is
+  turned into a link or loses the attribute before it is inserted: an answer
+  can repeat author text, and an image URL sends data out without a click.
+  Same-origin and `data:` images still render.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace

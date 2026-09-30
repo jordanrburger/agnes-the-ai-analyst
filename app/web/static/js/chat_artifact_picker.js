@@ -88,12 +88,16 @@
      grant opens (a row is listed only for a reader with one). */
   function itemFromRow(row) {
     if (!row || typeof row.id !== "string") return null;
-    return {
+    var item = {
       ref: row.id,
       id: row.id,
       title: typeof row.title === "string" ? row.title : "",
       version: Number.isInteger(row.head_version) ? row.head_version : null,
     };
+    /* The reader URL, when the list carries one: what "Show beside chat"
+       frames (#2983). Never sent — the wire is refs only (`toWire`). */
+    if (typeof row.url === "string" && /^https:\/\//.test(row.url)) item.url = row.url;
+    return item;
   }
 
   /* One staged item from a pasted reference; `rows` (the loaded list) lends
@@ -146,7 +150,9 @@
       if (_key(staged[i]) === key || staged[i].ref === item.ref) return "duplicate";
     }
     if (!ignoreCap && staged.length >= MAX) return "full";
-    staged.push({ ref: item.ref, id: item.id || null, title: item.title || "", version: item.version });
+    var kept = { ref: item.ref, id: item.id || null, title: item.title || "", version: item.version };
+    if (typeof item.url === "string" && item.url) kept.url = item.url;
+    staged.push(kept);
     _notify();
     return "added";
   }
@@ -249,7 +255,9 @@
      is author-written text reaching the DOM. `makeIcon` (chat.js hands in
      its inline-icon factory) may return null; the chip then carries a
      text glyph. */
-  function bindStrip(strip, makeIcon) {
+  /* `extraAction(item)` (optional) returns a node to add to a chip — the
+     chat page's "Show beside chat" (#2983) — or null. */
+  function bindStrip(strip, makeIcon, extraAction) {
     if (!strip) return;
     var doc = strip.ownerDocument || window.document;
     function render(items) {
@@ -271,6 +279,8 @@
           name.textContent = chipLabel(item);
           name.title = chipLabel(item);
           chip.appendChild(name);
+          var extra = typeof extraAction === "function" ? extraAction(item) : null;
+          if (extra) chip.appendChild(extra);
           var remove = doc.createElement("button");
           remove.type = "button";
           remove.className = "cloud-chat-attachment-remove";

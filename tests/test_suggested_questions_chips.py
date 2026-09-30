@@ -248,6 +248,8 @@ let _sessionsCache = [];
 let _turnInFlight = false;
 function loadFoldCommentPrefill() { return Promise.resolve(null); }
 function _syncFoldCommentNote() {}
+// The docked artifact (#2983) follows the subject too; not under test here.
+function _syncArtifactDock() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
 const sends = [];

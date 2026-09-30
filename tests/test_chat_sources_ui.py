@@ -1438,6 +1438,8 @@ def test_no_link_is_made_without_a_reader_url():
 # ── the "Artifacts in this conversation" strip ────────────────────────────
 
 _STRIP_DOM = r"""
+// "Show beside chat" (#2983) is offered only in a bound conversation; none here.
+function _showBesideChatButton() { return null; }
 class El {
   constructor(tag) { this.tagName = tag; this.children = []; this.className = ""; this.textContent = ""; this.hidden = false; this.attrs = {}; }
   appendChild(c) { this.children.push(c); return c; }

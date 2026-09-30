@@ -2943,13 +2943,9 @@ WS_CLOSE_COMPANION_REFUSED = 4409
 async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     """The `companion_access` error frame — the same one the manager's
     per-turn gate broadcasts — for a refusal raised outside that gate."""
-    from app.chat.manager import companion_refusal_message
+    from app.chat.manager import companion_refusal_frame
 
-    await _send_answer_frame(
-        ws,
-        chat_id,
-        {"type": "error", "kind": "companion_access", "message": companion_refusal_message(refused.reason)},
-    )
+    await _send_answer_frame(ws, chat_id, companion_refusal_frame(refused.reason))
 
 
 async def _notify_question_answer_refusal(ws: WebSocket, chat_id: str, request_id: str, delivery: Delivery) -> None:

@@ -1,0 +1,345 @@
+"""chat.js's wiring of the docked artifact (#2983), run under node as
+BEHAVIOUR where it is a self-contained block (the "Docked artifact" section,
+with the real `artifact_selection_panel.js` + `artifact_dock.js`), and as
+source assertions where it threads through `submitUserMessage` and the frame
+switch, which are not node-runnable.
+
+Pinned: only a BOUND Discuss conversation shows the dock (never an unbound
+one, never a legacy companion row), defaulting to its subject at the head
+and re-minting only when the conversation changes; a hidden dock stays
+hidden across a sidebar refresh; `/chat?artifact=<ref>&ask=1` adopts the
+newest bound conversation unless the server flags it refused, else creates
+one with `ask: true`, and plain `?artifact=` is unchanged; a closed
+conversation is worded here, with a way on; a staged selection is taken
+with its target only in a bound conversation; a remote image in an artifact
+conversation's answer never loads.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+JS = ROOT / "app" / "web" / "static" / "js"
+CHAT = JS / "chat.js"
+
+
+def _chat() -> str:
+    return CHAT.read_text()
+
+
+def _section() -> str:
+    js = _chat()
+    start = js.index("// ---------- Docked artifact (#2983)")
+    end = js.index("// ---------- end docked artifact")
+    return js[start:end]
+
+
+def _function(name: str) -> str:
+    js = _chat()
+    start = js.index(f"function {name}(")
+    end = js.index("\n}\n", start) + 3
+    return js[start:end]
+
+
+_HARNESS = r"""
+Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isActive: true } }, configurable: true, writable: true });
+class El {
+  constructor(tag, id) { this.tagName = tag.toUpperCase(); this.id = id || ''; this.attrs = {}; this.children = []; this.parentNode = null; this.hidden = true; this.textContent = ''; this.listeners = {}; this.value = ''; this.type = ''; this.checked = false; this.className = '';
+    if (tag === 'iframe') this.contentWindow = { postMessage() {} }; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  cloneNode() { const c = new El(this.tagName.toLowerCase(), this.id); c.attrs = Object.assign({}, this.attrs); c.hidden = this.hidden; return c; }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  replaceChild(n, o) { const i = this.children.indexOf(o); n.parentNode = this; this.children[i] = n; ids[n.id] = n; return o; }
+  addEventListener(n, f) { (this.listeners[n] ||= []).push(f); }
+  querySelectorAll(sel) { if (sel !== '*') return []; const out = []; const walk = (e) => e.children.forEach((c) => { out.push(c); walk(c); }); walk(this); return out; }
+}
+const ids = {};
+const mk = (tag, id) => (ids[id] = new El(tag, id));
+const dockEl = mk('aside', 'chat-artifact-dock');
+dockEl.appendChild(mk('iframe', 'chat-artifact-dock-frame'));
+['chat-artifact-dock-status', 'chat-artifact-dock-title', 'chat-artifact-selection-label', 'chat-artifact-selection-text', 'chat-artifact-selection-full'].forEach((id) => mk('span', id));
+['chat-artifact-dock-close', 'chat-subject-dock', 'chat-artifact-selection-more', 'chat-artifact-selection-clear'].forEach((id) => mk('button', id));
+mk('fieldset', 'chat-artifact-dock-mode');
+mk('div', 'chat-artifact-selection');
+const bodyClasses = new Set();
+const document = { body: { dataset: { artifactReaderOrigin: 'https://reader.example.com' }, classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } }, createElement: (t) => new El(t) };
+window.document = document;
+window.location = { origin: 'https://agnes.example.com' };
+window.addEventListener = () => {};
+const $ = (id) => ids[id] || null;
+const mints = [];
+window.fetch = (url, init) => { mints.push({ url, body: JSON.parse(init.body) }); return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ codes: { '3': 'c3', '7': 'c7' } }) }); };
+let currentChatId = null;
+let _sessionsCache = [];
+const calls = [];
+const toasts = [];
+const notes = [];
+let finderRows = [];
+async function api(url) { calls.push(['api', url]); return finderRows; }
+async function openSession(id) { calls.push(['openSession', id]); currentChatId = id; }
+async function newChat(slug, ref, opts) { calls.push(['newChat', slug, ref, opts || null]); return 'new-1'; }
+function showToast(t, k) { toasts.push([t, k]); }
+function renderSystemNote(text, tone, opts) { notes.push({ text, tone, label: opts && opts.action && opts.action.label, go: opts && opts.action && opts.action.onClick }); }
+function handleExpiredSession() { return false; }
+function _artifactStartMessage() { return 'could not start'; }
+function _brandName() { return 'Agnes'; }
+let _lastArtifactsStrip = null;
+const strips = [];
+function _syncArtifactsStrip(items) { strips.push(items); }
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const SUBJECT = { kind: 'artifact', title: 'Q3 revenue', version: 3, url: 'https://reader.example.com/p/shr_q3', suggested_questions: [] };
+const BOUND = { id: 'b1', artifact_chat: { bound: true }, subject: SUBJECT };
+const UNBOUND = { id: 'u1', artifact_chat: { bound: false }, subject: SUBJECT };
+const COMPANION = { id: 'k1', artifact_chat: { bound: true }, profile_context: { version: 3 }, subject: SUBJECT };
+"""
+
+
+def _node(body: str, extra: str = "") -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        "global.window = global;\n"
+        + _HARNESS
+        + (JS / "artifact_selection_panel.js").read_text()
+        + "\n"
+        + (JS / "artifact_dock.js").read_text()
+        + "\n"
+        + _section()
+        + "\n"
+        + extra
+        + "\n(async () => {\n"
+        + body
+        + "\n})().catch((e) => { console.error(e && e.stack || e); process.exit(1); });\n"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_only_a_bound_discuss_conversation_docks_its_subject():
+    out = _node(
+        r"""
+_sessionsCache = [BOUND, UNBOUND, COMPANION];
+const r = {};
+currentChatId = 'u1'; _syncArtifactDock(SUBJECT); await tick();
+r.unbound = { hidden: $('chat-artifact-dock').hidden, mints: mints.length };
+currentChatId = 'k1'; _syncArtifactDock(SUBJECT); await tick();
+r.companion = { hidden: $('chat-artifact-dock').hidden, mints: mints.length };
+currentChatId = 'b1'; _syncArtifactDock(SUBJECT); await tick();
+r.bound = { hidden: $('chat-artifact-dock').hidden, mint: mints[0], open: bodyClasses.has('chat-artifact-dock-open'),
+  src: $('chat-artifact-dock-frame').getAttribute('src') };
+// A sidebar refresh re-syncs the same subject: no second mint.
+_syncArtifactDock(SUBJECT); await tick();
+r.resyncMints = mints.length;
+// No subject (a reset path) hides it.
+_syncArtifactDock(null); await tick();
+r.reset = { hidden: $('chat-artifact-dock').hidden, open: bodyClasses.has('chat-artifact-dock-open') };
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["unbound"] == {"hidden": True, "mints": 0}
+    assert out["companion"] == {"hidden": True, "mints": 0}
+    assert out["bound"]["hidden"] is False and out["bound"]["open"] is True
+    assert out["bound"]["mint"] == {
+        "url": "/api/artifacts/shr_q3/embed-codes",
+        "body": {"versions": [3], "purpose": "ask"},
+    }
+    assert out["bound"]["src"] == "https://reader.example.com/p/shr_q3/v/3/embed?c=c3&ask=1"
+    assert out["resyncMints"] == 1
+    assert out["reset"] == {"hidden": True, "open": False}
+
+
+def test_a_hidden_dock_stays_hidden_across_a_refresh_and_comes_back_on_request():
+    out = _node(
+        r"""
+_sessionsCache = [BOUND]; currentChatId = 'b1';
+_syncArtifactDock(SUBJECT); await tick();
+$('chat-artifact-dock-close').listeners.click[0]();
+const afterClose = { hidden: $('chat-artifact-dock').hidden, reopenShown: !$('chat-subject-dock').hidden };
+_syncArtifactDock(SUBJECT); await tick();
+const afterRefresh = $('chat-artifact-dock').hidden;
+$('chat-subject-dock').listeners.click[0]();
+console.log(JSON.stringify({ afterClose, afterRefresh, reopened: !$('chat-artifact-dock').hidden, mints: mints.length }));
+"""
+    )
+    assert out == {
+        "afterClose": {"hidden": True, "reopenShown": True},
+        "afterRefresh": True,
+        "reopened": True,
+        "mints": 1,
+    }
+
+
+def test_show_beside_chat_is_offered_only_in_a_bound_conversation_and_mints_the_row():
+    out = _node(
+        r"""
+const row = { artifact_id: 'art2', share_id: 'shr_costs', title: 'Costs', url: 'https://reader.example.com/p/shr_costs', version: 7 };
+_sessionsCache = [BOUND, UNBOUND];
+currentChatId = 'u1';
+const unboundBtn = _showBesideChatButton(row, 'x');
+currentChatId = 'b1';
+_syncArtifactDock(SUBJECT); await tick();
+const btn = _showBesideChatButton(row, 'x');
+const noUrl = _showBesideChatButton({ ref: 'art9', version: 1 }, 'x');
+btn.listeners.click[0](); await tick();
+console.log(JSON.stringify({ unboundBtn, label: btn.textContent, noUrl, last: mints[mints.length - 1],
+  src: $('chat-artifact-dock-frame').getAttribute('src') }));
+"""
+    )
+    assert out["unboundBtn"] is None and out["noUrl"] is None
+    assert out["label"] == "Show beside chat"
+    assert out["last"] == {"url": "/api/artifacts/shr_costs/embed-codes", "body": {"versions": [7], "purpose": "ask"}}
+    assert out["src"] == "https://reader.example.com/p/shr_costs/v/7/embed?c=c7&ask=1"
+
+
+def test_a_staged_selection_is_taken_with_its_target_only_in_a_bound_conversation():
+    out = _node(
+        r"""
+_sessionsCache = [BOUND, UNBOUND];
+currentChatId = 'b1';
+_syncArtifactDock(SUBJECT); await tick();
+_artifactDock.handleMessage({ source: $('chat-artifact-dock-frame').contentWindow, origin: 'null', data: { type: 'ask-select', exact: 'grew 12 %' } });
+const chipShown = !$('chat-artifact-selection').hidden;
+const taken = _takeDockSelection();
+const chipAfter = $('chat-artifact-selection').hidden;
+const restored = _restoreDockSelection(taken);
+currentChatId = 'u1';
+const unbound = _takeDockSelection();
+console.log(JSON.stringify({ chipShown, wire: taken.wire, chipAfter, restored, unbound }));
+"""
+    )
+    assert out["chipShown"] is True and out["chipAfter"] is True
+    assert out["wire"] == {
+        "exact": "grew 12 %",
+        "prefix": "",
+        "suffix": "",
+        "target": {"artifact": "shr_q3", "version": 3},
+    }
+    assert out["restored"] is True and out["unbound"] is None
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        ([{"id": "old", "artifact_chat": {"bound": True}, "subject": None}], [["openSession", "old"]]),
+        (
+            [{"id": "old", "artifact_chat": {"bound": True, "refused": "companion_pin_changed"}}],
+            [["newChat", None, "shr_q3", {"ask": True}]],
+        ),
+        ([], [["newChat", None, "shr_q3", {"ask": True}]]),
+    ],
+)
+def test_ask_deep_link_adopts_the_newest_bound_conversation_or_creates_one(rows, expected):
+    out = _node(
+        f"""
+finderRows = {json.dumps(rows)};
+const res = await _adoptOrCreateBoundArtifactChat('shr_q3');
+console.log(JSON.stringify({{ res, calls, cached: _sessionsCache.map((s) => s.id) }}));
+"""
+    )
+    assert out["calls"][0] == ["api", "/api/chat/sessions?profile=artifact-discuss&subject=shr_q3"]
+    assert out["calls"][1:] == expected
+    if expected[0][0] == "openSession":
+        assert out["res"] == {"sessionId": "old", "created": False} and out["cached"] == ["old"]
+    else:
+        assert out["res"] == {"sessionId": "new-1", "created": True}
+
+
+def test_a_closed_conversation_is_worded_here_with_a_way_on():
+    out = _node(
+        r"""
+_sessionsCache = [BOUND]; currentChatId = 'b1';
+_renderArtifactChatClosed('artifact_chat_disabled');
+notes[0].go(); await tick();
+console.log(JSON.stringify({ note: notes[0].text, tone: notes[0].tone, label: notes[0].label, calls }));
+"""
+    )
+    assert out["note"].startswith("This conversation about “Q3 revenue” was closed because chat about this")
+    assert "Ask Agnes" not in out["note"]
+    assert out["tone"] == "error" and out["label"] == "Start a new conversation"
+    assert out["calls"] == [["newChat", None, "shr_q3", {"ask": True}]]
+
+
+def test_a_remote_image_in_an_artifact_conversation_never_loads():
+    """The decorator the one markdown path hands the sanitizer: in an
+    artifact conversation it neutralises remote images before the icon pass;
+    elsewhere it is the icon pass alone."""
+    out = _node(
+        r"""
+const root = new El('div');
+const img = root.appendChild(new El('img')); img.setAttribute('src', 'https://tracker.example.net/p.png');
+const dec = _markdownDecorator();
+dec(root);
+const inArtifact = root.children[0].tagName;
+artifactConversation = false;
+const plain = _markdownDecorator() === applyInlineIcons;
+console.log(JSON.stringify({ inArtifact, iconed: iconed.length, plain }));
+""",
+        extra=(
+            "let artifactConversation = true;\n"
+            "function _isArtifactConversation() { return artifactConversation; }\n"
+            "const iconed = [];\n"
+            "function applyInlineIcons(f) { iconed.push(f); }\n" + _function("_markdownDecorator")
+        ),
+    )
+    assert out == {"inArtifact": "A", "iconed": 1, "plain": True}
+
+
+# ---- source pins: the parts of the wiring that live in non-runnable code ----
+
+
+def test_render_markdown_safe_goes_through_the_decorator():
+    body = _function("renderMarkdownSafe")
+    assert "window.AgnesMarkdown.render(text, _markdownDecorator())" in body
+
+
+def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_it_back():
+    js = _chat()
+    submit = js[js.index("async function submitUserMessage(") : js.index("/** Artifacts a resend hands back")]
+    assert "...(pendingSelection ? { selection: pendingSelection.wire } : {})" in submit
+    assert "_takeDockSelection()" in submit
+    # Each early return that hands the artifacts back hands the selection back.
+    assert submit.count("_restoreArtifacts();") == submit.count("_restoreSelection();")
+    # Tracked with the submit so Restore / Resend keep it.
+    assert submit.count("_attachSubmitSelection(submitId, pendingSelection)") == 3
+    assert "if (p.selection) _restoreDockSelection(p.selection);" in _function("_restoreRefusedSubmit")
+    assert "if (p.selection) _resendSelections.set(id, p.selection);" in js
+
+
+def test_a_refused_selection_is_taken_back_and_a_closed_bound_conversation_uses_its_own_copy():
+    js = _chat()
+    assert "/^(artifact|selection_)/.test(String(frame.kind" in js
+    closed = js[js.index('if (frame.kind === "companion_access" && _boundDiscussMeta()') :][:400]
+    assert "_renderArtifactChatClosed(frame.reason)" in closed
+    assert "break;" in closed
+
+
+def test_the_ask_deep_link_is_opt_in_and_plain_artifact_links_are_unchanged():
+    js = _chat()
+    assert "const _artifactAsk = _takeArtifactAskFromUrl();" in js
+    link = js[js.index("const _artifactAsk = _takeArtifactAskFromUrl();") :]
+    link = link[: link.index("// Chat-driven onboarding")]
+    # Under the ONE deep-link guard: the ask branch or the plain one, never both.
+    assert link.index("if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {") < link.index(
+        "if (_artifactId && _artifactAsk) {"
+    ) < link.index("_adoptOrCreateBoundArtifactChat(_artifactId)") < link.index("} else {")
+    # The plain branch still creates an unbound Discuss conversation.
+    assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in js
+    body = _function("newChat")
+    assert "ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId }" in body
+
+
+def test_the_approval_card_still_offers_no_allow_for_session_in_artifact_conversations():
+    js = _chat()
+    assert re.search(r"frame\.allow_session !== false && !_isArtifactConversation\(\)", js)
