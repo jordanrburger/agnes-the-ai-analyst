@@ -2619,7 +2619,7 @@ class TestDeployWaitsForReadiness:
         assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
         fake_runner._status = {"container": "running", "ready": True}
         r = client_as_user.get("/api/data-apps/sapp/readiness")
-        assert r.json() == {"state": "running", "state_label": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True}
 
     @pytest.mark.parametrize("container", ["stopped", "absent"])
     def test_dead_container_is_502_and_error_state(

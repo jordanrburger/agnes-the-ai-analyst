@@ -2903,7 +2903,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
 
-    return {"state": state, "state_label": state_label(state), "ready": ready}
+    return {"state": state, "ready": ready}
 
 
 # Actions apps-runner may report through `record_runner_event` below — a

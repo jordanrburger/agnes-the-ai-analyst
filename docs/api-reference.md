@@ -5011,7 +5011,7 @@ container's own healthcheck for up to `data_apps.deploy_wait_seconds`
 marks it `error` if it never does); `502 {"detail": {"error":
 "app_failed_to_start"}}` with the app in `error` when the container exited
 during the wait. A status probe that cannot be answered counts as still
-starting, never as failed. Every data-app response also carries `state_label`,
+starting, never as failed. The data-app detail, list and deploy responses also carry `state_label`,
 the wording a person should read: `created` -> `not deployed`, every
 other state unchanged (`running` appears only once the container is healthy) (the stored `state` is untouched).
 CLI: `agnes app deploy <slug> [--wait]` — `--wait`
