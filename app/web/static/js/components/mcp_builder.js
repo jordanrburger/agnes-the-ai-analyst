@@ -396,7 +396,6 @@
     }) + '|secret-rev:' + secretRev;
     var probeBody = connectionPayload();
     if (draft.secret_value && draft.secret_value.trim()) probeBody.secret_value = draft.secret_value;
-    if (editing && editing.id) probeBody.source_id = editing.id;
     postJson(SOURCES_API + '/preview-introspect', probeBody)
       .then(function (body) {
         var tools = (body && body.tools) || [];

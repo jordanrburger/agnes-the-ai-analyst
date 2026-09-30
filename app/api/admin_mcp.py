@@ -323,7 +323,6 @@ class CreateToolRequest(BaseModel):
 class UpdateToolRequest(BaseModel):
     """Partial update — merge against existing row before re-upsert."""
 
-    source_id: str | None = None
     original_name: str | None = None
     exposed_name: str | None = None
     mode: str | None = None
@@ -1771,22 +1770,6 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 
 
-def _same_endpoint(payload: "PreviewIntrospectRequest", stored: dict) -> bool:
-    if (payload.transport or "") != (stored.get("transport") or ""):
-        return False
-    if (payload.auth_method or "") != (stored.get("auth_method") or ""):
-        return False
-    if (payload.auth_secret_env or "") != (stored.get("auth_secret_env") or ""):
-        return False
-    if payload.transport == "stdio":
-        if (payload.command or "") != (stored.get("command") or ""):
-            return False
-        if list(payload.args or []) != list(stored.get("args") or []):
-            return False
-        return payload.env is None or dict(payload.env) == dict(stored.get("env") or {})
-    return (payload.url or "").strip() == (stored.get("url") or "").strip()
-
-
 _AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
 
 
@@ -1811,7 +1794,6 @@ class PreviewIntrospectRequest(BaseModel):
     auth_method: str | None = None
     auth_secret_env: str | None = None
     secret_value: str | None = Field(default=None, repr=False)
-    source_id: str | None = None
 
     @field_validator("transport")
     @classmethod
@@ -1849,8 +1831,8 @@ async def preview_introspect_mcp_source(
     saved yet (Save is what stores it, and Save requires this check to pass).
     It rides in the JSON body, is attached to the one dial and then dropped —
     never persisted, logged, audited or echoed. Without it the credential
-    resolves as for a registered source: with ``source_id`` (edit mode) from
-    that source's vault entry, else from the env var ``auth_secret_env`` names.
+    resolves from the env var ``auth_secret_env`` names; a stored vault secret
+    is never borrowed.
 
     Audited like its registered sibling above, and for the same reason rather
     than for symmetry: writing nothing is what would make this endpoint the
@@ -1876,15 +1858,6 @@ async def preview_introspect_mcp_source(
         "scope": "shared",
         "enabled": True,
     }
-    caller_user_id = user["id"]
-    if payload.source_id and not payload.secret_value:
-        stored = mcp_sources_repo().get(payload.source_id)
-        if stored and _same_endpoint(payload, stored):
-            row["id"] = stored["id"]
-            row["scope"] = stored.get("scope") or "shared"
-            if payload.env is None:
-                row["env"] = stored.get("env") or {}
-            caller_user_id = _probe_caller_user_id(stored, user)
     if payload.secret_value:
         row["_preview_secret"] = payload.secret_value
     await _check_source_url_or_400(row)
@@ -1906,7 +1879,7 @@ async def preview_introspect_mcp_source(
         },
     )
     try:
-        tools = await mcp_extractor.introspect_source_async(row, caller_user_id=caller_user_id)
+        tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
     except Exception as exc:
         summary = _redact_secret(_exc_summary(exc), payload.secret_value)
         logger.warning("preview introspect failed: %s", summary)

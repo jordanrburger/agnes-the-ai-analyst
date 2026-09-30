@@ -81,54 +81,6 @@ def test_upstream_error_echoing_the_secret_is_redacted(seeded_app, monkeypatch, 
     assert SECRET not in r.text
 
 
-def test_edit_mode_source_id_uses_the_stored_vault_secret(seeded_app, probe, audited, monkeypatch):
-    conn = get_system_db()
-    MCPSourceRepository(conn).upsert(id="stored_src", name="stored_src", transport="http", url=URL, auth_method="bearer")
-    conn.close()
-
-    class _Vault:
-        def get(self, sid):
-            return "stored-token" if sid == "stored_src" else None
-
-    import src.repositories as repos
-
-    monkeypatch.setattr(repos, "shared_secrets_repo", lambda: _Vault())
-    r = _post(seeded_app, source_id="stored_src")
-    assert r.status_code == 200, r.text
-    assert probe["cred"] == ("stored-token", "shared")
-
-
-def _seed_stored(monkeypatch, **over):
-    conn = get_system_db()
-    fields = {"id": "stored_src", "name": "stored_src", "transport": "http", "url": URL, "auth_method": "bearer"}
-    fields.update(over)
-    MCPSourceRepository(conn).upsert(**fields)
-    conn.close()
-
-    class _Vault:
-        def get(self, sid):
-            return "stored-token" if sid == "stored_src" else None
-
-    import src.repositories as repos
-
-    monkeypatch.setattr(repos, "shared_secrets_repo", lambda: _Vault())
-
-
-def test_changed_url_with_typed_secret_is_allowed(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch)
-    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", secret_value=SECRET)
-    assert r.status_code == 200, r.text
-    assert probe["cred"] == (SECRET, "preview")
-
-
-def test_per_user_source_probes_like_the_registered_introspect(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch, scope="per_user")
-    r = _post(seeded_app, source_id="stored_src")
-    assert r.status_code == 200, r.text
-    assert probe["caller"] is None
-    assert probe["cred"] == ("stored-token", "shared")
-
-
 def test_echoed_basic_and_base64_credentials_are_redacted(seeded_app, monkeypatch, audited):
     import base64
 
@@ -142,40 +94,3 @@ def test_echoed_basic_and_base64_credentials_are_redacted(seeded_app, monkeypatc
     r = _post(seeded_app, secret_value=SECRET)
     assert r.status_code == 502
     assert basic not in r.text and plain not in r.text and SECRET not in r.text
-
-
-def test_changed_url_on_unauthenticated_connection_dials_without_credential(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch)
-    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", auth_method="none")
-    assert r.status_code == 200, r.text
-    assert probe["cred"] == (None, "none")
-
-
-def test_changed_bearer_url_gets_no_vault_credential(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch)
-    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp")
-    assert r.status_code == 200, r.text
-    assert probe["row"]["id"] == ""
-    assert probe["cred"] == (None, "none")
-
-
-def test_renamed_env_var_is_checked_through_the_env_path(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch, auth_secret_env="OLD_ENV")
-    monkeypatch.setenv("NEW_ENV", "env-token")
-    r = _post(seeded_app, source_id="stored_src", auth_secret_env="NEW_ENV")
-    assert r.status_code == 200, r.text
-    assert probe["cred"] == ("env-token", "env")
-
-
-def test_unchanged_stdio_uses_stored_credential_and_env(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(
-        monkeypatch,
-        transport="stdio",
-        url=None,
-        command="mcp-server",
-        env={"REGION": "eu"},
-    )
-    r = _post(seeded_app, source_id="stored_src", transport="stdio", url=None, command="mcp-server")
-    assert r.status_code == 200, r.text
-    assert probe["cred"] == ("stored-token", "shared")
-    assert probe["row"]["env"] == {"REGION": "eu"}

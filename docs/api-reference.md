@@ -5795,8 +5795,8 @@ path does, because a probe dials with a credential attached whether or not a row
 exists. The optional `secret_value` is the credential the admin typed and has
 not saved yet: it travels in the JSON body, is used for that one dial and is
 never stored, logged, audited or echoed (an upstream error that repeats it is
-redacted). Without it the credential resolves as for a registered source; an
-optional `source_id` (edit mode) selects that source's stored vault secret.
+redacted). Without it the credential resolves from the env var `auth_secret_env` names;
+a stored vault secret is never borrowed.
 
 - /api/store/bundle.zip
 - /api/store/categories
