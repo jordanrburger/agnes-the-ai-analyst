@@ -247,7 +247,13 @@ def _classify_knowledge(ids: list[str]) -> list[tuple]:
     return out
 
 
-def _sync_builder_scope(agent_id: str, knowledge: list[str], plugins: list[str], writer_user_id: str) -> None:
+def _sync_builder_scope(
+    agent_id: str,
+    knowledge: list[str],
+    plugins: list[str],
+    writer_user_id: str,
+    connections: list[str] | None = None,
+) -> None:
     """Rewrite the agent's builder-owned ``agent_scope`` rows from a
     declaration, preserving every governance-owned row.
 
@@ -266,16 +272,35 @@ def _sync_builder_scope(agent_id: str, knowledge: list[str], plugins: list[str],
     themselves (403 ``scope_item_not_accessible`` otherwise). Preserved
     governance rows are NOT re-checked here — they were already gated when
     THEIR writer originally wrote them.
+
+    ``connections`` (MCP source ids) is the one axis a caller may leave
+    UNSENT: ``None`` keeps every stored ``connection`` row exactly as the
+    governance surface (CLI / ``PUT .../scope``) wrote it, so an older client
+    or a save that never mentions connections cannot wipe them. A list —
+    including ``[]`` — makes the builder the owner of that axis for this
+    save, and each id passes the same write-gate as any other data item.
     """
 
     repo = agents_repo()
+    owned = _BUILDER_ITEM_TYPES if connections is None else _BUILDER_ITEM_TYPES | {"connection"}
     preserved = [
         (i["item_type"], i["item_id"])
         for i in repo.get_scope(agent_id)
-        if i.get("item_type") not in _BUILDER_ITEM_TYPES
+        if i.get("item_type") not in owned
     ]
     declared = _classify_knowledge(knowledge or [])
     declared += [("plugin", p.strip()) for p in (plugins or []) if (p or "").strip()]
+    if connections is not None:
+        from src.repositories import mcp_sources_repo
+
+        for raw in connections:
+            source_id = (raw or "").strip()
+            if not source_id:
+                continue
+            if mcp_sources_repo().get(source_id) is None:
+                logger.warning("agents: connection id %s matches no MCP source — not scoped", source_id)
+                continue
+            declared.append(("connection", source_id))
 
     from src.agent_scope_intersection import first_inaccessible_data_item
 
@@ -356,6 +381,11 @@ def _hydrate_builder_axes(
     if not plugins:
         plugins = [r["item_id"] for r in rows if r.get("item_type") == "plugin"]
     return knowledge, plugins
+
+
+def _connection_ids(rows: list[dict]) -> list[str]:
+    """MCP source ids in an agent's ``connection`` scope rows."""
+    return [r["item_id"] for r in rows if r.get("item_type") == "connection"]
 
 
 def _template_prefill(entity_id: str, user: dict) -> dict[str, str]:

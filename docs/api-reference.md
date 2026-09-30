@@ -5912,10 +5912,13 @@ fanned out into group members' installs and cannot be uninstalled
 ### `/api/v1/agents` — Agent management (owner-scoped CRUD, scope, agent PATs)
 
 This is also the Agent builder's own CRUD surface (`/agents`, client-rendered
-against this API) — `knowledge`/`plugins`/`surfaces`/`role`/`tone`/`greeting`/
+against this API) — `knowledge`/`plugins`/`connections`/`surfaces`/`role`/`tone`/`greeting`/
 `status`/`template_entity_id` are the builder's wire fields, accepted here
 directly, and `slug` is optional on create (auto-derived from `name` when
-omitted). A dedicated `/api/agents` adapter router served the same shape
+omitted). `connections` is a list of MCP source ids (`connection` scope rows),
+returned on every agent read: omitted on a `PUT` it leaves the stored rows
+untouched, a list (including `[]`) replaces them, and each id passes the same
+write-gate as the other data items (`403 scope_item_not_accessible`). A dedicated `/api/agents` adapter router served the same shape
 until the remediation-program's "one agent model" Track C1 folded it into
 this API (Task C1.1) and deleted the router (Task C1.2). `GET /api/v1/agents`
 and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
