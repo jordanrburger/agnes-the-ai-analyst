@@ -32,33 +32,11 @@ _IMPORT_KEYWORD_RE = re.compile(r"(?:import|from)(?=\s+\w)", re.IGNORECASE)
 
 
 def _has_select_from(text: str) -> bool:
-    """True when ``text`` holds a word-bounded ``SELECT`` with a word-bounded
-    ``FROM`` after it, across newlines, case-insensitively.
-
-    Equivalent to ``\\bSELECT\\b.+?\\bFROM\\b`` (DOTALL), without its quadratic
-    worst case. One pair is enough, and the FIRST ``SELECT`` is the best
-    candidate: any ``FROM`` that follows a later ``SELECT`` also follows it.
-    The pattern's ``.+?`` wants at least one character between the two words,
-    which is automatic: ``SELECT`` ends in a word character, so a word boundary
-    after it means the next character is not one, and ``FROM`` starts with one.
-    """
     select = _SELECT_RE.search(text)
     return select is not None and _FROM_RE.search(text, select.end()) is not None
 
 
 def _has_line_leading_import(text: str) -> bool:
-    """True when some line starts (after optional whitespace, which may itself
-    span newlines) with ``import``/``from`` followed by whitespace and a word.
-
-    Equivalent to ``^\\s*(?:import|from)\\s+\\w+`` (MULTILINE), without its
-    quadratic worst case. Instead of trying every line start, find each keyword
-    and look BACKWARD over the whitespace run that precedes it: the keyword is
-    line-leading exactly when that run reaches the start of the text or contains
-    a newline (``^`` matches only right after ``\\n``). Each keyword's run ends at
-    a non-whitespace character, so two runs never overlap and the walk is linear.
-    The ``\\s+\\w`` tail is a lookahead so matches never consume each other: a
-    line-leading keyword inside another keyword's tail is still visited.
-    """
     for keyword in _IMPORT_KEYWORD_RE.finditer(text):
         end = keyword.start()
         start = end

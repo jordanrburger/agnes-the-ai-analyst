@@ -1,21 +1,3 @@
-"""``contains_code`` stays linear-time over hostile transcript text (#3043).
-
-``_contains_code`` runs for EVERY conversation whenever ``session_analysis.enabled``,
-over chat / analyst transcript text a caller steers (security playbook, section 5).
-Two of its patterns were super-linear:
-
-* ``\\bSELECT\\b.+?\\bFROM\\b`` (DOTALL): every ``SELECT`` with no ``FROM`` after it
-  rescans to the end of the string -- ``"SELECT " * 16_000`` (112 KB) took 5-15 s.
-* ``^\\s*(?:import|from)\\s+\\w+`` (MULTILINE): ``\\s*`` spans newlines, so every line
-  start of a blank-line run rescans the rest of the run -- ``"\\n" * 112_000`` takes
-  minutes.
-
-The replacements are a first-``SELECT`` then ``FROM`` search and a
-keyword search with a bounded backward look at the leading whitespace. The ORIGINAL
-patterns live here, and only here, as the oracle the new code must agree with on
-every input.
-"""
-
 from __future__ import annotations
 
 import random
@@ -94,8 +76,6 @@ def test_compute_deterministic_stays_linear_on_hostile_text(name):
 
 
 def _oracle_small(name: str) -> bool:
-    """Verdicts for the hostile shapes, derived by hand (the oracle itself is
-    the thing that does not terminate on them)."""
     return {
         "select_no_from": False,
         "select_no_from_newlines": False,
@@ -220,8 +200,6 @@ def test_edge_cases_match_the_old_patterns(text):
 
 
 def test_each_old_pattern_agrees_individually_on_the_edge_cases():
-    """The aggregate verdict could hide two compensating errors, so also check
-    the two rewritten patterns alone."""
     from src.session_analysis import deterministic as mod
 
     for text in _EDGE_CASES:
