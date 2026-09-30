@@ -141,9 +141,6 @@ GET /api/collections/{collection_id}
 GET /api/collections/{collection_id}/files
 GET /api/collections/{collection_id}/files/{file_id}/preview
 GET /api/collections/{collection_id}/files/{file_id}/raw
-GET /api/data-apps
-GET /api/data-apps/{slug}
-GET /api/data-apps/{slug}/logs
 GET /api/data-apps/{slug}/readiness
 GET /api/data-apps/{slug}/tables
 GET /api/data-apps/{slug}/tables/{table}
@@ -253,7 +250,6 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/facts-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
-PATCH /api/data-apps/{slug}
 PATCH /api/me/display-name
 PATCH /api/memory/admin/{item_id}
 PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
@@ -409,11 +405,9 @@ POST /api/collections/{collection_id}/files/{file_id}/reingest
 POST /api/data-apps
 POST /api/data-apps/compact-tables
 POST /api/data-apps/reap-idle
-POST /api/data-apps/{slug}/deploy
 POST /api/data-apps/{slug}/drafts
 POST /api/data-apps/{slug}/git-credential
 POST /api/data-apps/{slug}/preview-grant
-POST /api/data-apps/{slug}/stop
 POST /api/data-apps/{slug}/tables/{table}/rows
 POST /api/graph/edges
 POST /api/graph/ingest
