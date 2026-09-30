@@ -2566,12 +2566,45 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
+    """This session's harvested files, grouped by the turn that produced
+    each one — one repository read for the whole history reload, reused by
+    every message row it returns.
+
+    Same row shape ``app.api.chat_session_files`` already builds
+    (``_harvested_rows`` / ``_OUTPUTS_PREFIX``), so a chip built from a
+    reloaded message matches one built live off ``agnes:turn-end``. A row
+    with no ``turn_id`` — written before migration 0180, or on the frozen
+    DuckDB backend, which has no column for it at all — contributes to no
+    turn and stays reachable only through the Files drawer, same as before
+    this map existed.
+    """
+    from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
+    from app.chat.artifact_harvest import sanitize_filename
+
+    by_turn: dict[str, list[dict]] = {}
+    for row in _harvested_rows(chat_id):
+        turn_id = row.get("turn_id")
+        if not turn_id:
+            continue
+        name = sanitize_filename(str(row.get("filename") or ""))
+        by_turn.setdefault(turn_id, []).append(
+            {
+                "path": f"{_OUTPUTS_PREFIX}{name}",
+                "name": name,
+                "size_bytes": int(row.get("size_bytes") or 0),
+            }
+        )
+    return by_turn
+
+
 def _message_row(
     m: Any,
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2616,6 +2649,7 @@ def _message_row(
             if m.role == "assistant"
             else {}
         ),
+        **({"files": files_by_turn.get(m.turn_id, [])} if m.role == "assistant" and files_by_turn is not None else {}),
     }
 
 
@@ -2628,6 +2662,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -2665,7 +2700,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache, files_by_turn))
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
@@ -2762,6 +2797,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
+        files_by_turn = _files_by_turn(chat_id)
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:
@@ -2787,6 +2823,7 @@ async def list_messages(
                 seed_tool_results,
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
+                files_by_turn=files_by_turn,
             )
         rows = repo.list_messages(chat_id)
         return await asyncio.to_thread(
@@ -2795,6 +2832,7 @@ async def list_messages(
             user,
             history_rows=_artifact_history(repo, chat_id, rows),
             subject_ref=_artifact_subject_ref(s),
+            files_by_turn=files_by_turn,
         )
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
