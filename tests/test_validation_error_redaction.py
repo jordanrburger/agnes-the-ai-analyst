@@ -23,6 +23,7 @@ SECRET_BEARING_ENDPOINTS = [
     ("put", "/api/admin/datasource-secrets/KEBOOLA_STORAGE_TOKEN", {"secret": SECRET}),
     ("put", "/api/admin/slack-secrets", {"secret": SECRET}),
     ("put", "/api/admin/support-secrets/AGNES_SUPPORT_PUSH_SECRET", {"secret": SECRET}),
+    ("put", "/api/admin/jira-secrets/api_token", {"secret": SECRET}),
 ]
 
 

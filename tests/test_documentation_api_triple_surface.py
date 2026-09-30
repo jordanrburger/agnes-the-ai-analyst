@@ -1436,6 +1436,21 @@ _EXEMPT: dict[str, str] = {
         "the credential a third-party tenant authenticates with is a "
         "privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/jira-secrets": (
+        "Jira connector secret and setting sources (never a value) - "
+        "CLI-reachable via `agnes admin jira-secret status`, deliberately "
+        "never MCP-exposed per the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md: it reports where the "
+        "credentials this instance authenticates to Jira with come from"
+    ),
+    "/api/admin/jira-secrets/{name}": (
+        "Jira connector secret set/rotate/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin jira-secret set|clear`, deliberately "
+        "never MCP-exposed per the 'admin credential-provisioning writes' "
+        "standing exemption in CONTRIBUTING.md: an agent-invokable tool that "
+        "stores the credential an external system authenticates with is a "
+        "privilege-escalation seam, not a convenience"
+    ),
     "/api/admin/support-secrets": (
         "support-mirror shared secrets presence/source (never a value) - "
         "CLI-reachable via `agnes admin support-secret status`, deliberately "
