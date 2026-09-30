@@ -230,8 +230,6 @@ def resolve_source_credential(
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
 
-    # A value the admin typed into the builder and has not saved yet, carried
-    # on the row-shaped dict of the preview probe only (never on a stored row).
     transient = source.get("_preview_secret")
     if transient:
         return transient, "preview"

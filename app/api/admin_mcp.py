@@ -1779,12 +1779,7 @@ class PreviewIntrospectRequest(BaseModel):
     env: dict[str, str] | None = None
     auth_method: str | None = None
     auth_secret_env: str | None = None
-    # The credential the admin typed and has not saved yet. Used for this one
-    # dial only: never stored, logged, audited or echoed back. Excluded from
-    # repr so a stray log of the model cannot carry it.
     secret_value: str | None = Field(default=None, repr=False)
-    # Edit mode: the registered source being revised, so a stored vault secret
-    # is used when no new value was typed.
     source_id: str | None = None
 
     @field_validator("transport")
@@ -1880,8 +1875,6 @@ async def preview_introspect_mcp_source(
     except Exception as exc:
         summary = _exc_summary(exc)
         if payload.secret_value:
-            # An upstream that echoes the Authorization header into its error
-            # must not hand the typed secret back to the browser or the log.
             summary = summary.replace(payload.secret_value, "[redacted]")
         logger.warning("preview introspect failed: %s", summary)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
