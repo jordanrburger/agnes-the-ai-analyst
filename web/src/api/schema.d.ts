@@ -4231,11 +4231,12 @@ export interface paths {
          *     attached, so it takes the configuration-time url check whether or not a row
          *     exists yet.
          *
-         *     The secret is NOT in this payload and never should be: ``auth_secret_env``
-         *     names an environment variable, and the credential resolves out of the vault
-         *     exactly as it does for a registered source. A connection whose secret is not
-         *     stored yet fails here with the reason, which is the truthful answer — store
-         *     it, then check.
+         *     The optional ``secret_value`` is the credential the admin typed and has not
+         *     saved yet (Save is what stores it, and Save requires this check to pass).
+         *     It rides in the JSON body, is attached to the one dial and then dropped —
+         *     never persisted, logged, audited or echoed. Without it the credential
+         *     resolves from the env var ``auth_secret_env`` names; a stored vault secret
+         *     is never borrowed.
          *
          *     Audited like its registered sibling above, and for the same reason rather
          *     than for symmetry: writing nothing is what would make this endpoint the
@@ -32634,6 +32635,8 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /** Secret Value */
+            secret_value?: string | null;
             /** Transport */
             transport: string;
             /** Url */
