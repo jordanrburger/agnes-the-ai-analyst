@@ -1576,6 +1576,51 @@ title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
 
+## Decisions
+
+A decision is the paper trail of what was decided about an artifact. Teams
+used to keep it in the version note ("Product decisions D1-D3: ..."), which
+cannot be edited, cited or superseded; a decision is its own record:
+
+- `title`, `statement` and `rationale` (Markdown), an `outcome` of
+  `accepted`, `rejected` or `deferred`, `decided_by_user_id` and/or
+  `decided_by_name` (text such as "CEO" when the decider was a meeting or has
+  no account), `decided_at`, an optional `version_number`, the
+  `source_thread_ids` of the comments it came from and an optional
+  `supersedes_id`. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
+  (migration `0180`, Postgres-only, `ON DELETE CASCADE` from the artifact).
+- Every reader of the artifact lists and reads decisions; only an Editor
+  (`manage` level: owner, Editor, admin) creates, edits, supersedes or deletes
+  one. Decisions are metadata, not content: they can be written while the
+  artifact is `final` and never change the frozen document. Only the bin
+  refuses them.
+- "Superseded" is derived, never an outcome: a decision that names an
+  accepted, not yet superseded one in `supersedes_id` replaces it, and the
+  older row then reads `superseded: true`. A cycle is refused; deleting the
+  newer decision makes the older one current again.
+- A source thread is shown only to a viewer who may see that thread
+  (`comments_visible` off hides other people's threads). The decision text
+  stays visible; an unseen or deleted source is `{available: false}` and
+  reveals nothing about the thread.
+- `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` drafts
+  candidates for version `n` from the diff to the previous live version
+  (`src/artifacts/diff.py`), the version note and the threads addressed in `n`
+  or dismissed on it. It returns drafts only; nothing is stored until an
+  Editor saves one through the ordinary create call. The provider, timeout,
+  rate limit and typed errors are those of the summary suggestion
+  (`src/artifacts/summaries.py`); the model output is clamped and any cited
+  thread id the model was not shown is dropped.
+- Surfaces: REST `/api/artifacts/{id}/decisions*`, CLI
+  `agnes artifact decision list|add|update|delete|suggest`, MCP
+  `artifact_decisions`, `artifact_decision_add`, `artifact_decision_update`,
+  `artifact_decision_delete`, `artifact_decision_suggest`, and the
+  **Decisions** card on the artifact detail page, next to Versions. Audit
+  actions `artifact.decision.create|update|delete|suggest` carry ids,
+  outcome and version, never the text.
+- Not wired: a decision does not fire the watch or webhook fan-out. The
+  change vocabulary (`read`, `version`, `comment`, `expiry`) is a public
+  contract for receivers, and a new kind is a separate decision.
+
 ## The reader menu
 
 Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small

@@ -1319,6 +1319,13 @@ class ArtifactsPgRepository:
 
     def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_decisions SET version_number = NULL, updated_at = current_timestamp "
+                "WHERE artifact_id = :pid AND version_number = :n"
+            ),
+            {"pid": artifact_id, "n": number},
+        )
         row = (
             conn.execute(
                 sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n RETURNING *"),

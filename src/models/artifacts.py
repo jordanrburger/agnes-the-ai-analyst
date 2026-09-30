@@ -615,6 +615,52 @@ class ArtifactWatch(Base):
     )
 
 
+DECISION_OUTCOMES: tuple[str, ...] = ("accepted", "rejected", "deferred")
+
+
+class ArtifactDecision(Base):
+    """One recorded decision about an artifact (migration ``0180``).
+
+    ``supersedes_id`` names the earlier decision this one replaces; the older
+    row is "superseded" by derivation, never by a stored flag.
+    """
+
+    __tablename__ = "artifact_decisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    decided_by_user_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    decided_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_thread_ids: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    supersedes_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_decisions.id", ondelete="SET NULL"), nullable=True
+    )
+    recorded_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("outcome IN ('accepted', 'rejected', 'deferred')", name="ck_artifact_decisions_outcome"),
+        Index("ix_artifact_decisions_artifact", "artifact_id", "decided_at"),
+        Index(
+            "uq_artifact_decisions_supersedes",
+            "supersedes_id",
+            unique=True,
+            postgresql_where=text("supersedes_id IS NOT NULL"),
+        ),
+    )
+
+
 #: Phase of an expiry reminder (migration ``0168``): ``expiring`` fires
 #: ``expiry_reminder_days`` before ``expires_at``, ``expired`` fires once the
 #: artifact has actually expired.
