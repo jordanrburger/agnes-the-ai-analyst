@@ -485,12 +485,43 @@ card in the chat rather than being silently executed. The hook is
 alone, and is a workspace file the agent could rewrite. The enforcing
 layers above survive its removal.
 
+The hook writes its verdict where Claude Code reads it — nested under
+`hookSpecificOutput`, with `hookEventName: "PreToolUse"`. Claude Code
+ignores a top-level `permissionDecision`, which is the shape the hook
+wrote until 2026-09: only the docker runner's gate read it, so wherever
+Claude Code ran the hook on its own the guard refused nothing. With the
+nested shape a `deny` is refused and an `ask` becomes a permission request
+in every Claude Code that loads the workspace's `settings.json` — the
+docker sandbox's and the `kai-agent` engine's alike. A call the hook has no
+opinion on gets `{}` and never `allow`: a PreToolUse `allow` answers the
+permission question for the call, so it would switch off the prompt that
+call would otherwise have raised. An operator template that carries its own
+copy of this hook has to make the same change.
+
+"Outside the working directory" is measured against the project directory
+Claude Code names in `CLAUDE_PROJECT_DIR` (the hook process's own directory
+when the runner's gate runs it, which is the same place). A `find`, `ls` or
+`cat` is not enumeration when every path it names is a literal absolute path
+that resolves, symbolic links followed, inside that directory — so the agent
+can address its own files either way. Whatever the hook cannot read off the
+text keeps the refusal: a relative path beside the absolute one, a `$VAR` or
+`$(…)` anywhere in the arguments, a backtick inside a quoted path, an
+unquoted glob or brace, `find` with `-exec`/`-ok`/`-follow`, `ls -L`, or more
+paths than the hook will resolve (8 per command segment, 16 per command —
+resolving is file-system work, and a hook that runs into its timeout lets
+the whole command through). A glob character inside a fully quoted argument
+is a file name, not a pattern, and is accepted; that is the one literal form
+the hook recognises, and a backslash-escaped or partly quoted name keeps the
+refusal. The refusal says so, so the agent can re-spell the path instead of
+concluding its own files are off limits. The relative spellings
+(`ls outputs`, `find ..`) were never matched by this rule and still are not.
+
 The full trust model, the controls behind it, and the known limitations
 are in [`../SECURITY.md`](../SECURITY.md).
 
-**Approval gate.** Under `permission_mode="bypassPermissions"` the CLI
-executes a file-hook `ask` verdict without prompting anyone, so `ask`
-rules used to be silently inert in cloud chat. The runner now re-runs
+**Approval gate.** The CLI inside the docker sandbox has no terminal to
+prompt on, so an `ask` it raises itself goes to the SDK's permission
+callback and never reaches a person. The runner therefore re-runs
 the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
@@ -502,6 +533,14 @@ false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
 resolve to deny. Set it in `instance.yaml`, not in the server's own
 environment: the sandbox environment is built by the manager and the host's is
 not merged in.
+
+The CLI runs the same file hook for the same call, so after an approved card
+it still raises its own permission request for that `ask` — `bypassPermissions`
+does not swallow a hook's `ask`. The runner's `can_use_tool` callback answers
+it with allow, because the person has already decided; a denied card never
+gets that far, since a `deny` from either hook wins. The callback is therefore
+part of the approval path, not only the `AskUserQuestion` channel: on an SDK
+too old to register it, an approved command is refused rather than run.
 
 MCP tool calls take the same round-trip. The file hook runs for them first —
 its `deny` is an operator policy decision and is enforced as one — and a call
@@ -1582,7 +1621,8 @@ user's on-host workspace tree.
 - **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
 - **A "Continue on web" click that lands on another replica loses the pending approval.** `attach()` resolves a session owned by a different gateway through a claim-then-respawn takeover, and a fresh runner has no memory of the suspended tool call — the old sandbox's gate dies with it. The user sees the turn restart rather than the card. Single-replica deployments are unaffected; on a multi-replica one, answer from a browser attached to the owning gateway (or just re-ask).
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
-- **The approval gate sees every tool call, under the `docker` provider only.** One catch-all PreToolUse matcher routes each call through `app/chat/runner.py::_BUILTIN_GATES`. `Bash` goes to the workspace file hook, unchanged. MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). `ExitPlanMode` always asks and never consults the file hook. The rest of the CLI's builtins (`Read`/`Write`/`Edit`/`WebFetch`/…) are classified UNGATED and still run unasked: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would still find them inert in cloud chat — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency). A builtin the table does not classify at all asks rather than runs. The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card.
+- **The approval gate sees every tool call, under the `docker` provider only.** One catch-all PreToolUse matcher routes each call through `app/chat/runner.py::_BUILTIN_GATES`. `Bash` goes to the workspace file hook, unchanged. MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook has no opinion on any non-Bash tool). `ExitPlanMode` always asks and never consults the file hook. The rest of the CLI's builtins (`Read`/`Write`/`Edit`/`WebFetch`/…) are classified UNGATED and still run unasked: the bundled workspace hook has no opinion on any non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would still find them inert in cloud chat — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency). A builtin the table does not classify at all asks rather than runs. The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card.
+- **A Bash `ask` on the `kai-agent` provider has not been exercised end to end.** The bundled hook's `ask` makes the engine's Claude Code send its host a permission request for the `Bash` call, carrying the hook's reason (measured against the engine's CLI version and flags). What the engine does with that request — raise a `tool-approval-request`, which lands on the web card, answer it itself, or fail the call — is the engine's behaviour and has not been observed from Agnes. A `deny` needs no such round-trip and is refused by the CLI on its own.
 - **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) the catch-all matcher stays registered with the gate disabled, so ask-flagged commands, mutating MCP tools and plan exits are DENIED rather than run unasked, and an internal error inside the gate denies too — except for a call the table says nobody was going to be asked about, which still runs (a broken gate must not take `Read` down with it). `EnterPlanMode` is refused on this path, so the agent is never trapped in a plan mode whose exit is denied. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, plan exits included. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
 - **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|link|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
 - **`audit_log.user_id` for chat rows holds the user email, not the user UUID.** Joining `audit_log` to `users` for chat events requires `audit_log.user_id = users.email` for `action LIKE 'chat.%'` and the usual `audit_log.user_id = users.id` for everything else. Documented in `app/chat/audit.py::write_audit`.
