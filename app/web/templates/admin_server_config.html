@@ -2483,6 +2483,8 @@ async function postPatch(section, patch, confirmDanger) {
     showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();
+    // The collector status card reads the live exporter target, not the form.
+    if (section === "observability") otlpStatusLoad();
   } catch (e) {
     showBanner(`Save failed: ${e.message}`, "error");
   }
@@ -3267,12 +3269,15 @@ async function otlpStatusLoad() {
       : s.headers_valid
         ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
         : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
+    const headersNote = s.source === "environment"
+      ? ' <span style="color: var(--ds-text-muted);">(from <code>OTEL_EXPORTER_OTLP_*HEADERS</code>; the headers stored here apply once the endpoint is set in the instance)</span>'
+      : "";
     el.className = "";
     el.innerHTML =
       "<strong>Collector:</strong> " + source
       + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
       + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
-      + " · headers: " + headers;
+      + " · headers: " + headers + headersNote;
     const p = s.content_export || {};
     const mode = p.mode === p.requested_mode
       ? "<code>" + escHtml(p.mode || "off") + "</code>"

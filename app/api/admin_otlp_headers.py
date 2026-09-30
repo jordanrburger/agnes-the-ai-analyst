@@ -188,6 +188,11 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     return result
 
 
+#: The per-signal headers variable the SDK's trace exporter reads before
+#: ``OTEL_EXPORTER_OTLP_HEADERS``.
+_TRACES_HEADERS_VAR = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
+
+
 @router.get("/otlp-status", response_model=OtlpExportStatus)
 def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
     """Where trace export goes (by host) and the effective content-export
@@ -200,10 +205,19 @@ def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
         source, host = "instance", _host(endpoint)
     elif not is_set and otel._environment_configured():
         source = "environment"
+        # The SDK exporter the fallback builds prefers the per-signal
+        # variables, so the status names what it actually sends to.
         host = _host(
-            os.environ.get(otel.ENDPOINT_VAR, "").strip() or os.environ.get(otel.TRACES_ENDPOINT_VAR, "").strip()
+            os.environ.get(otel.TRACES_ENDPOINT_VAR, "").strip() or os.environ.get(otel.ENDPOINT_VAR, "").strip()
         )
-    headers_set = system_secrets_repo().has(HEADERS_SECRET_NAME)
+    if source == "environment":
+        headers_set = bool(
+            os.environ.get(_TRACES_HEADERS_VAR, "").strip() or os.environ.get(otel.HEADERS_VAR, "").strip()
+        )
+        headers_valid = True
+    else:
+        headers_set = system_secrets_repo().has(HEADERS_SECRET_NAME)
+        headers_valid = otel.configured_headers() is not None
     policy = load_content_export_policy()
     log_safe(user_id=user.get("id"), action="observability.otlp_status.read", resource="observability:otlp")
     return {
@@ -211,7 +225,7 @@ def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
         "endpoint_host": host,
         "endpoint_refused": is_set and endpoint is None,
         "headers_set": headers_set,
-        "headers_valid": otel.configured_headers() is not None,
+        "headers_valid": headers_valid,
         "content_export": {
             "mode": policy.mode,
             "requested_mode": policy.requested_mode,

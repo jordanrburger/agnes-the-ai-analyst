@@ -213,9 +213,11 @@ def send_test_span(
     """POST one synthetic span to ``url`` through the same SSRF-safe client
     and encoding as :class:`GuardedOtlpSpanExporter`, once, without retries,
     and say how the collector took it: ``(status_code, error)``, ``error``
-    ``None`` on a 2xx. The error is a status, an egress-guard reason or an
-    exception class — never an exception message, which could quote a header
-    value."""
+    ``None`` on a 2xx that did not reject the span. A 2xx whose OTLP
+    ``partial_success`` rejects it is a failure: it is the only span sent.
+    The error is a status, an egress-guard reason or an exception class —
+    never an exception message or the collector's own text, either of which
+    could quote a header value."""
     import httpx
     from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 
@@ -232,9 +234,24 @@ def send_test_span(
         except Exception as exc:  # noqa: BLE001 - see the docstring
             return None, f"could not connect ({type(exc).__name__})"
     status = response.status_code
-    if 200 <= status < 300:
-        return status, None
-    return status, f"the collector answered HTTP {status}"
+    if not 200 <= status < 300:
+        return status, f"the collector answered HTTP {status}"
+    if _rejected_spans(response.content):
+        return status, f"the collector answered HTTP {status} but rejected the test span"
+    return status, None
+
+
+def _rejected_spans(body: bytes) -> int:
+    """``partial_success.rejected_spans`` of an ``ExportTraceServiceResponse``;
+    ``0`` for an empty or unparsable body, which a collector may send."""
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+
+    if not body:
+        return 0
+    try:
+        return int(ExportTraceServiceResponse.FromString(body).partial_success.rejected_spans)
+    except Exception:  # noqa: BLE001 - an unreadable body is no rejection
+        return 0
 
 
 def _shutdown_quietly(exporter: Any) -> None:

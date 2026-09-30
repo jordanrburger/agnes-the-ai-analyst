@@ -24,6 +24,8 @@ def _stable_vault_key(monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.delenv(otel.ENDPOINT_VAR, raising=False)
     monkeypatch.delenv(otel.TRACES_ENDPOINT_VAR, raising=False)
+    monkeypatch.delenv(otel.HEADERS_VAR, raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
     _reset_ephemeral_key_for_tests()
     yield
     _reset_ephemeral_key_for_tests()
@@ -214,6 +216,23 @@ def test_the_sender_reports_a_non_2xx(transport):
     )
 
 
+def test_the_sender_fails_when_the_collector_rejects_the_span(transport):
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+
+    body = ExportTraceServiceResponse()
+    body.partial_success.rejected_spans = 1
+    body.partial_success.error_message = "header value super-secret echoed"
+    transport["handler"] = lambda request: httpx.Response(200, content=body.SerializeToString())
+    status, error = otel_export.send_test_span("https://c.example/v1/traces", {}, _resource(), 5.0)
+    assert status == 200
+    assert error == "the collector answered HTTP 200 but rejected the test span"
+
+
+def test_the_sender_accepts_an_unparsable_2xx_body(transport):
+    transport["handler"] = lambda request: httpx.Response(200, content=b"not protobuf \xff")
+    assert otel_export.send_test_span("https://c.example/v1/traces", {}, _resource(), 5.0) == (200, None)
+
+
 # -- status -------------------------------------------------------------------
 
 
@@ -246,6 +265,19 @@ def test_status_flags_the_environment_fallback(seeded_app, monkeypatch):
     body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
     assert body["source"] == "environment"
     assert body["endpoint_host"] == "env-collector.example"
+
+
+def test_status_in_the_fallback_names_the_traces_endpoint_and_env_headers(seeded_app, monkeypatch):
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
+    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
+    monkeypatch.setenv(otel.TRACES_ENDPOINT_VAR, "https://traces.example/v1/traces")
+    monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=Bearer%20x")
+    # A stale, unreadable vault row has no effect on the fallback exporter.
+    monkeypatch.setattr(otel, "configured_headers", lambda: None)
+    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["endpoint_host"] == "traces.example"
+    assert body["headers_set"] is True
+    assert body["headers_valid"] is True
 
 
 def test_status_flags_a_refused_endpoint(seeded_app, monkeypatch):
