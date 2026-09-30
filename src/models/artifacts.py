@@ -362,6 +362,7 @@ class ArtifactCommentMention(Base):
     target_id: Mapped[str] = mapped_column(String, nullable=False)
     mentioned_user_id: Mapped[str] = mapped_column(String, nullable=False)
     mentioned_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

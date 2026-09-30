@@ -1,5 +1,3 @@
-"""``artifact-mention-deliver``: one email and live hint per stored mention."""
-
 from __future__ import annotations
 
 import html
@@ -76,13 +74,26 @@ def run_mention_delivery(payload: dict) -> None:
     short = excerpt(body_text)
     link = service().comment_url(artifact, thread["id"], reply_id)
 
-    if smtp_configured() and (recipient or {}).get("email"):
+    if mention.get("email_sent_at") is None and smtp_configured() and (recipient or {}).get("email"):
         subject, text, body = _email(sender, title, short, link)
         if not share_notify.send_user_email(recipient, subject, text, body):
             raise RuntimeError(f"artifact-mention-deliver: email to {recipient_id} failed")
+        comments.mark_mention_email_sent(mention["id"])
 
     _publish_hint(publish_notification, recipient_id, sender, title, short, link, artifact["id"])
     comments.mark_mention_delivered(mention["id"])
+    _sweep_stale()
+
+
+def _sweep_stale() -> None:
+    from src.artifacts.service import MENTION_STALE_SECONDS, enqueue_mention_jobs
+    from src.repositories import artifact_comments_repo
+
+    try:
+        stale = artifact_comments_repo().stale_pending_mention_ids(older_than_seconds=MENTION_STALE_SECONDS)
+        enqueue_mention_jobs(stale)
+    except Exception:
+        logger.warning("artifact-mention-deliver: stale sweep failed", exc_info=True)
 
 
 def _publish_hint(

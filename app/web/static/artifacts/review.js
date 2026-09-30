@@ -195,6 +195,9 @@
 
     function choose(person) {
       var label = String(person.name || person.email || "");
+      Object.keys(store).forEach(function (other) {
+        if (other !== person.user_id && store[other] === label) { label = label + " (" + person.email + ")"; }
+      });
       var end = box.selectionStart;
       box.value = box.value.slice(0, token.start) + "@" + label + " " + box.value.slice(end);
       var caret = token.start + label.length + 2;
@@ -231,7 +234,9 @@
       var path = "/comments/mentionable?q=" + encodeURIComponent(found.query) +
         (threadId ? "&thread=" + encodeURIComponent(threadId) : "");
       call(path).then(function (data) {
-        if (!token || token.query !== found.query) { return; }
+        var current = tokenBeforeCaret();
+        if (!current || current.query !== found.query || current.start !== found.start) { return; }
+        token = current;
         options = (data && data.data) || [];
         selected = 0;
         if (options.length) { paint(); } else { close(); }
@@ -254,8 +259,14 @@
 
     return {
       collect: function () {
-        return Object.keys(store).filter(function (userId) {
-          return box.value.indexOf("@" + store[userId]) !== -1;
+        var remaining = box.value;
+        return Object.keys(store).sort(function (a, b) {
+          return store[b].length - store[a].length;
+        }).filter(function (userId) {
+          var at = remaining.indexOf("@" + store[userId]);
+          if (at === -1) { return false; }
+          remaining = remaining.slice(0, at) + remaining.slice(at + store[userId].length + 1);
+          return true;
         });
       },
       reset: function () { mentionStores[storeKey] = {}; store = mentionStores[storeKey]; }

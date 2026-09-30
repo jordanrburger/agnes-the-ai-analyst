@@ -146,7 +146,7 @@ def list_comments(
 )
 def mentionable_people(
     q: str = Query(..., min_length=1, max_length=64),
-    thread: str | None = None,
+    thread: str | None = Query(default=None, max_length=64),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:

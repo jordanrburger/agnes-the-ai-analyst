@@ -351,6 +351,27 @@ class ArtifactCommentsPgRepository:
             ).first()
         return done is not None
 
+    def mark_mention_email_sent(self, mention_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_comment_mentions SET email_sent_at = now() WHERE id = :id"),
+                {"id": mention_id},
+            )
+
+    def stale_pending_mention_ids(self, *, older_than_seconds: int, within_days: int = 7, limit: int = 50) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifact_comment_mentions WHERE delivered_at IS NULL "
+                        "AND created_at < now() - make_interval(secs => :older) "
+                        "AND created_at > now() - make_interval(days => :days) "
+                        "ORDER BY created_at LIMIT :n"
+                    ),
+                    {"older": older_than_seconds, "days": within_days, "n": limit},
+                ).scalars()
+            )
+
     # -- helpers --------------------------------------------------------
     @staticmethod
     def _insert_mentions(

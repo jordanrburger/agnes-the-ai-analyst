@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -837,7 +837,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
-                "mentions": thread.get("mentions") or [],
+                "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
                     {
@@ -845,7 +845,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
-                        "mentions": reply.get("mentions") or [],
+                        "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -2577,7 +2577,9 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
 
 
 @router.get("/p/{share_id}/comments/mentionable", dependencies=[Depends(_require_host_scope)])
-def mentionable_people(q: str = "", thread: str | None = None, ctx: ReaderContext = _READ) -> Response:
+def mentionable_people(
+    q: str = "", thread: str | None = Query(default=None, max_length=64), ctx: ReaderContext = _READ
+) -> Response:
     people = _service().mentionable_people(
         actor=ctx.service_actor, artifact_id=ctx.artifact_id, query=q, thread_id=thread
     )

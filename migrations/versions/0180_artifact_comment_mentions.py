@@ -1,17 +1,3 @@
-"""People mentioned in an artifact comment or reply.
-
-Mentions are stored as data, one row per (comment or reply, person), so a
-notification can be delivered, retried and deduplicated without parsing the
-text. ``target_id`` is the thread id (``pct_…``) or the reply id (``pcr_…``)
-the person was mentioned in; ``delivered_at`` is stamped once the
-notification went out or was deliberately dropped.
-
-PG-only, like the comment tables (A3 PG-first ratchet): no `src/db.py` step.
-
-Revision ID: 0180_artifact_comment_mentions
-Revises: 0179_agent_runs_attention_tool
-"""
-
 from __future__ import annotations
 
 import sqlalchemy as sa
@@ -36,6 +22,7 @@ def upgrade() -> None:
         sa.Column("target_id", sa.String(), nullable=False),
         sa.Column("mentioned_user_id", sa.String(), nullable=False),
         sa.Column("mentioned_by_user_id", sa.String(), nullable=True),
+        sa.Column("email_sent_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_error", sa.String(), nullable=True),
         sa.Column(

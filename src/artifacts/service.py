@@ -152,6 +152,25 @@ COMMENT_KINDS = ("passage", "document")
 WITHDRAWN_NOTE = "withdrawn by the author"
 MENTION_JOB_KIND = "artifact-mention-deliver"
 MENTION_JOB_ATTEMPTS = 5
+MENTION_STALE_SECONDS = 300
+
+
+def enqueue_mention_jobs(mention_ids: list[str]) -> None:
+    from src.repositories import jobs_repo
+
+    for mention_id in mention_ids:
+        for attempt in range(3):
+            try:
+                jobs_repo().enqueue(
+                    MENTION_JOB_KIND,
+                    {"mention_id": mention_id},
+                    max_attempts=MENTION_JOB_ATTEMPTS,
+                    idempotency_key=f"artifact-mention:{mention_id}",
+                )
+                break
+            except Exception:
+                if attempt == 2:
+                    log.warning("artifacts: could not enqueue mention %s", mention_id, exc_info=True)
 
 #: Webhook row fields that never leave the service. ``signing_key`` is the
 #: HMAC key every delivery is signed with — shown to the owner exactly once,
@@ -1927,20 +1946,13 @@ class ArtifactsService:
         )
         return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
 
-    @staticmethod
-    def _enqueue_mentions(mentions: list[dict]) -> None:
-        from src.repositories import jobs_repo
-
-        for mention in mentions:
-            try:
-                jobs_repo().enqueue(
-                    MENTION_JOB_KIND,
-                    {"mention_id": mention["id"]},
-                    max_attempts=MENTION_JOB_ATTEMPTS,
-                    idempotency_key=f"artifact-mention:{mention['id']}",
-                )
-            except Exception:
-                log.warning("artifacts: could not enqueue mention %s", mention["id"], exc_info=True)
+    def _enqueue_mentions(self, mentions: list[dict]) -> None:
+        ids = [m["id"] for m in mentions]
+        try:
+            ids += [i for i in self.comments.stale_pending_mention_ids(older_than_seconds=MENTION_STALE_SECONDS) if i not in ids]
+        except Exception:
+            log.warning("artifacts: could not look up stale mentions", exc_info=True)
+        enqueue_mention_jobs(ids)
 
     def mentionable_people(
         self, *, actor: Any, artifact_id: str, query: str, thread_id: str | None = None, limit: int = 8

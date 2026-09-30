@@ -283,3 +283,87 @@ def test_mentions_come_back_on_listed_threads_and_replies(env):
     listed = env["c"].get(f"/api/artifacts/{env['id']}/comments/{thread['id']}", headers=env["owner"]).json()
     assert listed["mentions"] == [{"user_id": "bob1", "name": "Bob Reader"}]
     assert listed["replies"][0]["mentions"] == [{"user_id": "carol1", "name": "Carol Editor"}]
+
+
+def test_a_failed_enqueue_is_recovered_by_the_next_mention_write(env, monkeypatch):
+    import src.repositories as repositories
+    from src.db_pg import get_engine
+
+    real = repositories.jobs_repo
+
+    def broken():
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(repositories, "jobs_repo", broken)
+    assert _comment(env, env["owner"], mentions=["bob1"]).status_code == 201
+    monkeypatch.setattr(repositories, "jobs_repo", real)
+    first = _pending_mention_id()
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_comment_mentions SET created_at = now() - interval '1 hour'"))
+        assert conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind = 'artifact-mention-deliver'")).scalar() == 0
+
+    assert _comment(env, env["owner"], mentions=["carol1"]).status_code == 201
+
+    with get_engine().connect() as conn:
+        keys = {
+            r[0]
+            for r in conn.execute(sa.text("SELECT idempotency_key FROM jobs WHERE kind = 'artifact-mention-deliver'"))
+        }
+    assert f"artifact-mention:{first}" in keys
+    assert len(keys) == 2
+
+
+def test_a_retry_never_resends_an_email_already_sent(env, delivery, monkeypatch):
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+    from src.repositories import artifact_comments_repo
+
+    _comment(env, env["owner"], mentions=["bob1"])
+    mention_id = _pending_mention_id()
+    repo_cls = type(artifact_comments_repo())
+    real = repo_cls.mark_mention_delivered
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("db")
+
+    monkeypatch.setattr(repo_cls, "mark_mention_delivered", boom)
+    with pytest.raises(RuntimeError):
+        run_mention_delivery({"mention_id": mention_id})
+    monkeypatch.setattr(repo_cls, "mark_mention_delivered", real)
+
+    run_mention_delivery({"mention_id": mention_id})
+
+    assert len(delivery["sent"]) == 1
+    assert _mentions_rows()[0][2] is not None
+
+
+def test_search_finds_an_eligible_person_behind_many_ineligible_matches(env):
+    from src.repositories import users_repo
+
+    for i in range(60):
+        users_repo().create(id=f"zed{i:02d}", email=f"zed{i:02d}@test.com", name=f"Zed {i:02d}")
+    users_repo().create(id="zzz-reader", email="zzz-reader@test.com", name="Zed Reader")
+    env["c"].put(
+        f"/api/sharing/artifact/{env['id']}",
+        json={"users": [{"email": "zzz-reader@test.com", "level": "read"}]},
+        headers=env["owner"],
+    )
+    found = env["c"].get(
+        f"/api/artifacts/{env['id']}/comments/mentionable", params={"q": "zed"}, headers=env["owner"]
+    ).json()["data"]
+    assert [p["user_id"] for p in found] == ["zzz-reader"]
+
+
+def test_the_reader_host_payload_carries_names_only():
+    from app.api.artifacts_reader import _thread_payload
+
+    thread = {
+        "id": "pct_1",
+        "version_number": 1,
+        "created_at": "",
+        "mentions": [{"user_id": "bob1", "name": "Bob Reader"}],
+        "replies": [{"id": "pcr_1", "mentions": [{"user_id": "carol1", "name": "Carol Editor"}]}],
+    }
+    out = _thread_payload([thread], {}, None)[0]
+    assert out["mentions"] == [{"name": "Bob Reader"}]
+    assert out["replies"][0]["mentions"] == [{"name": "Carol Editor"}]
+    assert "bob1" not in str(out) and "carol1" not in str(out)

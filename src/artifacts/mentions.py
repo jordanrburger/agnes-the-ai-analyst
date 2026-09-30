@@ -1,5 +1,3 @@
-"""Who may be mentioned in an artifact thread, and validation of a write's mentions."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -8,7 +6,7 @@ from src.artifacts.errors import InvalidContent, MentionNotAllowed
 
 MAX_MENTIONS = 20
 EXCERPT_CHARS = 160
-CANDIDATE_POOL = 50
+CANDIDATE_POOLS = (50, 250, 1000)
 
 
 def _user_row(ref: str) -> dict | None:
@@ -76,11 +74,19 @@ def mentionable_people(
     from src.repositories import users_repo
 
     found: list[dict] = []
-    for candidate in users_repo().search_people(query, exclude_user_id=sender_id, limit=CANDIDATE_POOL):
-        if user_can_read_thread(candidate["user_id"], artifact, author_user_id=thread_author_id):
-            found.append(candidate)
-            if len(found) >= limit:
-                break
+    seen: set[str] = set()
+    for pool in CANDIDATE_POOLS:
+        candidates = users_repo().search_people(query, exclude_user_id=sender_id, limit=pool)
+        for candidate in candidates:
+            if candidate["user_id"] in seen:
+                continue
+            seen.add(candidate["user_id"])
+            if user_can_read_thread(candidate["user_id"], artifact, author_user_id=thread_author_id):
+                found.append(candidate)
+                if len(found) >= limit:
+                    return found
+        if len(candidates) < pool:
+            break
     return found
 
 
