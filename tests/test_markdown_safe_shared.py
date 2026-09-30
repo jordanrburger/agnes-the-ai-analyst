@@ -58,7 +58,7 @@ def test_chat_js_has_no_sanitizer_of_its_own():
         assert decl not in js, f"chat.js defines {decl!r} again — the sanitizer lives in markdown_safe.js only"
     fn = js[js.index("function renderMarkdownSafe(") :]
     fn = fn[: fn.index("\n}\n")]
-    assert "return window.AgnesMarkdown.render(text, _markdownDecorator());" in fn
+    assert "return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);" in fn
     # The decorator is the icon pass, composed with the artifact
     # conversation's image guard (#2983) — it adds no sanitizing of its own.
     dec = js[js.index("function _markdownDecorator(") :]
@@ -251,6 +251,24 @@ console.log(JSON.stringify({ seen, html }));
     )
     assert "onerror" not in out["seen"], "decorate must receive the already-sanitized fragment"
     assert 'data-decorated="1"' in out["html"], "the decorated fragment is what gets serialized"
+
+
+def test_what_parse_options_emit_is_sanitized_too():
+    """Chat's answer renderer hands marked options that emit a fenced chart as
+    raw ``<svg>`` markup. That markup is parsed into the same inert template
+    and walked by the same sanitizer as any other — an options object is not
+    a way around it."""
+    out = _node(
+        r"""
+const renderer = new m.Renderer();
+renderer.code = () => '<svg onload="alert(1)"><set attributeName="onload" to="alert(1)"/><path d="M 0 0"/></svg>\n';
+const html = AgnesMarkdown.render('```svg\nx\n```\n', null, { renderer });
+console.log(JSON.stringify({ html }));
+"""
+    )
+    assert "<svg" in out["html"] and "<path" in out["html"], "the options' output must still render"
+    assert "onload" not in out["html"], "an event handler the options emit must be stripped"
+    assert "<set" not in out["html"], "SMIL the options emit must be stripped"
 
 
 def test_is_safe_url_is_the_same_allowlist():

@@ -267,6 +267,10 @@
    management routes work either way, only the public fire URL is gated — so
    the page is the one place an owner learns their fire URL will 404. #}
 <script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none)} | tojson }}</script>
+{# The viewer's daily spend cap and their spend against it — the limit that
+   actually stops a builder turn, which no API reports (Boundaries section,
+   js/components/agent_boundaries.js). #}
+<script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -285,6 +289,7 @@
 <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
+<script src="{{ static_url('js/components/agent_boundaries.js') }}"></script>
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
@@ -307,6 +312,7 @@
      the API returns, which is why it needed no reshaping when the registry
      replaced the old localStorage store. */
   var KNOWLEDGE = JSON.parse(document.getElementById('ag-knowledge-data').textContent || '[]');
+  var LIMITS = JSON.parse(document.getElementById('ag-limits-data').textContent || 'null');
   var SURFACE_DEFS = [
     { id: 'web',      name: 'Web chat',       hint: 'The chat on this site', base: true },
     { id: 'slack',    name: 'Slack',          hint: 'As a Slack app in your workspace' },
@@ -1522,28 +1528,64 @@
       }).join('');
   }
 
-  function boundariesBody() {
-    var a = current() || {};
-    /* "Scoped to each user's permissions" was false, and false in the
-       direction that matters: scope resolves against the GRANTER's access,
-       defaulting to the owner, and the broker deliberately runs a turn under
-       the owner-derived principal "regardless of who mentioned the bot". An
-       owner who read the old line and then bound this agent to a Slack
-       channel had been told the opposite of what happens. Model and budget
-       read from the row instead of being asserted — both are settable
-       through the API and were displayed as unset whatever they held. */
-    return '<div class="ag-bnd">' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Model</span><span class="ag-bnd-v">' +
-          esc(a.model || 'Workspace default') + '</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Monthly tokens</span><span class="ag-bnd-v">' +
-          (a.token_budget_monthly ? esc(String(a.token_budget_monthly)) : 'No cap') + '</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Data access</span>' +
-          '<span class="ag-bnd-v">Your access, narrowed to what you attach above</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Sensitive actions</span><span class="ag-bnd-v">Require confirmation</span></div>' +
-      '</div>' +
-      '<div class="ag-note">This agent runs on <strong>your</strong> permissions, never anyone else’s — including ' +
-      'when a teammate talks to it. It reaches only what you attached under Data &amp; resources, and it loses that ' +
-      'the moment you do.</div>';
+  /* Boundaries — model, monthly token cap, the viewer's daily AI spend
+     limit and the permission model. Copy lives in
+     js/components/agent_boundaries.js (run under node by
+     tests/test_agent_boundaries_copy.py); LIMITS is the server-rendered
+     `ag-limits-data`. */
+  function boundariesBody() { return AgentBoundaries.body(current(), LIMITS); }
+
+  function boundariesSection(no) {
+    return section('boundaries', no, 'Boundaries', AgentBoundaries.note(),
+      AgentBoundaries.sub(), AgentBoundaries.summary(current(), LIMITS), boundariesBody());
+  }
+
+  /* Refresh ONLY the Boundaries readout, in place: the header's summary text
+     and the section body. The header itself — a keyboard-focusable toggle —
+     is left as the same element, and nothing else in the panel is touched,
+     so neither a field being edited nor a focused toggle loses its place
+     (a renderCfgPane() or a whole-section swap would; Devin review on
+     #3048). The fresh markup still comes from boundariesSection(), so the
+     section has one template. */
+  function redrawBoundaries() {
+    var el = document.querySelector('.ag-sec[data-sec="boundaries"]');
+    if (!el || !current()) return;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = boundariesSection('');
+    var fresh = tmp.firstElementChild;
+    if (!fresh) return;
+    [['.ag-sec-sum', 'textContent'], ['.ag-sec-body', 'innerHTML']].forEach(function (p) {
+      var from = fresh.querySelector(p[0]), to = el.querySelector(p[0]);
+      if (from && to) to[p[1]] = from[p[1]];
+    });
+  }
+
+  /* The gate refused a turn on the daily limit (builder_preview.js raises
+     this from the `daily_budget` frame). LIMITS is a page-load snapshot that
+     may still show headroom — take the gate's word and redraw, so the page
+     never promises a turn the gate has just refused. */
+  window.addEventListener('agnes:daily-limit-reached', function () {
+    if (!LIMITS || !(Number(LIMITS.daily_cap_usd) > 0)) return;
+    LIMITS.limit_reached = true;
+    LIMITS.as_of = new Date().toISOString();
+    redrawBoundaries();
+  });
+
+  /* The counter clears at midnight UTC, and AgentBoundaries drops a figure
+     from an earlier UTC day — but only when it renders. Redraw just after
+     each UTC midnight, and whenever the tab comes back into view (a
+     sleeping laptop may run the timer late), so an idle tab never keeps
+     yesterday's amount or "Daily limit reached". */
+  function scheduleMidnightRedraw() {
+    var now = Date.now(), d = new Date(now);
+    var next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 5);
+    setTimeout(function () { redrawBoundaries(); scheduleMidnightRedraw(); }, next - now);
+  }
+  if (LIMITS && Number(LIMITS.daily_cap_usd) > 0) {
+    scheduleMidnightRedraw();
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') redrawBoundaries();
+    });
   }
 
   /* ── Schedules — unattended runs on a cadence. CRUD rides the agent-schedules
@@ -2547,9 +2589,7 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy +
-      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', 'set by admin',
-        'Guardrails managed by your workspace admin — you build within them.',
-        'Admin-managed', boundariesBody());
+      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length : 6);
   }
 
   /* ── Header actions ──

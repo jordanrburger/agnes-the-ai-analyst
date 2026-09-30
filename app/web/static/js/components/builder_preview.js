@@ -645,6 +645,12 @@
                 console.error(label + ': preview engine error', frame);
                 state.err = errorCopy(frame.message, frame.kind, opts.noun, frame);
                 state.errKind = String(frame.kind || '');
+                /* The gate's word that the sender's DAILY limit is spent. The
+                   page's Boundaries readout is a page-load snapshot, so it
+                   may still show headroom: tell it (agents.html redraws). */
+                if (/^daily_budget/i.test(state.errKind)) {
+                  try { window.dispatchEvent(new CustomEvent('agnes:daily-limit-reached')); } catch (e) { /* no DOM events */ }
+                }
                 state.stream = ''; state.phase = null;
                 /* Named for THIS submit and never persisted, or a sender
                    limit (raised before the persist): the question never

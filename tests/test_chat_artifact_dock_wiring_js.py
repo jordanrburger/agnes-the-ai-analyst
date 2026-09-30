@@ -301,7 +301,7 @@ console.log(JSON.stringify({ inArtifact, iconed: iconed.length, plain }));
 
 def test_render_markdown_safe_goes_through_the_decorator():
     body = _function("renderMarkdownSafe")
-    assert "window.AgnesMarkdown.render(text, _markdownDecorator())" in body
+    assert "window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions)" in body
 
 
 def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_it_back():
