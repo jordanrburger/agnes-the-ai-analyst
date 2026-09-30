@@ -477,14 +477,40 @@
    Nothing above this line changed from the legacy extraction.
    ───────────────────────────────────────────────────────────────────────── */
 
-/* `TokenFilterBar` — the count strip and the sort select side by side,
-   wrapping onto their own line inside IndexPage's toolbar row. */
+/* `TokenFilterBar` — the count strip and the sort select side by side in
+   IndexPage's toolbar row, between the search box and the view switch.
+
+   The legacy strip above is a full-width `auto-fit` grid of cards. Dropped
+   into the toolbar's (non-wrapping) flex row it gets only its content width,
+   so `auto-fit` resolves to ONE 150px column and the five cards stack
+   vertically. Inside the toolbar it is a row of compact chips instead; the
+   chips wrap onto a second line only when the toolbar is genuinely narrow. */
 .tok-filterbar {
   display: flex;
   align-items: center;
-  gap: 12px 20px;
-  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
+.tok-filterbar .tokens-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.tok-filterbar .tokens-counts .count-chip {
+  padding: 5px 10px;
+  gap: 6px;
+  white-space: nowrap;
+}
+.tok-filterbar .tokens-counts .count-chip .count-text {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+.tok-filterbar .tokens-counts .count-chip .count-value { font-size: 14px; }
+.tok-filterbar .tokens-counts .count-chip .count-label { margin-top: 0; }
 
 .tok-sort-select {
   height: 34px;
