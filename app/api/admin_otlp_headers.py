@@ -188,6 +188,19 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     return result
 
 
+def _safe_header_set(raw: str) -> bool:
+    """The same check a vault row must pass: at least one header, token
+    keys, no control characters in a key or value."""
+    from src.artifacts.usage_telemetry import InvalidHeaders, validate_headers
+
+    headers = otel.parse_otlp_headers(raw)
+    try:
+        validate_headers(headers)
+    except InvalidHeaders:
+        return False
+    return bool(headers)
+
+
 #: The per-signal headers variable the SDK's trace exporter reads before
 #: ``OTEL_EXPORTER_OTLP_HEADERS``.
 _TRACES_HEADERS_VAR = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
@@ -211,10 +224,9 @@ def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
             os.environ.get(otel.TRACES_ENDPOINT_VAR, "").strip() or os.environ.get(otel.ENDPOINT_VAR, "").strip()
         )
     if source == "environment":
-        headers_set = bool(
-            os.environ.get(_TRACES_HEADERS_VAR, "").strip() or os.environ.get(otel.HEADERS_VAR, "").strip()
-        )
-        headers_valid = True
+        raw_headers = os.environ.get(_TRACES_HEADERS_VAR, "").strip() or os.environ.get(otel.HEADERS_VAR, "").strip()
+        headers_set = bool(raw_headers)
+        headers_valid = not raw_headers or _safe_header_set(raw_headers)
     else:
         headers_set = system_secrets_repo().has(HEADERS_SECRET_NAME)
         headers_valid = otel.configured_headers() is not None

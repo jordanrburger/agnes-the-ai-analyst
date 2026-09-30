@@ -280,6 +280,15 @@ def test_status_in_the_fallback_names_the_traces_endpoint_and_env_headers(seeded
     assert body["headers_valid"] is True
 
 
+def test_status_in_the_fallback_flags_unsafe_env_headers(seeded_app, monkeypatch):
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
+    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
+    monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=Bearer%0D%0Atest")
+    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["headers_set"] is True
+    assert body["headers_valid"] is False
+
+
 def test_status_flags_a_refused_endpoint(seeded_app, monkeypatch):
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "http://collector.example")
     body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
