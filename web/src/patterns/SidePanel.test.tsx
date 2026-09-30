@@ -62,9 +62,6 @@ describe('SidePanel', () => {
     await user.keyboard('{Escape}')
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(screen.queryByRole('dialog')).toBeNull()
-    // Radix's own restore only fires through `Dialog.Trigger`, which this
-    // controlled pattern has no room for (see `SidePanel.tsx`'s doc
-    // comment) — `SidePanel` saves/restores the opener itself.
     expect(trigger).toHaveFocus()
   })
 
@@ -77,12 +74,6 @@ describe('SidePanel', () => {
   })
 })
 
-// The pattern this demonstrates for a real route: keep the open record's id
-// in a URL search param via `validateSearch`, derive `open` from it, and
-// clear the param — never merely flip local state — on `onOpenChange(false)`.
-// A tiny standalone router (not the app's `routeTree.gen.ts`) is enough to
-// prove the wiring; a real page's version of `Page` below differs only in
-// reading its row data from a query keyed on `panel`.
 interface PanelSearch {
   panel?: string
 }
@@ -102,11 +93,6 @@ function buildRouter(initialPath: string) {
 
   function Page() {
     const { panel } = indexRoute.useSearch()
-    // `useNavigate`'s search-shape typing resolves through the app-wide
-    // `Register` (declared in `src/router.ts` against the real route tree),
-    // not this file's own standalone `indexRoute` — a real route under
-    // `src/routes/` never hits this, since it IS part of that tree. Cast
-    // narrowly to the one shape this demo route actually validates.
     const navigate = indexRoute.useNavigate() as unknown as (opts: { search: PanelSearch }) => void
     return (
       <SidePanel

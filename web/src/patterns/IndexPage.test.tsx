@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmAction } from './ConfirmAction'
@@ -298,9 +298,6 @@ describe('IndexPage — row activation', () => {
     const user = userEvent.setup()
     const onRowActivate = vi.fn()
     render(<IndexPage {...activationProps(onRowActivate)} />)
-    // Click the `<tr>` directly — not the link inside it — to prove
-    // delegation works from anywhere in the row, not only from on top of a
-    // descendant that already handles clicks itself.
     const row = screen.getByText('alpha').closest('tr') as HTMLElement
     await user.click(row)
     expect(onRowActivate).toHaveBeenCalledTimes(1)
@@ -337,8 +334,6 @@ describe('IndexPage — row activation', () => {
               id: 'name',
               header: 'Name',
               cell: (r: Row) => (
-                // A real anchor, focusable and tabbable on its own — this
-                // pattern never makes the row itself a tab stop.
                 <a href={`/rows/${r.id}`} onClick={onLinkClick}>
                   {r.name}
                 </a>
@@ -348,31 +343,91 @@ describe('IndexPage — row activation', () => {
         }}
       />,
     )
-    await user.tab() // focuses the first tabbable element: alpha's link
+    await user.tab()
     expect(screen.getByRole('link', { name: 'alpha' })).toHaveFocus()
     await user.keyboard('{Enter}')
     expect(onLinkClick).toHaveBeenCalledTimes(1)
     expect(onRowActivate).not.toHaveBeenCalled()
   })
 
-  it('does not activate when the click ends a text-selection drag', async () => {
-    const user = userEvent.setup()
+  it('does not activate when the click ends a text-selection drag', () => {
     const onRowActivate = vi.fn()
     const selection = { toString: () => 'alpha' } as unknown as Selection
     const spy = vi.spyOn(window, 'getSelection').mockReturnValue(selection)
     render(<IndexPage {...activationProps(onRowActivate)} />)
     const row = screen.getByText('alpha').closest('tr') as HTMLElement
-    await user.click(row)
+    fireEvent.mouseDown(row, { clientX: 0, clientY: 0 })
+    fireEvent.click(row, { clientX: 40, clientY: 0 })
     expect(onRowActivate).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 
+  it('still activates on a plain click while an unrelated selection lingers', () => {
+    const onRowActivate = vi.fn()
+    const selection = { toString: () => 'elsewhere' } as unknown as Selection
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue(selection)
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    fireEvent.mouseDown(row, { clientX: 10, clientY: 10 })
+    fireEvent.click(row, { clientX: 11, clientY: 10 })
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+  })
+
+  it.each([
+    ['ctrl', { ctrlKey: true }],
+    ['meta', { metaKey: true }],
+    ['shift', { shiftKey: true }],
+    ['alt', { altKey: true }],
+    ['middle button', { button: 1 }],
+  ])('ignores a %s click on the row', (_label, init) => {
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    fireEvent.click(row, init)
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('ignores a click inside a caller-marked or ARIA-interactive element', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        body={{
+          ...activationProps(onRowActivate).body,
+          columns: [
+            {
+              id: 'name',
+              header: 'Name',
+              cell: (r: Row) => (
+                <>
+                  <span role="checkbox" aria-checked="false" aria-label={`Select ${r.name}`} />
+                  <span data-row-activate-ignore>{r.name} note</span>
+                </>
+              ),
+            },
+          ],
+        }}
+      />,
+    )
+    await user.click(screen.getByRole('checkbox', { name: 'Select alpha' }))
+    await user.click(screen.getByText('alpha note'))
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('moves focus to the row link before activating, so a panel can hand focus back to it', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    await user.click(row)
+    expect(screen.getByRole('link', { name: 'alpha' })).toHaveFocus()
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+  })
+
   it('adds no activation class without the prop — the plain row is untouched', () => {
     render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
-    // No `onRowActivate` and no `rowClassName`: `Table.Row`'s own base class
-    // is still there (its hover/aria-selected styling), but our activation
-    // class must be absent, and `IndexBody` must not have appended an empty
-    // string that would turn `class="tw:…"` into a stray `class="tw:… "`.
     const row = screen.getByText('alpha').closest('tr') as HTMLElement
     expect(row.className).not.toContain('index-row--activatable')
     expect(row.className).not.toMatch(/\s$/)
@@ -417,7 +472,6 @@ describe('PageHeader', () => {
     const title = screen.getByRole('heading', { name: 'Rows' })
     expect(back).toBeInTheDocument()
     expect(title).toBeInTheDocument()
-    // "above" — the back link precedes the title in document order.
     expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
