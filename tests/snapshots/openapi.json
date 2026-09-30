@@ -8606,6 +8606,19 @@
         "title": "ConsentBody",
         "type": "object"
       },
+      "ConsentState": {
+        "properties": {
+          "opted_in": {
+            "title": "Opted In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opted_in"
+        ],
+        "title": "ConsentState",
+        "type": "object"
+      },
       "ConsolidateCollectionsBody": {
         "description": "Fold this connection's own per-scope collections into ONE target\n(see :func:`consolidate_collections`). Exactly one of\n``target_collection_id`` (an existing, live collection \u2014 any live\ncollection, not necessarily one of this connection's own) or ``target``\n(mint a new one, by name) must be given. ``dry_run`` defaults to\n``True`` \u2014 a caller must explicitly opt into the real, data-moving\nmerge.\n\n``include_split_siblings`` (default ``False``) widens the fold from\nTHIS connection alone to its whole site-split family (see\n:func:`connectors.sharepoint.site_split` \u2014 the ``config.split`` lineage\n:func:`apply_split` records on every part it creates): every OTHER\nSharePoint connection sharing the same\n``config.split.parent_connection_id`` as this one, PLUS that parent\nconnection itself (whether it is the one this call was made on, or\nstill exists as a separate row holding scopes of its own) \u2014 so a site\nsplit into N parts is folded into one target in ONE call instead of N\nrepeats with the same target.",
         "properties": {
@@ -85139,9 +85152,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Consent Api Studio Memory Mining Consent Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConsentState"
                 }
               }
             },
@@ -85204,9 +85215,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Consent Api Studio Memory Mining Consent Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConsentState"
                 }
               }
             },
