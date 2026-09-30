@@ -90,7 +90,10 @@ PR rather than letting it land ungated.
    `web/gates/pages.json` so the gates have a concrete id to render against.
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
    and every file the two share with a note saying what the dependency is.
-   `tests/test_frontend_mirrors.py` fails the PR if the entry is missing. A new
+   `heads.jinja` lists the template first, then every page script only the
+   Jinja head loads (`filter_toolbar.js`, a page's own `admin_x.js`), so editing
+   one of those hands you the notice too. `tests/test_frontend_mirrors.py` fails
+   the PR if the entry is missing or a script the template loads is unlisted. A new
    page with no Jinja twin skips this and declares `"legacy": false` instead.
 
 ## `IndexPage`: sections and facets

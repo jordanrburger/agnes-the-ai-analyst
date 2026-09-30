@@ -34,7 +34,7 @@ def _covers(entry_path: str, edited: str) -> bool:
 def _heads(entry: dict) -> list[tuple[str, str, str]]:
     return [
         *(("react head", p, "") for p in entry["heads"]["react"]),
-        ("jinja head", entry["heads"]["jinja"], ""),
+        *(("jinja head", p, "") for p in entry["heads"]["jinja"]),
         *(("shared file", s["path"], s["note"]) for s in entry["shared"]),
     ]
 
@@ -51,7 +51,7 @@ def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
             f"frontend-mirror: {edited} is a {kind} of a page that currently has TWO heads.",
             f"  {m['route']}  (React, flipped {m['flipped']})",
             f"  {m['legacy_route']}  (Jinja twin)",
-            f"  jinja:  {m['heads']['jinja']}",
+            *(f"  jinja:  {p}" for p in m["heads"]["jinja"]),
             *(f"  react:  {p}" for p in m["heads"]["react"]),
         ]
         if note:
