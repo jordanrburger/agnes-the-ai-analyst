@@ -203,6 +203,249 @@
         "title": "AdminActionRequest",
         "type": "object"
       },
+      "AdminAgentReach": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "all",
+              "narrowed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "knowledge": {
+            "title": "Knowledge",
+            "type": "integer"
+          },
+          "plugins": {
+            "title": "Plugins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "knowledge",
+          "plugins"
+        ],
+        "title": "AdminAgentReach",
+        "type": "object"
+      },
+      "AdminAgentRow": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "live_tokens": {
+            "title": "Live Tokens",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_state": {
+            "enum": [
+              "unknown",
+              "missing",
+              "system",
+              "active",
+              "deactivated"
+            ],
+            "title": "Owner State",
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/AdminAgentReach"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "shares": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAgentShare"
+            },
+            "title": "Shares",
+            "type": "array"
+          },
+          "shares_known": {
+            "title": "Shares Known",
+            "type": "boolean"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tokens_known": {
+            "title": "Tokens Known",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "status",
+          "is_default",
+          "owner_state",
+          "reach",
+          "shares",
+          "shares_known",
+          "live_tokens",
+          "tokens_known"
+        ],
+        "title": "AdminAgentRow",
+        "type": "object"
+      },
+      "AdminAgentShare": {
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "requirement": {
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requirement"
+        ],
+        "title": "AdminAgentShare",
+        "type": "object"
+      },
+      "AdminAgentTokensRevoked": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "revoked"
+        ],
+        "title": "AdminAgentTokensRevoked",
+        "type": "object"
+      },
+      "AdminAgentsInventory": {
+        "properties": {
+          "leaver_count": {
+            "title": "Leaver Count",
+            "type": "integer"
+          },
+          "leaver_tokens": {
+            "title": "Leaver Tokens",
+            "type": "integer"
+          },
+          "owners": {
+            "title": "Owners",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAgentRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "total",
+          "leaver_count",
+          "leaver_tokens",
+          "owners"
+        ],
+        "title": "AdminAgentsInventory",
+        "type": "object"
+      },
       "AdminDisableResponse": {
         "description": "Return shape of the enable/disable plugin endpoints.",
         "properties": {
@@ -33593,6 +33836,62 @@
         ]
       }
     },
+    "/api/admin/agents": {
+      "get": {
+        "description": "Every agent on the instance, whoever owns it, with its owner's state,\nreach, sharing and live token count \u2014 the inventory /admin/agents renders.",
+        "operationId": "admin_list_agents_api_admin_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAgentsInventory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Agents",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
     "/api/admin/agents/prompt-bindings": {
       "get": {
         "description": "Every live agent on the instance with its prompt-binding state \u2014 the\nadmin inventory behind the /admin/prompts \"Agent prompts\" card.\n\nRegistered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not\nrequired (the literal segment differs in POSITION, not just value, so no\nambiguity exists), but the read is deliberately batched: ONE\n``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.\n``list_for_admin`` already excludes soft-deleted and ``scratch`` preview\nrows, which are exactly the rows that must not be bindable.\n\n``iwt_configured`` lets the page disable binding controls wholesale\nrather than letting every row fail its own 409.",
@@ -33936,9 +34235,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Admin Revoke Agent Tokens Api Admin Agents  Agent Id  Revoke Tokens Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AdminAgentTokensRevoked"
                 }
               }
             },

@@ -258,7 +258,6 @@ PATCH /api/me/display-name
 PATCH /api/memory/admin/{item_id}
 PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
 PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
-POST /api/admin/agents/{agent_id}/revoke-tokens
 POST /api/admin/analytics/migrate
 POST /api/admin/bigquery/test-connection
 POST /api/admin/cache-warmup/run

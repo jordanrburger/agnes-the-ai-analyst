@@ -1385,7 +1385,7 @@ CATALOG: dict[str, AuditEvent] = {
         "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
-        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents)."
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."

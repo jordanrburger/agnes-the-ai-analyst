@@ -26,9 +26,50 @@ Nothing here writes. The two admin actions live in `app/api/admin_agents.py`.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
+
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
+
+
+class AdminAgentReach(BaseModel):
+    kind: Literal["all", "narrowed"]
+    knowledge: int
+    plugins: int
+
+
+class AdminAgentShare(BaseModel):
+    group_id: str | None = None
+    group: str | None = None
+    requirement: str
+
+
+class AdminAgentRow(BaseModel):
+    id: str
+    name: str
+    slug: str | None = None
+    role: str
+    status: str
+    is_default: bool
+    owner_id: str | None = None
+    owner_email: str | None = None
+    owner_name: str | None = None
+    owner_state: Literal["unknown", "missing", "system", "active", "deactivated"]
+    reach: AdminAgentReach
+    shares: list[AdminAgentShare]
+    shares_known: bool
+    live_tokens: int
+    tokens_known: bool
+    updated_at: str | None = None
+
+
+class AdminAgentsInventory(BaseModel):
+    rows: list[AdminAgentRow]
+    total: int
+    leaver_count: int
+    leaver_tokens: int
+    owners: int
 
 
 def _token_is_live(token: Dict[str, Any]) -> bool:
