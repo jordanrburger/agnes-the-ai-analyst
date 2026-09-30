@@ -83,6 +83,15 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/admin/sync",
+      "spa": false,
+      "title": "Sync",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/filter_toolbar.css", "css/admin_sync.css"]
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
