@@ -10,6 +10,7 @@
 
 .index-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 14px 0;
@@ -34,6 +35,7 @@
    this archetype adopted SearchInput). */
 .index-toolbar__search {
   flex: 1 1 auto;
+  min-width: 200px;
   max-width: 360px;
 }
 
