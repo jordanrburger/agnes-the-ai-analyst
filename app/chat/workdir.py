@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -402,6 +403,29 @@ def user_uploads_dir(user_email: str) -> Path:
     from app.utils import get_data_dir
 
     return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
+
+
+CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
+
+def session_dir_for(user_email: str, chat_id: str) -> Path:
+    from app.utils import get_data_dir
+
+    if not isinstance(chat_id, str) or not CHAT_ID_RE.match(chat_id):
+        raise ValueError("invalid chat id")
+    root = (get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions").resolve()
+    target = (root / chat_id).resolve()
+    if target.parent != root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
+
+
+def refresh_session_uploads(user_email: str, chat_id: str) -> bool:
+    sdir = session_dir_for(user_email, chat_id)
+    if sdir.is_symlink() or not sdir.is_dir():
+        return False
+    WorkdirManager._sync_visible_uploads(sdir, user_uploads_dir(user_email).parent, user_email, chat_id)
+    return True
 
 
 class WorkdirManager:

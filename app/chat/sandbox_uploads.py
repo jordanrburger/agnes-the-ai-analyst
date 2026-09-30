@@ -59,6 +59,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -361,6 +363,36 @@ def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
         )
         return frozenset()
     return frozenset(names)
+
+
+_REFERENCED_UPLOAD_RE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+
+
+def referenced_upload_names(texts: Iterable[str]) -> list[str]:
+    seen: list[str] = []
+    for text in texts:
+        for match in _REFERENCED_UPLOAD_RE.finditer(text or ""):
+            if match.group(1) not in seen:
+                seen.append(match.group(1))
+    return seen
+
+
+def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str, *, source_chat_id: str) -> int:
+    names = referenced_upload_names(texts)
+    if not names:
+        return 0
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    visible = set(repo.visible_filenames(owner_email, source_chat_id) or ())
+    attached = 0
+    for name in names:
+        if name not in visible:
+            continue
+        row = repo.get_by_filename(owner_email, name)
+        if row is not None and repo.attach(owner_email=owner_email, upload_id=str(row["id"]), chat_id=chat_id):
+            attached += 1
+    return attached
 
 
 def turn_upload_budget(text: str) -> int:
