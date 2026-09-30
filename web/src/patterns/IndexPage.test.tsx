@@ -271,6 +271,145 @@ describe('IndexPage — view switch', () => {
   })
 })
 
+describe('IndexPage — row activation', () => {
+  const columnsWithLink = [
+    {
+      id: 'name',
+      header: 'Name',
+      cell: (r: Row) => <a href={`/rows/${r.id}`}>{r.name}</a>,
+    },
+  ]
+
+  function activationProps(onRowActivate: (row: Row) => void) {
+    return {
+      header: { title: 'Rows' },
+      query: { isPending: false, isError: false, data: ROWS } as QueryLike<Row[]>,
+      body: {
+        columns: columnsWithLink,
+        rowKey: (r: Row) => r.id,
+        messages: MESSAGES,
+        onRowActivate,
+        rowActions: (r: Row) => <button>Open {r.name}</button>,
+      },
+    }
+  }
+
+  it('activates the row on a click that lands on the row itself, not just its link', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    // Click the `<tr>` directly — not the link inside it — to prove
+    // delegation works from anywhere in the row, not only from on top of a
+    // descendant that already handles clicks itself.
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    await user.click(row)
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+    expect(onRowActivate).toHaveBeenCalledWith(ROWS[0])
+  })
+
+  it('does not double-fire when the click lands on the primary link', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    await user.click(screen.getByRole('link', { name: 'alpha' }))
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('does not fire when the click lands on a row action button', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    await user.click(screen.getByRole('button', { name: 'Open alpha' }))
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('activates the row via a keyboard Enter on the primary link, not via the row handler', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    const onLinkClick = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        body={{
+          ...activationProps(onRowActivate).body,
+          columns: [
+            {
+              id: 'name',
+              header: 'Name',
+              cell: (r: Row) => (
+                // A real anchor, focusable and tabbable on its own — this
+                // pattern never makes the row itself a tab stop.
+                <a href={`/rows/${r.id}`} onClick={onLinkClick}>
+                  {r.name}
+                </a>
+              ),
+            },
+          ],
+        }}
+      />,
+    )
+    await user.tab() // focuses the first tabbable element: alpha's link
+    expect(screen.getByRole('link', { name: 'alpha' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onLinkClick).toHaveBeenCalledTimes(1)
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('does not activate when the click ends a text-selection drag', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    const selection = { toString: () => 'alpha' } as unknown as Selection
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue(selection)
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    await user.click(row)
+    expect(onRowActivate).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('adds no activation class without the prop — the plain row is untouched', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
+    // No `onRowActivate` and no `rowClassName`: `Table.Row`'s own base class
+    // is still there (its hover/aria-selected styling), but our activation
+    // class must be absent, and `IndexBody` must not have appended an empty
+    // string that would turn `class="tw:…"` into a stray `class="tw:… "`.
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    expect(row.className).not.toContain('index-row--activatable')
+    expect(row.className).not.toMatch(/\s$/)
+  })
+
+  it('activates a card in cards view the same way', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'row-activation' }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    await user.click(screen.getByText('alpha card'))
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+    expect(onRowActivate).toHaveBeenCalledWith(ROWS[0])
+    window.localStorage.clear()
+  })
+
+  it('does not fire when a card click lands on its row action button', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'row-activation-2' }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    await user.click(screen.getByRole('button', { name: 'Open alpha' }))
+    expect(onRowActivate).not.toHaveBeenCalled()
+    window.localStorage.clear()
+  })
+})
+
 describe('PageHeader', () => {
   it('renders back as a link above the title', () => {
     render(<PageHeader title="Rows" back={{ href: '/admin', label: 'Back to admin' }} />)

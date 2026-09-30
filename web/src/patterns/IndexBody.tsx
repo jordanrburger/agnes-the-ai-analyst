@@ -1,5 +1,5 @@
 import { Table } from '@keboola/design'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -64,6 +64,52 @@ export interface IndexBodyProps<T> {
       `rowActions(row)` in the card's footer, instead of the table. */
   view?: IndexView
   card?: (row: T) => ReactNode
+  /** Activates a row on a click anywhere in its `<tr>` (or, in cards view,
+      its `<article>`) — e.g. opening a `SidePanel` or navigating to a detail
+      page. A single callback rather than an `href`: the row's own
+      primary-cell link stays the real, focusable, tabbable target for
+      keyboard use and for a click that lands on it directly (`Column.cell`
+      renders it, e.g. `<a href="…">` or a router `<Link>` — this pattern
+      never invents one), so `onRowActivate` only needs to mirror what that
+      link already does for a click landing anywhere else in the row. That
+      keeps ONE destination per row: a caller who navigates gives the link an
+      `href` and calls `navigate()` here; a caller who opens a client-side
+      `SidePanel` has no `href` to give a link at all and is equally well
+      served. The callback is skipped — never invoked twice — for a click
+      that lands on an interactive descendant (the primary link included, so
+      its own click/keydown handling is never duplicated), inside
+      `rowActions`, or that ended a text-selection drag. Rows without this
+      prop behave exactly as before. */
+  onRowActivate?: (row: T) => void
+}
+
+// Exempts every element a row click must fall through to natively: the
+// primary cell link/button a `Column.cell` renders, any other focusable
+// control a cell happens to hold, and the whole row-actions cell (which may
+// hold non-`button` clickable elements, e.g. a `DropdownMenu` trigger built
+// from a `<span>`).
+const ROW_ACTIVATE_EXEMPT_SELECTOR = 'a, button, input, select, textarea, [role="button"]'
+
+function isRowActivateExempt(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target.closest(`${ROW_ACTIVATE_EXEMPT_SELECTOR}, [data-row-actions]`) !== null
+}
+
+// A click that ends a text-selection drag still fires as a click — checking
+// the live selection is what tells "the user let go over some other cell
+// while selecting text" apart from "the user meant to activate the row".
+function endedTextSelection(): boolean {
+  const selection = typeof window !== 'undefined' ? window.getSelection?.() : null
+  return !!selection && selection.toString().length > 0
+}
+
+function rowActivateHandler<T>(row: T, onRowActivate: ((row: T) => void) | undefined) {
+  if (!onRowActivate) return undefined
+  return (event: ReactMouseEvent<HTMLElement>) => {
+    if (isRowActivateExempt(event.target)) return
+    if (endedTextSelection()) return
+    onRowActivate(row)
+  }
 }
 
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
@@ -90,6 +136,7 @@ export function IndexBody<T>({
   footer,
   view = 'table',
   card,
+  onRowActivate,
 }: IndexBodyProps<T>) {
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
@@ -108,11 +155,22 @@ export function IndexBody<T>({
           <div className="index-cards">
             {(rows ?? []).map((row) => (
               <article
-                className={['index-card', rowClassName?.(row)].filter(Boolean).join(' ')}
+                className={[
+                  'index-card',
+                  onRowActivate && 'index-card--activatable',
+                  rowClassName?.(row),
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 key={rowKey(row)}
+                onClick={rowActivateHandler(row, onRowActivate)}
               >
                 <div className="index-card__body">{card(row)}</div>
-                {rowActions && <div className="index-card__actions">{rowActions(row)}</div>}
+                {rowActions && (
+                  <div className="index-card__actions" data-row-actions>
+                    {rowActions(row)}
+                  </div>
+                )}
               </article>
             ))}
           </div>
@@ -166,14 +224,26 @@ export function IndexBody<T>({
           )}
           {state === 'ready' &&
             (rows ?? []).map((row) => (
-              <Table.Row key={rowKey(row)} className={rowClassName?.(row)}>
+              <Table.Row
+                key={rowKey(row)}
+                // `|| undefined`, not a bare join: an empty string still
+                // renders a stray `class=""` React does not otherwise emit,
+                // and a plain row (no `onRowActivate`, no `rowClassName`)
+                // must render exactly as it did before this prop existed.
+                className={
+                  [onRowActivate && 'index-row--activatable', rowClassName?.(row)]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+                onClick={rowActivateHandler(row, onRowActivate)}
+              >
                 {columns.map((col) => (
                   <Table.Cell key={col.id} className={col.className}>
                     {col.cell(row)}
                   </Table.Cell>
                 ))}
                 {rowActions && (
-                  <Table.Cell className={actionsColumn?.className ?? 'num'}>
+                  <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
                     {rowActions(row)}
                   </Table.Cell>
                 )}

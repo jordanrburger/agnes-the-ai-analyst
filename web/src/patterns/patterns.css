@@ -69,6 +69,27 @@
   margin-top: auto;
 }
 
+/* Whole-row/whole-card activation (`IndexBody`'s `onRowActivate`): the only
+   affordance this pattern adds is visual — the click delegation itself lives
+   in `IndexBody.tsx`. `--ds-surface-sunken` matches the hover tint
+   `admin_page.css`'s own `.apg-addrow:hover` already uses elsewhere in the
+   app for "this whole strip is one clickable thing". */
+.index-row--activatable {
+  cursor: pointer;
+}
+
+.index-row--activatable:hover {
+  background: var(--ds-surface-sunken);
+}
+
+.index-card--activatable {
+  cursor: pointer;
+}
+
+.index-card--activatable:hover {
+  border-color: var(--ds-primary);
+}
+
 /* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
    `.adp-section + .adp-section` (admin_data_packages.html). */
 .index-section + .index-section {

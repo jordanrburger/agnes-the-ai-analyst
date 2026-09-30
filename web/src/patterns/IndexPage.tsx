@@ -32,7 +32,10 @@ interface IndexPageBase {
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
-  children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
+  /** Dialogs (`ConfirmAction`, the page's edit dialog), toasts, and a
+      `SidePanel` — all rendered as siblings after the list, same as every
+      other overlay this archetype already hosts this way. */
+  children?: ReactNode
 }
 
 /** Offers a Table / Cards switch in the toolbar. `card` renders one record's
