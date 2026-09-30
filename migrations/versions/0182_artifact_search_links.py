@@ -1,7 +1,7 @@
 """Artifact full-text search index and links between artifacts.
 
 Revision ID: 0182_artifact_search_links
-Revises: 0179_agent_runs_attention_tool
+Revises: 0181_artifact_comment_mentions
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import TSVECTOR
 
 revision: str = "0182_artifact_search_links"
-down_revision: str | None = "0179_agent_runs_attention_tool"
+down_revision: str | None = "0181_artifact_comment_mentions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

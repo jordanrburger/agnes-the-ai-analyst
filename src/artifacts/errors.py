@@ -234,6 +234,17 @@ class InsufficientLevel(_Coded):
     STATUS = 403
 
 
+class MentionNotAllowed(_Coded):
+    """A mentioned person cannot read the thread, or is not a person who can
+    be mentioned. ``extra`` carries ``user_id`` and ``name``."""
+
+    CODE = "mention_not_allowed"
+    STATUS = 422
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
 #: code it received over a boundary (CLI, MCP) back to a status without
 #: re-deriving the table. Built from the subclasses so the two cannot drift.
@@ -258,5 +269,6 @@ CODE_STATUS: dict[str, int] = {
         QueriesUnavailable,
         BaseNotHead,
         InsufficientLevel,
+        MentionNotAllowed,
     )
 }

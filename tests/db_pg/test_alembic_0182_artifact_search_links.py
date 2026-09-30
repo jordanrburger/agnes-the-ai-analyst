@@ -7,7 +7,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0179_agent_runs_attention_tool"
+_PREV = "0181_artifact_comment_mentions"
 _THIS = "0182_artifact_search_links"
 
 

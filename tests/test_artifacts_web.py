@@ -32,6 +32,11 @@ class FakeDesignSystemsRepo:
         return []
 
 
+class FakeDecisionsRepo:
+    def list(self, artifact_id):
+        return []
+
+
 @pytest.fixture
 def fake_repo() -> FakeArtifactsRepo:
     return FakeArtifactsRepo()
@@ -59,7 +64,9 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
     from app.instance_config import artifacts_limits
     from src.artifacts.service import ArtifactsService
 
-    return ArtifactsService(
+    from src.artifacts.decisions import Decisions
+
+    service = ArtifactsService(
         repo=fake_repo,
         comments_repo=fake_comments_repo,
         store=FakeObjectStore(),
@@ -67,6 +74,8 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
         config=fake_config,
         design_systems_repo=FakeDesignSystemsRepo(),
     )
+    service._decisions = Decisions(service, FakeDecisionsRepo())
+    return service
 
 
 @pytest.fixture

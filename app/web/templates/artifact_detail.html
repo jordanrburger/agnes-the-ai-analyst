@@ -41,6 +41,7 @@
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_decisions.css') }}">
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
 {# `.fbar-select` — the design system's one styled select, which
@@ -778,6 +779,145 @@
   {% endif %}
 {{ detail.section_close() }}
 
+{% if decisions_card.data or decisions_card.can_write %}
+{% set _dc_titles = {} %}
+{% for d in decisions_card.data %}{% set _ = _dc_titles.update({d.id: d.title}) %}{% endfor %}
+{{ detail.section_open('Decisions', icon='check', id='pd-decisions', collapse='artifact-decisions',
+     status=(decisions_card.data | length) ~ ' recorded' if decisions_card.data else 'none yet') }}
+  <div id="pd-decisions-root"
+       data-base="/api/artifacts/{{ pub.id }}"
+       data-can-write="{{ 'true' if decisions_card.can_write else 'false' }}"
+       data-suggest-available="{{ 'true' if decisions_card.suggest_available else 'false' }}"
+       data-head-version="{{ pub.head_version or '' }}">
+    <p class="pd-decisions__intro">What was decided about this artifact, by whom and why. Decisions are a record beside the versions: they can be added after it is final, and never change the document.</p>
+    {% if not decisions_card.data %}
+    {{ detail.empty('No decisions recorded yet.', icon='check') }}
+    {% else %}
+    <ul class="pd-decisions" id="pd-decisions-list">
+      {% for d in decisions_card.data %}
+      <li class="pd-decision{% if d.superseded %} is-superseded{% endif %}" data-decision-id="{{ d.id }}" data-outcome="{{ d.outcome }}" data-superseded="{{ 'true' if d.superseded else 'false' }}">
+        <details class="pd-decision__details">
+          <summary class="pd-decision__summary">
+            <span class="pd-decision__title">{{ d.title }}</span>
+            <span class="pd-decision__badges">
+              <span class="badge {{ {'accepted': 'badge--success', 'rejected': 'badge--danger', 'deferred': 'badge--warn'}[d.outcome] }}">{{ d.outcome }}</span>
+              {% if d.superseded %}<span class="badge">superseded</span>{% endif %}
+              {% if d.version_number %}<span class="badge badge--info">v{{ d.version_number }}</span>{% endif %}
+            </span>
+            <span class="pd-decision__meta">
+              {% if d.decided_by_name %}{{ d.decided_by_name }} · {% endif %}<time datetime="{{ d.decided_at.isoformat() }}">{{ d.decided_at.strftime('%Y-%m-%d') }}</time>
+            </span>
+          </summary>
+          <div class="pd-decision__body">
+            {% if d.statement %}<div class="pd-decision__md" data-md>{{ d.statement }}</div>{% endif %}
+            {% if d.rationale %}
+            <h3 class="pd-decision__label">Rationale</h3>
+            <div class="pd-decision__md" data-md>{{ d.rationale }}</div>
+            {% endif %}
+            {% if d.superseded_by_id %}
+            <p class="pd-decision__note">Superseded by <a href="#pd-decisions" data-jump-decision="{{ d.superseded_by_id }}">{{ _dc_titles.get(d.superseded_by_id, 'a newer decision') }}</a>.</p>
+            {% endif %}
+            {% if d.supersedes_id %}
+            <p class="pd-decision__note">Replaces <a href="#pd-decisions" data-jump-decision="{{ d.supersedes_id }}">{{ _dc_titles.get(d.supersedes_id, 'an earlier decision') }}</a>.</p>
+            {% endif %}
+            {% if d.source_threads %}
+            <h3 class="pd-decision__label">Comments it came from</h3>
+            <ul class="pd-decision__sources">
+              {% for s in d.source_threads %}
+              {% if s.available %}
+              <li>{% if s.url %}<a href="{{ s.url }}">{{ s.label }}</a>{% else %}{{ s.label }}{% endif %}{% if s.version_number %} <span class="pd-decision__srcmeta">on v{{ s.version_number }}</span>{% endif %}</li>
+              {% else %}
+              <li class="is-unavailable">Source comment unavailable</li>
+              {% endif %}
+              {% endfor %}
+            </ul>
+            {% endif %}
+            {% if d.recorded_by_name %}<p class="pd-decision__note">Recorded by {{ d.recorded_by_name }}.</p>{% endif %}
+            {% if decisions_card.can_write %}
+            <div class="pd-form-row">
+              <button type="button" class="btn btn-secondary btn-sm" data-decision-action="edit" data-decision-id="{{ d.id }}">Edit</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-decision-action="delete" data-decision-id="{{ d.id }}">Delete</button>
+            </div>
+            {% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if decisions_card.can_write %}
+    <div class="pd-form-row pd-decisions__toolbar">
+      {{ ds.button('Record a decision', variant='secondary', size='sm', id='pd-decision-new') }}
+      {% if decisions_card.live_versions %}
+      <span class="pd-decisions__suggest" title="{{ 'Draft decisions from what changed in a version — you review before saving' if decisions_card.suggest_available else 'No server-side model is configured — an admin sets one in the AI config' }}">
+        <label class="pd-decisions__suggestlabel" for="pd-decision-suggest-version">Suggest from</label>
+        <span class="fbar-select">
+          <select id="pd-decision-suggest-version" {% if not decisions_card.suggest_available %}disabled{% endif %}>
+            {% for n in decisions_card.live_versions %}<option value="{{ n }}"{% if n == pub.head_version %} selected{% endif %}>v{{ n }}</option>{% endfor %}
+          </select>
+        </span>
+        {{ ds.button('Suggest', variant='secondary', size='sm', id='pd-decision-suggest', disabled=not decisions_card.suggest_available) }}
+      </span>
+      {% endif %}
+    </div>
+    <div class="pd-decision-err" id="pd-decision-err" role="alert" hidden></div>
+
+    <div class="pd-decision-drafts" id="pd-decision-drafts" hidden>
+      <h3 class="pd-decision__label">Suggested decisions <span class="pd-decision__srcmeta">— nothing is saved until you record one</span></h3>
+      <ul class="pd-decisions" id="pd-decision-drafts-list"></ul>
+    </div>
+
+    <form class="pd-decision-form" id="pd-decision-form" hidden autocomplete="off">
+      <h3 class="pd-decision__label" id="pd-decision-form-title">Record a decision</h3>
+      {{ ds.drawer_field(id='pd-decision-title', label='Decision', placeholder='One line: what was decided', attrs='maxlength="200" required') }}
+      <div class="pd-decision-form__grid">
+        <div class="ds-drawer__field ds-drawer__select">
+          <label for="pd-decision-outcome">Outcome</label>
+          <span class="fbar-select">
+            <select id="pd-decision-outcome">
+              <option value="accepted" selected>Accepted</option>
+              <option value="rejected">Rejected</option>
+              <option value="deferred">Deferred</option>
+            </select>
+          </span>
+        </div>
+        {{ ds.drawer_field(id='pd-decision-by', label='Decided by', optional=True, placeholder='e.g. CEO, product review', attrs='maxlength="200"') }}
+        {{ ds.drawer_field(id='pd-decision-at', label='Decided on', type='date', optional=True) }}
+        <div class="ds-drawer__field ds-drawer__select">
+          <label for="pd-decision-version">Version <span class="ds-drawer__opt">(optional)</span></label>
+          <span class="fbar-select">
+            <select id="pd-decision-version">
+              <option value="">None</option>
+              {% for n in decisions_card.live_versions %}<option value="{{ n }}">v{{ n }}</option>{% endfor %}
+            </select>
+          </span>
+        </div>
+      </div>
+      {{ ds.drawer_field(id='pd-decision-statement', label='Statement', type='textarea', optional=True,
+                         placeholder='The decision itself (Markdown).', attrs='rows="3" maxlength="20000"') }}
+      {{ ds.drawer_field(id='pd-decision-rationale', label='Rationale', type='textarea', optional=True,
+                         placeholder='Why (Markdown).', attrs='rows="3" maxlength="20000"') }}
+      <div class="ds-drawer__field ds-drawer__select">
+        <label for="pd-decision-supersedes">Replaces <span class="ds-drawer__opt">(optional)</span></label>
+        <span class="fbar-select">
+          <select id="pd-decision-supersedes"><option value="">Nothing</option></select>
+        </span>
+      </div>
+      <fieldset class="pd-decision-form__sources" id="pd-decision-sources-field" hidden>
+        <legend>Comments it came from</legend>
+        <div id="pd-decision-sources"></div>
+      </fieldset>
+      <div class="pd-form-row">
+        {{ ds.button('Save decision', variant='primary', size='sm', id='pd-decision-save', type='submit') }}
+        {{ ds.button('Cancel', variant='secondary', size='sm', id='pd-decision-cancel') }}
+      </div>
+    </form>
+    {% endif %}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
 {# ── Comments ────────────────────────────────────────────────────────────
    Both kinds of comment in one list: passage comments (a quote, left on the
    review page) and document comments (a whole Markdown reply — typically
@@ -1457,4 +1597,5 @@
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_links.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
 {% endblock %}

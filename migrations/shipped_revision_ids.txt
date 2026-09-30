@@ -233,4 +233,6 @@
 0177_chat_delegation_depth
 0178_agent_runs_trigger_index
 0179_agent_runs_attention_tool
+0180_artifact_decisions
+0181_artifact_comment_mentions
 0182_artifact_search_links
