@@ -2107,24 +2107,37 @@ class ChatManager:
         # `_open_session_ids`, leaves the GC's own set exactly as wide as it
         # was: it only ever archives EMPTY (zero-message) sessions, and every
         # id this filter drops already had at least one turn.
-        active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
-        active = len(active_ids)
-        # Resolved per create, not read off the boot config — an admin who
-        # raises the cap in /admin/server-config must not have to restart the
-        # app (which kills every running conversation) to hand out the slot.
-        # See app/chat/config.concurrency_cap.
-        cap = concurrency_cap(self._config)
-        if active >= cap:
-            raise ConcurrencyCapHit(
-                f"user {user_email} has {active} active sessions; cap = {cap}",
-                active=active,
-                cap=cap,
-                # Sorted so the refusal names the same conversations in the
-                # same order on a retry — a set's iteration order is not, and
-                # a list that reshuffles between two identical refusals reads
-                # as two different facts.
-                session_ids=tuple(sorted(active_ids)),
-            )
+        # Review follow-up on #2862 ("New conversations bypass pending
+        # resume slots"): a concurrent send_user_message/deliver_question_
+        # answer resuming a DIFFERENT idle conversation of this same user
+        # may be holding a reservation (`self._resuming_chat_ids`) for a
+        # turn that has not started yet — session_counts_toward_cap alone
+        # cannot see that, so this create must count it too, and check it
+        # under the SAME per-user lock the resume path checks-and-reserves
+        # under, or the two could still race each other the same way two
+        # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
+        async with self._get_cap_lock(user_email):
+            active_ids = {
+                chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))
+            }
+            active_ids |= self._resuming_chat_ids & open_ids
+            active = len(active_ids)
+            # Resolved per create, not read off the boot config — an admin who
+            # raises the cap in /admin/server-config must not have to restart the
+            # app (which kills every running conversation) to hand out the slot.
+            # See app/chat/config.concurrency_cap.
+            cap = concurrency_cap(self._config)
+            if active >= cap:
+                raise ConcurrencyCapHit(
+                    f"user {user_email} has {active} active sessions; cap = {cap}",
+                    active=active,
+                    cap=cap,
+                    # Sorted so the refusal names the same conversations in the
+                    # same order on a retry — a set's iteration order is not, and
+                    # a list that reshuffles between two identical refusals reads
+                    # as two different facts.
+                    session_ids=tuple(sorted(active_ids)),
+                )
         from app.chat.profile_context import profile_subject_is_exclusive
 
         if profile and profile_subject_id and profile_subject_is_exclusive(profile):

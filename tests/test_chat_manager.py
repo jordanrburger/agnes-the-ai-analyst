@@ -620,6 +620,35 @@ def test_concurrency_cap_reservation_closes_the_check_then_act_race(manager: Cha
     asyncio.run(_run())
 
 
+def test_create_session_sees_a_pending_resume_reservation(manager: ChatManager):
+    """Devin review follow-up on #2862 ("New conversations bypass pending
+    resume slots"): a resume reservation (the fix directly above this test)
+    closed resume-vs-resume races, but create_session read only
+    `session_counts_toward_cap` — blind to `_resuming_chat_ids` — and used
+    no lock, so a create could still slip into the same window a pending
+    resume was holding open. A reservation must count as taken from
+    create_session's side too."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    manager._config = dataclasses.replace(manager._config, concurrency_per_user=1)
+
+    async def _run():
+        idle = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, idle.id, "u@x", turn_id="t-1", turn_in_flight=False)
+        live = manager._live[idle.id]
+
+        reserved = await manager._enforce_concurrency_cap_on_resume("u@x", idle.id, live)
+        assert reserved is True
+        # The one slot (cap=1) is held by the pending reservation, not by
+        # any actually-running session — create_session must still refuse.
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        manager._release_resume_reservation(idle.id)
+
+    asyncio.run(_run())
+
+
 def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
     """The sweep fails CLOSED.
 
