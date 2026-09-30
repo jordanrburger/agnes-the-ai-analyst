@@ -128,6 +128,31 @@ When the document is agreed, set its lifecycle to **Final**: readers see a
 Final badge and new comments are no longer accepted. **Draft** is for work
 in progress.
 
+## Decisions
+
+Comments say what people think; **decisions** record what was decided. Open
+the **Decisions** card on the artifact's page to see them, newest first: each
+has an outcome (accepted, rejected or deferred), who decided and when, the
+version it belongs to and, when an Editor linked them, the comments it came
+from. Expand a row for the full statement and rationale. Everyone who can
+open the artifact sees decisions.
+
+An Editor records them with **Record a decision**, edits or deletes them in
+the expanded row, and can do so even after the artifact is Final, because a
+decision is a record beside the document and never changes it. To replace an
+earlier accepted decision, record the new one and pick the old one under
+*Replaces*: the old one stays on the page, marked **superseded**.
+
+A decision can cite the comments it came from. If you cannot see one of those
+comments (comments are private to their authors on some artifacts), the
+decision itself is still readable and that source shows as unavailable.
+
+**Suggest from a version** asks {{ brand }} to draft decisions from what
+changed in a version, its note and the comments resolved in it. The drafts are
+only suggestions: nothing is saved until an Editor chooses **Use this draft**,
+adjusts it and saves. The button is greyed out when the instance has no
+server-side model configured.
+
 ## Live data
 
 An artifact can include named queries that run against the data in
@@ -312,6 +337,9 @@ agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
+agnes artifact decision list <id>
+agnes artifact decision add <id> "Economy under 6 hours" --outcome accepted --decided-by CEO
+agnes artifact decision suggest <id> --version 4   # drafts only, saves nothing
 agnes artifact settings <id> --status final
 agnes artifact settings <id> --chat-question "What changed since last quarter?" \
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5

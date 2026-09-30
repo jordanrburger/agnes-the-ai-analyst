@@ -936,6 +936,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_pin_head",
     "artifact_comment_reply",
     "artifact_comment_delete",
+    "artifact_decisions",
+    "artifact_decision_add",
+    "artifact_decision_update",
+    "artifact_decision_delete",
+    "artifact_decision_suggest",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -8766,6 +8771,173 @@ def register_foundation_tools(
         return await _artifact_call(
             "delete", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
         )
+
+    @tool(read_only=True, title="List Artifact Decisions")
+    async def artifact_decisions(artifact_id: str) -> dict:
+        """List the decisions recorded on an artifact — the paper trail of what was decided.
+
+        Read it before proposing a change: a decision says what was accepted,
+        rejected or deferred, who decided, when and why. Every reader of the
+        artifact may list them.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "title", "statement", "rationale",
+        "outcome", "decided_by_name", "decided_at", "version_number",
+        "superseded", "superseded_by_id", "supersedes_id", "source_threads":
+        [{"available", "id", "label", "url"}], ...}], "may_manage"}``. A source
+        comment you may not see is ``{"available": false}``. Mirrors
+        ``GET /api/artifacts/{id}/decisions`` and ``agnes artifact decision list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/decisions")
+
+    @tool(read_only=False, title="Add Artifact Decision")
+    async def artifact_decision_add(
+        artifact_id: str,
+        title: str,
+        statement: str = "",
+        rationale: str = "",
+        outcome: Literal["accepted", "rejected", "deferred"] = "accepted",
+        decided_by_name: str | None = None,
+        decided_by_user_id: str | None = None,
+        decided_at: str | None = None,
+        version_number: int | None = None,
+        source_thread_ids: list[str] | None = None,
+        supersedes_id: str | None = None,
+    ) -> dict:
+        """Record a decision on an artifact — Editors only, also while it is final.
+
+        Args:
+            artifact_id:        The artifact's id, share id, or reader link.
+            title:              One line: what was decided.
+            statement:          Markdown: the decision itself.
+            rationale:          Markdown: why.
+            outcome:            ``"accepted"`` | ``"rejected"`` | ``"deferred"``.
+            decided_by_name:    Who decided, as text (e.g. ``"CEO"``).
+            decided_by_user_id: The deciding account, when there is one.
+            decided_at:         ISO 8601 date or timestamp; now when omitted.
+            version_number:     The version it belongs to.
+            source_thread_ids:  Comment threads it came from (``artifact_comments``).
+            supersedes_id:      The accepted decision this one replaces.
+
+        Returns the created decision. Mirrors ``POST /api/artifacts/{id}/decisions``
+        and ``agnes artifact decision add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {"title": title, "statement": statement, "rationale": rationale, "outcome": outcome}
+        optional = {
+            "decided_by_name": decided_by_name,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": source_thread_ids,
+            "supersedes_id": supersedes_id,
+        }
+        payload.update({k: v for k, v in optional.items() if v is not None})
+        return await _artifact_call("post", f"/api/artifacts/{_path_segment(artifact_id)}/decisions", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Decision")
+    async def artifact_decision_update(
+        artifact_id: str,
+        decision_id: str,
+        title: str | None = None,
+        statement: str | None = None,
+        rationale: str | None = None,
+        outcome: Literal["accepted", "rejected", "deferred"] | None = None,
+        decided_by_name: str | None = None,
+        decided_by_user_id: str | None = None,
+        decided_at: str | None = None,
+        version_number: int | None = None,
+        source_thread_ids: list[str] | None = None,
+        supersedes_id: str | None = None,
+    ) -> dict:
+        """Edit a decision, or supersede an older one by setting ``supersedes_id`` — Editors only.
+
+        Only the fields you pass change. Superseding marks the older accepted
+        decision as superseded; it stays on the record.
+
+        Args:
+            artifact_id:  The artifact's id, share id, or reader link.
+            decision_id:  The decision's ``id`` (from ``artifact_decisions``).
+            Other fields: as in ``artifact_decision_add``.
+
+        Returns the updated decision. Mirrors
+        ``PATCH /api/artifacts/{id}/decisions/{decision_id}`` and
+        ``agnes artifact decision update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        given = {
+            "title": title,
+            "statement": statement,
+            "rationale": rationale,
+            "outcome": outcome,
+            "decided_by_name": decided_by_name,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": source_thread_ids,
+            "supersedes_id": supersedes_id,
+        }
+        return await _artifact_call(
+            "patch",
+            f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}",
+            json={k: v for k, v in given.items() if v is not None},
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Decision")
+    async def artifact_decision_delete(artifact_id: str, decision_id: str) -> dict:
+        """Delete a decision — Editors only. A decision it superseded becomes current again.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            decision_id: The decision's ``id``.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/decisions/{decision_id}`` and
+        ``agnes artifact decision delete``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}"
+        )
+
+    @tool(read_only=False, title="Get Artifact Decision Suggestions")
+    async def artifact_decision_suggest(artifact_id: str, number: int | None = None) -> dict:
+        """Ask the server-side model to draft decisions for a version — Editors only.
+
+        Reads the diff to the previous version, the version note and the
+        comments resolved in it. Returns ``{version, drafts: [{title,
+        statement, rationale, outcome, source_thread_ids}]}`` and saves
+        NOTHING: show the drafts to the user, then record the ones they accept
+        with ``artifact_decision_add``. Errors: ``llm_not_configured``,
+        ``nothing_to_suggest``, ``llm_failed``, ``rate_limited``. Mirrors
+        ``POST /api/artifacts/{id}/versions/{n}/decision-suggestions`` and
+        ``agnes artifact decision suggest``.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            number:      The version; omit for the current head.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            if number is None:
+                head = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                _raise_for_status_with_detail(head)
+                number = head.json().get("head_version")
+                if number is None:
+                    raise ValueError("this artifact has no live version yet — pass `number` explicitly")
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}/decision-suggestions",
+                json={},
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True, title="List Artifact Webhooks")
     async def artifact_webhook_list(artifact_id: str) -> dict:
