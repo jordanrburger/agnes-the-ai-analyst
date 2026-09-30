@@ -602,8 +602,9 @@ _CONNECTION_SHOW_BODY = {
         "auth_kind": "oauth",
         "state": "sign_in_needed",
         "tools": [
-            {"name": "tracker_create_task", "description": "Create a task.", "mutating": True},
-            {"name": "tracker_list_tasks", "description": "", "mutating": False},
+            {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": True},
+            {"name": "tracker_delete_task", "description": "", "mutating": True, "allowed": False},
+            {"name": "tracker_list_tasks", "description": "", "mutating": False, "allowed": True},
         ],
     },
     "access": {
@@ -623,6 +624,7 @@ def test_show_lists_a_connections_tools_and_the_sign_in_step(monkeypatch):
     result = runner.invoke(app, ["library", "show", "mcp_source", "src_tracker"])
     assert result.exit_code == 0
     assert "tracker_create_task  (changes data)  Create a task." in result.stdout
+    assert "tracker_delete_task  (changes data, not allowed for your groups)" in result.stdout
     assert "tracker_list_tasks  (read-only)" in result.stdout
     assert "Sign in at /me/connections" in result.stdout
 

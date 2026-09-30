@@ -6,68 +6,75 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from src.db import get_system_db
-from src.repositories.mcp_sources import MCPSourceRepository
-from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
-from src.repositories.user_group_members import UserGroupMembersRepository
-from src.repositories.user_groups import UserGroupsRepository
+from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
+from src.repositories.tool_registry import PASSTHROUGH
 
 SHARED = "src_lib_shared"
 PERSONAL = "src_lib_personal"
 HIDDEN = "src_lib_hidden"
+WRITE_ONLY = "src_lib_writeonly"
 
 
-def _seed(member_id: str = "analyst1") -> None:
-    conn = get_system_db()
-    try:
-        sources = MCPSourceRepository(conn)
-        tools = ToolRegistryRepository(conn)
-        group = UserGroupsRepository(conn).create(name="lib-conn-grp", description=None)
-        UserGroupMembersRepository(conn).add_member(member_id, group["id"], source="system_seed")
+def _seed(member_id: str = "analyst1") -> str:
+    sources = mcp_sources_repo()
+    tools = tool_registry_repo()
+    group = user_groups_repo().create(name="lib-conn-grp", description=None)
+    user_group_members_repo().add_member(member_id, group["id"], source="system_seed")
 
-        sources.upsert(id=SHARED, name="Tracker", transport="http", url="https://tracker.example/mcp", scope="shared")
-        tools.upsert(
-            tool_id=f"{SHARED}.list_tasks",
-            source_id=SHARED,
-            original_name="list_tasks",
-            exposed_name="tracker_list_tasks",
-            mode=PASSTHROUGH,
-            description="List the tasks in a project.",
-            input_schema={"type": "object", "properties": {"project": {"type": "string"}}},
-        )
-        tools.upsert(
-            tool_id=f"{SHARED}.create_task",
-            source_id=SHARED,
-            original_name="create_task",
-            exposed_name="tracker_create_task",
-            mode=PASSTHROUGH,
-            description="Create a task.",
-            mutating=True,
-        )
-        tools.add_grant(f"{SHARED}.list_tasks", group["id"])
-        tools.add_grant(f"{SHARED}.create_task", group["id"])
+    sources.upsert(id=SHARED, name="Tracker", transport="http", url="https://tracker.example/mcp", scope="shared")
+    tools.upsert(
+        tool_id=f"{SHARED}.list_tasks",
+        source_id=SHARED,
+        original_name="list_tasks",
+        exposed_name="tracker_list_tasks",
+        mode=PASSTHROUGH,
+        description="List the tasks in a project.",
+        input_schema={"type": "object", "properties": {"project": {"type": "string"}}},
+    )
+    tools.upsert(
+        tool_id=f"{SHARED}.create_task",
+        source_id=SHARED,
+        original_name="create_task",
+        exposed_name="tracker_create_task",
+        mode=PASSTHROUGH,
+        description="Create a task.",
+        mutating=True,
+    )
+    tools.add_grant(f"{SHARED}.list_tasks", group["id"])
+    tools.add_grant(f"{SHARED}.create_task", group["id"])
 
-        sources.upsert(id=PERSONAL, name="Mailbox", transport="http", url="https://mail.example/mcp", scope="per_user")
-        tools.upsert(
-            tool_id=f"{PERSONAL}.search",
-            source_id=PERSONAL,
-            original_name="search",
-            exposed_name="mailbox_search",
-            mode=PASSTHROUGH,
-            description="Search your mail.",
-        )
-        tools.add_grant(f"{PERSONAL}.search", group["id"])
+    sources.upsert(id=PERSONAL, name="Mailbox", transport="http", url="https://mail.example/mcp", scope="per_user")
+    tools.upsert(
+        tool_id=f"{PERSONAL}.search",
+        source_id=PERSONAL,
+        original_name="search",
+        exposed_name="mailbox_search",
+        mode=PASSTHROUGH,
+        description="Search your mail.",
+    )
+    tools.add_grant(f"{PERSONAL}.search", group["id"])
 
-        sources.upsert(id=HIDDEN, name="Payroll", transport="http", url="https://pay.example/mcp", scope="shared")
-        tools.upsert(
-            tool_id=f"{HIDDEN}.salaries",
-            source_id=HIDDEN,
-            original_name="salaries",
-            exposed_name="payroll_salaries",
-            mode=PASSTHROUGH,
-        )
-    finally:
-        conn.close()
+    sources.upsert(id=HIDDEN, name="Payroll", transport="http", url="https://pay.example/mcp", scope="shared")
+    tools.upsert(
+        tool_id=f"{HIDDEN}.salaries",
+        source_id=HIDDEN,
+        original_name="salaries",
+        exposed_name="payroll_salaries",
+        mode=PASSTHROUGH,
+    )
+
+    sources.upsert(id=WRITE_ONLY, name="Ledger", transport="http", url="https://ledger.example/mcp", scope="shared")
+    tools.upsert(
+        tool_id=f"{WRITE_ONLY}.post_entry",
+        source_id=WRITE_ONLY,
+        original_name="post_entry",
+        exposed_name="ledger_post_entry",
+        mode=PASSTHROUGH,
+        description="Post a ledger entry.",
+        mutating=True,
+    )
+    tools.add_grant(f"{WRITE_ONLY}.post_entry", group["id"])
+    return group["id"]
 
 
 def _auth(token: str) -> dict:
@@ -128,7 +135,7 @@ def test_a_reachable_shared_source_is_a_member_row_with_no_actions(seeded_app):
     row = _connection_rows(_listing(seeded_app))[SHARED]
     assert row["key"] == f"mcp_source:{SHARED}"
     assert row["name"] == "Tracker"
-    assert row["description"] == "2 tools · Shared connection"
+    assert row["description"] == "1 tool · Shared connection"
     assert row["backing"] == {"service": "mcp", "type": "mcp_source"}
     assert row["detail_path"] == f"/connections/{SHARED}"
     assert row["connection"] == {"scope": "shared", "state": None, "connect_path": None}
@@ -208,9 +215,40 @@ def test_show_lists_the_tools_without_their_schemas(seeded_app):
     assert detail["scope"] == "shared"
     assert detail["state"] is None
     assert detail["tools"] == [
-        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True},
-        {"name": "tracker_list_tasks", "description": "List the tasks in a project.", "mutating": False},
+        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False},
+        {
+            "name": "tracker_list_tasks",
+            "description": "List the tasks in a project.",
+            "mutating": False,
+            "allowed": True,
+        },
     ]
+
+
+def test_a_source_whose_only_tools_need_a_write_grant_is_listed_once_writes_are_allowed(seeded_app):
+    group_id = _seed()
+    headers = _auth(seeded_app["analyst_token"])
+    assert WRITE_ONLY not in _connection_rows(_listing(seeded_app))
+    hidden = seeded_app["client"].get(f"/api/library/mcp_source/{WRITE_ONLY}", headers=headers)
+    assert hidden.status_code == 404
+
+    tool_registry_repo().add_grant(f"{WRITE_ONLY}.post_entry", group_id, allow_mutating=True)
+
+    row = _connection_rows(_listing(seeded_app))[WRITE_ONLY]
+    assert row["description"] == "1 tool · Shared connection"
+    shown = seeded_app["client"].get(f"/api/library/mcp_source/{WRITE_ONLY}", headers=headers)
+    assert shown.json()["detail"]["tools"] == [
+        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True}
+    ]
+
+
+def test_an_admin_may_call_every_tool(seeded_app):
+    _seed()
+    rows = _connection_rows(_listing(seeded_app, token_key="admin_token"))
+    assert {SHARED, PERSONAL, HIDDEN, WRITE_ONLY} <= set(rows)
+    assert rows[SHARED]["description"] == "2 tools · Shared connection"
+    shown = seeded_app["client"].get(f"/api/library/mcp_source/{SHARED}", headers=_auth(seeded_app["admin_token"]))
+    assert all(tool["allowed"] for tool in shown.json()["detail"]["tools"])
 
 
 def test_show_of_a_source_the_caller_cannot_reach_is_not_found(seeded_app):
@@ -281,8 +319,12 @@ def test_connection_page_lists_the_tools(seeded_app):
     assert "Tracker" in body
     assert "tracker_create_task" in body
     assert "Create a task." in body
-    assert "Can change data" in body
+    assert "Writes not allowed" in body
     assert "Read-only" in body
+    assert body.count("<div") == body.count("</div>")
+    as_admin = seeded_app["client"].get(f"/connections/{SHARED}", headers=_auth(seeded_app["admin_token"]))
+    assert "Can change data" in as_admin.text
+    assert "Writes not allowed" not in as_admin.text
     assert 'href="/library?section=mcp_source"' in body
 
 

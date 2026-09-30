@@ -336,7 +336,8 @@ _CONNECTION_STATE_LABELS = {
 def _mcp_source_row(source: dict, state: str | None) -> dict:
     tools = source["tools"]
     per_user = source["scope"] == "per_user"
-    count = f"{len(tools)} tool{'' if len(tools) == 1 else 's'}"
+    allowed = sum(1 for tool in tools if tool["allowed"])
+    count = f"{allowed} tool{'' if allowed == 1 else 's'}"
     status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
     created = source.get("created_at")
     row = _library_row_base(

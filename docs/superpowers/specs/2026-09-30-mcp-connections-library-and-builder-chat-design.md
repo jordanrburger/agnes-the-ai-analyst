@@ -72,7 +72,14 @@ and the call seam already share, so the Library cannot list a source whose
 tools a call would refuse. A restricted `AgentPrincipal` gets its own
 connection scope from the same function, with no extra code here.
 
-A source with no visible tool is not listed. An empty section is not
+A tool grant only makes a tool visible. A tool that changes data also needs
+a group whose grant allows writes, and the call gate refuses it otherwise.
+Each tool therefore carries `allowed`, computed with the call gate's own
+`check_mutating`, and a source is listed only when at least one of its tools
+is allowed. The row counts the allowed tools; the detail lists every visible
+tool and marks the ones that are not allowed.
+
+A source with no allowed tool is not listed. An empty section is not
 rendered. A failed read adds a `load_errors` entry for `mcp_source` and the
 rest of the page renders.
 
@@ -115,7 +122,7 @@ Every Library row needs a destination, and a row that says only "GitHub ·
   routes and a second segment under `/library/` would collide with them.
 - API and CLI: `_DETAIL_BUILDERS["mcp_source"]` points at a new payload
   function next to the passthrough listing, returning
-  `{id, name, scope, auth_kind, state, tools: [{name, description, mutating}]}`.
+  `{id, name, scope, auth_kind, state, tools: [{name, description, mutating, allowed}]}`.
   Tool input schemas are not included. The kind joins
   `_PRINCIPAL_SAFE_DETAIL_KINDS`, since the listing it reads already narrows
   a restricted principal.

@@ -43,6 +43,7 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
+    check_mutating,
     connection_scope_ids,
     credential_agent_id,
     enforce_passthrough_access,
@@ -157,16 +158,32 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
     return [t for t in rows if t.get("source_id") in allowed_sources]
 
 
+def _may_call(tool: dict[str, Any], *, is_admin: bool, group_ids: list[str]) -> bool:
+    try:
+        check_mutating(tool, is_admin=is_admin, group_ids=group_ids)
+    except MutatingNotAllowed:
+        return False
+    return True
+
+
 def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
+    authority = caller_authority(user)
+    group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
     tools_by_source: dict[str, list[dict[str, Any]]] = {}
-    for tool in _visible_passthrough_tools(user):
-        tools_by_source.setdefault(tool["source_id"], []).append(tool)
+    for tool in _visible_passthrough_tools(authority):
+        entry = {
+            "name": tool["exposed_name"],
+            "description": tool.get("description") or "",
+            "mutating": bool(tool.get("mutating")),
+            "allowed": _may_call(tool, is_admin=authority.is_admin, group_ids=group_ids),
+        }
+        tools_by_source.setdefault(tool["source_id"], []).append(entry)
     if not tools_by_source:
         return []
     sources: list[dict[str, Any]] = []
     for row in mcp_sources_repo().list_all(enabled_only=True):
-        tools = tools_by_source.get(row["id"])
-        if not tools:
+        tools = tools_by_source.get(row["id"]) or []
+        if not any(tool["allowed"] for tool in tools):
             continue
         per_user = (row.get("scope") or "shared").lower() == "per_user"
         auth_kind = None
@@ -179,17 +196,7 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
                 "scope": "per_user" if per_user else "shared",
                 "auth_kind": auth_kind,
                 "created_at": row.get("created_at"),
-                "tools": sorted(
-                    (
-                        {
-                            "name": tool["exposed_name"],
-                            "description": tool.get("description") or "",
-                            "mutating": bool(tool.get("mutating")),
-                        }
-                        for tool in tools
-                    ),
-                    key=lambda tool: tool["name"],
-                ),
+                "tools": sorted(tools, key=lambda tool: tool["name"]),
             }
         )
     return sources

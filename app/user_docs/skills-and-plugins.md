@@ -64,7 +64,8 @@ The [Library](/library) also lists the **connections** your agents can use:
 other systems your admins have linked to {{ brand }}, such as a ticket
 tracker or a document store. Each connection brings a set of tools, and
 opening its row shows them and marks the ones that can change data in that
-system.
+system. A tool marked **Writes not allowed** is one your agents cannot call
+until an admin allows writes for one of your groups.
 
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.

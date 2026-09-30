@@ -5378,8 +5378,9 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   the caller signs in, and both are `null` for a shared source (and `state`
   for a restricted principal, which has no sign-in of its own). Such a row
   is always a member with no membership action: it lists an MCP source the
-  caller has at least one visible passthrough tool on, which an admin
-  grants. `load_errors` is additive: a
+  caller has at least one passthrough tool on that they may actually call,
+  which an admin grants. A source whose only granted tools change data,
+  while none of the caller's groups is allowed to write, is not listed. `load_errors` is additive: a
   non-empty list means one or more sections failed to enumerate and the
   response is genuinely partial, not wrong. `counts.knowledge`/
   `.capabilities`/`.in_stack` are computed over the caller's WHOLE
@@ -5411,7 +5412,9 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
   with per-table `sync_state`/`last_synced_at` and sync state, a hosted
   app's state and URL, a connection's `scope`, `auth_kind`, `state` and
-  `tools: [{name, description, mutating}]`, and so on — spec §3.3) via each
+  `tools: [{name, description, mutating, allowed}]` (`allowed` is `false`
+  for a tool that changes data when no group of the caller is allowed to
+  write, by the same check the call gate runs), and so on — spec §3.3) via each
   kind's own existing
   detail builder, never a second projection of the same row. `item_id` uses
   a path converter because a plugin id is `<marketplace_id>/<plugin_name>`

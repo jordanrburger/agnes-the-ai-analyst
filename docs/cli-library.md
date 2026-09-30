@@ -87,8 +87,9 @@ Prints the row's name, description, owner, sharing and access state, plus
 its kind-specific detail fields (a plugin's version and inner skills/agents,
 a data package's tables and sync state, a hosted app's URL, and so on).
 For a connection (`mcp_source`) it lists every tool by name, marked
-`read-only` or `changes data`, and says where to sign in when the connection
-runs on your own sign-in and you have not signed in yet.
+`read-only` or `changes data` (with `not allowed for your groups` when an
+admin has not allowed writes for you), and says where to sign in when the
+connection runs on your own sign-in and you have not signed in yet.
 `--json` prints `{row, detail, access}` verbatim — `access.actions` is what
 tells you whether `library add`/`library remove` would work on this row, and
 why not when they wouldn't.
