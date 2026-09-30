@@ -11,6 +11,7 @@ import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -242,21 +243,24 @@ def _hold_at(manager: ChatManager, chat_id: str, user_email: str, **live_kwargs)
     """Like the `_hold` helpers above, but lets the caller set the
     turn-lifecycle fields `session_counts_toward_cap` reads (`turn_id`,
     `turn_in_flight`, `pending_questions`, `pending_approvals`) instead of
-    leaving them at their brand-new defaults."""
+    leaving them at their brand-new defaults — or override any other field
+    (e.g. `handle`, for a test that goes on to call `send_user_message`,
+    which refuses `SessionNotFound` for `handle=None`)."""
     from datetime import datetime
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
 
-    manager._live[chat_id] = LiveSession(
-        chat_id=chat_id,
-        user_email=user_email,
-        state=SessionState.ACTIVE,
-        handle=None,
-        started_at=datetime.now(UTC),
-        last_activity=datetime.now(UTC),
-        **live_kwargs,
-    )
+    defaults = {
+        "chat_id": chat_id,
+        "user_email": user_email,
+        "state": SessionState.ACTIVE,
+        "handle": None,
+        "started_at": datetime.now(UTC),
+        "last_activity": datetime.now(UTC),
+    }
+    defaults.update(live_kwargs)
+    manager._live[chat_id] = LiveSession(**defaults)
 
 
 def test_a_finished_conversation_does_not_count_toward_the_cap(manager: ChatManager):
@@ -421,10 +425,15 @@ def test_last_turn_marker_is_none_for_a_session_with_no_messages(manager: ChatMa
     asyncio.run(_run())
 
 
-def test_last_turn_marker_reuses_the_persisted_turn_id(manager: ChatManager):
+def test_last_turn_marker_reuses_the_persisted_turn_id(manager: ChatManager, monkeypatch):
+    """Where a backend keeps the column (Postgres — this fixture's own
+    DuckDB repo has none, matching the frozen A3 backend's real behavior
+    below), the real ``turn_id`` wins over the message-id fallback."""
+
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        manager._repo.append_message(session_id=s.id, role="user", content="hi", turn_id="t-abc")
+        msg = SimpleNamespace(turn_id="t-abc", id="msg-should-not-be-used")
+        monkeypatch.setattr(manager._repo, "list_recent_messages", lambda *a, **kw: [msg])
         assert manager._last_turn_marker(s.id) == "t-abc"
 
     asyncio.run(_run())
@@ -466,7 +475,13 @@ def test_resume_from_row_seeds_turn_id_so_a_reconnected_idle_session_does_not_co
         manager._provider.resume = AsyncMock(return_value=FakeHandle())
         live = await manager._resume_from_row(row)
         assert live is not None
-        assert live.turn_id == "t-old"
+        # Not asserted as the literal "t-old": this fixture's DuckDB repo has
+        # no turn_id column at all (A3 — see _last_turn_marker's docstring),
+        # so the real seeded value here is the assistant message's own id,
+        # exactly like test_last_turn_marker_falls_back_to_the_message_id_
+        # without_a_turn_id. What matters for THIS bug is that it is seeded
+        # at all — non-None is what stops the "never turned" misread.
+        assert live.turn_id is not None
         # A resumed session that answered its last turn is idle by
         # derive_state() (no pending, no turn in flight) — must not count.
         from app.chat.session_status import session_counts_toward_cap
@@ -563,6 +578,44 @@ def test_deliver_question_answer_dismissal_is_exempt_from_the_cap(manager: ChatM
 
         delivery = await manager.deliver_question_answer(waiting.id, "q1", dismissed=True, sender_email="u@x")
         assert delivery.reason != "concurrency_cap"
+
+    asyncio.run(_run())
+
+
+def test_concurrency_cap_reservation_closes_the_check_then_act_race(manager: ChatManager):
+    """Devin review on #2862 ("Concurrent resumes exceed conversation
+    cap"): checking the cap and then, several `await`s later, actually
+    starting the turn is a check-then-act race — two concurrent resumes for
+    two different idle sessions of the SAME user could each observe the
+    same "one slot free" snapshot and both proceed. Proven directly: a
+    SECOND idle session's resume is refused while the FIRST's reservation
+    is still outstanding, even though NEITHER has actually started running
+    yet (turn_in_flight is still False on both) — exactly the window the
+    old bare `session_counts_toward_cap` check got wrong."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    manager._config = dataclasses.replace(manager._config, concurrency_per_user=1)
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, a.id, "u@x", turn_id="t-a", turn_in_flight=False)
+        b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold_at(manager, b.id, "u@x", turn_id="t-b", turn_in_flight=False)
+        live_a = manager._live[a.id]
+        live_b = manager._live[b.id]
+
+        reserved_a = await manager._enforce_concurrency_cap_on_resume("u@x", a.id, live_a)
+        assert reserved_a is True
+        with pytest.raises(ConcurrencyCapHit):
+            await manager._enforce_concurrency_cap_on_resume("u@x", b.id, live_b)
+
+        # Releasing A's reservation (its resume failed, or its turn started
+        # and turn_in_flight now does the counting instead) frees the slot
+        # A was holding — B can take it.
+        manager._release_resume_reservation(a.id)
+        reserved_b = await manager._enforce_concurrency_cap_on_resume("u@x", b.id, live_b)
+        assert reserved_b is True
+        manager._release_resume_reservation(b.id)
 
     asyncio.run(_run())
 

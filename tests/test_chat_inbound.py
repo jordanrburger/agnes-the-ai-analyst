@@ -937,6 +937,55 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_forwarded_send_enforces_concurrency_cap_before_persist(self, two_gateways, monkeypatch):
+        """Devin review on #2862 ("Forwarded messages bypass conversation
+        cap"): a message for a session hosted on ANOTHER gateway took
+        send_user_message's forward branch straight to
+        produce_inbound_user_message with no cap check at all — the owning
+        gateway's _inbound_consumer_loop then delivered it regardless,
+        letting a sender exceed their cap purely by sending through a
+        replica that doesn't own the idle session. enforce_concurrency_cap_
+        on_resume (the module-level twin used by that forwarding path) must
+        refuse it BEFORE the row is persisted, exactly like the direct-owner
+        path's own check."""
+        from app.chat.manager import ConcurrencyCapHit
+        from app.chat.session_status import build_status, publish_session_status
+
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat1, _h1 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat1, "keep me running")
+            chat2, _h2 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat2, "keep me running too")
+            # A third, already-turned session that has since gone idle —
+            # cap-exempt, and exactly the state a forwarded resume must
+            # still be checked against. Published explicitly (mirroring what
+            # a real turn's close does via _publish_status) so the
+            # cross-replica status snapshot genuinely says "idle" rather
+            # than leaving the last-published "running" from its own turn.
+            chat3, _h3 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat3, "one turn, then idle")
+            live3 = mgr_a._live[chat3]
+            live3.turn_in_flight = False
+            publish_session_status("u@x", build_status(live3, outcome="completed"))
+            assert mgr_a.active_count_for_user("u@x") == 2
+
+            _as_gateway(monkeypatch, "gw-b")
+            before = len(mgr_b._repo.list_recent_messages(chat3, limit=10))
+            with pytest.raises(ConcurrencyCapHit):
+                await mgr_b.send_user_message(chat3, "resume me from gw-b")
+            after = len(mgr_b._repo.list_recent_messages(chat3, limit=10))
+            assert after == before, "refused before persist -- no new row from the forwarded send"
+
+            _as_gateway(monkeypatch, "gw-a")
+            await mgr_a.kill(chat1, reason="test_done")
+            await mgr_a.kill(chat2, reason="test_done")
+            await mgr_a.kill(chat3, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_inbound_consumer_task_started_and_cancelled_on_kill(self, two_gateways, monkeypatch):
         mgr_a, _mgr_b = two_gateways
 
