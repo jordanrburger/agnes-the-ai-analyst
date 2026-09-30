@@ -142,6 +142,7 @@
     var chipEls = o.chip || {};
     var frame = o.frame || null;
     var current = null;
+    var loaded = false;
     var generation = 0;
     var chipExpanded = false;
 
@@ -223,6 +224,7 @@
       var data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.type === "agnes-artifact-embed-gate") {
+        loaded = false;
         setStatus(data.reason === "password"
           ? "This artifact is password-protected. Open it once on the reader host to unlock it, then show it here again."
           : "Open the artifact once on the reader host to sign in there, then show it here again.");
@@ -252,6 +254,7 @@
       var gen = ++generation;
       var t = target && typeof target === "object" ? target : null;
       current = t;
+      loaded = false;
       freshFrame();
       panel.setMode(DEFAULT_MODE);
       syncModeBox();
@@ -295,6 +298,7 @@
             hardenFrame(frame);
             frame.hidden = false;
             frame.setAttribute("src", frameUrl(t, code_));
+            loaded = true;
             return true;
           });
         }, function () {
@@ -315,12 +319,13 @@
     function canRestore(entry) {
       if (!entry || !entry.staged || !entry.wire || !current) return false;
       var tgt = entry.wire.target || {};
-      return tgt.artifact === current.ref && tgt.version === current.version && !panel.staged();
+      return loaded && tgt.artifact === current.ref && tgt.version === current.version && !panel.staged();
     }
 
     function hide() {
       generation++;
       current = null;
+      loaded = false;
       freshFrame();
       if (frame) frame.hidden = true;
       panel.setMode(DEFAULT_MODE);

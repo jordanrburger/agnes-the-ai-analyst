@@ -53,6 +53,7 @@ dockEl.appendChild(mk('iframe', 'chat-artifact-dock-frame'));
 ['chat-artifact-dock-status', 'chat-artifact-dock-title', 'chat-artifact-selection-label', 'chat-artifact-selection-text', 'chat-artifact-selection-full'].forEach((id) => mk('span', id));
 ['chat-artifact-dock-close', 'chat-subject-dock', 'chat-subject-new', 'chat-subject-legacy', 'chat-artifact-selection-more', 'chat-artifact-selection-clear'].forEach((id) => mk('button', id));
 mk('fieldset', 'chat-artifact-dock-mode');
+mk('p', 'chat-legacy-companion');
 mk('div', 'chat-artifact-selection');
 const bodyClasses = new Set();
 const document = { body: { dataset: { artifactReaderOrigin: 'https://reader.example.com' }, classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } }, createElement: (t) => new El(t) };
@@ -124,6 +125,7 @@ r.bound = { hidden: $('chat-artifact-dock').hidden, mint: mints[0], open: bodyCl
   src: $('chat-artifact-dock-frame').getAttribute('src') };
 _syncArtifactDock(SUBJECT); await tick();
 r.resyncMints = mints.length;
+currentChatId = null;
 _syncArtifactDock(null); await tick();
 r.reset = { hidden: $('chat-artifact-dock').hidden, open: bodyClasses.has('chat-artifact-dock-open') };
 console.log(JSON.stringify(r));
@@ -551,3 +553,62 @@ console.log(JSON.stringify({ posts, during, href: window.location.href || null }
 """
     )
     assert out == {"posts": 1, "during": True, "href": "/chat?session=copy-1"}
+
+
+def test_a_legacy_companion_keeps_its_action_when_its_subject_did_not_resolve():
+    out = _node(
+        """
+const row = Object.assign({}, COMPANION, { subject: null });
+_sessionsCache = [row]; currentChatId = 'k1';
+_syncSubjectLineStub(null);
+const shown = { button: !$('chat-subject-legacy').hidden, line: !$('chat-legacy-companion').hidden };
+_sessionsCache = [BOUND]; currentChatId = 'b1';
+_syncArtifactDock(SUBJECT);
+console.log(JSON.stringify({ shown, boundLine: $('chat-legacy-companion').hidden, boundButton: $('chat-subject-legacy').hidden }));
+""",
+        extra="function _syncSubjectLineStub(subject) { _syncArtifactDock(subject); }",
+    )
+    assert out == {"shown": {"button": True, "line": True}, "boundLine": True, "boundButton": True}
+
+
+def test_new_conversation_starts_once_while_a_create_is_in_flight():
+    out = _node(
+        """
+let release;
+newChat = (slug, ref, opts) => { calls.push(['newChat', slug, ref, opts || null]); return new Promise((r) => { release = r; }); };
+_sessionsCache = [BOUND]; currentChatId = 'b1';
+_syncArtifactDock(SUBJECT);
+const btn = $('chat-subject-new');
+btn.listeners.click[0]();
+const disabledDuring = btn.disabled === true;
+btn.listeners.click[0]();
+await tick();
+release('new-1'); await tick(); await tick();
+const enabledAfter = btn.disabled === false;
+newChat = () => { calls.push(['newChat-fail']); return Promise.reject(Object.assign(new Error('x'), { status: 429 })); };
+btn.listeners.click[0]();
+await tick(); await tick();
+console.log(JSON.stringify({ disabledDuring, enabledAfter, enabledAfterFailure: btn.disabled === false,
+  created: calls.filter((c) => c[0].startsWith('newChat')).length, toasts }));
+"""
+    )
+    assert out["disabledDuring"] is True and out["enabledAfter"] is True and out["enabledAfterFailure"] is True
+    assert out["created"] == 2
+    assert out["toasts"] == [["could not start", "error"]]
+
+
+def test_a_missing_subject_on_refresh_keeps_the_dock_and_its_selection_for_the_same_bound_chat():
+    out = _node(
+        """
+_sessionsCache = [BOUND]; currentChatId = 'b1';
+_syncArtifactDock(SUBJECT); await tick();
+_artifactDock.handleMessage({ source: $('chat-artifact-dock-frame').contentWindow, origin: 'null', data: { type: 'ask-select', exact: 'grew 12 %' } });
+_syncArtifactDock(null); await tick();
+const kept = { open: !$('chat-artifact-dock').hidden, staged: !!_artifactDock.staged(), mints: mints.length };
+_sessionsCache = [UNBOUND]; currentChatId = 'u1';
+_syncArtifactDock(null); await tick();
+console.log(JSON.stringify({ kept, closedOnSwitch: $('chat-artifact-dock').hidden, stagedAfterSwitch: _artifactDock.staged() }));
+"""
+    )
+    assert out["kept"] == {"open": True, "staged": True, "mints": 1}
+    assert out["closedOnSwitch"] is True and out["stagedAfterSwitch"] is None

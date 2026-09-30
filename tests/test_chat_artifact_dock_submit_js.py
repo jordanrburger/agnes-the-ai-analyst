@@ -233,3 +233,39 @@ const sel = {json.dumps(SELECTION)};
     assert got["whileStaged"] is False and got["otherVersion"] is False
     assert got["copy"] == "You cannot use a selection from that artifact with your access, so it was not sent."
     assert got["fallback"] == "The selection could not be sent."
+
+
+@pytest.mark.parametrize("failure", ["mint", "gate"])
+def test_restore_needs_the_version_actually_open_in_the_dock(failure):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    panel = (ROOT / "app" / "web" / "static" / "js" / "artifact_selection_panel.js").read_text()
+    mint_ok = "true" if failure == "gate" else "false"
+    script = (
+        "global.window = global;\n"
+        + "Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isActive: true } }, configurable: true, writable: true });\n"
+        + panel
+        + DOCK_JS.read_text()
+        + f"""
+const mkFrame = () => ({{ attrs: {{}}, parentNode: null, contentWindow: {{ postMessage() {{}} }}, setAttribute(k, v) {{ this.attrs[k] = v; }}, getAttribute(k) {{ return this.attrs[k] || null; }}, removeAttribute(k) {{ delete this.attrs[k]; }}, cloneNode() {{ return mkFrame(); }} }});
+let ok = {mint_ok};
+const dock = window.ArtifactDock.create({{ frame: mkFrame(), listen: false, readerOrigin: 'https://reader.example.com',
+  fetch: () => Promise.resolve(ok ? {{ ok: true, status: 201, json: () => Promise.resolve({{ codes: {{ '3': 'c' }} }}) }} : {{ ok: false, status: 404, json: () => Promise.resolve({{ detail: {{ error: 'version_not_found' }} }}) }}) }});
+const sel = {json.dumps(SELECTION)};
+const T = {{ ref: 'shr_q3', version: 3, title: 'Q3', url: 'https://reader.example.com/p/shr_q3' }};
+(async () => {{
+  await dock.show(T);
+  if ({json.dumps(failure)} === 'gate') dock.handleMessage({{ source: dock.frame().contentWindow, origin: 'null', data: {{ type: 'agnes-artifact-embed-gate', reason: 'password' }} }});
+  const failed = dock.canRestore(sel);
+  const restored = dock.restore(sel);
+  ok = true;
+  await dock.show(T);
+  console.log(JSON.stringify({{ failed, restored, afterReopen: dock.canRestore(sel) }}));
+}})();
+"""
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert got == {"failed": False, "restored": False, "afterReopen": True}

@@ -1578,8 +1578,11 @@ function _legacyCompanionMeta() {
 }
 
 function _syncLegacyCompanionButton() {
+  const legacy = !_legacyCompanionMeta();
   const btn = $("chat-subject-legacy");
-  if (btn) btn.hidden = !_legacyCompanionMeta();
+  if (btn) btn.hidden = legacy;
+  const line = $("chat-legacy-companion");
+  if (line) line.hidden = legacy;
 }
 
 function _errorCode(err) {
@@ -1613,13 +1616,25 @@ function _continueLegacyCompanionInNewChat() {
     });
 }
 
+let _newBoundConversationPending = null;
+
 function _startNewBoundArtifactConversation() {
+  if (_newBoundConversationPending) return _newBoundConversationPending;
   const meta = _boundDiscussMeta();
   const target = meta && meta.subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(meta.subject) : null;
-  if (!target) return;
-  Promise.resolve(newChat(null, target.ref, { ask: true })).catch((err) => {
-    if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
-  });
+  if (!target) return null;
+  const btn = $("chat-subject-new");
+  if (btn) btn.disabled = true;
+  _newBoundConversationPending = Promise.resolve()
+    .then(() => newChat(null, target.ref, { ask: true }))
+    .catch((err) => {
+      if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
+    })
+    .finally(() => {
+      _newBoundConversationPending = null;
+      if (btn) btn.disabled = false;
+    });
+  return _newBoundConversationPending;
 }
 
 function _syncArtifactDock(subject) {
@@ -1627,6 +1642,10 @@ function _syncArtifactDock(subject) {
   _syncLegacyCompanionButton();
   if (!_artifactDock) return;
   const bound = _artifactDockAvailable() && subject && subject.kind === "artifact";
+  if (!bound && !subject && _artifactDockAvailable() && _dockChatId === currentChatId) {
+    _setArtifactDockOpen(!_dockDismissed);
+    return;
+  }
   if (!bound) {
     if (_dockChatId !== null || !$("chat-artifact-dock").hidden) {
       _dockChatId = null;
