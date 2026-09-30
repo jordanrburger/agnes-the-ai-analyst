@@ -32,6 +32,11 @@ class FakeDesignSystemsRepo:
         return []
 
 
+class FakeDecisionsRepo:
+    def list(self, artifact_id):
+        return []
+
+
 @pytest.fixture
 def fake_repo() -> FakeArtifactsRepo:
     return FakeArtifactsRepo()
@@ -59,7 +64,9 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
     from app.instance_config import artifacts_limits
     from src.artifacts.service import ArtifactsService
 
-    return ArtifactsService(
+    from src.artifacts.decisions import Decisions
+
+    service = ArtifactsService(
         repo=fake_repo,
         comments_repo=fake_comments_repo,
         store=FakeObjectStore(),
@@ -67,6 +74,8 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
         config=fake_config,
         design_systems_repo=FakeDesignSystemsRepo(),
     )
+    service._decisions = Decisions(service, FakeDecisionsRepo())
+    return service
 
 
 @pytest.fixture
@@ -2250,3 +2259,14 @@ def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
     assert [_owner_matches(q, n, e) for q, n, e in cases] == [
         True, True, True, True, True, False, False, True, False, False, True, True, True, True, True, True,
     ]  # fmt: skip
+
+
+def test_search_page_offers_and_keeps_best_match_sort(web_client, owner_headers, fake_service):
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?q=owned", headers=owner_headers).text
+    assert '<option value="relevance" selected>Best match</option>' in text
+    explicit = web_client.get("/artifacts?q=owned&sort=updated", headers=owner_headers).text
+    assert '<option value="updated" selected>Recently updated</option>' in explicit
+    assert 'value="relevance"' in explicit
+    plain = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'value="relevance"' not in plain

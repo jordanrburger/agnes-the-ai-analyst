@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
@@ -42,6 +42,7 @@ from app.api.artifacts_models import (
     ArtifactCommentReply,
     ArtifactCommentsResponse,
     ArtifactCommentThread,
+    ArtifactMentionablePeopleResponse,
 )
 from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
@@ -72,12 +73,20 @@ class CommentCreate(BaseModel):
         default=None, description="The version it is about; required with a selector, the head otherwise."
     )
     title: str | None = Field(default=None, max_length=200, description="A one-line label (document comments).")
+    mentions: list[str] | None = Field(
+        default=None,
+        description="People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
+    )
 
 
 class ReplyCreate(BaseModel):
     # The service's own reply limit (``validate_body``), shared with the reader
     # host's reply form, so the two surfaces can never disagree again.
     body: str = Field(max_length=_MAX_REPLY_CHARS)
+    mentions: list[str] | None = Field(
+        default=None,
+        description="People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).",
+    )
 
 
 class CommentStatusUpdate(BaseModel):
@@ -130,6 +139,28 @@ def list_comments(
     return out
 
 
+@router.get(
+    "/{artifact_id}/comments/mentionable",
+    response_model=ArtifactMentionablePeopleResponse,
+    response_model_exclude_unset=True,
+)
+def mentionable_people(
+    q: str = Query(..., min_length=1, max_length=64),
+    thread: str | None = Query(default=None, max_length=64),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """People matching ``q`` who can read ``thread`` (or a new thread). Backs the ``@`` autocomplete."""
+    user, pub, level = ctx
+    try:
+        people = svc.mentionable_people(
+            actor=_actor(user, level=level), artifact_id=pub["id"], query=q, thread_id=thread
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return {"data": people}
+
+
 @router.post(
     "/{artifact_id}/comments", status_code=201, response_model=ArtifactCommentThread, response_model_exclude_unset=True
 )
@@ -143,6 +174,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
             selector=body.selector,
             version_number=body.version,
             title=body.title,
+            mentions=body.mentions,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -157,6 +189,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
             "kind": thread["kind"],
             "version": thread["version_number"],
             "bytes": len(body.body.encode("utf-8")),
+            "mentions": len(thread.get("mentions") or []),
         },
     )
     # Where it landed, by title and link: an agent confirming "thread pct_…"
@@ -192,11 +225,20 @@ def reply_to_thread(
 ) -> dict:
     user, pub, level = ctx
     try:
-        reply = svc.reply(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id, body=body.body)
+        reply = svc.reply(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            thread_id=thread_id,
+            body=body.body,
+            mentions=body.mentions,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
-        user_id=human_id(user), action="artifact.comment.reply", resource=pub["id"], params={"thread_id": thread_id}
+        user_id=human_id(user),
+        action="artifact.comment.reply",
+        resource=pub["id"],
+        params={"thread_id": thread_id, "mentions": len(reply.get("mentions") or [])},
     )
     # Where it landed: the head's review page focused on the thread (the
     # composer there posts to the head, so the link never opens an older
@@ -204,7 +246,7 @@ def reply_to_thread(
     return {
         **reply,
         "artifact_title": pub.get("title"),
-        "url": svc.comment_url(pub, thread_id),
+        "url": svc.comment_url(pub, thread_id, reply["id"]),
     }
 
 

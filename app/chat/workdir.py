@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -402,6 +403,53 @@ def user_uploads_dir(user_email: str) -> Path:
     from app.utils import get_data_dir
 
     return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
+
+
+CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
+
+def session_dir_for(user_email: str, chat_id: str) -> Path:
+    from app.utils import get_data_dir
+
+    if not isinstance(chat_id, str) or not CHAT_ID_RE.match(chat_id):
+        raise ValueError("invalid chat id")
+    root = (get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions").resolve()
+    target = (root / chat_id).resolve()
+    if target.parent != root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
+
+
+_PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+
+
+SESSION_UPLOADS_LINKED = "linked"
+SESSION_UPLOADS_NO_SESSION = "no_session"
+
+
+def link_session_uploads(user_email: str, chat_id: str, names: list[str]) -> str:
+    for name in names:
+        if not isinstance(name, str) or not _PLAIN_UPLOAD_NAME_RE.match(name):
+            raise ValueError("invalid upload name")
+    sdir = session_dir_for(user_email, chat_id)
+    if sdir.is_symlink():
+        raise OSError("the session dir is a symlink")
+    if not sdir.exists():
+        return SESSION_UPLOADS_NO_SESSION
+    if not sdir.is_dir():
+        raise OSError("the session dir is not a directory")
+    target_dir = sdir / UPLOADS_DIRNAME
+    if target_dir.is_symlink() or not target_dir.is_dir():
+        raise OSError("the session uploads entry is not a directory")
+    if target_dir.resolve().parent != sdir:
+        raise OSError("the session uploads entry escapes the session dir")
+    src_dir = user_uploads_dir(user_email)
+    for name in names:
+        src = src_dir / name
+        if src.is_symlink() or not src.is_file():
+            raise OSError("the staged upload is not a regular file")
+        os.link(src, target_dir / name)
+    return SESSION_UPLOADS_LINKED
 
 
 class WorkdirManager:

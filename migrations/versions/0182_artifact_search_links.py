@@ -1,25 +1,7 @@
-"""artifacts — full-text search index and links between artifacts.
-
-``artifact_search_index`` holds, per artifact, the searchable text of its HEAD
-version (title, summary, keywords and the document body) as a ``tsvector`` the
-list search ranks against, plus the body itself for result snippets.
-``version_number`` records which version the row was built from, so a head
-change makes the row stale and the ``artifacts-index`` job rebuilds it. The
-table is filled by that job, never by this migration: a body lives in object
-storage, which a schema step must not read.
-
-``artifact_links`` relates two artifacts. ``kind = 'reference'`` is detected
-from the links inside the source's head version (``source_version`` says
-which); ``kind = 'related'`` is added by hand (``created_by``).
-
-Every FK cascades: purging an artifact drops its index row and its links.
-
-PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
-``_vN_to_v(N+1)`` in ``src/db.py``.
+"""Artifact full-text search index and links between artifacts.
 
 Revision ID: 0182_artifact_search_links
-Revises: 0179_agent_runs_attention_tool
-Create Date: 2026-09-30
+Revises: 0181_artifact_comment_mentions
 """
 
 from __future__ import annotations
@@ -31,7 +13,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import TSVECTOR
 
 revision: str = "0182_artifact_search_links"
-down_revision: str | None = "0179_agent_runs_attention_tool"
+down_revision: str | None = "0181_artifact_comment_mentions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -73,6 +73,7 @@ __all__ = [
     "SELECTION_MAX_CONTEXT",
     "SELECTION_MAX_EXACT",
     "GroundedSelection",
+    "PendingSelection",
     "Selection",
     "SelectionRefused",
     "SelectionTarget",
@@ -80,6 +81,7 @@ __all__ = [
     "compose_user_text",
     "ground_selection",
     "parse_selection",
+    "prepare_selection",
     "question_of",
     "render_grounded",
     "resolve_selection_target",
@@ -418,37 +420,53 @@ def resolve_selection_target(session: Any, user: Any, raw_target: Any) -> Select
     return _docked_target(user, ref, version)
 
 
-def compose_user_text(session: Any, user: Any, raw_selection: Any, text: str) -> tuple[str, Any]:
-    """What the WS route persists for one ``user_msg`` frame: ``text`` as
-    is when the frame carried no ``selection``; otherwise the grounded block
-    ahead of it, paired with the grounded object (a
-    :class:`GroundedSelection` or a ``GroundedRich``; both answer
-    ``audit_params(session_id)`` with counts and lengths only). Raises
-    :class:`SelectionRefused` (not an artifact-bound session, bad shape, a
-    docked target the sender may not use) or :class:`CompanionRefused` (the
-    stored binding is malformed, or the conversation's own artifact may no
-    longer be read). Synchronous: artifact and object-store reads, and for
-    a pick/region the image files — call it off the event loop."""
+@dataclasses.dataclass(frozen=True)
+class PendingSelection:
+    text: str
+    grounded: Any = None
+
+    @property
+    def carries_images(self) -> bool:
+        sel = getattr(self.grounded, "selection", None)
+        return bool(getattr(sel, "images", ()))
+
+    def finish(self, *, staging: Any = None, wrap: Any = None) -> tuple[str, Any]:
+        def _identity(body: str) -> str:
+            return body
+
+        outer = wrap if callable(wrap) else _identity
+        if self.grounded is None:
+            return outer(self.text), None
+        if isinstance(self.grounded, GroundedSelection):
+            return outer(render_grounded(self.grounded, self.text)), self.grounded
+        from app.chat.artifact_selection_rich import finish_rich
+
+        return finish_rich(self.grounded, self.text, staging=staging, wrap=outer)
+
+
+def prepare_selection(session: Any, user: Any, raw_selection: Any, text: str) -> PendingSelection:
     if raw_selection is None:
-        return text, None
+        return PendingSelection(text=text)
     if not is_artifact_bound(session):
         raise SelectionRefused("selection_unsupported")
     raw_target = None
     if isinstance(raw_selection, dict) and "target" in raw_selection:
         raw_target = raw_selection["target"]
         raw_selection = {k: v for k, v in raw_selection.items() if k != "target"}
-    # ``kind`` picks the parser: ``pick``/``region`` (phase 3) have their
-    # own module; ``text`` is this one, and its absence means ``text`` too
-    # (the phase-2 page sends the bare ``{exact, prefix, suffix}``). The
-    # shape is checked before any read.
     if isinstance(raw_selection, dict) and raw_selection.get("kind") in ("pick", "region"):
-        from app.chat.artifact_selection_rich import compose_rich, parse_rich_selection
+        from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
 
         rich = parse_rich_selection(raw_selection)
-        return compose_rich(session, user, rich, text, target=resolve_selection_target(session, user, raw_target))
+        target = resolve_selection_target(session, user, raw_target)
+        return PendingSelection(text=text, grounded=ground_rich(user, target, rich))
     if isinstance(raw_selection, dict) and raw_selection.get("kind") == "text":
         raw_selection = {k: v for k, v in raw_selection.items() if k != "kind"}
     selection = parse_selection(raw_selection)
     target = resolve_selection_target(session, user, raw_target)
-    grounded = ground_selection(user, target, selection)
-    return render_grounded(grounded, text), grounded
+    return PendingSelection(text=text, grounded=ground_selection(user, target, selection))
+
+
+def compose_user_text(
+    session: Any, user: Any, raw_selection: Any, text: str, *, staging: Any = None, wrap: Any = None
+) -> tuple[str, Any]:
+    return prepare_selection(session, user, raw_selection, text).finish(staging=staging, wrap=wrap)

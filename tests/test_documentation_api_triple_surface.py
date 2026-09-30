@@ -438,6 +438,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
+    "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
+    "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
+        "artifact decision suggest",
+        "artifact_decision_suggest",
+    ),
     # One comment model (2026-09-23): GET is the thread (`artifact_comment_get`),
     # PATCH sets its status (`artifact comment-status` / `artifact_comment_status`),
     # DELETE removes it (`artifact_comment_delete`) — one row per path.
@@ -1161,6 +1167,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/{artifact_id}/comments/mentionable": (
+        "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
+        "callers pass the person's email in `mentions` and the server resolves it"
     ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing

@@ -274,3 +274,96 @@ console.log(JSON.stringify({ hit, sliced: hit && flat.slice(hit.start, hit.end),
     assert out["sliced"] == "US1,200EU800"
     assert out["prefix"] == "venue"
     assert out["miss"] is None and out["blank"] is None
+
+
+_CANVAS = r"""
+const ALLOC = [];
+const SOURCE_READS = [];
+function png(bytes) { return 'data:image/png;base64,' + 'A'.repeat(Math.ceil(bytes * 4 / 3)); }
+let pixels = () => new Uint8ClampedArray(32 * 32 * 4).fill(255);
+let copyBytes = () => 2000;
+document.createElement = (tag) => {
+  const e = new El(tag);
+  if (tag === 'canvas') {
+    e.getContext = () => { ALLOC.push([e.width, e.height]); return { drawImage() {}, getImageData: () => ({ data: pixels() }) }; };
+    e.toDataURL = () => png(copyBytes(e));
+  }
+  return e;
+};
+function chartCanvas(w, h, rect) {
+  const c = new El('canvas', {}, rect || new Rect(10, 10, 300, 200));
+  c.width = w; c.height = h;
+  c.toDataURL = () => { SOURCE_READS.push([w, h]); return png(1000); };
+  body.append(c);
+  return c;
+}
+"""
+
+
+def test_a_canvas_pick_carries_a_png_and_never_allocates_a_copy_over_the_caps():
+    out = _node(
+        _CANVAS
+        + r"""
+parentSays('pick');
+const small = chartCanvas(400, 300);
+click(small); const smallPick = last();
+const huge = chartCanvas(12000, 9000);
+click(huge); const hugePick = last();
+console.log(JSON.stringify({ smallImage: smallPick.image.slice(0, 22), smallErr: "image_error" in smallPick, sourceReads: SOURCE_READS,
+  hugeImage: !!hugePick.image, alloc: ALLOC, capture: POSTED[POSTED.length - 2].m.type, network: NETWORK }));
+"""
+    )
+    assert out["smallImage"] == "data:image/png;base64," and out["smallErr"] is False
+    assert out["sourceReads"] == [[400, 300]]
+    assert out["hugeImage"] is True
+    copies = [a for a in out["alloc"] if a != [32, 32]]
+    assert copies and all(max(w, h) <= 2048 and w * h <= 2048 * 2048 for w, h in out["alloc"])
+    assert out["capture"] == "ask-capture-start" and out["network"] == []
+
+
+def test_a_blank_tainted_oversized_or_svg_chart_reports_an_image_error():
+    out = _node(
+        _CANVAS
+        + r"""
+parentSays('pick');
+const c = chartCanvas(400, 300);
+pixels = () => new Uint8ClampedArray(32 * 32 * 4);
+click(c); const blank = last();
+pixels = () => { const e = new Error('tainted'); e.name = 'SecurityError'; throw e; };
+click(c); const tainted = last();
+pixels = () => new Uint8ClampedArray(32 * 32 * 4).fill(255);
+c.toDataURL = () => png(5 * 1024 * 1024);
+copyBytes = () => 5 * 1024 * 1024;
+const before = ALLOC.length;
+click(c); const big = last(); const tries = ALLOC.slice(before).filter((a) => a[0] !== 32).length;
+const svg = new El('svg', {}, new Rect(0, 0, 100, 100));
+body.append(svg);
+click(svg); const svgPick = last();
+console.log(JSON.stringify({ blank: [blank.image, blank.image_error], tainted: [tainted.image, tainted.image_error],
+  big: [big.image, big.image_error], tries, svg: [svgPick.image, svgPick.image_error, svgPick.chart], network: NETWORK }));
+"""
+    )
+    assert out["blank"] == [None, "blank"]
+    assert out["tainted"] == [None, "tainted"]
+    assert out["big"] == [None, "too_large"] and out["tries"] <= 3
+    assert out["svg"] == [None, "svg_not_captured", {"kind": "svg"}]
+    assert out["network"] == []
+
+
+def test_a_region_captures_up_to_three_canvas_charts_and_names_the_svg_it_skipped():
+    out = _node(
+        _CANVAS
+        + r"""
+const charts = [chartCanvas(200, 100, new Rect(0, 0, 50, 50)), chartCanvas(200, 100, new Rect(60, 0, 50, 50)),
+  new El('svg', {}, new Rect(0, 60, 50, 50)), chartCanvas(200, 100, new Rect(60, 60, 50, 50)),
+  chartCanvas(200, 100, new Rect(500, 500, 50, 50))];
+const realQSA = document.querySelectorAll;
+document.querySelectorAll = (sel) => (sel === 'canvas, svg' ? charts : realQSA(sel));
+parentSays('region');
+drag(0, 0, 200, 200);
+const region = last();
+console.log(JSON.stringify({ images: (region.images || []).length, errors: region.image_errors || [], network: NETWORK }));
+"""
+    )
+    assert out["images"] == 2 and out["errors"] == ["svg_not_captured"]
+    assert out["network"] == []

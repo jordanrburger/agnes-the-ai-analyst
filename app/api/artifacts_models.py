@@ -504,6 +504,21 @@ class ArtifactQueryResult(_Out):
 # ---------------------------------------------------------------------------
 # comments
 # ---------------------------------------------------------------------------
+class ArtifactCommentMention(_Out):
+    user_id: str
+    name: str | None = None
+
+
+class ArtifactMentionablePerson(_Out):
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+
+
+class ArtifactMentionablePeopleResponse(_Out):
+    data: list[ArtifactMentionablePerson]
+
+
 class ArtifactCommentReply(_Out):
     id: str
     thread_id: str | None = None
@@ -511,9 +526,7 @@ class ArtifactCommentReply(_Out):
     author_user_id: str | None = None
     author_name: str | None = None
     created_at: Stamp | None = None
-    # On the CREATED reply only (``POST .../replies``): which document it
-    # landed on and the review-page link focused on its thread, so an agent
-    # can confirm the write by title and link rather than by a bare id.
+    mentions: list[ArtifactCommentMention] | None = None
     artifact_title: str | None = None
     url: str | None = None
 
@@ -535,6 +548,7 @@ class ArtifactCommentThread(_Out):
     created_at: Stamp | None = None
     kind: str | None = None
     replies: list[ArtifactCommentReply] | None = None
+    mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
     # On the CREATED thread only (``POST .../comments``) — see
     # ``ArtifactCommentReply``.
@@ -778,9 +792,11 @@ class ArtifactRelatedCreated(_Out):
 
 class ArtifactContextNode(_Out):
     id: str
-    type: str = Field(description="Node type; only artifact today.")
+    type: str = Field(description="Node type: artifact or decision.")
     title: str
     status: str | None = None
+    outcome: str | None = None
+    superseded: bool | None = None
     is_center: bool
 
 

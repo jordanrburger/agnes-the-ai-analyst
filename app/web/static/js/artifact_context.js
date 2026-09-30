@@ -6,11 +6,14 @@
 
   var NODE_TYPES = {
     artifact: { shape: "round-rectangle", color: "--ds-primary" },
+    decision: { shape: "diamond", color: "--ds-text-muted", outcomes: { accepted: "--ds-accent-success-line", rejected: "--ds-accent-danger-line", deferred: "--ds-accent-warn-line" } },
   };
   var FALLBACK_TYPE = { shape: "ellipse", color: "--ds-text-muted" };
   var EDGE_KINDS = {
     related: { style: "solid", arrow: "none", label: "Related" },
     reference: { style: "dashed", arrow: "triangle", label: "References" },
+    decision: { style: "dotted", arrow: "none", label: "Decision" },
+    supersedes: { style: "dotted", arrow: "triangle", label: "Supersedes" },
   };
 
   var id = root.getAttribute("data-artifact-id");
@@ -69,7 +72,11 @@
     Object.keys(NODE_TYPES).forEach(function (name) {
       var t = NODE_TYPES[name];
       sheet.push({ selector: 'node[type = "' + name + '"]', style: { shape: t.shape, "background-color": token(t.color) } });
+      Object.keys(t.outcomes || {}).forEach(function (outcome) {
+        sheet.push({ selector: 'node[type = "' + name + '"][outcome = "' + outcome + '"]', style: { "background-color": token(t.outcomes[outcome]) } });
+      });
     });
+    sheet.push({ selector: "node[?superseded]", style: { "background-opacity": 0.4, "border-style": "dashed" } });
     sheet.push({ selector: "node[?isDraft]", style: { "background-opacity": 0.45, "border-style": "dashed" } });
     sheet.push({ selector: "node[?isCenter]", style: { width: 38, height: 38, "border-width": 3, "border-color": accent, "font-weight": "bold" } });
     sheet.push({ selector: "edge", style: { width: 1.5, "line-color": muted, "target-arrow-color": muted, "curve-style": "bezier" } });
@@ -107,6 +114,15 @@
     return node;
   }
 
+  function revealDecision(decisionId) {
+    var section = document.getElementById("pd-decisions");
+    if (!section) return;
+    var toggle = section.querySelector("[data-section-toggle]");
+    if (section.classList.contains("is-collapsed") && toggle) toggle.click();
+    var row = section.querySelector('[data-decision-id="' + decisionId + '"]') || section;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   function showSide(node) {
     panelEl.textContent = "";
     if (!node) {
@@ -115,10 +131,19 @@
     }
     var d = node.data();
     panelEl.appendChild(el("strong", "pd-context__side-title", d.title));
-    panelEl.appendChild(el("span", "pd-context__side-meta", d.status === "final" ? "Final" : d.status === "draft" ? "Draft" : d.status || ""));
-    var open = el("a", "btn btn-secondary btn-sm", "Open");
-    open.href = "/artifacts/" + encodeURIComponent(d.id);
-    panelEl.appendChild(open);
+    if (d.type === "decision") {
+      var outcome = d.outcome ? d.outcome.charAt(0).toUpperCase() + d.outcome.slice(1) : "";
+      panelEl.appendChild(el("span", "pd-context__side-meta", d.superseded ? outcome + " · superseded" : outcome));
+      var show = el("button", "btn btn-secondary btn-sm", "Show in Decisions");
+      show.type = "button";
+      show.addEventListener("click", function () { revealDecision(d.id); });
+      panelEl.appendChild(show);
+    } else {
+      panelEl.appendChild(el("span", "pd-context__side-meta", d.status === "final" ? "Final" : d.status === "draft" ? "Draft" : d.status || ""));
+      var open = el("a", "btn btn-secondary btn-sm", "Open");
+      open.href = "/artifacts/" + encodeURIComponent(d.id);
+      panelEl.appendChild(open);
+    }
     panelEl.hidden = false;
   }
 
@@ -156,7 +181,7 @@
     canvas.hidden = false;
     var elements = nodes.map(function (n) {
       return {
-        data: { id: n.id, type: n.type, title: n.title, status: n.status, label: n.title, isCenter: !!n.is_center, isDraft: n.status === "draft" },
+        data: { id: n.id, type: n.type, title: n.title, status: n.status, outcome: n.outcome, superseded: !!n.superseded, label: n.title, isCenter: !!n.is_center, isDraft: n.status === "draft" },
       };
     });
     edges.forEach(function (e, i) {
@@ -166,7 +191,8 @@
     cy.on("tap", "node", function (evt) { pick(evt.target); });
     cy.on("tap", function (evt) { if (evt.target === cy) reset(); });
     cy.on("dbltap", "node", function (evt) {
-      window.location.href = "/artifacts/" + encodeURIComponent(evt.target.id());
+      if (evt.target.data("type") === "decision") revealDecision(evt.target.id());
+      else window.location.href = "/artifacts/" + encodeURIComponent(evt.target.id());
     });
     var kinds = [];
     edges.forEach(function (e) { if (kinds.indexOf(e.kind) < 0) kinds.push(e.kind); });

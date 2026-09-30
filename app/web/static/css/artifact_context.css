@@ -10,6 +10,7 @@
 .pd-context__legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .pd-context__swatch { width: 22px; border-top: 2px solid var(--ds-text-muted); }
 .pd-context__swatch--dashed { border-top-style: dashed; }
+.pd-context__swatch--dotted { border-top-style: dotted; }
 @media (max-width: 640px) {
   .pd-context__canvas { height: 260px; }
   .pd-context__side { position: static; max-width: none; margin-top: 8px; }
