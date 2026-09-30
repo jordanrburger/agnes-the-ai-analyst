@@ -269,6 +269,28 @@ class TestSchemaEndpointWiring:
         assert by_name["email"]["masked"] is True
         assert by_name["cost_center"]["masked"] is False
 
+    def test_non_admin_keeps_saved_descriptions_of_visible_columns(self, policied_invoices):
+        c = policied_invoices["client"]
+        saved = c.post(
+            "/api/admin/metadata/invoices",
+            json={
+                "columns": [
+                    {"column_name": "cost_center", "description": "Owning cost centre"},
+                    {"column_name": "national_id", "description": "Government identifier"},
+                ]
+            },
+            headers=_auth(policied_invoices["admin_token"]),
+        )
+        assert saved.status_code == 200, saved.text
+
+        r = c.get("/api/v2/schema/invoices", headers=_auth(policied_invoices["finance_token"]))
+
+        assert r.status_code == 200, r.text
+        by_name = {col["name"]: col for col in r.json()["columns"]}
+        assert by_name["cost_center"]["description"] == "Owning cost centre"
+        assert "national_id" not in by_name
+        assert "Government identifier" not in r.text
+
     def test_admin_sees_the_raw_unfiltered_schema(self, policied_invoices):
         c = policied_invoices["client"]
         r = c.get("/api/v2/schema/invoices", headers=_auth(policied_invoices["admin_token"]))
