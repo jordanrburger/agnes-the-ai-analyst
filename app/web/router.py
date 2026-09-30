@@ -6732,6 +6732,11 @@ async def data_apps_list_page(
     )
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps/detail/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps/detail/{slug}", response_class=HTMLResponse)
 async def data_app_detail_page(
     slug: str,

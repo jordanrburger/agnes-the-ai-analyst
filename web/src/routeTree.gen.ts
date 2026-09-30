@@ -9,23 +9,19 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as AppsRouteImport } from './routes/apps'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStoreSubmissionsRouteImport } from './routes/admin/store/submissions'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
+import { Route as AppsDetailSlugRouteImport } from './routes/apps/detail.$slug'
 
-const AppsRoute = AppsRouteImport.update({
-  id: '/apps',
-  path: '/apps',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
   id: '/admin/issues',
   path: '/admin/issues',
@@ -44,6 +40,11 @@ const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
 const AdminTokensRoute = AdminTokensRouteImport.update({
   id: '/admin/tokens',
   path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppsIndexRoute = AppsIndexRouteImport.update({
+  id: '/apps/',
+  path: '/apps/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
@@ -77,112 +78,117 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   path: '/admin/studio/suggestions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppsDetailSlugRoute = AppsDetailSlugRouteImport.update({
+  id: '/apps/detail/$slug',
+  path: '/apps/detail/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
-  '/apps': typeof AppsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/apps/': typeof AppsIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRoutesByTo {
-  '/apps': typeof AppsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/apps': typeof AppsIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/apps': typeof AppsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/apps/': typeof AppsIndexRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/apps/detail/$slug': typeof AppsDetailSlugRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    | '/apps'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
     | '/me/memory-mining'
+    | '/apps/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
+    | '/apps/detail/$slug'
     | '/admin/data-packages/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/apps'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
     | '/me/memory-mining'
+    | '/apps'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
+    | '/apps/detail/$slug'
     | '/admin/data-packages'
   id:
     | '__root__'
-    | '/apps'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
     | '/me/memory-mining'
+    | '/apps/'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
+    | '/apps/detail/$slug'
     | '/admin/data-packages/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  AppsRoute: typeof AppsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminTokensRoute: typeof AdminTokensRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
+  AppsIndexRoute: typeof AppsIndexRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStoreSubmissionsRoute: typeof AdminStoreSubmissionsRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
+  AppsDetailSlugRoute: typeof AppsDetailSlugRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/apps': {
-      id: '/apps'
-      path: '/apps'
-      fullPath: '/apps'
-      preLoaderRoute: typeof AppsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/admin/issues': {
       id: '/admin/issues'
       path: '/admin/issues'
@@ -209,6 +215,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/tokens'
       fullPath: '/admin/tokens'
       preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/apps/': {
+      id: '/apps/'
+      path: '/apps'
+      fullPath: '/apps/'
+      preLoaderRoute: typeof AppsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/memory-mining': {
@@ -253,20 +266,28 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStudioSuggestionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/apps/detail/$slug': {
+      id: '/apps/detail/$slug'
+      path: '/apps/detail/$slug'
+      fullPath: '/apps/detail/$slug'
+      preLoaderRoute: typeof AppsDetailSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
-  AppsRoute: AppsRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminTokensRoute: AdminTokensRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
+  AppsIndexRoute: AppsIndexRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStoreSubmissionsRoute: AdminStoreSubmissionsRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
+  AppsDetailSlugRoute: AppsDetailSlugRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
 }
 export const routeTree = rootRouteImport

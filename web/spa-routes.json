@@ -97,6 +97,15 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/data_apps.css"]
+    },
+    {
+      "path": "/apps/detail/{slug}",
+      "spa": false,
+      "title": "Data app",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_app",
+      "stylesheets": ["css/data_apps.css"]
     }
   ]
 }

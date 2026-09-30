@@ -141,9 +141,17 @@ def _data_package_exists(package_id: str) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _data_app_exists(slug: str) -> bool:
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    return row is not None and row.get("state") != "linked_hidden"
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
 }
 
 

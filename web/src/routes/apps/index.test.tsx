@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiClient } from '../api/client'
-import type { Bootstrap } from '../bootstrap'
-import { createAppRouter } from '../router'
+import { createApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { createAppRouter } from '../../router'
 
 const PILOT = '/apps'
 
