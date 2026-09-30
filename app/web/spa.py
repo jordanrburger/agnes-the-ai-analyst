@@ -141,9 +141,16 @@ def _data_package_exists(package_id: str) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _mcp_tool_exists(tool_id: str) -> bool:
+    from src.repositories import tool_registry_repo
+
+    return tool_registry_repo().get(tool_id) is not None
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
 }
 
 

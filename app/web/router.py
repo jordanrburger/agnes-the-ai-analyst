@@ -11560,6 +11560,11 @@ async def admin_mcp_source_detail_page(
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-tools/{{tool_id}}/grants",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-tools/{tool_id}/grants", response_class=HTMLResponse)
 async def admin_mcp_tool_grants_page(
     tool_id: str,

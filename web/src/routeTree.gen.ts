@@ -19,6 +19,7 @@ import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStoreSubmissionsRouteImport } from './routes/admin/store/submissions'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
+import { Route as AdminMcpToolsTool_idGrantsRouteImport } from './routes/admin/mcp-tools/$tool_id/grants'
 
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
   id: '/admin/issues',
@@ -71,6 +72,12 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   path: '/admin/studio/suggestions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminMcpToolsTool_idGrantsRoute =
+  AdminMcpToolsTool_idGrantsRouteImport.update({
+    id: '/admin/mcp-tools/$tool_id/grants',
+    path: '/admin/mcp-tools/$tool_id/grants',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/admin/issues': typeof AdminIssuesRoute
@@ -83,6 +90,7 @@ export interface FileRoutesByFullPath {
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
 }
 export interface FileRoutesByTo {
   '/admin/issues': typeof AdminIssuesRoute
@@ -95,6 +103,7 @@ export interface FileRoutesByTo {
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -108,6 +117,7 @@ export interface FileRoutesById {
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -122,6 +132,7 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
     | '/admin/data-packages/'
+    | '/admin/mcp-tools/$tool_id/grants'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/admin/issues'
@@ -134,6 +145,7 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
     | '/admin/data-packages'
+    | '/admin/mcp-tools/$tool_id/grants'
   id:
     | '__root__'
     | '/admin/issues'
@@ -146,6 +158,7 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
     | '/admin/data-packages/'
+    | '/admin/mcp-tools/$tool_id/grants'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -159,6 +172,7 @@ export interface RootRouteChildren {
   AdminStoreSubmissionsRoute: typeof AdminStoreSubmissionsRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
+  AdminMcpToolsTool_idGrantsRoute: typeof AdminMcpToolsTool_idGrantsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -233,6 +247,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStudioSuggestionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/mcp-tools/$tool_id/grants': {
+      id: '/admin/mcp-tools/$tool_id/grants'
+      path: '/admin/mcp-tools/$tool_id/grants'
+      fullPath: '/admin/mcp-tools/$tool_id/grants'
+      preLoaderRoute: typeof AdminMcpToolsTool_idGrantsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -247,6 +268,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStoreSubmissionsRoute: AdminStoreSubmissionsRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
+  AdminMcpToolsTool_idGrantsRoute: AdminMcpToolsTool_idGrantsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
