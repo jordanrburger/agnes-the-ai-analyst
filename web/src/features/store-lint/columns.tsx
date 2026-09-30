@@ -16,17 +16,16 @@ export const dismissTarget = (f: Pick<LintFinding, 'entity_id' | 'rule_id'>): st
 // legacy ones (app/web/static/css/admin_store_lint.css) so the flattened
 // table still wears the same styling as the card layout did.
 //
-// Headers carry no printed caption (`header: ''`) — the legacy card layout
-// never had column captions either (each row already labels itself: a
-// severity badge, an entity name + type pill, the rule id and message), so a
-// literal "Entity / Severity / Finding" caption row would be new visible text
-// the structure-parity gate has no legacy counterpart for. `headAriaLabel`
-// keeps the column named for assistive tech despite the empty caption.
+// The legacy card layout had no column captions (each card labels itself),
+// but a flattened table with a blank header row reads as broken, so the
+// React table prints them. The structure-parity gate masks this page's
+// `thead` (web/gates/pages.json) — the one record the twins differ on — and
+// `lint-th` (admin_store_lint.css) keeps the new captions above AA contrast.
 export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
   {
     id: 'entity',
-    header: '',
-    headAriaLabel: 'Entity',
+    header: 'Entity',
+    headClassName: 'lint-th',
     cell: (f) => (
       <>
         <span className="lint-entity">{f.entity_name}</span>{' '}
@@ -36,14 +35,14 @@ export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
   },
   {
     id: 'severity',
-    header: '',
-    headAriaLabel: 'Severity',
+    header: 'Severity',
+    headClassName: 'lint-th',
     cell: (f) => <span className={'lint-sev ' + f.severity}>{f.severity}</span>,
   },
   {
     id: 'finding',
-    header: '',
-    headAriaLabel: 'Finding',
+    header: 'Finding',
+    headClassName: 'lint-th',
     cell: (f) => (
       <div className="lint-body">
         <div className="lint-rule">{f.rule_id}</div>
@@ -58,10 +57,7 @@ export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
   },
 ]
 
-/** Matches `LINT_FINDING_COLUMNS`' own headerless convention — see its
-    comment — so the Actions column doesn't reintroduce the same caption
-    text the others deliberately leave out. */
-export const LINT_ACTIONS_COLUMN = { header: '', headAriaLabel: 'Actions' }
+export const LINT_ACTIONS_COLUMN = { header: 'Actions', headClassName: 'num lint-th' }
 
 export function lintFindingRowActions(
   f: LintFinding,

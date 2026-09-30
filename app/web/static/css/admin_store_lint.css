@@ -37,3 +37,9 @@
   font-size: var(--text-sm); color: var(--ds-text-secondary); text-decoration: none;
 }
 .lint-back:hover { color: var(--ds-text-primary); }
+
+/* The React table's captions. The paper theme paints `.data-table th` in the
+   muted token (#64748b on the header wash, ~4.4:1, under AA); the Jinja cards
+   had no captions, so the SPA would add a violation its twin lacks. The
+   secondary token (#475569, ~7:1) keeps them legible. */
+.data-table thead th.lint-th { color: var(--ds-text-secondary); }
