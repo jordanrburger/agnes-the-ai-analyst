@@ -1,12 +1,21 @@
 import { Select, type SelectItem } from '@keboola/design'
+import {
+  ExclusiveFacetFilter,
+  type ExclusiveFacet,
+  type ExclusiveFacetOptionTone,
+} from '../../patterns'
 import { computeStatus } from './status'
 import type { AdminToken, TokenSort, TokenStatusFilter } from './types'
 
-const STATUS_ORDER: { value: Exclude<TokenStatusFilter, 'all'>; label: string }[] = [
-  { value: 'active', label: 'Active' },
-  { value: 'expiring', label: 'Expiring soon' },
-  { value: 'expired', label: 'Expired' },
-  { value: 'revoked', label: 'Revoked' },
+const STATUS_ORDER: {
+  value: Exclude<TokenStatusFilter, 'all'>
+  label: string
+  tone: ExclusiveFacetOptionTone
+}[] = [
+  { value: 'active', label: 'Active', tone: 'success' },
+  { value: 'expiring', label: 'Expiring soon', tone: 'warn' },
+  { value: 'expired', label: 'Expired', tone: 'danger' },
+  { value: 'revoked', label: 'Revoked', tone: 'muted' },
 ]
 
 const SORT_OPTIONS: SelectItem[] = [
@@ -44,41 +53,30 @@ export function TokenFilterBar({
   }
   for (const t of tokens) counts[computeStatus(t, now)] += 1
 
+  const statusFacet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Token counts — filter by status',
+    defaultValue: 'all',
+    options: [
+      { value: 'all', label: 'Total', count: tokens.length },
+      ...STATUS_ORDER.map((s) => ({
+        value: s.value,
+        label: s.label,
+        count: counts[s.value],
+        tone: s.tone,
+        disabled: status !== s.value && counts[s.value] === 0,
+      })),
+    ],
+  }
+
   return (
     <div className="tok-filterbar">
-      <div className="tokens-counts" role="group" aria-label="Token counts — filter by status">
-        <button
-          type="button"
-          className="count-chip total"
-          aria-pressed={status === 'all'}
-          aria-label="Show all tokens"
-          title="Show all tokens"
-          onClick={() => onStatusChange('all')}
-        >
-          <span className="count-text">
-            <span className="count-value">{tokens.length}</span>
-            <span className="count-label">Total</span>
-          </span>
-        </button>
-        {STATUS_ORDER.map((s) => (
-          <button
-            key={s.value}
-            type="button"
-            className={'count-chip ' + s.value}
-            aria-pressed={status === s.value}
-            disabled={status !== s.value && counts[s.value] === 0}
-            aria-label={`Show only ${s.label.toLowerCase()} tokens`}
-            title={`Show only ${s.label.toLowerCase()} tokens`}
-            onClick={() => onStatusChange(status === s.value ? 'all' : s.value)}
-          >
-            <span className="dot" aria-hidden="true" />
-            <span className="count-text">
-              <span className="count-value">{counts[s.value]}</span>
-              <span className="count-label">{s.label}</span>
-            </span>
-          </button>
-        ))}
-      </div>
+      <ExclusiveFacetFilter
+        variant="cards"
+        facet={statusFacet}
+        value={status}
+        onChange={(next) => onStatusChange(next as TokenStatusFilter)}
+      />
       <Select
         className="tok-sort-select"
         aria-label="Sort tokens"

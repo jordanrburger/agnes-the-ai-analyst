@@ -98,7 +98,7 @@ describe('AdminIssuesPage', () => {
   it('loads the Open tab by default and renders one row per report', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    expect(screen.getByRole('tab', { name: 'Open' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'Open' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('#42')).toBeInTheDocument()
     expect(screen.getByText(/ada@example\.com/)).toBeInTheDocument()
     expect(
@@ -114,9 +114,9 @@ describe('AdminIssuesPage', () => {
   it('switches tabs and refetches by status', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    await userEvent.click(screen.getByRole('tab', { name: 'Resolved' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
     await screen.findByText('Dashboard is slow')
-    expect(screen.getByRole('tab', { name: 'Resolved' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
     expect(
       calls.some(
         (c) =>
@@ -130,7 +130,7 @@ describe('AdminIssuesPage', () => {
   it('shows the tracker key once a send has landed, otherwise the local number', async () => {
     mount()
     await screen.findByText('Export button does nothing')
-    await userEvent.click(screen.getByRole('tab', { name: 'Resolved' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
     await screen.findByText('TRACK-9')
   })
 
@@ -168,7 +168,7 @@ describe('AdminIssuesPage', () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.queryByRole('columnheader', { name: 'Category' })).toBeNull()
-    await userEvent.click(screen.getByRole('tab', { name: 'Resolved' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
     await screen.findByText('Dashboard is slow')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
     expect(screen.getByText('performance')).toBeInTheDocument()

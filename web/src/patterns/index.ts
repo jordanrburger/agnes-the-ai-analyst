@@ -18,6 +18,7 @@ export {
   countText,
   type ExclusiveFacet,
   type ExclusiveFacetOption,
+  type ExclusiveFacetOptionTone,
   type Facet,
   type FacetSelection,
 } from './facets'

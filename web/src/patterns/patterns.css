@@ -208,48 +208,91 @@
 }
 
 .fbar-exclusive {
-  flex: 0 1 auto;
-  display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
+  height: auto;
   max-width: 100%;
-  padding: 3px;
-  background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
-  border: 1px solid var(--ds-border);
-  border-radius: 10px;
 }
 
-.fbar-exclusive__opt {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  height: 30px;
-  padding: 0 12px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ds-text-secondary);
+.fbar-exclusive__count {
+  margin-left: 6px;
+  opacity: 0.7;
+}
+
+.fbar-exclusive-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  padding: 0;
   background: transparent;
   border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  white-space: nowrap;
+  border-radius: 0;
 }
 
-.fbar-exclusive__opt:hover {
+.fbar-exclusive-cards__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  padding: 10px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
+  background: var(--ds-surface);
+}
+
+.fbar-exclusive-cards__opt[data-state='on'] {
+  border-color: var(--ds-primary);
+  background: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-surface));
+}
+
+.fbar-exclusive-cards__opt:disabled {
+  opacity: 0.5;
+}
+
+.fbar-exclusive-cards__dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.fbar-exclusive-cards__dot--success {
+  background: var(--ds-accent-success-line);
+}
+
+.fbar-exclusive-cards__dot--warn {
+  background: var(--ds-accent-warn-line);
+}
+
+.fbar-exclusive-cards__dot--danger {
+  background: var(--ds-accent-danger-line);
+}
+
+.fbar-exclusive-cards__dot--muted {
+  background: var(--ds-text-muted);
+}
+
+.fbar-exclusive-cards__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+}
+
+.fbar-exclusive-cards__value {
+  font-size: 20px;
+  font-weight: 600;
   color: var(--ds-text-primary);
 }
 
-.fbar-exclusive__opt.is-active {
-  background: var(--ds-surface);
-  color: var(--ds-primary);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-text-primary) 14%, transparent);
-}
-
-.fbar-exclusive__opt:focus-visible {
-  outline: 2px solid var(--ds-primary);
-  outline-offset: 1px;
+.fbar-exclusive-cards__label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--ds-text-muted);
 }
 
 /* The plain header is `display: block`, so an `actions` slot stacks under the
