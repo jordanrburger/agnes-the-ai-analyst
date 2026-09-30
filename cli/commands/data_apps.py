@@ -7,7 +7,9 @@ Consumes the control-plane REST surface documented in
   - ``show <slug>``                   GET    /api/data-apps/{slug}
   - ``create``                        POST   /api/data-apps
   - ``link <slug> <name> --url``      POST   /api/data-apps  (repo_mode=linked)
-  - ``deploy <slug> [--mode dev]``    POST   /api/data-apps/{slug}/deploy
+  - ``deploy <slug> [--mode dev] [--wait]``
+                                       POST   /api/data-apps/{slug}/deploy
+                                       (+ GET .../readiness with --wait)
   - ``git-credential <slug>``         POST   /api/data-apps/{slug}/git-credential
   - ``draft create <slug>``           POST   /api/data-apps/{slug}/drafts
   - ``draft delete <slug> <draft>``   DELETE /api/data-apps/{slug}/drafts/{draft_slug}
@@ -79,6 +81,7 @@ from __future__ import annotations
 
 import json as json_lib
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -109,6 +112,10 @@ _ERROR_MESSAGES = {
     ),
     "create_in_progress": "Another create request for your account is already in flight. Try again in a moment.",
     "deploy_empty_repo": "This app's repo has no commits yet — push something before deploying.",
+    "app_failed_to_start": (
+        "The container started but did not start serving (it exited during the deploy)."
+        " The app is now in state 'error' — inspect it with `agnes app logs <slug>`."
+    ),
     "external_repo_sha_unsupported": (
         "External-repo apps always deploy HEAD of their configured branch — pinning a specific"
         " sha isn't supported yet. Retry without --sha."
@@ -530,6 +537,12 @@ def deploy_app(
     mode: str | None = typer.Option(
         None, "--mode", help="'dev' deploys a draft's pinned branch (default: deploy prod)"
     ),
+    wait: bool = typer.Option(
+        False,
+        "--wait",
+        help="If the app is still starting when the deploy answers (202), wait for it to serve;"
+        " exit non-zero if it never does",
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Deploy (or redeploy) an app — fast-forwards ``agnes-live`` and hands off to the runner.
@@ -537,6 +550,10 @@ def deploy_app(
     ``--mode dev`` deploys a draft app on its pinned iteration branch instead
     (no ``agnes-live`` ref to fast-forward, so ``--sha`` is ignored for a
     draft's own slug).
+
+    The server waits briefly for the container's healthcheck. ``running`` means
+    it passed; ``deploying`` means the app is still starting (a first deploy
+    takes ~90 s) — add ``--wait`` to block until it serves.
     """
     payload: dict = {}
     if sha:
@@ -558,17 +575,55 @@ def deploy_app(
             typer.echo(f"Failed: {_ERROR_MESSAGES['deploy_check_failed']}", err=True)
             _print_deploy_check(detail.get("deploy_check"))
             raise typer.Exit(1)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 202):
         _fail(resp)
 
     body = resp.json()
+    starting = resp.status_code == 202
+    if starting and wait:
+        final = _wait_until_serving(slug)
+        body = {**body, "state": final.get("state", body.get("state")), "ready": bool(final.get("ready"))}
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
-        return
+    else:
+        typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
+        _print_deploy_check(body.get("deploy_check"))
+        _print_tables_result(body.get("tables"))
+        if starting and not wait:
+            typer.echo(
+                "The app is still starting. Re-run with --wait to block until it serves, or check `agnes app show`."
+            )
+    if starting and wait and not body.get("ready"):
+        if body.get("state") == "error":
+            typer.echo(f"Failed: {_ERROR_MESSAGES['app_failed_to_start'].replace('<slug>', slug)}", err=True)
+        else:
+            typer.echo(
+                f"Failed: {slug} is still starting after {int(_WAIT_TIMEOUT_S)}s — check `agnes app logs {slug}`.",
+                err=True,
+            )
+        raise typer.Exit(1)
 
-    typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
-    _print_deploy_check(body.get("deploy_check"))
-    _print_tables_result(body.get("tables"))
+
+#: How long `deploy --wait` keeps polling — the proxy's own start grace
+#: (`_START_GRACE_SECONDS`, a first deploy clones, installs and builds).
+_WAIT_TIMEOUT_S = 420.0
+_WAIT_POLL_S = 3.0
+
+
+def _wait_until_serving(slug: str) -> dict:
+    """Poll ``/readiness`` until the app serves, lands in ``error``/is gone, or
+    ``_WAIT_TIMEOUT_S`` passes. ``/readiness`` is also what flips ``deploying``
+    to ``running`` server-side, so polling it completes the deploy."""
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    last: dict = {"state": "deploying", "ready": False}
+    while time.monotonic() < deadline:
+        resp = api_get(f"/api/data-apps/{slug}/readiness")
+        if resp.status_code == 200:
+            last = resp.json()
+            if last.get("ready") or last.get("state") not in ("deploying", "running"):
+                return last
+        time.sleep(_WAIT_POLL_S)
+    return last
 
 
 # ---------------------------------------------------------------------------

@@ -190,6 +190,81 @@ def test_deploy_default():
     assert mock_post.call_args.kwargs["json"] == {}
 
 
+def test_deploy_202_still_starting_is_success_with_a_hint():
+    fake = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert "deploying" in result.stdout
+    assert "--wait" in result.stdout
+
+
+def test_deploy_app_failed_to_start_is_a_failure():
+    fake = _mock_response(502, {"detail": {"error": "app_failed_to_start", "state": "error"}})
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 1
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "did not start" in output
+    assert "agnes app logs" in output
+
+
+def test_deploy_wait_polls_readiness_until_running():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    polls = [
+        _mock_response(200, {"state": "deploying", "ready": False}),
+        _mock_response(200, {"state": "running", "ready": True}),
+    ]
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", side_effect=polls) as mock_get,
+        patch("cli.commands.data_apps.time.sleep"),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 0, result.output
+    assert mock_get.call_args.args[0] == "/api/data-apps/sapp/readiness"
+    assert "running" in result.stdout
+
+
+def test_deploy_wait_fails_when_the_app_lands_in_error():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    poll = _mock_response(200, {"state": "error", "ready": False})
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", return_value=poll),
+        patch("cli.commands.data_apps.time.sleep"),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 1
+    assert "agnes app logs" in (result.output + str(result.stderr_bytes or b""))
+
+
+def test_deploy_wait_times_out_nonzero():
+    post = _mock_response(202, {"state": "deploying", "ready": False, "deployed_sha": "abc123"})
+    poll = _mock_response(200, {"state": "deploying", "ready": False})
+    clock = iter([0, 1, 2, 10_000, 10_001])
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get", return_value=poll),
+        patch("cli.commands.data_apps.time.sleep"),
+        patch("cli.commands.data_apps.time.monotonic", side_effect=lambda: next(clock)),
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 1
+    assert "still starting" in (result.output + str(result.stderr_bytes or b""))
+
+
+def test_deploy_wait_is_a_noop_when_the_deploy_is_already_running():
+    post = _mock_response(200, {"state": "running", "ready": True, "deployed_sha": "abc123"})
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=post),
+        patch("cli.commands.data_apps.api_get") as mock_get,
+    ):
+        result = runner.invoke(app, ["app", "deploy", "sapp", "--wait"])
+    assert result.exit_code == 0, result.output
+    mock_get.assert_not_called()
+
+
 def test_deploy_with_sha():
     fake = _mock_response(200, {"state": "running", "deployed_sha": "deadbeef"})
     with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:

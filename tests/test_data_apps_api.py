@@ -948,9 +948,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "tables_file_invalid_json"
 
-    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(self, client_as_user, fake_runner, api_env):
         """A well-formed file that CAN be parsed still can't be applied here
         — `data_app_tables` is Postgres-only (A3 PG-first ratchet) — but that
         must surface as a distinct, named error rather than an unhandled 500
@@ -968,9 +966,7 @@ class TestDeployTablesFile:
         assert tables["status"] == "error"
         assert tables["error"] == "requires_postgres_backend"
 
-    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(
-        self, client_as_user, fake_runner, api_env
-    ):
+    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(self, client_as_user, fake_runner, api_env):
         """Mirrors `redeploy_current`'s own clone-slug resolution: a draft
         shares its parent's repo and reads `agnes-config/tables.json` off
         its OWN pinned branch, not `agnes-live`. Landing on
@@ -2561,3 +2557,109 @@ class TestAuthoringCapabilityGate:
 
         r = client_as_user.post("/api/data-apps", json={"slug": "after", "name": "A"})
         assert r.status_code == 403, r.text
+
+
+class TestDeployWaitsForReadiness:
+    """#2816 — `deploy` used to write `running` the moment `runner.up()`
+    returned. It now waits (bounded) for the container's own healthcheck and
+    reports what happened: 200 healthy, 202 still starting, 502 dead."""
+
+    @pytest.fixture
+    def fast_wait(self, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.05)
+
+    def test_healthy_container_is_running_and_ready(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["state"] == "running"
+        assert body["ready"] is True
+        assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "running"
+
+    def test_becomes_ready_partway_through_the_wait(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_DEPLOY_POLL_INTERVAL_S", 0.001)
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 5.0)
+        answers = iter([{"container": "running", "ready": False}] * 3)
+        fake_runner.status = lambda slug: next(answers, {"container": "running", "ready": True})
+
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "running"
+
+    def test_still_starting_when_the_wait_runs_out_is_202_deploying(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        fake_runner._status = {"container": "running", "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        body = r.json()
+        assert body["state"] == "deploying"
+        assert body["ready"] is False
+        assert body["deployed_sha"]
+        row = client_as_user.get("/api/data-apps/sapp").json()
+        assert row["state"] == "deploying"
+        assert row["deployed_sha"] == body["deployed_sha"]
+
+    def test_readiness_endpoint_flips_a_202_deploy_to_running(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        fake_runner._status = {"container": "running", "ready": False}
+        assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
+        fake_runner._status = {"container": "running", "ready": True}
+        r = client_as_user.get("/api/data-apps/sapp/readiness")
+        assert r.json() == {"state": "running", "ready": True}
+
+    @pytest.mark.parametrize("container", ["stopped", "absent"])
+    def test_dead_container_is_502_and_error_state(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait, container
+    ):
+        fake_runner._status = {"container": container, "ready": False}
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "app_failed_to_start"
+        row = client_as_user.get("/api/data-apps/sapp").json()
+        assert row["state"] == "error"
+        assert "exited" in (row.get("state_detail") or "")
+
+    def test_wait_of_zero_does_not_poll_and_reports_deploying(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 0.0)
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        assert r.json()["state"] == "deploying"
+        assert ("status", False) not in fake_runner.thread_checks
+
+    def test_status_probe_failing_reads_as_still_starting_not_dead(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait
+    ):
+        def boom(slug):
+            raise RunnerUnavailable("connection refused")
+
+        fake_runner.status = boom
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 202, r.text
+        assert client_as_user.get("/api/data-apps/sapp").json()["state"] == "deploying"
+
+    def test_wait_never_runs_on_the_event_loop(self, client_as_user, fake_runner, seeded_repo_with_commit, fast_wait):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert "status" not in fake_runner.on_loop()
+
+    def test_configured_wait_is_clamped(self, monkeypatch):
+        import app.api.data_apps as data_apps_api
+
+        for raw, want in [(None, 30.0), ("junk", 30.0), (-5, 0.0), (0, 0.0), (12, 12.0), (99999, 120.0)]:
+            cfg = {} if raw is None else {"deploy_wait_seconds": raw}
+            monkeypatch.setattr(data_apps_api, "_effective_config", lambda cfg=cfg: cfg)
+            assert data_apps_api._deploy_wait_seconds() == want, raw

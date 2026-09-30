@@ -2610,6 +2610,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # windows (sync_history_days, llm_usage_days, ...) predate this section
     # and stay instance.yaml/env-only — undeclared, so the form does not
     # render them, exactly as before "retention" became an editable section.
+    "data_apps": {
+        "deploy_wait_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Seconds a hosted-app deploy waits for the new container's health check before "
+                "answering (0-120; 0 = do not wait). Serving in time answers running; still "
+                "starting answers 202 deploying; a container that exits answers 502. Read fresh "
+                "on every deploy, so a save applies without a restart."
+            ),
+        },
+    },
     "retention": {
         "web_journeys_days": {
             "kind": "int",

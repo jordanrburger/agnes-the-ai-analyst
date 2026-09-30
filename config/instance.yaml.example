@@ -1571,6 +1571,13 @@ data_apps:
   # Agnes, so it can't be scanned — `block` refuses those deploys too
   # rather than silently exempting them from the operator's own policy.
   deploy_checks: warn          # warn | block | off
+  # How long `POST .../deploy` waits for the new container's healthcheck
+  # before answering (seconds, clamped to 0-120; 0 = do not wait). Within the
+  # wait the deploy answers 200 `running` (serving) or 502 (the container
+  # exited); if the app is still starting when it runs out (a first deploy
+  # clones, installs and builds, ~90 s) it answers 202 `deploying` and the
+  # app becomes `running` once /readiness sees it healthy.
+  deploy_wait_seconds: 30
   # App-owned tables (data-apps write-back path) — flat integer caps read by
   # `src.data_apps.tables_service.TableLimits.from_config`. Postgres app-state
   # only (A3 PG-first ratchet); on a DuckDB-backed instance every table route

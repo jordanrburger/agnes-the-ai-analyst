@@ -202,6 +202,9 @@ _CONFIG_DEFAULTS = {
     # entirely. A plain config key, not a switches.py entry — it's a
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
+    # How long `POST .../deploy` waits for the container's own healthcheck
+    # before answering (#2816) — see `_deploy_wait_seconds`. 0 = do not wait.
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat integer
     # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
     # Plain ints, not switches — see `config/instance.yaml.example`'s
@@ -394,6 +397,56 @@ def _deploy_check_mode() -> str:
     disabling the scan on a typo."""
     mode = _effective_config().get("deploy_checks", "warn")
     return mode if mode in ("warn", "block", "off") else "warn"
+
+
+#: Ceiling on `data_apps.deploy_wait_seconds`. The deploy holds the per-app op
+#: lease and one HTTP request open for the whole wait, and a TLS-terminating
+#: proxy in front commonly cuts idle requests at 60 s, so a larger value would
+#: turn an honest 202 into a client-side timeout.
+_DEPLOY_WAIT_MAX_S = 120.0
+_DEPLOY_WAIT_DEFAULT_S = 30.0
+_DEPLOY_POLL_INTERVAL_S = 1.0
+
+
+def _deploy_wait_seconds() -> float:
+    """`data_apps.deploy_wait_seconds`, clamped to ``[0, _DEPLOY_WAIT_MAX_S]``.
+    A missing or non-numeric value falls back to the default rather than
+    silently disabling the wait."""
+    raw = _effective_config().get("deploy_wait_seconds", _DEPLOY_WAIT_DEFAULT_S)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return _DEPLOY_WAIT_DEFAULT_S
+    return max(0.0, min(value, _DEPLOY_WAIT_MAX_S))
+
+
+def _await_container_ready(slug: str, budget_s: float) -> str:
+    """Poll the runner until the freshly started container is healthy, dead,
+    or the budget runs out. Returns ``"ready"``, ``"failed"`` or ``"starting"``.
+
+    Blocking — call it through ``run_in_threadpool``. It reads the same
+    ``status()`` the wake path flips on, i.e. the container's own healthcheck,
+    not a guess. A probe that cannot be answered counts as *starting*, never as
+    *failed*: an unknown must not write ``error`` over a container that may be
+    fine (the reaper and ``/readiness`` resolve it later, visibly).
+    """
+    if budget_s <= 0:
+        return "starting"
+    deadline = time.monotonic() + budget_s
+    while True:
+        try:
+            status = _runner().status(slug)
+        except (RunnerUnavailable, RunnerError):
+            status = None
+        if status is not None:
+            if status.get("ready"):
+                return "ready"
+            if status.get("container") in ("stopped", "absent"):
+                return "failed"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "starting"
+        time.sleep(min(_DEPLOY_POLL_INTERVAL_S, remaining))
 
 
 def same_origin_serving_allowed() -> bool:
@@ -2179,13 +2232,30 @@ async def deploy_data_app(
             raise _runner_http_error(exc)
 
         repo.record_deploy(row["id"], sha)
-        repo.set_state(row["id"], "running")
+        # `runner.up()` returning only means the container was started. Report
+        # what the healthcheck says (#2816) instead of writing `running` ahead
+        # of the evidence; a wait of 0 skips straight to `deploying`.
+        readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
+        if readiness == "failed":
+            repo.set_state(row["id"], "error", "container exited during deploy")
+            _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha, "outcome": "failed"})
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "app_failed_to_start", "state": "error", "deployed_sha": sha},
+            )
+        if readiness == "ready":
+            repo.set_state(row["id"], "running")
+        else:
+            repo.set_state(row["id"], "deploying", "starting")
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
-        result: dict = {"state": "running", "deployed_sha": sha, "tables": tables_result}
+        state = "running" if readiness == "ready" else "deploying"
+        result: dict = {"state": state, "ready": readiness == "ready", "deployed_sha": sha, "tables": tables_result}
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
-        return result
+        if readiness == "ready":
+            return result
+        return JSONResponse(result, status_code=202)
     finally:
         release_op_lease(slug, holder)
 
