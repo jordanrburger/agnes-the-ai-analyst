@@ -619,7 +619,7 @@ DECISION_OUTCOMES: tuple[str, ...] = ("accepted", "rejected", "deferred")
 
 
 class ArtifactDecision(Base):
-    """One recorded decision about an artifact (migration ``0181``).
+    """One recorded decision about an artifact (migration ``0180``).
 
     ``supersedes_id`` names the earlier decision this one replaces; the older
     row is "superseded" by derivation, never by a stored flag.

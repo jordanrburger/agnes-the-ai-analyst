@@ -15,7 +15,7 @@ record outlives the account.
 PG-ONLY (A3 PG-first ratchet): Alembic is the only schema step, no
 ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0181_artifact_decisions
+Revision ID: 0180_artifact_decisions
 Revises: 0179_agent_runs_attention_tool
 """
 
@@ -27,7 +27,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0181_artifact_decisions"
+revision: str = "0180_artifact_decisions"
 down_revision: str | None = "0179_agent_runs_attention_tool"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

@@ -3,7 +3,7 @@
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no DuckDB sibling; registered ``PG``-only in
 :data:`src.repositories._REGISTRY`. Schema: migration
-``0181_artifact_decisions``, model ``src.models.artifacts.ArtifactDecision``.
+``0180_artifact_decisions``, model ``src.models.artifacts.ArtifactDecision``.
 
 Permission, redaction and validation belong to the service
 (``src/artifacts/decisions.py``); this layer stores and reads rows.
