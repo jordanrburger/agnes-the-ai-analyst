@@ -114,13 +114,19 @@ function BrowseSections({ query }: { query: QueryLike<DocumentationEntry[]> }) {
   )
 }
 
+const MAX_QUERY_LENGTH = 200
+
+function normalizeQuery(value: string): string {
+  return value.trim().slice(0, MAX_QUERY_LENGTH)
+}
+
 function DocumentationRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => documentationApi(api), [api])
   const navigate = Route.useNavigate()
   const { q: initialQuery } = Route.useSearch()
-  const [term, setTerm] = useState(initialQuery ?? '')
-  const [submitted, setSubmitted] = useState(initialQuery ?? '')
+  const [term, setTerm] = useState(normalizeQuery(initialQuery ?? ''))
+  const [submitted, setSubmitted] = useState(normalizeQuery(initialQuery ?? ''))
   const q = useQuery({
     queryKey: ['documentation', submitted],
     queryFn: () => client.list(submitted || undefined),
@@ -134,15 +140,11 @@ function DocumentationRoute() {
   const brandShort = bootstrap.instance.brand_short ?? bootstrap.instance.brand
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const trimmed = term.trim()
-    setSubmitted(trimmed)
-    void navigate({ search: trimmed ? { q: trimmed } : {}, replace: true })
+    const normalized = normalizeQuery(term)
+    setSubmitted(normalized)
+    void navigate({ search: normalized ? { q: normalized } : {}, replace: true })
   }
-  const changeTerm = (event: ChangeEvent<HTMLInputElement>) => {
-    const value = event.target.value
-    setTerm(value)
-    void navigate({ search: value.trim() ? { q: value } : {}, replace: true })
-  }
+  const changeTerm = (event: ChangeEvent<HTMLInputElement>) => setTerm(event.target.value)
 
   return (
     <IndexPage
