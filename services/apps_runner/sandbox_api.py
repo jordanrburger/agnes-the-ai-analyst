@@ -87,7 +87,7 @@ _STREAM_QUEUE_MAX = 1024
 #: itself: Docker replays the logs, then holds the connection open waiting for
 #: the container's *next* start. The exit watcher polls the container this
 #: often, and once it is stopped waits for the reader to go quiet for
-#: ``_EXIT_DRAIN_IDLE_SECONDS`` (bounded by ``_EXIT_DRAIN_MAX_SECONDS``) so the
+#: ``_EXIT_DRAIN_IDLE_SECONDS`` so the
 #: replayed output is delivered before the socket is shut down. A reader
 #: blocked on a full queue (a slow consumer) counts as busy, not idle, and the
 #: wait needs no hard cap: a stopped container's replay is finite and a
