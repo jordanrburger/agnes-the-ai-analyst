@@ -222,6 +222,9 @@ class AgentArtifact(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
+    #: The chat turn this file was harvested for (migration
+    #: 0180_agent_artifacts_turn_id, PG-only under the A3 ratchet).
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AgentMemory(Base):
