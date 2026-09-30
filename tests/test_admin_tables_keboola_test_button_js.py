@@ -52,8 +52,10 @@ const fetch = async (url) => { calls.push(url); return { ok: true, json: async (
 def _run(scenario: dict) -> dict:
     if shutil.which("node") is None:
         pytest.skip("node not installed")
+    # Script goes over stdin: the whole template as one argv string exceeds
+    # Linux's per-argument limit (MAX_ARG_STRLEN, 128 KiB).
     script = HARNESS % {"src": json.dumps(TEMPLATE.read_text()), "scenario": json.dumps(scenario)}
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    out = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, check=True, timeout=30)
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
