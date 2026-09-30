@@ -319,3 +319,273 @@ def test_real_pytest_xpass_of_known_issue_is_reported_as_now_passing(real_pytest
         ("test_sample.py::test_xpass", "F-103")
     ]
     assert dict(summary.skipped) == {"flag off": 1}
+
+
+GOLDEN_WITHOUT_BASELINE = (
+    "## RC regression: 1.4.0 · 3/9 passed\n"
+    "\n"
+    "**New failures (not in known issues): 2**\n"
+    "\n"
+    "- `test_smoke.py::test_health`: AssertionError: expected 200, got 503 for Authorization: Bearer [redacted: jwt]\n"
+    '- `test_route_sweep.py::test_routes`: failed on setup with "RuntimeError: seed failed '
+    'ticket=[redacted: credential-assignment]"\n'
+    "\n"
+    "<details><summary><b>Known issues still failing: 2</b></summary>\n"
+    "\n"
+    "- `test_auth_guards.py::test_known_alpha` → F-101\n"
+    "- `test_query_guards.py::test_known_beta` → F-102\n"
+    "\n"
+    "</details>\n"
+    "\n"
+    "**Known issues now passing (remove from list?): 1**\n"
+    "\n"
+    "- `test_auth_guards.py::test_known_gamma` → F-103: fixed? remove from known_issues.yaml\n"
+    "\n"
+    "**Skipped: 2**\n"
+    "\n"
+    "- 2 × AGNES_RC_LLM is not 1\n"
+    "\n"
+    "Run: https://ci/1\n"
+    "Decision: a person labels the release-cut PR `rc-decision: go` or `rc-decision: no-go`.\n"
+)
+
+
+def test_output_without_baseline_is_unchanged(
+    junit_file: Path, known_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = _run(
+        ["--junit", str(junit_file), "--known", str(known_file), "--version", "1.4.0", "--run-url", "https://ci/1"],
+        capsys,
+    )
+    assert code == 0
+    assert out == GOLDEN_WITHOUT_BASELINE
+
+
+RC_JUNIT = f"""<testsuites><testsuite name="pytest">
+<testcase classname="tests.remote.test_a" name="test_reg"><failure message="leak Bearer {FAKE_JWT}"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_pre"><failure message="assert 500 == 200"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_new"><error message="new route 404"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_base_skip"><failure message="flag on only"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_fixed"/>
+<testcase classname="tests.remote.test_a" name="test_fixed_known"/>
+<testcase classname="tests.remote.test_a" name="test_ok"/>
+<testcase classname="tests.remote.test_k" name="test_known_pre"><skipped type="pytest.xfail" message="known: F-102"/></testcase>
+<testcase classname="tests.remote.test_k" name="test_known_reg"><skipped type="pytest.xfail" message="known: R1"/></testcase>
+<testcase classname="tests.remote.test_k" name="test_known_new"><skipped type="pytest.xfail" message="known: C4-001"/></testcase>
+<testcase classname="tests.remote.test_s" name="test_llm"><skipped message="AGNES_RC_LLM is not 1"/></testcase>
+</testsuite></testsuites>
+"""
+
+BASELINE_JUNIT = """<testsuites><testsuite name="pytest">
+<testcase classname="tests.remote.test_a" name="test_reg"/>
+<testcase classname="tests.remote.test_a" name="test_pre"><failure message="assert 500 == 200"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_base_skip"><skipped message="flag off"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_fixed"><failure message="boom"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_fixed_known"><skipped type="pytest.xfail" message="known: F-103"/></testcase>
+<testcase classname="tests.remote.test_a" name="test_ok"/>
+<testcase classname="tests.remote.test_k" name="test_known_pre"><skipped type="pytest.xfail" message="known: F-102"/></testcase>
+<testcase classname="tests.remote.test_k" name="test_known_reg"/>
+<testcase classname="tests.remote.test_s" name="test_llm"><skipped message="AGNES_RC_LLM is not 1"/></testcase>
+</testsuite></testsuites>
+"""
+
+BASELINE_KNOWN = {
+    "test_a.py::test_fixed_known": {"finding": "F-103"},
+    "test_k.py::test_known_pre": {"finding": "F-102"},
+    "test_k.py::test_known_reg": {"finding": "R1"},
+    "test_k.py::test_known_new": {"finding": "C4-001"},
+}
+
+
+@pytest.fixture
+def compared(tmp_path: Path) -> dict[str, Path]:
+    paths = {"rc": tmp_path / "rc.xml", "baseline": tmp_path / "baseline.xml", "known": tmp_path / "known.json"}
+    paths["rc"].write_text(RC_JUNIT, encoding="utf-8")
+    paths["baseline"].write_text(BASELINE_JUNIT, encoding="utf-8")
+    paths["known"].write_text(json.dumps(BASELINE_KNOWN), encoding="utf-8")
+    return paths
+
+
+def _compared_argv(paths: dict[str, Path], *extra: str) -> list[str]:
+    return [
+        "--junit",
+        str(paths["rc"]),
+        "--known",
+        str(paths["known"]),
+        "--baseline-junit",
+        str(paths["baseline"]),
+        *extra,
+    ]
+
+
+def _ids(cases: list) -> list[str]:
+    return [case.node_id for case in cases]
+
+
+def test_compare_classifies_every_rc_failure_and_fixes(compared: dict[str, Path]) -> None:
+    rc = summ.parse_junit(compared["rc"])
+    summary = summ.summarize(rc, summ.load_known(compared["known"]))
+    comparison = summ.compare(summary, rc, summ.parse_junit(compared["baseline"]))
+    assert _ids(comparison.regressions) == ["test_a.py::test_reg"]
+    assert _ids(comparison.pre_existing) == ["test_a.py::test_pre"]
+    assert _ids(comparison.not_compared) == ["test_a.py::test_new", "test_a.py::test_base_skip"]
+    assert _ids(comparison.fixed) == ["test_a.py::test_fixed", "test_a.py::test_fixed_known"]
+    assert comparison.absent == 2
+
+
+@pytest.mark.parametrize(
+    ("outcome", "label"),
+    [
+        ("passed", "baseline passed: regression"),
+        ("failed", "baseline fails too"),
+        ("xfailed", "baseline fails too"),
+        ("skipped", "baseline skipped it"),
+        ("absent", "not on baseline"),
+    ],
+)
+def test_baseline_label(outcome: str, label: str) -> None:
+    assert summ.baseline_label(outcome) == label
+
+
+def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = _run(
+        _compared_argv(compared, "--version", "1.4.0", "--baseline-version", "1.3.0", "--run-url", "https://ci/2"),
+        capsys,
+    )
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0] == "## RC regression: RC 1.4.0 vs baseline 1.3.0 · 3/11 passed"
+    assert lines[1] == "Baseline: 3/9 passed, 2 skipped; 2 RC tests not on baseline"
+    assert "**New failures (not in known issues): 4**" in lines
+    headings = [
+        "**Regressions (fail on RC, pass on baseline): 1**",
+        "**New failures the baseline could not run (skipped or absent there): 2**",
+        "<details><summary><b>Pre-existing (fail on RC and on baseline): 1</b></summary>",
+        "**Fixed in RC (fail on baseline, pass on RC): 2**",
+        "<details><summary><b>Known issues still failing: 3 (1 pass on baseline)</b></summary>",
+        "**Known issues now passing (remove from list?): 1**",
+        "**Skipped: 1**",
+    ]
+    positions = [lines.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+    assert lines[positions[0] + 2].startswith("- `test_a.py::test_reg`: leak Bearer [redacted: jwt]")
+    assert lines[positions[1] + 2 : positions[1] + 4] == [
+        "- `test_a.py::test_new`: new route 404",
+        "- `test_a.py::test_base_skip`: flag on only",
+    ]
+    assert lines[positions[2] + 2] == "- `test_a.py::test_pre`: assert 500 == 200"
+    assert lines[positions[3] + 2 : positions[3] + 4] == [
+        "- `test_a.py::test_fixed`",
+        "- `test_a.py::test_fixed_known`",
+    ]
+    assert lines[positions[4] + 2 : positions[4] + 5] == [
+        "- `test_k.py::test_known_reg` → R1 · baseline passed: regression",
+        "- `test_k.py::test_known_pre` → F-102 · baseline fails too",
+        "- `test_k.py::test_known_new` → C4-001 · not on baseline",
+    ]
+    assert "- `test_a.py::test_fixed_known` → F-103: fixed? remove from known_issues.yaml · baseline fails too" in lines
+    assert lines[-2:] == ["Run: https://ci/2", summ.DECISION_LINE]
+
+
+def test_compared_header_without_versions(compared: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, out, _ = _run(_compared_argv(compared), capsys)
+    assert out.splitlines()[0] == "## RC regression: RC unknown vs baseline unknown · 3/11 passed"
+
+
+def test_baseline_missing_tests_are_not_compared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc = tmp_path / "rc.xml"
+    rc.write_text(RC_JUNIT, encoding="utf-8")
+    baseline = tmp_path / "baseline.xml"
+    baseline.write_text(
+        '<testsuite><testcase classname="tests.remote.test_a" name="test_ok"/></testsuite>', encoding="utf-8"
+    )
+    code, out, _ = _run(["--junit", str(rc), "--baseline-junit", str(baseline)], capsys)
+    assert code == 0
+    assert "Baseline: 1/1 passed, 0 skipped; 10 RC tests not on baseline" in out
+    assert "**Regressions (fail on RC, pass on baseline): 0**" in out
+    assert "**New failures the baseline could not run (skipped or absent there): 4**" in out
+    assert "<b>Pre-existing (fail on RC and on baseline): 0</b>" in out
+    assert "**Fixed in RC (fail on baseline, pass on RC): 0**" in out
+
+
+def test_baseline_that_ran_nothing_compares_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc = tmp_path / "rc.xml"
+    rc.write_text(RC_JUNIT, encoding="utf-8")
+    baseline = tmp_path / "baseline.xml"
+    cases = "".join(
+        f'<testcase classname="tests.remote.test_a" name="{name}"><skipped message="AGNES_RC_URL is not set"/></testcase>'
+        for name in ("test_reg", "test_pre", "test_fixed")
+    )
+    baseline.write_text(f"<testsuite>{cases}</testsuite>", encoding="utf-8")
+    code, out, _ = _run(["--junit", str(rc), "--baseline-junit", str(baseline)], capsys)
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[1] == "**Baseline ran no tests (all skipped or none): nothing could be compared.**"
+    assert "**Regressions (fail on RC, pass on baseline): 0**" in lines
+    assert "**New failures the baseline could not run (skipped or absent there): 4**" in lines
+    assert "**Fixed in RC (fail on baseline, pass on RC): 0**" in lines
+
+
+def test_compared_summary_is_redacted(compared: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    _, out, _ = _run(_compared_argv(compared, "--baseline-version", f"1.3.0 {FAKE_JWT}"), capsys)
+    assert FAKE_JWT not in out
+    assert "[redacted: jwt]" in out
+    assert summ.scanner.find_secrets(out) == []
+
+
+def test_compared_summary_stays_within_sixty_lines(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rc_cases, base_cases = [], []
+    for i in range(30):
+        for kind in ("reg", "pre", "new", "fix"):
+            name = f"test_{kind}_{i}"
+            if kind == "fix":
+                rc_cases.append(f'<testcase classname="tests.remote.test_a" name="{name}"/>')
+            else:
+                rc_cases.append(
+                    f'<testcase classname="tests.remote.test_a" name="{name}"><failure message="m"/></testcase>'
+                )
+            if kind in ("pre", "fix"):
+                base_cases.append(
+                    f'<testcase classname="tests.remote.test_a" name="{name}"><failure message="m"/></testcase>'
+                )
+            elif kind == "reg":
+                base_cases.append(f'<testcase classname="tests.remote.test_a" name="{name}"/>')
+        rc_cases.append(
+            f'<testcase classname="tests.remote.test_k" name="test_x_{i}"><skipped type="pytest.xfail" message="k"/></testcase>'
+        )
+        rc_cases.append(
+            f'<testcase classname="tests.remote.test_s" name="test_s_{i}"><skipped message="reason {i}"/></testcase>'
+        )
+    rc = tmp_path / "rc.xml"
+    rc.write_text(f"<testsuite>{''.join(rc_cases)}</testsuite>", encoding="utf-8")
+    baseline = tmp_path / "baseline.xml"
+    baseline.write_text(f"<testsuite>{''.join(base_cases)}</testsuite>", encoding="utf-8")
+    code, out, _ = _run(["--junit", str(rc), "--baseline-junit", str(baseline)], capsys)
+    assert code == 0
+    lines = out.splitlines()
+    assert len(lines) <= 60
+    regressions_at = lines.index("**Regressions (fail on RC, pass on baseline): 30**")
+    assert lines[regressions_at + 2 : regressions_at + 10] == [f"- `test_a.py::test_reg_{i}`: m" for i in range(8)]
+    assert lines[regressions_at + 10] == "- … and 22 more (see the junit artifact)"
+    assert "**Skipped: 30**" in lines
+    assert lines[-1] == summ.DECISION_LINE
+
+
+@pytest.mark.parametrize("content", [None, "<testsuite><testcase", "<html/>"])
+def test_unreadable_baseline_exits_two(
+    compared: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    baseline = tmp_path / "bad_baseline.xml"
+    if content is not None:
+        baseline.write_text(content, encoding="utf-8")
+    code, out, err = _run(["--junit", str(compared["rc"]), "--baseline-junit", str(baseline)], capsys)
+    assert code == 2
+    assert out == ""
+    assert "bad_baseline.xml" in err
+
+
+def test_baseline_version_needs_baseline_junit(junit_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        summ.main(["--junit", str(junit_file), "--baseline-version", "1.3.0"])
+    assert exc.value.code == 2
+    assert "--baseline-version needs --baseline-junit" in capsys.readouterr().err

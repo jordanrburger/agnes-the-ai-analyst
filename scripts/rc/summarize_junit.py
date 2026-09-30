@@ -16,6 +16,9 @@ import yaml
 EXIT_OK = 0
 EXIT_UNREADABLE = 2
 XFAIL_TYPE = "pytest.xfail"
+BASELINE_FAILING = ("failed", "xfailed")
+BASELINE_RAN = ("passed", "failed", "xfailed")
+BASELINE_ABSENT = "absent"
 DECISION_LINE = "Decision: a person labels the release-cut PR `rc-decision: go` or `rc-decision: no-go`."
 
 
@@ -133,6 +136,54 @@ def match_known(nid: str, known: dict[str, KnownIssue]) -> KnownIssue | None:
     return known.get(base)
 
 
+@dataclass
+class Comparison:
+    baseline: dict[str, str]
+    regressions: list[Case] = field(default_factory=list)
+    not_compared: list[Case] = field(default_factory=list)
+    pre_existing: list[Case] = field(default_factory=list)
+    fixed: list[Case] = field(default_factory=list)
+    absent: int = 0
+
+    def outcome(self, nid: str) -> str:
+        return self.baseline.get(nid, BASELINE_ABSENT)
+
+
+def baseline_outcomes(cases: Sequence[Case]) -> dict[str, str]:
+    outcomes: dict[str, str] = {}
+    for case in cases:
+        if outcomes.get(case.node_id) not in BASELINE_FAILING:
+            outcomes[case.node_id] = case.outcome
+    return outcomes
+
+
+def compare(summary: Summary, rc_cases: Sequence[Case], baseline_cases: Sequence[Case]) -> Comparison:
+    comparison = Comparison(baseline=baseline_outcomes(baseline_cases))
+    for case in summary.new_failures:
+        outcome = comparison.outcome(case.node_id)
+        if outcome == "passed":
+            comparison.regressions.append(case)
+        elif outcome in BASELINE_FAILING:
+            comparison.pre_existing.append(case)
+        else:
+            comparison.not_compared.append(case)
+    comparison.absent = sum(1 for case in rc_cases if case.node_id not in comparison.baseline)
+    comparison.fixed = [
+        case for case in rc_cases if case.outcome == "passed" and comparison.outcome(case.node_id) in BASELINE_FAILING
+    ]
+    return comparison
+
+
+def baseline_label(outcome: str) -> str:
+    if outcome == "passed":
+        return "baseline passed: regression"
+    if outcome in BASELINE_FAILING:
+        return "baseline fails too"
+    if outcome == "skipped":
+        return "baseline skipped it"
+    return "not on baseline"
+
+
 def summarize(cases: Sequence[Case], known: dict[str, KnownIssue]) -> Summary:
     summary = Summary(total=len(cases))
     for case in cases:
@@ -215,13 +266,134 @@ def render(
     return scanner.redact("\n".join(lines)) + "\n"
 
 
+def _budgeted(
+    sections: list[tuple[list[str], list[str], list[str]]], fixed: int, max_lines: int, max_items: int
+) -> list[str]:
+    extra = max_lines - fixed - sum(len(head) + len(tail) + (2 if items else 0) for head, items, tail in sections)
+    lines: list[str] = []
+    for head, items, tail in sections:
+        lines += head
+        if items:
+            if len(items) <= max_items and len(items) - 1 <= extra:
+                shown = len(items)
+            else:
+                shown = max(min(max_items, extra, len(items) - 1), 0)
+            extra -= max(shown - 1, 0) if shown == len(items) else shown
+            lines += [*_capped(items, shown), ""]
+        lines += tail
+    return lines
+
+
+def render_compared(
+    summary: Summary,
+    comparison: Comparison,
+    *,
+    version: str | None,
+    baseline_version: str | None,
+    run_url: str | None,
+    max_items: int,
+    max_message_chars: int,
+    max_lines: int,
+) -> str:
+    def failure_items(cases: list[Case]) -> list[str]:
+        items = []
+        for case in cases:
+            message = one_line(case.message, max_message_chars)
+            items.append(f"- `{clean(case.node_id)}`" + (f": {message}" if message else ""))
+        return items
+
+    ran = [outcome for outcome in comparison.baseline.values() if outcome in BASELINE_RAN]
+    baseline_passed = sum(1 for outcome in ran if outcome == "passed")
+    if ran:
+        baseline_line = (
+            f"Baseline: {baseline_passed}/{len(comparison.baseline)} passed, "
+            f"{len(comparison.baseline) - len(ran)} skipped; {comparison.absent} RC tests not on baseline"
+        )
+    else:
+        baseline_line = "**Baseline ran no tests (all skipped or none): nothing could be compared.**"
+    known_failing = sorted(summary.known_failing, key=lambda item: comparison.outcome(item[0].node_id) != "passed")
+    known_regressed = sum(1 for case, _ in known_failing if comparison.outcome(case.node_id) == "passed")
+    versions = f"RC {clean(version or 'unknown')} vs baseline {clean(baseline_version or 'unknown')}"
+    header = [
+        f"## RC regression: {versions} · {summary.passed}/{summary.total} passed",
+        baseline_line,
+        "",
+        f"**New failures (not in known issues): {len(summary.new_failures)}**",
+        "",
+    ]
+    footer = [f"Run: {clean(run_url or 'n/a')}", DECISION_LINE]
+    sections = [
+        (
+            [f"**Regressions (fail on RC, pass on baseline): {len(comparison.regressions)}**", ""],
+            failure_items(comparison.regressions),
+            [],
+        ),
+        (
+            [
+                f"**New failures the baseline could not run (skipped or absent there): {len(comparison.not_compared)}**",
+                "",
+            ],
+            failure_items(comparison.not_compared),
+            [],
+        ),
+        (
+            [
+                f"<details><summary><b>Pre-existing (fail on RC and on baseline): {len(comparison.pre_existing)}</b></summary>",
+                "",
+            ],
+            failure_items(comparison.pre_existing),
+            ["</details>", ""],
+        ),
+        (
+            [f"**Fixed in RC (fail on baseline, pass on RC): {len(comparison.fixed)}**", ""],
+            [f"- `{clean(case.node_id)}`" for case in comparison.fixed],
+            [],
+        ),
+        (
+            [
+                (
+                    f"<details><summary><b>Known issues still failing: {len(known_failing)}"
+                    f" ({known_regressed} pass on baseline)</b></summary>"
+                ),
+                "",
+            ],
+            [
+                f"- `{clean(case.node_id)}` → {one_line(label, max_message_chars)}"
+                f" · {baseline_label(comparison.outcome(case.node_id))}"
+                for case, label in known_failing
+            ],
+            ["</details>", ""],
+        ),
+        (
+            [f"**Known issues now passing (remove from list?): {len(summary.known_passing)}**", ""],
+            [
+                f"- `{clean(case.node_id)}` → {clean(entry.finding)}: fixed? remove from known_issues.yaml"
+                f" · {baseline_label(comparison.outcome(case.node_id))}"
+                for case, entry in summary.known_passing
+            ],
+            [],
+        ),
+        (
+            [f"**Skipped: {sum(summary.skipped.values())}**", ""],
+            [f"- {count} × {one_line(reason, max_message_chars)}" for reason, count in summary.skipped.most_common()],
+            [],
+        ),
+    ]
+    body = _budgeted(sections, len(header) + len(footer), max_lines, max_items)
+    return scanner.redact("\n".join([*header, *body, *footer])) + "\n"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Summarize a pytest junit XML from tests/remote as markdown for a GitHub step summary: new failures "
             "first, then known issues still failing, known issues now passing, and skips grouped by reason. "
             "Every message is passed through scan_secrets and redacted. Prints the summary to stdout and, with "
-            "--out, also writes it to a file. Exit 0, or 2 when an input is unreadable."
+            "--out, also writes it to a file. With --baseline-junit (the same test code run against the baseline "
+            "instance on the previous release), each new failure is classified as a regression (passes on "
+            "baseline), could not be compared (skipped or absent there) or pre-existing (fails there too), and "
+            "baseline failures that pass on the RC are listed as fixed in RC. Exit 0, or 2 when an input is "
+            "unreadable."
         )
     )
     parser.add_argument("--junit", required=True, type=Path, help="junit XML written by pytest --junitxml")
@@ -235,20 +407,48 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--max-message-chars", type=int, default=160, help="characters kept of each failure message (default 160)"
     )
+    parser.add_argument(
+        "--baseline-junit",
+        type=Path,
+        help="junit XML of the same test code run against the baseline instance (the previous release)",
+    )
+    parser.add_argument("--baseline-version", help="version of the baseline instance; needs --baseline-junit")
+    parser.add_argument(
+        "--max-lines",
+        type=int,
+        default=60,
+        help="line budget of the summary with --baseline-junit; later sections are cut first (default 60)",
+    )
     args = parser.parse_args(argv)
+    if args.baseline_version is not None and args.baseline_junit is None:
+        parser.error("--baseline-version needs --baseline-junit")
     try:
         cases = parse_junit(args.junit)
         known = load_known(args.known)
+        baseline_cases = parse_junit(args.baseline_junit) if args.baseline_junit is not None else None
     except InputError as exc:
         print(f"summarize_junit: {exc}", file=sys.stderr)
         return EXIT_UNREADABLE
-    text = render(
-        summarize(cases, known),
-        version=args.version,
-        run_url=args.run_url,
-        max_items=args.max_items,
-        max_message_chars=args.max_message_chars,
-    )
+    summary = summarize(cases, known)
+    if baseline_cases is None:
+        text = render(
+            summary,
+            version=args.version,
+            run_url=args.run_url,
+            max_items=args.max_items,
+            max_message_chars=args.max_message_chars,
+        )
+    else:
+        text = render_compared(
+            summary,
+            compare(summary, cases, baseline_cases),
+            version=args.version,
+            baseline_version=args.baseline_version,
+            run_url=args.run_url,
+            max_items=args.max_items,
+            max_message_chars=args.max_message_chars,
+            max_lines=args.max_lines,
+        )
     if args.out is not None:
         try:
             args.out.write_text(text, encoding="utf-8")
