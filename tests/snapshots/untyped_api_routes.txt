@@ -60,7 +60,6 @@ GET /api/admin/semantic-layer/mutes
 GET /api/admin/semantic-model/coverage
 GET /api/admin/semantic-models
 GET /api/admin/semantic-models/{model_id}
-GET /api/admin/semantic-sources
 GET /api/admin/semantic-sources/{source_id}
 GET /api/admin/server-config
 GET /api/admin/server-config/overlay
@@ -341,8 +340,6 @@ POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/semantic-sources
-POST /api/admin/semantic-sources/{source_id}/sync
 POST /api/admin/server-config
 POST /api/admin/session-analysis/backfill/estimate
 POST /api/admin/session-analysis/run
@@ -510,7 +507,6 @@ PUT /api/admin/prompts/{kind}
 PUT /api/admin/recipes/{recipe_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
-PUT /api/admin/semantic-sources/{source_id}
 PUT /api/admin/sessions/{username}/{session_file}/annotation
 PUT /api/admin/source-connections/{connection_id}
 PUT /api/admin/sso/config
