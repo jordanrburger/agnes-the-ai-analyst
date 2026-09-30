@@ -754,6 +754,7 @@ the right tool:
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
+| Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
 
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
@@ -771,7 +772,8 @@ verification — `verify-agnes-change` (the pre-merge loop); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything) and
-`stale-pr-sweep` (why each idle PR is stuck, and who has to act).
+`stale-pr-sweep` (why each idle PR is stuck, and who has to act);
+language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
@@ -948,6 +950,19 @@ existing default). Flag vocabulary for new commands: positional search term,
 `app/api/mcp/foundation_tools.py` (guarded by `tests/test_mcp_tool_parity.py`).
 Full playbook + review checklist: `.claude/skills/agnes-conventions/references/command-ux.md`
 (sync-map rows in `CONTRIBUTING.md` make this a blocking review finding).
+
+### Domain language — `GLOSSARY.md`
+`GLOSSARY.md` is the one list of what Agnes's domain words mean, grouped by
+area. Read it before naming anything a user, admin or API caller will see — a
+payload field, CLI verb, MCP tool, UI label, config key, doc heading — and use
+its terms, never a word from an _Avoid_ list. **A change that introduces,
+renames or redefines such a term updates `GLOSSARY.md` in the same PR**, via the
+`agnes-domain-language` skill. Two rules shape every entry: prefer the wider
+industry's word over a coinage, and never let one area claim a generic word
+(**Claim Extraction**, not "extraction"). When code contradicts a definition,
+the definition stays and the code is fixed or an issue filed — the glossary
+holds no implementation detail. Decision records for hard-to-reverse naming or
+design choices live in `docs/adr/`.
 
 ### Issue economy — fix or close, don't spawn
 The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
