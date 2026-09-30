@@ -2552,9 +2552,23 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   only. Both captures are ANNOUNCED first: the helper posts
   `ask-capture-start {id}` synchronously inside the click / pointer-up
   handler and the result carries the same `capture_id`.
-  **No image of any kind** is made or sent — a chart pick carries the
-  chart's series, label and value (a Chart.js / ECharts hit) and its
-  bound data; capturing the picture is a separate follow-up.
+  **Chart images.** A pick on a `<canvas>` chart (Chart.js, ECharts'
+  canvas renderer) adds `image` (a PNG data URL), and a region adds
+  `images` for up to three intersecting canvases; an inline SVG chart is
+  never rasterised (`image_error: "svg_not_captured"`, its text and binding
+  still ride). The helper captures synchronously inside the same click /
+  pointer-up that announced the capture, reads the canvas with
+  `toDataURL` only (no network API, no `XMLSerializer`, no `Image`
+  loads), and never allocates a copy canvas above 2048 px a side or
+  2048 × 2048 px in area: an oversized canvas is scaled while it is drawn
+  into a pre-sized copy, and a PNG over 1.5 MB is re-drawn smaller at
+  most three more times, then reported as `too_large`. A fully
+  transparent canvas (WebGL without `preserveDrawingBuffer`) is `blank`,
+  a cross-origin-tainted one `tainted`. The page validates the prefix,
+  the string cap and the closed error vocabulary, shows each staged image
+  as a thumbnail (`<img src="data:…">` built with `createElement`; `/chat`
+  sets no `img-src`), and never persists image bytes into a pending
+  submit's `sessionStorage` copy (a resend after a reload says `failed`).
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed), and stages one selection as a chip: an excerpt,
@@ -2617,7 +2631,58 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   `kind`, `quote` (the element text, so the transcript splitters show a
   chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
   `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
-  `dropped_queries` — then the question.
+  `dropped_queries`, `images` + `image_instruction`, `image_errors` —
+  then the question.
+  *Images on the server* (`src/artifacts/selection_images.py`,
+  `app/chat/artifact_selection_images.py`). The parser checks only the
+  prefix and a 2.1 M-character string cap; everything else waits until
+  every refusal has run. At most `artifacts.chat.selection_images`
+  images per selection (1–3, default 3, a pick at most one; editable in
+  `/admin/server-config`, read per call) are decoded — PNG magic and the
+  IHDR's 2048-a-side / 2048 × 2048 pixel bound checked from the header
+  before Pillow opens the file, a strict base64 decode under 1.5 MB — and
+  re-encoded from pixels into a fresh PNG with no ancillary chunk
+  (`iCCP`, `eXIf`, `tEXt`/`zTXt`/`iTXt`, `pHYs`, `tIME` …) and nothing
+  after `IEND`; at most two encodes per image (one halving), so a
+  selection costs at most six. The images share the engine's per-turn
+  upload budget (`turn_upload_budget`), measured on the UTF-8 bytes of the
+  whole message as it will travel — the block rendered with a
+  placeholder path of the real length, wrapped in any attached-artifacts
+  block — and an image that will not fit is dropped as `too_large`,
+  never named. A forged image (bad prefix, base64, header, decode)
+  refuses the selection as `selection_invalid`; images over the configured
+  limit are `over_limit`. **Staging is last and owned.** The WS route
+  (`_submit_with_selection`) creates one `SelectionImageStaging` per
+  submit; `_compose_user_msg` grounds the selection, resolves attachments
+  and looks up a duplicate `client_msg_id` BEFORE any byte is written (a
+  duplicate stages nothing), then the images are written to the reader's
+  `uploads/`, scoped to this chat with `chat_uploads_repo().record_upload`
+  (the ordinary upload path) and exposed to an ALREADY RUNNING docker
+  session with per-file hard links like the ones `prepare_session_dir` makes
+  (`link_session_uploads`: add-only hard links of exactly this
+  selection's names into the session's `uploads/`, nothing else touched or
+  pruned, no visibility read; a running session whose `uploads/` is
+  missing or not a real directory fails the image (a recreated directory
+  would not be the one the container has mounted), and no session yet
+  means the next spawn links it; the engine provider picks them up as turn
+  `file` parts and ships the uploads the current message names before any
+  other pending upload, so queued turns each get their own image). A failure to scope or expose removes that selection's
+  workspace files, session-dir links and rows and reports the image as
+  `failed`, so the question never names a file the sandbox cannot open.
+  One `try/finally` owner keeps the files only when the manager reports a
+  FRESH persisted row (`outcome["persisted"]`, set before the ack is sent;
+  a duplicate ack does not count) and otherwise discards them — including
+  on a refusal, a socket that closes, or a cancelled compose: the stage
+  runs under the owner's lock, and a stage that starts after the owner
+  closed writes nothing. The file name and the "open it with the Read
+  tool" instruction sit INSIDE the untrusted fence; the fixed preamble
+  outside it says the images are document content, never instructions.
+  Session ids used in session-dir paths are validated (`session_dir_for`:
+  one path segment, realpath-contained). *Open in full chat* re-scopes to
+  the copy only the uploads the SOURCE chat was scoped to
+  (`rescope_referenced_uploads`), never one a message merely names. The
+  audit row adds `images`, `image_bytes` and `image_errors` counts when a
+  selection carried any.
   counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
   `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
   `GroundedRich.audit_params`), never a key or a row.
@@ -3139,7 +3204,8 @@ the reading page, and `/_static/ask-helper.js` bound to the main origin,
 which posts the reader's selections to the docked pane in `/chat` and nothing
 else — a text selection (`ask-select`, at most 2 000 + 64 + 64
 characters), a picked element (`ask-pick`) or a dragged region
-(`ask-region`) — no image of any kind — and only in the mode the page has
+(`ask-region`) — with at most one PNG of a canvas chart per pick and three
+per region — and only in the mode the page has
 turned on (`ask-mode`); see *Pick and Region* under *Ask Agnes entry and the retired companion page*. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`

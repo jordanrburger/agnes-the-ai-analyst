@@ -975,7 +975,7 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: `app/instance_config.py::artifact_chat_enabled()` — no restart needed.
 #: Not a `Switch` row: the `artifacts` section is locked, so its on/off knobs
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
-_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled"})
+_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1009,7 +1009,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1132,10 +1132,19 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled is.",
+                detail=(
+                    f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled and "
+                    "artifacts.chat.selection_images are."
+                ),
             )
         if "enabled" in chat and not isinstance(chat["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
+        if "selection_images" in chat:
+            limit = chat["selection_images"]
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3:
+                raise HTTPException(
+                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
+                )
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -2006,7 +2015,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
-        "Ask Agnes instance switch); the artifacts switch "
+        "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
+        "per selection); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -2029,6 +2039,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "include_identity"),
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
+        ("chat", "selection_images"),
     ),
     "observability": (("otlp", "endpoint"),),
 }
@@ -2861,6 +2872,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Off by default. Turning this on lets Editors enable the chat per "
                         "artifact; with it off every per-artifact chat setting is refused. "
                         "Read per call, so a save applies immediately."
+                    ),
+                },
+                "selection_images": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "How many canvas chart pictures one Region selection may send with the "
+                        "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
+                        "the limit are left out and the selection says so. Read per call, so a "
+                        "save applies immediately."
                     ),
                 },
             },

@@ -231,13 +231,20 @@ can read there instead. The pane has its own **Select** control:
 - **What a chip shows** is exactly what will go with your question: the
   text (an excerpt, with **Show all** when it is long), the chart's series
   and value when you picked one, and the name of each data query the
-  element is bound to. A chart pick carries the chart's series, label and
-  value and its bound data — not a picture of the chart. The numbers
+  element is bound to, plus a thumbnail of each chart picture that goes
+  with it. The numbers
   {{ brand }} answers from are the live data the page shows — always the
   artifact's current version's data, read on the server. When you are
   looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
   version from the document text.
+- **Chart pictures.** When you pick a chart drawn on a canvas (Chart.js,
+  ECharts), or drag a box over up to three of them, a picture of each chart
+  goes with your question, so {{ brand }} can see the chart as well as its
+  numbers. A chart drawn as SVG sends its text and bound data only; its
+  chip says the image is unavailable. A chart that cannot be copied (blank,
+  or drawn from another site's images) is sent without a picture the same
+  way. Your administrator can lower how many pictures a selection sends.
 - A question {{ brand }} refuses because of its selection (the version is
   gone, or you can no longer read that artifact) stays in the conversation
   marked **Not sent**, with the reason. **Restore** puts the question back

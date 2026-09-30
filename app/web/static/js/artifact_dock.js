@@ -4,6 +4,7 @@
   var MODES = ["off", "text", "pick", "region"];
   var DEFAULT_MODE = "text";
   var TITLE_MAX = 120;
+  var PNG_DATA_URL = "data:image/png;base64,";
 
   function cleanTitle(title) {
     var t = typeof title === "string" ? title.trim() : "";
@@ -203,7 +204,24 @@
         chipEls.full.textContent = cut ? d.full : "";
         chipEls.full.hidden = !(cut && chipExpanded);
       }
+      renderThumbnails(staged ? d.images || [] : []);
       box.hidden = !staged;
+    }
+
+    function renderThumbnails(urls) {
+      var holder = chipEls.images;
+      if (!holder) return;
+      var thumbs = [];
+      for (var i = 0; i < urls.length; i++) {
+        if (typeof urls[i] !== "string" || urls[i].indexOf(PNG_DATA_URL) !== 0) continue;
+        var img = document.createElement("img");
+        img.className = "cloud-chat-artifact-selection-thumb";
+        img.setAttribute("alt", "Chart image " + (thumbs.length + 1) + " sent with your question");
+        img.setAttribute("src", urls[i]);
+        thumbs.push(img);
+      }
+      holder.replaceChildren.apply(holder, thumbs);
+      holder.hidden = !thumbs.length;
     }
 
     function clearStaged() {
