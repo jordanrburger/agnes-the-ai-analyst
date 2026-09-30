@@ -83,6 +83,9 @@ def _only_command(entries: list) -> tuple[str, str]:
     return entries[0].get("matcher", ""), entries[0]["hooks"][0]["command"]
 
 
+# The guard below compares commands only: Claude's entry has no matcher (runs
+# on every source) while Codex's is narrowed to `startup|resume` on purpose,
+# and the link script is idempotent either way.
 def test_session_start_hook_runs_the_claude_command():
     _, claude = _only_command(_hooks(".claude/settings.json")["SessionStart"])
     _, codex = _only_command(_hooks(".codex/hooks.json")["SessionStart"])

@@ -15,9 +15,9 @@ one-time setup and what differs.
    ```
 
    Linked worktrees inherit the main checkout's trust. In an untrusted checkout
-   Codex ignores the repository's `.codex/` directory: `CLAUDE.md` is cut at
-   32 KiB and no project hook runs. A `-c projects...` override on the command
-   line does not count as trust.
+   Codex ignores the repository's `.codex/config.toml` and hooks: `CLAUDE.md`
+   is cut at 32 KiB and no project hook runs. A `-c projects...` override on
+   the command line does not count as trust.
 2. **Approve the hooks** when Codex asks you to review them (`/hooks` in the
    CLI). Codex asks again whenever `.codex/hooks.json` changes.
 3. **Keep the main checkout on a recent commit.** In a linked worktree Codex
@@ -69,3 +69,7 @@ hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.
   rule.
 - **Network in the sandbox.** Reviewers call `gh`; your Codex sandbox may need
   to approve that network access.
+- **Claude Code may learn to read `.agents/skills/`.** If it does, the thin
+  `agnes-review`, `agnes-build` and `frontend-patterns` skills will appear in
+  Claude Code next to the commands and rule they point at; drop the generated
+  skills from `.agents/skills/` then.

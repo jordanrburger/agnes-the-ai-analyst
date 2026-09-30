@@ -142,7 +142,11 @@ def load_rules(root: str) -> list[tuple[str, list[str], str]]:
     """(stem, globs, body) for every .claude/rules/*.md that declares its paths."""
     rules = []
     for path in sorted(Path(root, RULES_DIR).glob("*.md")):
-        globs, body = parse_rule(path.read_text(encoding="utf-8"))
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        globs, body = parse_rule(text)
         if globs:
             rules.append((path.stem, globs, body))
     return rules
@@ -158,19 +162,25 @@ def pre_tool_use(payload: dict, root: str, state_dir: Path = STATE_DIR) -> str |
     relative = [os.path.relpath(p, root).replace(os.sep, "/") for p in paths]
     if not relative:
         return None
-    session = _safe(str(payload.get("session_id") or "no-session"))
+    session = payload.get("session_id")
+    session = _safe(str(session)) if isinstance(session, str) and session else None
     blocks = []
     for stem, globs, body in load_rules(root):
+        # fnmatch's `*` also matches `/`, so `web/src/**` and `web/src/*` behave alike
+        # and `app/*.py` would match `app/api/x.py`; `**/x` does not match a root-level
+        # `x`. Fine for today's single rule; normalize before adding a second rule with
+        # a different shape.
         if not any(fnmatch.fnmatchcase(p, g) for p in relative for g in globs):
             continue
-        marker = state_dir / f"{session}-{_safe(stem)}"
-        if marker.exists():
+        marker = None if session is None else state_dir / f"{session}-{_safe(stem)}"
+        if marker is not None and marker.exists():
             continue
-        try:
-            state_dir.mkdir(parents=True, exist_ok=True)
-            marker.touch()
-        except OSError:
-            pass
+        if marker is not None:
+            try:
+                state_dir.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+            except OSError:
+                pass
         blocks.append(f"Project rule `.claude/rules/{stem}.md` applies to {', '.join(globs)}:\n\n{body}")
     if not blocks:
         return None

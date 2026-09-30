@@ -161,9 +161,10 @@ def test_post_tool_use_ignores_malformed_payload(tmp_path, payload):
 def test_post_tool_use_skips_files_that_no_longer_exist(tmp_path):
     root = _quality_root(tmp_path)
     runner, calls = _stub({})
+    os.rename(os.path.join(root, "a.py"), os.path.join(root, "moved.py"))
     patch = "*** Update File: a.py\n*** Move to: moved.py"
     codex_hook.post_tool_use({"cwd": root, "tool_input": {"command": patch}}, root, runner)
-    assert calls == [os.path.join(root, "a.py")]
+    assert calls == [os.path.join(root, "moved.py")]
 
 
 # ── rules and pre_tool_use ───────────────────────────────────────────────────
@@ -195,6 +196,14 @@ def _rules_root(tmp_path: pathlib.Path) -> str:
     return _root(tmp_path)
 
 
+def test_load_rules_skips_unreadable_or_non_utf8_rule_files(tmp_path):
+    root = _rules_root(tmp_path)
+    rules = pathlib.Path(root, ".claude", "rules")
+    (rules / "bad.md").write_bytes(b'---\npaths: ["web/src/**"]\n---\n\xff\xfe')
+    loaded = codex_hook.load_rules(root)
+    assert [stem for stem, _, _ in loaded] == ["frontend-patterns"]
+
+
 def test_pre_tool_use_injects_matching_rule_once_per_session(tmp_path):
     root = _rules_root(tmp_path)
     state = tmp_path / "state"
@@ -207,6 +216,15 @@ def test_pre_tool_use_injects_matching_rule_once_per_session(tmp_path):
     assert "Use the typed client." in out["additionalContext"]
     assert codex_hook.pre_tool_use(payload, root, state) is None
     assert codex_hook.pre_tool_use({**payload, "session_id": "s2"}, root, state) is not None
+
+
+def test_pre_tool_use_without_session_id_injects_every_time(tmp_path):
+    root = _rules_root(tmp_path)
+    state = tmp_path / "state"
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: web/src/main.tsx"}}
+    assert codex_hook.pre_tool_use(payload, root, state) is not None
+    assert codex_hook.pre_tool_use(payload, root, state) is not None
+    assert not state.exists()
 
 
 def test_pre_tool_use_ignores_non_matching_and_malformed_payloads(tmp_path):

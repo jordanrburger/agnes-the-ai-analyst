@@ -125,14 +125,14 @@ def build_outputs(repo: Path) -> dict[str, Output]:
             outputs[f".claude/skills/{skill.name}/agents/openai.yaml"] = Output("file", OPENAI_YAML)
     for path in sorted((claude / "commands").glob("*.md")):
         if path.stem in taken:
-            raise ValueError(f"{path}: command name collides with an existing skill `{path.stem}`")
+            raise ValueError(f"{path}: command name collides with an existing skill, command or rule `{path.stem}`")
         taken.add(path.stem)
         description = _description(frontmatter(path), path)
         outputs[f".agents/skills/{path.stem}/SKILL.md"] = Output("file", command_skill(path.stem, description))
         outputs[f".agents/skills/{path.stem}/agents/openai.yaml"] = Output("file", OPENAI_YAML)
     for path in sorted((claude / "rules").glob("*.md")):
         if path.stem in taken:
-            raise ValueError(f"{path}: rule name collides with an existing skill `{path.stem}`")
+            raise ValueError(f"{path}: rule name collides with an existing skill, command or rule `{path.stem}`")
         taken.add(path.stem)
         globs = frontmatter(path).get("paths")
         if not (isinstance(globs, list) and globs and all(isinstance(g, str) for g in globs)):
@@ -159,7 +159,8 @@ def existing_generated(repo: Path) -> set[str]:
         for entry in skills.iterdir():
             rel = f".agents/skills/{entry.name}"
             if entry.is_symlink():
-                found.add(rel)
+                if os.readlink(entry).startswith("../../.claude/skills/"):
+                    found.add(rel)
             elif _is_generated_file(entry / "SKILL.md"):
                 found.add(f"{rel}/SKILL.md")
                 if _is_generated_file(entry / "agents" / "openai.yaml"):

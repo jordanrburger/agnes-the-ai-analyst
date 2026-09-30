@@ -139,9 +139,11 @@ def test_removed_sources_prune_their_outputs(kit):
 def test_foreign_entries_are_left_alone(kit):
     _write(kit / ".agents" / "skills" / "custom" / "SKILL.md", "---\nname: custom\ndescription: Mine.\n---\n")
     _write(kit / ".codex" / "agents" / "mine.toml", 'name = "mine"\n')
+    os.symlink("/nonexistent/mine", kit / ".agents" / "skills" / "mine")
     _apply(kit)
     assert (kit / ".agents" / "skills" / "custom" / "SKILL.md").exists()
     assert (kit / ".codex" / "agents" / "mine.toml").exists()
+    assert os.path.islink(kit / ".agents" / "skills" / "mine")
     assert sync.main(["--check", "--repo", str(kit)]) == 0
 
 
