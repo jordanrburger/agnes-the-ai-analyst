@@ -29,12 +29,21 @@ def scope_kind(source_scope_id: str) -> str:
     return "folder"
 
 
-ITEM_REL_PATH_SELECT = "id,name,parentReference"
+ITEM_REL_PATH_SELECT = "id,name,parentReference,root"
 
 
 def item_rel_path_endpoint(drive_id: str, item_id: str) -> str:
     return f"/drives/{drive_id}/items/{item_id}"
 
 
+class ItemPathUnavailable(ValueError):
+    pass
+
+
 def item_rel_path_from_body(body: dict[str, Any]) -> str:
-    return drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))
+    parent = body.get("parentReference") or {}
+    if body.get("root") is not None or not parent.get("path"):
+        raise ItemPathUnavailable(
+            f"Graph returned no drive-relative parent path for item {body.get('id')!r}"
+        )
+    return drive_relative_path(parent, str(body.get("name") or ""))

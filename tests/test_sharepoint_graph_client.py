@@ -303,7 +303,7 @@ class TestGetItemRelPath:
     def test_nested_folder_resolves_to_its_drive_relative_path(self, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             assert request.url.path == "/v1.0/drives/drv1/items/item1"
-            assert request.url.params["$select"] == "id,name,parentReference"
+            assert request.url.params["$select"] == "id,name,parentReference,root"
             return httpx.Response(
                 200,
                 json={"id": "item1", "name": "Client", "parentReference": {"path": "/drives/drv1/root:/Acme"}},
@@ -320,6 +320,14 @@ class TestGetItemRelPath:
 
         _install_transport(monkeypatch, handler)
         assert asyncio.run(gc.get_item_rel_path("tok", "drv1", "i")) == "Client"
+
+    def test_a_body_without_a_parent_path_raises_rather_than_guessing_a_root(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"id": "i", "name": "Client"})
+
+        _install_transport(monkeypatch, handler)
+        with pytest.raises(gc.SharePointGraphError):
+            asyncio.run(gc.get_item_rel_path("tok", "drv1", "i"))
 
     def test_failure_raises_rather_than_guessing_a_root(self, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:

@@ -112,6 +112,7 @@ from connectors.sharepoint import graph_client
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
+    ItemPathUnavailable,
     drive_relative_path,
     item_rel_path_endpoint,
     item_rel_path_from_body,
@@ -3007,7 +3008,10 @@ async def _item_rel_path(transport: GraphTransport, drive_id: str, item_id: str)
     body = await transport.get_json(
         f"{GRAPH_BASE}{item_rel_path_endpoint(drive_id, item_id)}?$select={ITEM_REL_PATH_SELECT}"
     )
-    return item_rel_path_from_body(body)
+    try:
+        return item_rel_path_from_body(body)
+    except ItemPathUnavailable as exc:
+        raise CrawlError(str(exc)) from exc
 
 
 async def _scope_rel_root(transport: GraphTransport, scope: Dict[str, Any]) -> str:
@@ -3114,23 +3118,24 @@ async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, An
     if not isinstance(excluded, list) or not excluded:
         return _ExclusionIndex()
     drive_id = scope.get("drive_id")
-    scope_root: Optional[str] = None
 
     folder_prefixes: List[str] = []
     file_paths: set = set()
     file_ids: set = set()
 
     for entry in excluded:
-        if not isinstance(entry, dict) or not entry.get("item_id"):
+        if not isinstance(entry, dict):
             continue
+        is_file = entry.get("kind") == "file"
+        if not entry.get("item_id"):
+            if is_file:
+                continue
+            raise CrawlError(
+                f"scope {scope.get('source_scope_id')!r} has a folder exclusion with no item id — "
+                "cannot resolve it from Graph, refusing to crawl it"
+            )
         item_id = str(entry["item_id"])
-        rel_path = entry.get("rel_path")
-
-        if rel_path and entry.get("kind") != "file":
-            if scope_root is None:
-                scope_root = await _scope_rel_root(transport, scope)
-            if scope_root and not nested_under(str(rel_path), scope_root):
-                rel_path = None
+        rel_path = entry.get("rel_path") if is_file else None
 
         if not rel_path:
             if not drive_id:
@@ -3365,7 +3370,6 @@ async def _zone_routes_for_scope(
     """
     source_scope_id = str(scope.get("source_scope_id") or "")
     by_drive: Dict[str, List[Tuple[str, str]]] = {}
-    scope_root: Optional[str] = None
     for zone in active_zone_rows(connection):
         if zone.get("parent_scope_id") != source_scope_id:
             continue
@@ -3374,15 +3378,11 @@ async def _zone_routes_for_scope(
         collection_id = zone.get("collection_id")
         if not drive_id or not rel_path or not collection_id:
             continue
-        if scope_root is None:
-            scope_root = await _scope_rel_root(transport, scope)
-        if scope_root and not nested_under(str(rel_path), scope_root):
-            if not zone.get("zone_item_id"):
-                raise CrawlError(
-                    f"zone {zone.get('name') or zone.get('zone_item_id')!r} of scope {source_scope_id!r} has a stored "
-                    f"path outside the scope's resolved root and no item id to re-resolve it from"
-                )
-            rel_path = await _item_rel_path(transport, str(drive_id), str(zone["zone_item_id"]))
+        if not zone.get("zone_item_id"):
+            raise CrawlError(
+                f"zone {zone.get('name')!r} of scope {source_scope_id!r} has no item id to resolve its path from"
+            )
+        rel_path = await _item_rel_path(transport, str(drive_id), str(zone["zone_item_id"]))
         by_drive.setdefault(str(drive_id), []).append((str(rel_path), str(collection_id)))
     for routes in by_drive.values():
         routes.sort(key=lambda pair: -len(pair[0]))
@@ -7968,7 +7968,13 @@ def _known_folder_counts(scopes: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, in
     return known_totals, known_folder_counts
 
 
-PLAN_FORMAT_VERSION = 2
+PLAN_FORMAT_VERSION = 3
+
+PLAN_INVALIDATED_KEY = "invalidated_reason"
+
+
+class _ScopeRootMoved(Exception):
+    pass
 
 
 def _plan_version(plan: Any) -> int:
@@ -8006,9 +8012,18 @@ def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -
         return None
     if persisted.get("scope_set_hash") != _scope_set_hash(scopes):
         return None
-    if not _plan_is_current(persisted):
+    if not _plan_is_current(persisted) or persisted.get(PLAN_INVALIDATED_KEY):
         return None
     return dict(persisted)
+
+
+def _invalidate_persisted_plan(connection_id: str, reason: str) -> None:
+    state = load_state(connection_id)
+    persisted = state.get("shard_plan")
+    if not isinstance(persisted, dict):
+        return
+    persisted[PLAN_INVALIDATED_KEY] = reason
+    save_state(connection_id, state)
 
 
 async def _plan_or_run_inline(
@@ -8235,6 +8250,7 @@ async def _plan_or_run_inline(
             shard_defs.append(
                 {
                     "scope_id": str(owning_scope.get("source_scope_id")),
+                    "scope_root_path": target.root_path,
                     "label": shard["label"],
                     "signal": shard.get("signal") or SIGNAL_NONE,
                     "targets": shard["targets"],
@@ -8650,6 +8666,13 @@ async def _run_shard_crawl_async(
     scope_errors: List[Dict[str, Any]] = []
     try:
         try:
+            if scope_kind(scope_id) == "folder":
+                resolved_root = await _scope_rel_root(transport, scope)
+                if resolved_root != shard.get("scope_root_path"):
+                    raise _ScopeRootMoved(
+                        f"scope {scope_id!r} root is now {resolved_root!r}, the plan was built for "
+                        f"{shard.get('scope_root_path')!r}; the next run re-plans"
+                    )
             base_exclusions = await _excluded_path_prefixes(transport, scope)
             exclusions = _exclusion_index_with_extra_prefixes(base_exclusions, shard.get("exclude_prefixes") or ())
             legacy_ctags: Dict[str, str] = dict(load_state(connection_id).get("ctags") or {})
@@ -8691,6 +8714,23 @@ async def _run_shard_crawl_async(
         # connection-keyed idempotency dedup collapses K children's
         # triggers into one queued pass.
         _maybe_stream_facts_extraction(connection_id, stats, final=True)
+    except _ScopeRootMoved as moved:
+        logger.warning("sharepoint crawl: connection %s shard %s — %s", connection_id, payload.get("shard_index"), moved)
+        moved_report = stats.report(max_file_mb=max_file_mb, interrupted=True, interrupted_reason="stopped")
+        moved_report["connection_id"] = connection_id
+        moved_report["scope_errors"] = scope_errors
+        recorder.finish(stats, status="interrupted", report=moved_report, error=str(moved))
+        _invalidate_persisted_plan(connection_id, str(moved))
+        _finish_shard_and_maybe_finalize(
+            connection, parent_run_id, run_generation=_payload_run_generation(payload), abandon_reason=str(moved)
+        )
+        return {
+            "mode": "scope_root_moved",
+            "connection_id": connection_id,
+            "parent_run_id": parent_run_id,
+            "shard_index": payload.get("shard_index"),
+            "reason": str(moved),
+        }
     except BaseException as exc:
         reason = _stop_reason(exc)
         interrupted_report = stats.report(max_file_mb=max_file_mb, interrupted=True, interrupted_reason=reason)

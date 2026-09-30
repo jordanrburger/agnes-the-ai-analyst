@@ -38,7 +38,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-from connectors.sharepoint.drive_paths import ITEM_REL_PATH_SELECT, item_rel_path_endpoint, item_rel_path_from_body
+from connectors.sharepoint.drive_paths import (
+    ITEM_REL_PATH_SELECT,
+    ItemPathUnavailable,
+    item_rel_path_endpoint,
+    item_rel_path_from_body,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -658,7 +663,10 @@ async def get_item_rel_path(access_token: str, drive_id: str, item_id: str) -> s
     body = await _graph_get(
         access_token, item_rel_path_endpoint(drive_id, item_id), params={"$select": ITEM_REL_PATH_SELECT}
     )
-    return item_rel_path_from_body(body)
+    try:
+        return item_rel_path_from_body(body)
+    except ItemPathUnavailable as exc:
+        raise SharePointGraphError(str(exc)) from exc
 
 
 async def _list_children(access_token: str, drive_id: str, item_id: Optional[str]) -> List[Dict[str, Any]]:

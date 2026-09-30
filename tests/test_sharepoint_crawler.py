@@ -279,6 +279,21 @@ def _zone(**overrides: Any) -> Dict[str, Any]:
     return zone
 
 
+def _with_item_bodies(handler: Callable[[httpx.Request], httpx.Response], bodies: Dict[str, Dict[str, Any]]):
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        if "/delta" not in request.url.path and "/content" not in request.url.path:
+            for item_id, body in bodies.items():
+                if request.url.path.endswith(f"/items/{item_id}"):
+                    return httpx.Response(200, json=body)
+        return handler(request)
+
+    return wrapped
+
+
+def _item_parent(item_id: str, name: str, parent: str) -> Dict[str, Any]:
+    return {"id": item_id, "name": name, "parentReference": {"path": f"/drives/b!drive1/root:{parent}"}}
+
+
 def _file_item(
     item_id: str = "item1",
     *,
@@ -4050,7 +4065,10 @@ class TestScopes:
     def test_a_folder_scope_deltas_that_folder_subtree(self, crawl_env, monkeypatch):
         seen = _install_graph(
             monkeypatch,
-            lambda request: httpx.Response(200, json={"value": [], "@odata.deltaLink": str(request.url)}),
+            _with_item_bodies(
+                lambda request: httpx.Response(200, json={"value": [], "@odata.deltaLink": str(request.url)}),
+                {"01FOLDERID": _item_parent("01FOLDERID", "HR", "")},
+            ),
         )
         scope = _drive_scope(source_scope_id="01FOLDERID", drive_id="b!drive1", display_path="Corp / Documents / HR")
         _run(_connection([scope]), monkeypatch)
@@ -4640,7 +4658,7 @@ class TestZoneRouting:
                 },
             )
 
-        _install_graph(monkeypatch, handler)
+        _install_graph(monkeypatch, _with_item_bodies(handler, {"zone1": _item_parent("zone1", "Private", "/Reports")}))
         scope = _drive_scope(drive_id="b!drive1")
         zone = _zone(rel_path="Reports/Private", collection_id="zonecol1")
         _run(_connection([scope], zones=[zone]), monkeypatch)
@@ -4663,7 +4681,7 @@ class TestZoneRouting:
                 },
             )
 
-        _install_graph(monkeypatch, handler)
+        _install_graph(monkeypatch, _with_item_bodies(handler, {"zoneA": _item_parent("zoneA", "Team", ""), "zoneB": _item_parent("zoneB", "Sub", "/Team")}))
         scope = _drive_scope(drive_id="b!drive1")
         zones = [
             _zone(zone_item_id="zoneA", rel_path="Team", collection_id="zoneA_col"),
@@ -4724,7 +4742,7 @@ class TestZoneRouting:
                 return _content_response()
             return httpx.Response(200, json=page_holder["page"])
 
-        _install_graph(monkeypatch, handler)
+        _install_graph(monkeypatch, _with_item_bodies(handler, {"zone1": _item_parent("zone1", "Private", "/Reports")}))
         scope = _drive_scope(drive_id="b!drive1")
         zone = _zone(rel_path="Reports/Private", collection_id="zonecol1")
         connection = _connection([scope], zones=[zone])
@@ -4933,7 +4951,7 @@ class TestExclusionFastPath:
         assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:outside"]
         assert any("/items/EXCL" in url and "/delta" not in url for url in seen)
 
-    def test_entries_carrying_rel_path_cause_zero_graph_resolution_calls(self, crawl_env, monkeypatch):
+    def test_file_entries_carrying_rel_path_cause_zero_graph_resolution_calls(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
             if url.endswith("/content"):
@@ -4960,8 +4978,8 @@ class TestExclusionFastPath:
                 {
                     "item_id": "EXCL",
                     "path": "x",
-                    "rel_path": "Reports/Private",
-                    "kind": "folder",
+                    "rel_path": "Reports/Private/secret.docx",
+                    "kind": "file",
                     "detected_at": "2026-08-31T00:00:00+00:00",
                 }
             ],
@@ -9416,7 +9434,7 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         assert [e["scope"] for e in out["scope_errors"]] == [self.SCOPE_ID]
         assert out["mode"] == "sharded"
 
-    def _remainder_child_env(self, monkeypatch, *, delta_items):
+    def _remainder_child_env(self, monkeypatch, *, delta_items, root_parent="/Acme"):
         runs, jobs, store = self._install_env(monkeypatch, target_docs=100)
         planner = self._multi_folder_handler(folder_scope_root_item_id=self.SCOPE_ID)
 
@@ -9437,6 +9455,8 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
                 return _content_response()
             if f"/items/{self.SCOPE_ID}" in url and "/delta" in url:
                 return httpx.Response(200, json={"value": delta_items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            if request.url.path.endswith(f"/items/{self.SCOPE_ID}"):
+                return httpx.Response(200, json=self._item_body("Client", root_parent))
             raise AssertionError(f"unexpected request: {url}")
 
         _install_graph(monkeypatch, crawl_handler)
@@ -9456,6 +9476,27 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         ctags = store.items[("crawl:b!drive1:01FOLDERID", "conn1")]["ctags"]
         assert "graph:packed" not in ctags
         assert "graph:own" in ctags
+
+    def test_a_shard_whose_scope_root_moved_since_planning_is_abandoned_and_the_plan_invalidated(
+        self, crawl_env, monkeypatch
+    ):
+        sibling = _file_item("packed", name="a.docx", parent_path="/drives/b!drive1/root:/Moved/Client/Folder0")
+        _runs, store, payload = self._remainder_child_env(monkeypatch, delta_items=[sibling], root_parent="/Moved")
+        runs = _runs
+        parent_before = len(runs.finished)
+        finalized = []
+        monkeypatch.setattr(crawler, "_finalize_site_run", lambda *a, **k: finalized.append(a))
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+        payload = dict(payload, parent_run_id="er_parent1")
+
+        report = crawler.run_shard_crawl(payload)
+
+        assert report["mode"] == "scope_root_moved"
+        assert finalized == []
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+        assert [f["status"] for f in runs.finished[parent_before:] if f["run_id"] == "er_parent1"] == ["interrupted"]
+        assert store.get("crawl:b!drive1:01FOLDERID", "conn1") is None
+        assert crawler._reusable_shard_plan("conn1", [_drive_scope(source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path="Client")]) is None
 
     def test_the_persisted_plan_carries_the_format_version(self, crawl_env, monkeypatch):
         _runs, jobs, store = self._install_env(monkeypatch)
@@ -9616,16 +9657,27 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         assert report["excluded_subtree_skips"] == 1
         ingested = {row["stable_id"] for row in FakeIngestor.instances[-1].ingested}
         assert ingested == {"graph:zoned", "graph:plain"}
-        assert any(url.endswith("/items/EXCL?$select=id,name,parentReference") for url in seen)
+        assert any(url.endswith("/items/EXCL?$select=id,name,parentReference,root") for url in seen)
 
-    def test_a_folder_exclusion_under_the_resolved_root_is_trusted_without_a_lookup(self, crawl_env, monkeypatch):
-        correct = {"item_id": "EXCL", "path": "x", "rel_path": "Acme/Client/Restricted", "kind": "folder"}
-        seen, connection = self._inline_scope_env(monkeypatch, exclusion=correct)
+    def test_a_folder_exclusion_moved_within_its_scope_is_excluded_at_its_new_path(self, crawl_env, monkeypatch):
+        moved = {"item_id": "EXCL", "path": "x", "rel_path": "Acme/Client/Open", "kind": "folder"}
+        seen, connection = self._inline_scope_env(monkeypatch, exclusion=moved)
 
         report = _run(connection, monkeypatch)
 
         assert report["excluded_subtree_skips"] == 1
-        assert not any("/items/EXCL" in url for url in seen)
+        ingested = {row["stable_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert ingested == {"graph:zoned", "graph:plain"}
+        assert any("/items/EXCL" in url for url in seen)
+
+    def test_a_folder_exclusion_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
+        nameless = {"item_id": "", "path": "x", "rel_path": "Acme/Client/Restricted", "kind": "folder"}
+        _seen, connection = self._inline_scope_env(monkeypatch, exclusion=nameless)
+
+        report = _run(connection, monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert FakeIngestor.instances[-1].ingested == []
 
     def test_a_stale_zone_rel_path_is_re_resolved_and_routes_to_the_zone_collection(self, crawl_env, monkeypatch):
         zone = _zone(zone_item_id="ZONE1", parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Zone")
@@ -9636,6 +9688,29 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         routed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
         assert routed["graph:zoned"] == "zonecol1"
         assert routed["graph:plain"] == "col1"
+
+    def test_a_zone_moved_within_its_scope_routes_by_its_new_path(self, crawl_env, monkeypatch):
+        zone = _zone(
+            zone_item_id="ZONE1", parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Acme/Client/Open"
+        )
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        _run(connection, monkeypatch)
+
+        routed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert routed["graph:zoned"] == "zonecol1"
+        assert routed["graph:plain"] == "col1"
+
+    def test_a_zone_under_the_resolved_root_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
+        zone = _zone(
+            zone_item_id=None, parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Acme/Client/Zone"
+        )
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        report = _run(connection, monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert FakeIngestor.instances[-1].ingested == []
 
     def test_a_zone_outside_the_resolved_root_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
         zone = _zone(zone_item_id=None, parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Zone")

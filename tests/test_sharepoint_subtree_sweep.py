@@ -16,6 +16,8 @@ import pytest
 
 from connectors.sharepoint import acl_sync, graph_client
 
+_REAL_GET_ITEM_REL_PATH = graph_client.get_item_rel_path
+
 CONN_ID = "conn-sweep-1"
 
 
@@ -1008,6 +1010,34 @@ class TestScopeRootFromGraph:
             raise AssertionError("must not walk when the scope root is unknown")
 
         monkeypatch.setattr(graph_client, "get_item_rel_path", boom)
+        monkeypatch.setattr(graph_client, "list_item_children", never)
+
+        result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
+
+        assert result["errors"]
+        assert _connection_scope(conn_id, "root")["excluded_subtrees"] == previous
+
+    def test_graph_body_without_a_parent_path_keeps_previous_state(self, sweep_env, monkeypatch):
+        conn_id = _make_connection()
+        col_id = _make_collection("No Path Col")
+        previous = [{"item_id": "X", "path": "Root/X", "rel_path": "X", "kind": "folder", "detected_at": "t"}]
+        _add_scope(
+            conn_id,
+            source_scope_id="root",
+            collection_id=col_id,
+            display_path="Acme/Client",
+            excluded_subtrees=previous,
+        )
+        monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
+
+        async def body_without_path(token, path, params=None):
+            return {"id": "root", "name": "Client"}
+
+        async def never(*args, **kwargs):
+            raise AssertionError("must not walk when the scope root is unknown")
+
+        monkeypatch.setattr(graph_client, "_graph_get", body_without_path)
+        monkeypatch.setattr(graph_client, "get_item_rel_path", _REAL_GET_ITEM_REL_PATH)
         monkeypatch.setattr(graph_client, "list_item_children", never)
 
         result = acl_sync.run_subtree_sweep({"connection_id": conn_id})
