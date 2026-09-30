@@ -1,0 +1,101 @@
+"""#3077: a from-scratch ``run(merge=False)`` must not destroy what the
+materialize pass registered, and a pass that extracted nothing must not
+replace a healthy ``extract.duckdb`` with an empty one.
+
+One ``local`` Keboola row whose source table did not exist made every pass
+run ``merge=False`` (it covers the whole local/remote surface), rebuild the
+file without any ``query_mode='materialized'`` ``_meta`` row, and swap it in
+even though the only table 404'd.
+"""
+
+from pathlib import Path
+
+import duckdb
+
+from tests.test_keboola_multi_connection_extract_merge import _fake_attach, _local_cfg
+
+
+def _seed_materialized(extract_dir: Path, name: str, rows: int = 3) -> Path:
+    """What ``_persist_materialized_inner_view`` leaves behind."""
+    from connectors.keboola.extractor import _persist_materialized_inner_view
+
+    data_dir = extract_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    pq = data_dir / f"{name}.parquet"
+    c = duckdb.connect()
+    c.execute(f"COPY (SELECT range AS id FROM range({rows})) TO '{pq}' (FORMAT PARQUET)")
+    c.close()
+    _persist_materialized_inner_view(extract_dir / "extract.duckdb", name, pq, rows, pq.stat().st_size)
+    return pq
+
+
+def _meta(extract_db: Path) -> dict[str, str]:
+    c = duckdb.connect(str(extract_db), read_only=True)
+    try:
+        return dict(c.execute("SELECT table_name, query_mode FROM _meta").fetchall())
+    finally:
+        c.close()
+
+
+def test_full_pass_keeps_materialized_rows_and_views(tmp_path, monkeypatch):
+    from connectors.keboola import extractor
+
+    _seed_materialized(tmp_path, "mrr")
+    _fake_attach(monkeypatch, {"in.c-a": ["orders"]})
+
+    result = extractor.run(str(tmp_path), [_local_cfg("orders", "in.c-a")], "https://x", "t", merge=False)
+
+    assert result["tables_extracted"] == 1
+    db = tmp_path / "extract.duckdb"
+    assert _meta(db) == {"orders": "local", "mrr": "materialized"}
+    c = duckdb.connect(str(db), read_only=True)
+    try:
+        assert c.execute('SELECT COUNT(*) FROM "mrr"').fetchone()[0] == 3
+    finally:
+        c.close()
+
+
+def test_full_pass_still_prunes_stale_local_rows(tmp_path, monkeypatch):
+    """The carry-over is for materialized rows only: a deleted ``local``
+    registry row must still disappear on a full pass."""
+    from connectors.keboola import extractor
+
+    _fake_attach(monkeypatch, {"in.c-a": ["orders", "old"]})
+    extractor.run(
+        str(tmp_path), [_local_cfg("orders", "in.c-a"), _local_cfg("old", "in.c-a")], "https://x", "t", merge=False
+    )
+    _seed_materialized(tmp_path, "mrr")
+
+    extractor.run(str(tmp_path), [_local_cfg("orders", "in.c-a")], "https://x", "t", merge=False)
+
+    assert _meta(tmp_path / "extract.duckdb") == {"orders": "local", "mrr": "materialized"}
+
+
+def test_total_failure_keeps_previous_extract(tmp_path, monkeypatch):
+    from connectors.keboola import extractor
+
+    _seed_materialized(tmp_path, "mrr")
+    _fake_attach(monkeypatch, {"in.c-a": []})  # the bucket has no such table -> 404-alike
+    before = (tmp_path / "extract.duckdb").read_bytes()
+
+    result = extractor.run(str(tmp_path), [_local_cfg("gone", "in.c-a")], "https://x", "t", merge=False)
+
+    assert result["tables_extracted"] == 0
+    assert result["tables_failed"] == 1
+    assert (tmp_path / "extract.duckdb").read_bytes() == before
+    assert not (tmp_path / "extract.duckdb.tmp").exists()
+    assert _meta(tmp_path / "extract.duckdb") == {"mrr": "materialized"}
+
+
+def test_total_failure_with_no_previous_extract_writes_nothing_harmful(tmp_path, monkeypatch):
+    """First ever pass, everything failed: there is nothing to preserve, so
+    the (empty) file is still produced exactly as before."""
+    from connectors.keboola import extractor
+
+    _fake_attach(monkeypatch, {"in.c-a": []})
+
+    result = extractor.run(str(tmp_path), [_local_cfg("gone", "in.c-a")], "https://x", "t", merge=False)
+
+    assert result["tables_failed"] == 1
+    assert (tmp_path / "extract.duckdb").exists()
+    assert _meta(tmp_path / "extract.duckdb") == {}
