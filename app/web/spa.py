@@ -46,6 +46,7 @@ from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_instance_brand,
+    get_instance_brand_short,
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
@@ -506,7 +507,11 @@ def build_bootstrap(
             "is_admin": bool(user.get("is_admin", False)),
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
+        "instance": {
+            "name": get_instance_name(),
+            "brand": get_instance_brand(),
+            "brand_short": get_instance_brand_short(),
+        },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }

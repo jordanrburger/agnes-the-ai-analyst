@@ -91,7 +91,7 @@ export function sameRuleCounts(a: { id: string }[], b: { id: string }[]): boolea
  *  written the same way. That makes this the identity a twin comparison can use where a selector
  *  would report the move and a rule count would miss a swap. */
 export function nodeSignature(v: { id: string; html: string }): string {
-  return `${v.id}::${v.html.replace(/\s+/g, ' ').trim()}`
+  return `${v.id}::${v.html.replace(/\s+/g, ' ').replace(/\d+/g, '#').trim()}`
 }
 
 export const RECORDED_REASON =

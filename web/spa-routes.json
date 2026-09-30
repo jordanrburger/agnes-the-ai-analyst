@@ -81,6 +81,14 @@
       "admin": true,
       "section_tabs": true,
       "stylesheets": ["css/admin_tokens.css"]
+    },
+    {
+      "path": "/documentation",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false,
+      "stylesheets": ["css/documentation.css"]
     }
   ]
 }
