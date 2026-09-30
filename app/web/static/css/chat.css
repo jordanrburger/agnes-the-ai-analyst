@@ -472,6 +472,24 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   justify-content: center;
 }
 /* end cloud-chat-subject */
+/* The Editor's suggested questions (issue #2983) under the subject line of an
+   empty Discuss conversation — js/suggested_questions.js chips (.sq-chips,
+   css/suggested_questions.css) on the subject line's horizontal inset. Its own
+   class on purpose: `.cloud-chat-suggested` is the dashboard's starter block
+   and its rail rules (column flex, `order`) would re-lay these. */
+.cloud-chat-main > .cloud-chat-artifact-questions {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-6);
+}
+/* In the empty state the chips sit on the same centred column as the subject
+   line and the composer (rule for .cloud-chat-subject above). */
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifact-questions {
+  align-self: center;
+  width: var(--rdb-col);
+  padding-left: 0;
+  padding-right: 0;
+}
+/* end cloud-chat-artifact-questions */
 
 /* "Artifacts in this conversation" (#2983) — a header line under the subject
    line, same rhythm: label, then one compact row per artifact (title link,
@@ -3145,6 +3163,10 @@ html[data-ui-layout="rail"] .cloud-chat-main > #chat-agent-select { order: 3; }
    visual order, and the suggestions were moved in the markup rather than just
    re-ordered here for exactly that reason (see chat.html). */
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-suggested { order: 4; }
+/* An artifact discussion's suggested questions (issue #2983) take the same
+   slot — suggestions FOR the input sit next to it, not above the intro; in
+   the DOM they precede #chat-suggested, so they come first within the slot. */
+html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-artifact-questions { order: 4; }
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-empty-extras { order: 5; }
 html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-empty-foot { order: 6; }
 /* The dashboard is ONE centered content column (~1280px): greeting, composer,
@@ -5200,6 +5222,116 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   font-size: inherit;
   white-space: pre;
 }
+
+/* An artifact write (comment, reply, new version) leads with a readable
+   preview — one sentence naming the write and the document, then the text
+   as its readers would see it — and keeps the raw arguments behind a
+   "Technical details" disclosure (components/approval_preview.js, #2983).
+   Light card on the warn-tinted approval surface, the same scroll box rule
+   as the plan card below. */
+.cloud-chat-approval-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+.cloud-chat-approval-preview-lead {
+  margin: 0;
+  color: var(--ds-text-primary);
+  line-height: 1.5;
+}
+.cloud-chat-approval-preview-lead a {
+  color: var(--ds-primary);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-approval-preview-meta-label { font-weight: var(--font-semibold); }
+.cloud-chat-approval-preview-card {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-quote {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+.cloud-chat-approval-preview-body > :first-child { margin-top: 0; }
+.cloud-chat-approval-preview-body > :last-child { margin-bottom: 0; }
+.cloud-chat-approval-preview-plain {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: var(--text-sm);
+}
+.cloud-chat-approval-preview-truncated {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-approval-preview-queries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-query {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+}
+.cloud-chat-approval-preview-source {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-query-name {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-refused {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--ds-accent-danger, var(--ds-border));
+  color: var(--ds-accent-danger-ink, var(--ds-text-primary));
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-link {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+  color: var(--ds-primary);
+}
+.cloud-chat-approval-details {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-approval-details summary { cursor: pointer; }
+.cloud-chat-approval-details .cloud-chat-approval-cmd { margin-top: var(--space-1); }
 
 /* A plan card shows rendered Markdown, not a shell one-liner, so it gets
    prose styling and a scroll box rather than the dark <pre> above: a plan

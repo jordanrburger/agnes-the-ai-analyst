@@ -31,6 +31,19 @@
   used to flatten them to plain text before the page rendered them, so a
   streamed reply shown as a list turned into run-together lines when it
   finished.
+- **The agent builder's Preview and conversation no longer lose your work
+  or mislead you.** A message too long to send stays in the box when it
+  cannot be attached; a failed save no longer opens a preview running the
+  previous configuration; renaming a draft keeps the preview on one
+  session instead of silently starting a second; and an edit made while a
+  save is in flight still counts as unsaved and as a configuration change.
+  A preview that is already running keeps taking messages when a save
+  fails, and says the configuration changed.
+- **Streamed replies stay on screen, and the text box keeps focus.** On
+  the agent and skills builders the streamed answer no longer blinks back
+  to "Thinking…" before the final reply appears, a click on Send or Stop
+  leaves the cursor in the text box so you can keep typing, and stopping a
+  turn is no longer logged as an error.
 - **The `/skills` builder page renders again.** Since the named-browse-
   destinations change its "back" target was set in one template block and
   read in another, where Jinja no longer sees it, so the page's script

@@ -251,7 +251,7 @@ def test_token_overlay_wins_over_derived_colour(tmp_path, monkeypatch):
 def test_spa_tokens_are_kebab_case_rgb_triplets():
     tokens = branding.brand_spa_tokens(branding.get_brand())
     assert tokens["--background"] == "243 246 250"
-    assert tokens["--primary"] == "2 132 199"
+    assert tokens["--primary"] == "3 105 161"
     assert tokens["--muted-foreground"] == "71 85 105"
     assert tokens["--primary-foreground"] == "255 255 255"
     css = branding.brand_spa_tokens_css(branding.get_brand())
@@ -408,9 +408,10 @@ def test_contrast_ratio_matches_wcag_reference_values():
     assert 4.0 < branding.contrast_ratio("255 255 255", "2 132 199") < 4.5
 
 
-def test_default_brand_has_exactly_the_known_primary_contrast_gap():
-    findings = branding.check_brand_contrast(branding.get_brand())
-    assert len(findings) == 1 and findings[0].startswith("primaryForeground on primary"), findings
+def test_default_brand_has_no_contrast_gap():
+    # The paper primary was sky-600 (#0284c7, 4.1:1 under a white label) until it
+    # moved to sky-700; the default brand now clears every pair it is checked on.
+    assert branding.check_brand_contrast(branding.get_brand()) == []
 
 
 def test_operator_brand_low_contrast_is_warned_once(tmp_path, monkeypatch, caplog):

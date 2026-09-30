@@ -63,7 +63,12 @@ The configuration panel's sections:
 | **Boundaries** | Set by your admin and shown read-only: the model, the monthly token cap, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
-the agent, using the configuration as it stands.
+the agent. Your changes are saved before each message, and the conversation
+keeps the configuration it started with: if you change the configuration
+afterwards, Preview says so. Choose **Restart preview** to start a fresh
+conversation with the configuration as it now stands. If a save fails
+before a conversation is running, Preview does not start and your message
+comes back to the box.
 
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent
@@ -201,6 +206,14 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+## Handing a request to another agent
+
+During a live conversation an agent can pass one sub-request to another agent
+you are allowed to run. Delegation goes one hop only: the agent that receives
+the request cannot hand it on again, and this limit holds across server
+restarts. Conversations started through the agent API before this release
+cannot delegate; start a new conversation to delegate.
 
 ## Tips
 

@@ -691,15 +691,18 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.companion_denied": AuditEvent(
         "chat.companion_denied",
         "system",
-        "An artifact companion conversation was refused a turn, spawn, resume, "
-        "workspace or continuation (access, switch, chat_enabled, version, pin, sender).",
+        "An artifact companion conversation, or a Discuss conversation bound to an "
+        "artifact's chat settings, was refused a turn, spawn, resume, workspace or "
+        "continuation (access, switch, chat_enabled, version, pin, sender).",
     ),
     "chat.companion_selection": AuditEvent(
         "chat.companion_selection",
         "mutation",
         "A reader's highlighted passage was grounded against the artifact version an "
-        "artifact companion conversation is bound to and sent with their question "
-        "(verdict and lengths only — never the quote).",
+        "artifact companion conversation is bound to — or, in a Discuss conversation "
+        "bound to an artifact, the docked artifact version the selection names — and "
+        "sent with their question (verdict, lengths and the target's id only — never "
+        "the quote).",
     ),
     "chat.artifact_attached": AuditEvent(
         "chat.artifact_attached",
@@ -2185,6 +2188,21 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.status.read",
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
+    "observability.otlp_headers.set": AuditEvent(
+        "observability.otlp_headers.set",
+        "mutation",
+        "The OTLP trace collector's auth headers were set/rotated in the vault.",
+    ),
+    "observability.otlp_headers.clear": AuditEvent(
+        "observability.otlp_headers.clear",
+        "mutation",
+        "The OTLP trace collector's auth headers were cleared from the vault.",
+    ),
+    "observability.otlp_headers.read": AuditEvent(
+        "observability.otlp_headers.read",
+        "read",
+        "The OTLP trace collector's auth headers' presence was read (never a value).",
     ),
 }
 

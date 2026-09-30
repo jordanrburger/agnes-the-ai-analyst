@@ -736,8 +736,10 @@ def get_public_url() -> str:
     """Absolute base URL of this instance (scheme + host, no trailing slash).
 
     Resolution order: ``PUBLIC_URL`` env var (Terraform-friendly, overrides
-    everything) > ``server.public_url`` in instance.yaml > ``""`` (unset).
-    The env-overrides-yaml shape mirrors :func:`get_home_route`.
+    everything) > ``server.public_url`` in instance.yaml > the pinned origin
+    of :func:`app.auth.public_url.pinned_public_base_url` (``AGNES_BASE_URL``,
+    then ``SERVER_URL``, which the instance module writes at boot) > ``""``
+    (unset). The env-overrides-yaml shape mirrors :func:`get_home_route`.
 
     Needed by surfaces that have no inbound HTTP request to derive the host
     from — notably the Slack bot, which runs over Socket Mode and must mint
@@ -745,8 +747,33 @@ def get_public_url() -> str:
     fall back to a root-relative path when this is empty, so an unset value
     degrades gracefully rather than crashing.
     """
-    raw = os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="")
-    return (raw or "").strip().rstrip("/")
+    raw = (os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="") or "").strip()
+    if raw:
+        return raw.rstrip("/")
+    return _pinned_public_origin()
+
+
+def _pinned_public_origin() -> str:
+    """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
+
+    Compose files carry ``SERVER_URL`` as a bare ``host:port`` too. That value
+    is not used: callers append a path to it and some trust it as an origin
+    (artifact ``frame-ancestors``, the OAuth ``redirect_uri``), so guessing its
+    scheme could hand them a transport the host does not serve. Unset is what
+    they already handle, loudly where it matters (``HandoffUnavailable``).
+    """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import pinned_public_base_url
+
+    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(pinned)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return pinned
+    return ""
 
 
 def get_gws_oauth_credentials() -> dict:

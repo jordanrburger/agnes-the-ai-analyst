@@ -947,6 +947,10 @@ const SECTION_META = {
     title: "Chat access",
     help: "Expose the cloud chat surface, whether an agent's tool calls need explicit approval, and the three per-sender limits: the daily USD spend cap (per person, resets at midnight UTC — the one an eval run or a heavy day hits first), the cumulative per-conversation token budget, and the message rate. The limits are read once at startup, so saving them takes effect after the app process restarts. Separate from the Cloud chat card below, which holds the provider keys chat needs to actually start.",
   },
+  observability: {
+    title: "Trace export (OTLP)",
+    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret set with `agnes admin telemetry otlp-headers set` (PUT /api/admin/observability/otlp-headers), never here. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
+  },
   retention: {
     title: "Retention",
     help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
@@ -1546,7 +1550,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"] },
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in

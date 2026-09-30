@@ -223,6 +223,23 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None, *, schedule: bool
         num = int(number)
     except (TypeError, ValueError):
         return _hold("pending")
+    hold = _version_hold(artifact, num, repo, schedule=schedule)
+    if hold is not None:
+        return hold
+    # The data routes run the HEAD's queries (``LiveDataService.manifest``),
+    # whatever version the page was rendered from. An older page's approval
+    # covers its own script and queries only, so the head must clear the same
+    # two gates: otherwise an Editor who is not an approved author could
+    # publish new SQL and have it run, as each reader, into an old approved
+    # page — code and author that were never checked.
+    head = artifact.get("head_version")
+    if head is not None and int(head) != num:
+        return _version_hold(artifact, int(head), repo, schedule=schedule)
+    return None
+
+
+def _version_hold(artifact: dict, num: int, repo: Any, *, schedule: bool) -> dict | None:
+    """Both gates of :func:`viewer_hold` for one version ``num``."""
     version = repo.get_version(str(artifact["id"]), num)
     if version is None or version.get("state") != "live":
         return _hold("pending")

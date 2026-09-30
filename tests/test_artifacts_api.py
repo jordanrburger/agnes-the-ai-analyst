@@ -948,3 +948,218 @@ def test_reply_length_limit_is_the_services_own():
     ReplyCreate(body="x" * MAX_BODY_CHARS)
     with pytest.raises(ValueError):
         ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))
+
+
+# ---------------------------------------------------------------------------
+# a write's result says WHICH document it landed on, with a link (#2983)
+# ---------------------------------------------------------------------------
+def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestClient, auth_headers, created_pub):
+    """The chat agent confirmed "Posted as one document comment on version 1
+    — thread pct_…" and the reader looked for it on the wrong document. The
+    created thread now carries the artifact's title (author data) and the
+    most direct link that resolves: the review page — the HEAD's, never
+    `?v=<older>`: the page's composer posts to the head whatever version its
+    frame shows, so a link opening an older version would have readers
+    comment on a version they were not looking at — focused on the thread."""
+    pid = created_pub["id"]
+    made = client.post(
+        f"/api/artifacts/{pid}/comments",
+        json={"body": "## Summary\n\nRewrite section 2.", "title": "Round 1"},
+        headers=auth_headers,
+    )
+    assert made.status_code == 201, made.text
+    thread = made.json()
+    assert thread["artifact_title"] == created_pub["title"]
+    assert thread["url"] == f"{created_pub['url']}/review#rv-thread-{thread['id']}"
+
+    reply = client.post(
+        f"/api/artifacts/{pid}/comments/{thread['id']}/replies", json={"body": "here"}, headers=auth_headers
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["artifact_title"] == created_pub["title"]
+    assert reply.json()["url"] == thread["url"]
+
+    # A listed or fetched thread is unchanged: the pointer is a creation-time
+    # convenience, not a new column.
+    one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers).json()
+    assert "url" not in one and "artifact_title" not in one
+
+
+def test_a_published_version_already_names_its_artifact(client: TestClient, auth_headers, created_pub):
+    r = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# Q3 v2", "base_version": 1, "title": "Q3 v2"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["url"] == created_pub["url"] and r.json()["title"] == "Q3 v2"
+
+
+def test_comment_url_for_needs_a_reader_host():
+    from src.artifacts.service import comment_url_for
+
+    artifact = {"share_id": "ShareTok_1"}
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1") == (
+        "https://hub.example.com/p/ShareTok_1/review#rv-thread-pct_1"
+    )
+    assert comment_url_for(artifact, {}, "pct_1") is None
+    assert comment_url_for({"share_id": ""}, {"host": "h"}, "pct_1") is None
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "") is None
+
+
+def test_chat_suggested_questions_follow_the_instance_switch_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Review round: with ``artifacts.chat.enabled`` off, every read answers
+    an empty list (the stored list is kept), a non-empty write is still
+    ``409 artifact_chat_disabled``, and clearing is allowed."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    url = f"/api/artifacts/{created_pub['id']}"
+    r = client.patch(url, json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?"]
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    body = client.get(url, headers=auth_headers).json()
+    assert body["chat_suggested_questions"] == [] and body["chat_available"] is False
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    assert next(r for r in rows if r["id"] == created_pub["id"])["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?"]
+    r = client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == []
+
+
+def test_chat_suggested_questions_round_trip_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Issue #2983: ``PATCH`` accepts ``chat_suggested_questions`` (a list;
+    ``[]`` or an explicit ``null`` clears, an omitted key leaves it), the
+    service normalises it, and every artifact response carries the list —
+    empty when none are set — for its readers."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert created_pub["chat_suggested_questions"] == []
+    url = f"/api/artifacts/{created_pub['id']}"
+
+    r = client.patch(url, json={"chat_suggested_questions": [" Why? ", "", "why?", "How?"]}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_suggested_questions"] == ["Why?", "How?"]
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?", "How?"]
+
+    r = client.patch(url, json={"chat_enabled": True}, headers=auth_headers)  # untouched: the key was not sent
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?", "How?"]
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == ["Why?", "How?"]
+
+    r = client.patch(url, json={"chat_suggested_questions": ["a\nb"]}, headers=auth_headers)
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_chat_questions"
+    # Review round: a wrong SHAPE is the service's typed 422 too, not
+    # FastAPI's generic one — the caller gets the documented error code.
+    for bad in ("Why?", [3], ["Why?", None], [{"q": "x"}]):
+        r = client.patch(url, json={"chat_suggested_questions": bad}, headers=auth_headers)
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["detail"]["error"] == "invalid_chat_questions", (bad, r.text)
+
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+    client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    r = client.patch(url, json={"chat_suggested_questions": None}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []
+
+
+def test_chat_suggested_questions_are_refused_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers
+    )
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+
+
+# -- request-body cap (ArtifactsBodyLimitMiddleware) -------------------------
+
+_BODY_CAP_HTML = 200_000
+_BODY_CAP = 6 * _BODY_CAP_HTML + 1024 * 1024
+
+
+@pytest.fixture
+def _small_limits(monkeypatch):
+    import app.instance_config as ic
+
+    real = ic.artifacts_limits
+
+    def limited():
+        out = real()
+        out["max_html_bytes"] = _BODY_CAP_HTML
+        return out
+
+    monkeypatch.setattr(ic, "artifacts_limits", limited)
+
+
+def _assert_too_large(r):
+    assert r.status_code == 413, r.text
+    assert r.json()["detail"]["error"] == "too_large"
+
+
+def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
+def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
+    def chunks():
+        for _ in range(4):
+            yield b"x" * (_BODY_CAP // 2)
+
+    r = client.post(
+        "/api/artifacts",
+        content=chunks(),  # generator -> chunked, no Content-Length
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
+def test_under_cap_publish_still_works(_small_limits, client: TestClient, auth_headers):
+    r = client.post("/api/artifacts", json={"markdown": "# ok"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+
+
+def test_escaped_non_ascii_at_the_html_limit_is_not_refused(
+    monkeypatch, client: TestClient, auth_headers, fake_service
+):
+    import json
+
+    import app.instance_config as ic
+
+    # Big enough that the 1 MiB overhead cannot hide the escaping growth.
+    limit = 2_000_000
+    real = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_html_bytes": limit})
+    # The service captured its limits at construction; raise it too (with room
+    # for the wrapper the build adds) so the publish itself must succeed, not
+    # merely get past the middleware.
+    monkeypatch.setitem(fake_service.limits, "max_html_bytes", limit + 100_000)
+    # A 2-byte UTF-8 char sent as \u00e9 (6 bytes); html AND source at the limit.
+    text = "\u00e9" * (limit // 2)
+    body = json.dumps({"html": text, "markdown_source": text}, ensure_ascii=True).encode()
+    assert len(body) > 2 * limit + 1024 * 1024  # what a UTF-8-sized cap would refuse
+    r = client.post("/api/artifacts", content=body, headers={**auth_headers, "Content-Type": "application/json"})
+    assert r.status_code == 201, r.text
+
+
+def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_headers):
+    r = client.post(
+        "/api/not-artifacts",
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code != 413

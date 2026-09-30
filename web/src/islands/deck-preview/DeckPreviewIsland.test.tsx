@@ -87,13 +87,14 @@ function open(
 }
 
 describe('DeckPreviewIsland', () => {
-  it('stays hidden until opened, then shows slide 1 of 3 and marks the shell', async () => {
+  it('stays hidden until opened, then shows slide 1 of 3 and leaves the shell to the page', async () => {
     renderIsland()
     expect(mount.hidden).toBe(true)
     open()
     expect(await screen.findByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
     expect(mount.hidden).toBe(false)
-    expect(shell.classList.contains('has-preview-pane')).toBe(true)
+    // The grid track is the page's: chat.js opens it on SHOWN (ADR-FE-7 rule 2).
+    expect(shell.classList.contains('has-preview-pane')).toBe(false)
     expect(calls[0]).toBe('/api/chat/sessions/c1/files/deck?path=outputs%2Fq3.pptx')
   })
 
@@ -209,7 +210,8 @@ describe('DeckPreviewIsland', () => {
     }
     responses = [failed, failed, ready]
     const openFilePreview = vi.fn()
-    vi.stubGlobal('openFilePreview', openFilePreview)
+    const onFilePreview = (e: Event) => openFilePreview((e as CustomEvent).detail)
+    document.addEventListener('agnes:file-preview-open', onFilePreview)
     const user = userEvent.setup()
     renderIsland()
     open()
@@ -227,9 +229,10 @@ describe('DeckPreviewIsland', () => {
         filename: 'q3.pptx',
       }),
     )
+    document.removeEventListener('agnes:file-preview-open', onFilePreview)
   })
 
-  it('closes on another side-panel tenant and on Close, and clears the shell class', async () => {
+  it('closes on another side-panel tenant and on Close', async () => {
     const user = userEvent.setup()
     renderIsland()
     open()
@@ -238,7 +241,6 @@ describe('DeckPreviewIsland', () => {
       document.dispatchEvent(new CustomEvent('chat:side-panel-open', { detail: 'files' }))
     })
     await waitFor(() => expect(mount.hidden).toBe(true))
-    expect(shell.classList.contains('has-preview-pane')).toBe(false)
     open()
     await user.click(await screen.findByRole('button', { name: 'Close deck preview' }))
     expect(mount.hidden).toBe(true)

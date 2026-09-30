@@ -54,8 +54,8 @@ from pydantic import BaseModel, field_validator
 
 from app.api.agent_sessions import SessionRuntimePrincipal, require_session_principal
 from app.auth.access import require_agent_profiles_enabled
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.config import ChatConfig
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
 from src.repositories import agent_memories_repo
@@ -182,7 +182,9 @@ async def remember(
     # the reader's own notebook on the strength of what the artifact's
     # author or its pinned agent said. A companion has no notebook, on any
     # agent. Before the mode branching, so `off` and `auto` refuse alike.
-    if getattr(principal.session, "profile", None) == ARTIFACT_COMPANION_SLUG:
+    # An artifact-bound Discuss conversation (#2983) is steered by the same
+    # pin and refuses alike.
+    if is_artifact_bound(principal.session):
         _audit(
             action="agent.memory.write",
             result="denied:companion_session",

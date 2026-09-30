@@ -1,0 +1,45 @@
+/* Store lint admin page — extracted verbatim from
+   app/web/templates/admin_store_lint.html so the React twin
+   (web/src/features/store-lint/) shares one stylesheet. */
+.lint-toolbar { display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); flex-wrap: wrap; }
+.lint-runline { color: var(--ds-text-muted); font-size: var(--text-xs); }
+.lint-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.lint-card {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-lg);
+  background: var(--ds-surface);
+  padding: var(--space-4);
+}
+.lint-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.lint-entity { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.lint-type {
+  font-size: var(--text-xs); background: var(--ds-surface-dim); color: var(--ds-text-secondary);
+  padding: 2px 8px; border-radius: var(--radius-full);
+}
+.lint-rows { display: flex; flex-direction: column; gap: var(--space-2); }
+.lint-row {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  padding: var(--space-2) 0; border-top: 1px solid var(--ds-border-light);
+}
+.lint-sev {
+  font-size: var(--text-xs); font-weight: var(--font-semibold);
+  padding: 2px 8px; border-radius: var(--radius-full); flex: 0 0 auto;
+}
+.lint-sev.warn { background: var(--ds-warning-light, var(--ds-surface-dim)); color: var(--ds-warning-dark, var(--ds-text-primary)); }
+.lint-sev.info { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
+.lint-body { flex: 1; min-width: 0; }
+.lint-rule { font-family: var(--ds-font-mono); font-size: var(--text-xs); color: var(--ds-text-muted); }
+.lint-msg { font-size: var(--text-sm); color: var(--ds-text-primary); margin: 2px 0; }
+.lint-doc { font-size: var(--text-xs); }
+.lint-empty { color: var(--ds-text-muted); padding: var(--space-6); text-align: center; }
+.lint-back {
+  display: inline-flex; align-items: center; gap: 6px; margin-bottom: var(--space-3);
+  font-size: var(--text-sm); color: var(--ds-text-secondary); text-decoration: none;
+}
+.lint-back:hover { color: var(--ds-text-primary); }
+
+/* The React table's captions. The paper theme paints `.data-table th` in the
+   muted token (#64748b on the header wash, ~4.4:1, under AA); the Jinja cards
+   had no captions, so the SPA would add a violation its twin lacks. The
+   secondary token (#475569, ~7:1) keeps them legible. */
+.data-table thead th.lint-th { color: var(--ds-text-secondary); }

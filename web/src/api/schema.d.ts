@@ -5134,6 +5134,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/observability/otlp-headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Otlp Headers
+         * @description Presence only — never a value.
+         */
+        get: operations["get_otlp_headers_api_admin_observability_otlp_headers_get"];
+        /**
+         * Set Otlp Headers
+         * @description Store (or rotate) the vault row. Write-only: ``value`` is never echoed
+         *     back or logged. A value with no ``key=value`` pair, a key that is not an
+         *     HTTP token, or a value that is not printable ASCII without surrounding
+         *     space (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before
+         *     anything is stored.
+         */
+        put: operations["set_otlp_headers_api_admin_observability_otlp_headers_put"];
+        post?: never;
+        /** Delete Otlp Headers */
+        delete: operations["delete_otlp_headers_api_admin_observability_otlp_headers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/observability/views": {
         parameters: {
             query?: never;
@@ -12377,7 +12406,8 @@ export interface paths {
          *     default) or ``ask``: the companion page's frame, which the reader host
          *     renders with the reading page's live-data tail and the selection helper
          *     — see ``version_embed``. An ``ask`` code names exactly one version and
-         *     passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
+         *     passes ``_ask_embed_allowed`` — the instance switch, not the artifact's
+         *     own chat opt-in (``409 artifact_chat_disabled`` otherwise).
          *
          *     The reader host re-checks the caller's CURRENT access and that the
          *     artifact is not trashed when the code is spent, so a code outlives
@@ -13152,7 +13182,8 @@ export interface paths {
          *
          *     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
          *     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-         *     itself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
+         *     itself (``observability.otlp.endpoint``, or the deprecated
+         *     ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
          *     refused with the usual scope-mismatch audit. Without a configured
          *     collector the route answers ``503 otlp_export_not_configured`` so a
          *     misordered rollout (engine env set before the export) fails loudly per
@@ -26424,6 +26455,8 @@ export interface components {
         };
         /** ArtifactCommentReply */
         ArtifactCommentReply: {
+            /** Artifact Title */
+            artifact_title?: string | null;
             /** Author Name */
             author_name?: string | null;
             /** Author User Id */
@@ -26436,6 +26469,8 @@ export interface components {
             id: string;
             /** Thread Id */
             thread_id?: string | null;
+            /** Url */
+            url?: string | null;
         };
         /** ArtifactCommentThread */
         ArtifactCommentThread: {
@@ -26443,6 +26478,8 @@ export interface components {
             addressed_in_version?: number | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /** Artifact Title */
+            artifact_title?: string | null;
             /** Author Name */
             author_name?: string | null;
             /** Author User Id */
@@ -26473,6 +26510,8 @@ export interface components {
             status_note?: string | null;
             /** Title */
             title?: string | null;
+            /** Url */
+            url?: string | null;
             /** Version Number */
             version_number?: number | null;
         };
@@ -26651,6 +26690,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26802,6 +26843,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26954,6 +26997,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -30990,6 +31035,41 @@ export interface components {
             force: boolean;
         };
         /**
+         * LintAuditResult
+         * @description ``POST /lint-audit``'s three possible shapes, unioned: the self-guard
+         *     skip (``skipped`` + ``last_run``), the normal completed run, and the
+         *     failed-to-list-skills branch (adds ``error``, counts all zero).
+         */
+        LintAuditResult: {
+            /**
+             * Entities Linted
+             * @default 0
+             */
+            entities_linted: number;
+            /**
+             * Entities Skipped
+             * @default 0
+             */
+            entities_skipped: number;
+            /** Error */
+            error?: string | null;
+            /**
+             * Findings Count
+             * @default 0
+             */
+            findings_count: number;
+            last_run?: components["schemas"]["LintRun"] | null;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Skipped
+             * @default false
+             */
+            skipped: boolean;
+            /** Trigger */
+            trigger?: string | null;
+        };
+        /**
          * LintDismissBody
          * @description Body for ``POST /lint-dismiss``.
          */
@@ -30999,10 +31079,160 @@ export interface components {
             /** Rule Id */
             rule_id: string;
         };
+        /** LintDismissResult */
+        LintDismissResult: {
+            /** Dismissed */
+            dismissed: boolean;
+        };
+        /**
+         * LintFinding
+         * @description One ``store_lint_findings`` row, enriched with the entity's name and
+         *     type so a caller (the React admin page, ``agnes admin store lint-findings``,
+         *     the MCP tool) never has to look the entity up separately — the legacy
+         *     Jinja route (``app/web/router.py::store_lint_admin_page``) already did
+         *     this join server-side before rendering, this just moves it into the API
+         *     response instead of leaving it Jinja-only.
+         */
+        LintFinding: {
+            /**
+             * Content Hash
+             * @default
+             */
+            content_hash: string;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Doc Url
+             * @default
+             */
+            doc_url: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Name */
+            entity_name: string;
+            /** Entity Type */
+            entity_type: string;
+            /**
+             * Evidence
+             * @default {}
+             */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            /** Rule Id */
+            rule_id: string;
+            /** Run Id */
+            run_id: string;
+            /** Severity */
+            severity: string;
+        };
+        /** LintFindingsResponse */
+        LintFindingsResponse: {
+            /** Findings */
+            findings: components["schemas"]["LintFinding"][];
+            last_run?: components["schemas"]["LintRun"] | null;
+        };
+        /** LintRun */
+        LintRun: {
+            /**
+             * Entities Linted
+             * @default 0
+             */
+            entities_linted: number;
+            /**
+             * Entities Skipped
+             * @default 0
+             */
+            entities_skipped: number;
+            /**
+             * Findings Count
+             * @default 0
+             */
+            findings_count: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Trigger */
+            trigger: string;
+        };
         /** LocalMdRequest */
         LocalMdRequest: {
             /** Content */
             content: string;
+        };
+        /**
+         * MCPSourceSummary
+         * @description ``_serialize_source``'s shape, exactly — used as the list/update
+         *     ``response_model``. Every field but ``id`` carries a default so the rare
+         *     ``update_mcp_source`` fallback (``{"id": source_id}``, when the row
+         *     vanished between the write and the re-read) still validates.
+         */
+        MCPSourceSummary: {
+            /**
+             * Args
+             * @default []
+             */
+            args: string[];
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Connect Hint */
+            connect_hint?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Env
+             * @default {}
+             */
+            env: {
+                [key: string]: string;
+            };
+            /**
+             * Has Vault Secret
+             * @default false
+             */
+            has_vault_secret: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Scope
+             * @default shared
+             */
+            scope: string;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
+            /** Vault Secret Updated At */
+            vault_secret_updated_at?: string | null;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -31562,6 +31792,16 @@ export interface components {
             messages_copied: number;
             /** Url */
             url: string;
+        };
+        /** OtlpHeadersBody */
+        OtlpHeadersBody: {
+            /** Value */
+            value: string;
+        };
+        /** OtlpHeadersStatus */
+        OtlpHeadersStatus: {
+            /** Has Value */
+            has_value: boolean;
         };
         /** OverviewDelivery */
         OverviewDelivery: {
@@ -33379,6 +33619,8 @@ export interface components {
             chat_agent_id?: string | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -34691,6 +34933,19 @@ export interface components {
          * @enum {string}
          */
         UploadKind: "data" | "image" | "document";
+        /**
+         * UrlPolicyVerdict
+         * @description ``_url_policy_report``'s shape — ``None`` for a ``stdio`` source.
+         */
+        UrlPolicyVerdict: {
+            /**
+             * Reasons
+             * @default []
+             */
+            reasons: string[];
+            /** Verdict */
+            verdict: string;
+        };
         /**
          * UseCase
          * @description One "When to use it" example from marketplace-metadata.json.
@@ -42562,7 +42817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -42807,7 +43062,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -45133,6 +45388,141 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_otlp_headers_api_admin_observability_otlp_headers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OtlpHeadersStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_otlp_headers_api_admin_observability_otlp_headers_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OtlpHeadersBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_otlp_headers_api_admin_observability_otlp_headers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -54044,9 +54434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LintAuditResult"];
                 };
             };
             /** @description Not authenticated */
@@ -54095,9 +54483,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LintDismissResult"];
                 };
             };
             /** @description Not authenticated */
@@ -54144,9 +54530,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LintFindingsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -59718,7 +60102,7 @@ export interface operations {
                 cursor?: string | null;
                 /** @description Find this builder's conversation instead of the history */
                 profile?: string | null;
-                /** @description What that builder is building (an agent id) */
+                /** @description What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id — the newest conversation bound to it is returned */
                 subject?: string | null;
                 /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
                 version?: number | null;

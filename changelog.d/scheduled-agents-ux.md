@@ -80,7 +80,7 @@
   it. Newest problems come first, and a paused schedule or a draft agent is
   marked as such. **Allow the tool it needed** opens the agent's approvals
   list on the tool the run was refused (runs record it: `agent_runs.
-  attention_tool`, migration `0177`), or says when that tool is not in the
+  attention_tool`, migration `0179`), or says when that tool is not in the
   list. A conversation a schedule started invites a reply ("Reply to
   Pipeline Watch…") rather than the new-chat prompt. Anything else opens its conversation or
   the agent. Runs gain `fix`.

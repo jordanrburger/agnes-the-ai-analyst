@@ -13,44 +13,7 @@
 {% set page_hero_subtitle = "Advisory craft findings across published skills. Findings never block publication — they flag bloat, weak triggers, and likely duplicates for authors and curators." %}
 
 {% block head_extra %}
-<style>
-  .lint-toolbar { display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); flex-wrap: wrap; }
-  .lint-runline { color: var(--ds-text-muted); font-size: var(--text-xs); }
-  .lint-list { display: flex; flex-direction: column; gap: var(--space-3); }
-  .lint-card {
-    border: 1px solid var(--ds-border);
-    border-radius: var(--radius-lg);
-    background: var(--ds-surface);
-    padding: var(--space-4);
-  }
-  .lint-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
-  .lint-entity { font-weight: var(--font-semibold); color: var(--ds-text-primary); }
-  .lint-type {
-    font-size: var(--text-xs); background: var(--ds-surface-dim); color: var(--ds-text-secondary);
-    padding: 2px 8px; border-radius: var(--radius-full);
-  }
-  .lint-rows { display: flex; flex-direction: column; gap: var(--space-2); }
-  .lint-row {
-    display: flex; align-items: flex-start; gap: var(--space-2);
-    padding: var(--space-2) 0; border-top: 1px solid var(--ds-border-light);
-  }
-  .lint-sev {
-    font-size: var(--text-xs); font-weight: var(--font-semibold);
-    padding: 2px 8px; border-radius: var(--radius-full); flex: 0 0 auto;
-  }
-  .lint-sev.warn { background: var(--ds-warning-light, var(--ds-surface-dim)); color: var(--ds-warning-dark, var(--ds-text-primary)); }
-  .lint-sev.info { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
-  .lint-body { flex: 1; min-width: 0; }
-  .lint-rule { font-family: var(--ds-font-mono); font-size: var(--text-xs); color: var(--ds-text-muted); }
-  .lint-msg { font-size: var(--text-sm); color: var(--ds-text-primary); margin: 2px 0; }
-  .lint-doc { font-size: var(--text-xs); }
-  .lint-empty { color: var(--ds-text-muted); padding: var(--space-6); text-align: center; }
-  .lint-back {
-    display: inline-block; margin-bottom: var(--space-3);
-    font-size: var(--text-sm); color: var(--ds-text-secondary); text-decoration: none;
-  }
-  .lint-back:hover { color: var(--ds-text-primary); }
-</style>
+<link rel="stylesheet" href="{{ static_url('css/admin_store_lint.css') }}">
 {% endblock %}
 
 {# The way back, above the heading. This page has no sidebar row
@@ -59,7 +22,7 @@
    end for anyone who arrived by URL or bookmark. Points at the door it is
    reached FROM, so the trip is reversible. #}
 {% block page_prehead %}
-<a class="lint-back" href="/admin/store/submissions">&larr; Submissions</a>
+<a class="lint-back" href="/admin/store/submissions"><span aria-hidden="true">&larr;</span> Submissions</a>
 {% endblock %}
 
 {# The page's two controls belong in the toolbar slot, where every other admin
@@ -67,9 +30,10 @@
 {% block toolbar %}
 <div class="lint-toolbar">
     <button class="btn btn-primary" id="lint-audit" type="button">Audit now</button>
-    <a class="btn btn-secondary" href="?include_dismissed={{ 'false' if include_dismissed else 'true' }}">
+    <button class="btn btn-secondary" id="lint-toggle-dismissed" type="button"
+            data-include-dismissed="{{ 'true' if include_dismissed else 'false' }}">
       {% if include_dismissed %}Hide dismissed{% else %}Show dismissed{% endif %}
-    </a>
+    </button>
   <span class="lint-runline">
     {% if last_run %}Last run: {{ last_run.trigger }} · {{ last_run.entities_linted }} linted · {{ last_run.findings_count }} findings{% else %}No audit has run yet.{% endif %}
   </span>

@@ -341,6 +341,28 @@ def test_a_none_kind_shows_the_servers_own_sentence_verbatim() -> None:
     assert msg["text"] == "No preview for '.parquet' files — download it."
 
 
+def test_the_event_form_opens_the_same_modal() -> None:
+    """A React island may not call page globals (ADR-FE-7 rule 2); the deck
+    pane asks for a deck's text with `agnes:file-preview-open` instead, and
+    the modal must open exactly as `openFilePreview(detail)` would."""
+    script = (
+        _HARNESS
+        + "const _listeners = {};\n"
+        + "document.addEventListener = (t, f) => { (_listeners[t] = _listeners[t] || []).push(f); };\n"
+        + PREVIEW_JS.read_text(encoding="utf-8")
+        + "\n_payload = "
+        + json.dumps({"kind": "none", "name": "deck.pptx", "reason": "Asked for by event."})
+        + ";\n"
+        + "(_listeners['agnes:file-preview-open'] || []).forEach((f) => f({ detail: "
+        + json.dumps({"previewUrl": "/api/chat/sessions/c1/files/preview?path=outputs/deck.pptx"})
+        + " }));\n"
+        + "setTimeout(() => { console.log(JSON.stringify(dump(document.body))); }, 0);\n"
+    )
+    tree = json.loads(_node_run(script))
+    msg = next(n for n in _flatten(tree) if n["cls"] == "fp-msg")
+    assert msg["text"] == "Asked for by event."
+
+
 def test_the_foot_offers_a_download_when_the_caller_passes_one() -> None:
     """Previewing is a step on the way to taking the file: the modal opens ON
     the row, so "give me it" must not require closing and finding the row."""
@@ -440,6 +462,36 @@ def test_app_preview_teardown_keeps_the_track_while_the_deck_holds_it() -> None:
     render = render[: render.index("\n}\n")]
     # A render that awaited the cookie gives up if the pane was replaced meanwhile.
     assert "if (previewPaneEl !== pane) return;" in render
+
+
+def test_the_page_owns_the_deck_panes_grid_track() -> None:
+    """The island only reports what it shows (`agnes:deck-preview-shown`);
+    chat.js opens the shared track for it and closes it again unless the app
+    pane still holds it (ADR-FE-7 rule 2: no island touches host classes)."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    fn = js[js.index("function _syncDeckPaneTrack(") :]
+    fn = fn[: fn.index("\n}\n") + 3]
+    script = (
+        "const classes = new Set();\n"
+        "const shell = { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };\n"
+        "const document = { querySelector: (s) => (s === '.cloud-chat-shell' ? shell : null) };\n"
+        "let previewPaneEl = null;\n"
+        + fn
+        + "const seen = [];\n"
+        "_syncDeckPaneTrack(true); seen.push(classes.has('has-preview-pane'));\n"
+        "_syncDeckPaneTrack(false); seen.push(classes.has('has-preview-pane'));\n"
+        "_syncDeckPaneTrack(true); previewPaneEl = {}; _syncDeckPaneTrack(false);\n"
+        "seen.push(classes.has('has-preview-pane'));\n"
+        "console.log(JSON.stringify(seen));\n"
+    )
+    assert json.loads(_node_run(script)) == [True, False, True]
+    shown = js[js.index('document.addEventListener("agnes:deck-preview-shown"') :]
+    shown = shown[: shown.index("});")]
+    assert "_syncDeckPaneTrack(!!_previewing)" in shown
+    island = Path("web/src/islands/deck-preview/DeckPreviewIsland.tsx").read_text(encoding="utf-8")
+    pane = Path("web/src/islands/deck-preview/DeckPreviewPane.tsx").read_text(encoding="utf-8")
+    assert "has-preview-pane" not in island
+    assert "openFilePreview" not in island + pane
 
 
 def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
