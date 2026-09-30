@@ -2964,6 +2964,20 @@ _EXEMPT: dict[str, str] = {
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
     ),
+    "/api/catalog/tables/{table_id}": (
+        "web-page-only detail read backing the /catalog/t/{id} SPA migration "
+        "(#3132) — coarser catalog access is already reachable via "
+        "`agnes catalog` / `catalog_tables` and `agnes schema`; this is the "
+        "one page's own hydrated projection (columns, parent packages, "
+        "pairs-well-with), not an independent scriptable surface"
+    ),
+    "/api/data-packages/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/p/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/data-packages/{slug}; CLI/MCP already reach package "
+        "membership via `agnes stack` and the store/library tools, so this "
+        "one page's own hydrated projection needs no separate CLI/MCP path"
+    ),
 }
 
 

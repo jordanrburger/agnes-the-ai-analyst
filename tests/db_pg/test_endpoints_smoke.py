@@ -5194,6 +5194,17 @@ KNOWN_UNTESTED = {
     # read, error field).
     "GET /api/artifacts/{artifact_id}/content",
     "GET /api/artifacts/{artifact_id}/data/{name}",
+    # Catalog-detail SPA migration reads (#3132) — both need a real
+    # table/package id to be meaningful (not parameter-free-GET shaped for
+    # this smoke sweep), and both are behaviorally covered with dedicated
+    # RBAC fixtures instead: tests/test_api_catalog_table_detail.py (admin
+    # god-mode, grant-on-parent-package visibility, 403 without a grant,
+    # pairs-well-with resolution) and the TestDataPackageDetailView class
+    # in tests/test_api_stack_views.py (RBAC parity with the grandfathered
+    # GET /api/data-packages/{slug}, draft-package 404, in_stack/required
+    # resolution).
+    "GET /api/catalog/tables/{table_id}",
+    "GET /api/data-packages/{slug}/detail",
 }
 
 

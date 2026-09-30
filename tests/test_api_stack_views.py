@@ -145,6 +145,102 @@ class TestDataPackageView:
         assert resp.status_code == 404
 
 
+class TestDataPackageDetailView:
+    """GET /api/data-packages/{slug}/detail — the richer, typed sibling
+    backing the `/catalog/p/{slug}` SPA migration (#3132). Same RBAC as
+    `view_data_package` above; pinned separately since the wire shape
+    differs (full table hydration, `effective_requirement`/`in_stack`,
+    the 30-day `new` badge)."""
+
+    def test_admin_can_view_any(self, seeded_app):
+        _create_package("admin-detail")
+        resp = seeded_app["client"].get(
+            "/api/data-packages/admin-detail/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["slug"] == "admin-detail"
+        assert body["tables"] == []
+        assert body["effective_requirement"] == "available"
+        assert body["in_stack"] is False
+        assert body["badges"] == ["new"]
+
+    def test_non_admin_without_grant_403(self, seeded_app):
+        _create_package("detail-forbidden")
+        resp = seeded_app["client"].get(
+            "/api/data-packages/detail-forbidden/detail",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 403
+
+    def test_non_admin_with_grant_sees_tables_and_emits_view(self, seeded_app):
+        from src.db import get_system_db
+        from src.repositories.data_packages import DataPackagesRepository
+        from src.repositories.table_registry import TableRegistryRepository
+
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        conn = get_system_db()
+        TableRegistryRepository(conn).register(
+            id=table_id,
+            name="Detail Table",
+            source_type="keboola",
+            bucket="in.c-test",
+            source_table=table_id,
+            query_mode="local",
+        )
+        conn.close()
+
+        gid = _create_group_with_analyst("DetailG")
+        pkg_id = _create_package("detail-granted")
+        DataPackagesRepository(get_system_db()).add_table(pkg_id, table_id, added_by="test")
+        _grant(gid, "data_package", pkg_id)
+
+        before = _telemetry_count("data_package.view", "analyst1", "detail-granted")
+        resp = seeded_app["client"].get(
+            "/api/data-packages/detail-granted/detail?source=browse",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert [t["name"] for t in body["tables"]] == ["Detail Table"]
+        after = _telemetry_count("data_package.view", "analyst1", "detail-granted")
+        assert after == before + 1
+
+    def test_unknown_slug_404(self, seeded_app):
+        resp = seeded_app["client"].get(
+            "/api/data-packages/does-not-exist/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 404
+
+    def test_draft_package_is_404_not_403_for_non_admin(self, seeded_app):
+        from src.db import get_system_db
+
+        pkg_id = _create_package("draft-detail")
+        conn = get_system_db()
+        conn.execute("UPDATE data_packages SET status = 'draft' WHERE id = ?", [pkg_id])
+        conn.close()
+        resp = seeded_app["client"].get(
+            "/api/data-packages/draft-detail/detail",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 404
+
+    def test_admin_still_sees_a_draft_package(self, seeded_app):
+        from src.db import get_system_db
+
+        pkg_id = _create_package("draft-detail-admin")
+        conn = get_system_db()
+        conn.execute("UPDATE data_packages SET status = 'draft' WHERE id = ?", [pkg_id])
+        conn.close()
+        resp = seeded_app["client"].get(
+            "/api/data-packages/draft-detail-admin/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200
+
+
 class TestMemoryDomainView:
     def test_admin_can_view_any(self, seeded_app):
         _create_domain("admin-dom")

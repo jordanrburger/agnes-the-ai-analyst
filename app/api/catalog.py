@@ -10,12 +10,14 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
-from src.rbac import can_access_table, get_accessible_tables
+from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables
 from src.repositories import (
+    data_packages_repo,
     profile_repo,
     sync_state_repo,
     table_registry_repo,
 )
+from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,41 @@ class CatalogTableItem(BaseModel):
 class CatalogTablesResponse(BaseModel):
     tables: list[CatalogTableItem]
     count: int
+
+
+class CatalogTableColumn(BaseModel):
+    name: str | None = None
+    type: str | None = None
+    nullable: bool = True
+    masked: bool = False
+
+
+class CatalogRelatedTable(BaseModel):
+    id: str
+    name: str
+
+
+class CatalogParentPackage(BaseModel):
+    slug: str
+    name: str
+
+
+class CatalogTableDetail(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    color: str | None = None
+    icon: str | None = None
+    query_mode: str = "local"
+    source_type: str | None = None
+    rows: int | None = None
+    size_bytes: int | None = None
+    last_sync: str | None = None
+    columns: list[CatalogTableColumn]
+    parent_packages: list[CatalogParentPackage]
+    pairs_well_with: list[CatalogRelatedTable]
+    sample_questions: list[str]
+    things_to_know: str
 
 
 def _profile_restriction(table_name: str, user: dict) -> dict | None:
@@ -200,6 +237,84 @@ def list_catalog_tables(
             }
         )
     return {"tables": tables, "count": len(tables)}
+
+
+@router.get("/tables/{table_id}", response_model=CatalogTableDetail)
+def get_catalog_table_detail(
+    table_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Single-table detail read for the `/catalog/t/{id}` page.
+
+    Same RBAC as the Jinja route it backs (`app.web.router.
+    catalog_table_detail`): admin god-mode, or a grant on ANY data package
+    containing this table, or a direct table grant. Reuses the same shared
+    projections (`app.web.catalog_view.table_columns`, the #2606
+    provenance-aware sync-state resolver) so the JSON a caller gets here can
+    never disagree with what the page itself renders.
+    """
+    from app.resource_types import ResourceType
+    from app.web.catalog_view import table_columns
+
+    table_repo = table_registry_repo()
+    table = table_repo.get(table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="table_not_found")
+
+    if table.get("bucket") and table.get("source_table"):
+        from connectors.keboola.storage_api import normalize_source_table
+
+        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
+
+    pkg_repo = data_packages_repo()
+    accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
+    is_admin = accessible_pkg_ids is None
+    parent_packages: list[dict[str, str]] = []
+    has_grant = False
+    try:
+        member_map = pkg_repo.list_member_ids_bulk()
+        for p in pkg_repo.list(limit=10000):
+            mem_ids = member_map.get(p["id"], [])
+            if table_id not in mem_ids:
+                continue
+            parent_packages.append({"slug": p["slug"], "name": p["name"]})
+            if not has_grant and not is_admin:
+                if p["id"] in accessible_pkg_ids:
+                    has_grant = True
+    except Exception:
+        logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
+    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
+        raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
+
+    pairs: list[dict[str, str]] = []
+    for related_id in table.get("pairs_well_with") or []:
+        related = table_repo.get(related_id)
+        if related:
+            pairs.append({"id": related["id"], "name": related["name"]})
+
+    columns = table_columns(conn, user, table_id, table)
+    last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
+    last_sync = last_sync_state.get("last_sync")
+    size_bytes = last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes")
+
+    return {
+        "id": table["id"],
+        "name": table["name"],
+        "description": table.get("description"),
+        "color": table.get("color"),
+        "icon": table.get("icon"),
+        "query_mode": table.get("query_mode") or "local",
+        "source_type": table.get("source_type"),
+        "rows": last_sync_state.get("rows"),
+        "size_bytes": size_bytes,
+        "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
+        "columns": columns,
+        "parent_packages": parent_packages,
+        "pairs_well_with": pairs,
+        "sample_questions": table.get("sample_questions") or [],
+        "things_to_know": table.get("things_to_know") or "",
+    }
 
 
 @router.get("/metrics/{metric_path:path}", deprecated=True)
