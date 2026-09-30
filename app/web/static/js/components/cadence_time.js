@@ -22,10 +22,14 @@
   // the caller knows it. A zone's offset is the one in force on that day: a
   // weekly run next Monday, after a daylight-saving change, is an hour off
   // from the same clock time converted with today's offset.
-  function local(hhmm, on) {
+  function instant(hhmm, on) {
     var parts = hhmm.split(":");
     var day = on && !isNaN(on.getTime()) ? on : new Date();
-    var at = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), +parts[0], +parts[1]));
+    return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), +parts[0], +parts[1]));
+  }
+
+  function local(hhmm, on) {
+    var at = instant(hhmm, on);
     var text = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
     var shift = at.getDate() - at.getUTCDate();
     if (shift > 1) shift = -1; // month boundary: the 1st local vs the 31st UTC
@@ -36,13 +40,17 @@
   }
 
   function cadenceLocal(label, nextRunIso) {
+    if (!label) return label;
     var on = nextRunIso ? new Date(nextRunIso) : null;
-    var probe = on && !isNaN(on.getTime()) ? on : new Date();
-    if (!label || probe.getTimezoneOffset() === 0) return label;
     var m = TIMES.exec(label);
     if (!m) return label;
     var times = m[1].match(/\d{2}:\d{2}/g) || [];
     if (!times.length) return label;
+    // A reader already on UTC needs no translation — but decided per listed
+    // time: on a clock-change day the slots can sit on both sides of it, and
+    // one of them at offset zero says nothing about the others.
+    var allUtc = times.every(function (hhmm) { return instant(hhmm, on).getTimezoneOffset() === 0; });
+    if (allUtc) return label;
     var mine = times.map(function (hhmm) { return local(hhmm, on); });
     var joined = mine.length === 1 ? mine[0] : mine.slice(0, -1).join(", ") + " and " + mine[mine.length - 1];
     return label + " · " + joined + " your time";
