@@ -336,6 +336,13 @@ class UpdateToolRequest(BaseModel):
     schedule: str | None = None
     enabled: bool | None = None
 
+    @field_validator("source_id")
+    @classmethod
+    def _check_source_id(cls, v: str | None) -> str:
+        if v is None or not v.strip():
+            raise ValueError("source_id must be a non-empty string when provided")
+        return v
+
     @field_validator("mode")
     @classmethod
     def _check_mode(cls, v: str | None) -> str | None:
