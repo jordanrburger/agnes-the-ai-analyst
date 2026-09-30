@@ -57,7 +57,7 @@ from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
-from app.chat.session_status import build_status, derive_state, publish_session_status
+from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -201,6 +201,11 @@ _ROUTING_LEASE_TTL_SEC = 180
 # starts trimming once tens of thousands of distinct chat_ids have ever
 # been attached here.
 _SESSION_LOCKS_MAX_ENTRIES = 10_000
+
+# Same bounding rationale as _SESSION_LOCKS_MAX_ENTRIES, for
+# ChatManager._cap_locks (one entry per distinct user_email this process has
+# ever resumed a session for, not per chat_id — grows far slower in practice).
+_CAP_LOCKS_MAX_ENTRIES = 10_000
 
 # Upper bound on ChatManager._accepted_msg_ids — the per-process record of
 # ``client_msg_id``s already accepted, which makes one submit idempotent at
@@ -1397,6 +1402,20 @@ class ChatManager:
         # which bounds worst-case memory instead of chasing full
         # eviction-time safety with no clean way to prove it.
         self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        # TEAG-214 Devin finding ("Concurrent resumes exceed conversation
+        # cap"): _enforce_concurrency_cap_on_resume's own check-then-act was
+        # racy across two DIFFERENT chat_ids of the same user — a per-chat_id
+        # lock (_session_locks above) does not serialize them. This is a
+        # per-USER lock, taken only for the brief, synchronous check-and-
+        # reserve step (see _get_cap_lock), plus the reservation set it
+        # protects: a chat_id lands here the moment its resume is granted a
+        # slot, and is removed (see _release_resume_reservation) once the
+        # turn actually started (session_counts_toward_cap then sees it via
+        # turn_in_flight instead) or the resume failed before that. Without
+        # it, two concurrent resumes could both observe the same "one slot
+        # free" snapshot and both proceed.
+        self._cap_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        self._resuming_chat_ids: set[str] = set()
         # #1973: (chat_id, client_msg_id) pairs already ACCEPTED (persisted)
         # by send_user_message, oldest-first, trimmed at
         # `_ACCEPTED_MSG_IDS_MAX_ENTRIES`. An entry is written only after the
@@ -2078,23 +2097,47 @@ class ChatManager:
         # this?", and asking twice would double the coordination probes per
         # create as well as let the two answers drift.
         open_ids, open_ids_complete = self._open_session_ids(user_email)
-        active = len(open_ids)
-        # Resolved per create, not read off the boot config — an admin who
-        # raises the cap in /admin/server-config must not have to restart the
-        # app (which kills every running conversation) to hand out the slot.
-        # See app/chat/config.concurrency_cap.
-        cap = concurrency_cap(self._config)
-        if active >= cap:
-            raise ConcurrencyCapHit(
-                f"user {user_email} has {active} active sessions; cap = {cap}",
-                active=active,
-                cap=cap,
-                # Sorted so the refusal names the same conversations in the
-                # same order on a retry — a set's iteration order is not, and
-                # a list that reshuffles between two identical refusals reads
-                # as two different facts.
-                session_ids=tuple(sorted(open_ids)),
-            )
+        # `open_ids` answers "is anyone using this session" — also the set
+        # the empty-session GC below must spare, unfiltered. The cap asks a
+        # narrower question, "is it doing anything right now" (TEAG-214 /
+        # #2833): a finished conversation left open in a tab, or one waiting
+        # on a question card, used to hold a slot for as long as its sandbox
+        # stayed unpaused — sometimes the whole 30-minute question timeout,
+        # sometimes indefinitely. Filtering here, not inside
+        # `_open_session_ids`, leaves the GC's own set exactly as wide as it
+        # was: it only ever archives EMPTY (zero-message) sessions, and every
+        # id this filter drops already had at least one turn.
+        # Review follow-up on #2862 ("New conversations bypass pending
+        # resume slots"): a concurrent send_user_message/deliver_question_
+        # answer resuming a DIFFERENT idle conversation of this same user
+        # may be holding a reservation (`self._resuming_chat_ids`) for a
+        # turn that has not started yet — session_counts_toward_cap alone
+        # cannot see that, so this create must count it too, and check it
+        # under the SAME per-user lock the resume path checks-and-reserves
+        # under, or the two could still race each other the same way two
+        # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
+        async with self._get_cap_lock(user_email):
+            active_ids = {
+                chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))
+            }
+            active_ids |= self._resuming_chat_ids & open_ids
+            active = len(active_ids)
+            # Resolved per create, not read off the boot config — an admin who
+            # raises the cap in /admin/server-config must not have to restart the
+            # app (which kills every running conversation) to hand out the slot.
+            # See app/chat/config.concurrency_cap.
+            cap = concurrency_cap(self._config)
+            if active >= cap:
+                raise ConcurrencyCapHit(
+                    f"user {user_email} has {active} active sessions; cap = {cap}",
+                    active=active,
+                    cap=cap,
+                    # Sorted so the refusal names the same conversations in the
+                    # same order on a retry — a set's iteration order is not, and
+                    # a list that reshuffles between two identical refusals reads
+                    # as two different facts.
+                    session_ids=tuple(sorted(active_ids)),
+                )
         from app.chat.profile_context import profile_subject_is_exclusive
 
         if profile and profile_subject_id and profile_subject_is_exclusive(profile):
@@ -2202,8 +2245,14 @@ class ChatManager:
 
     def _open_session_ids(self, user_email: str) -> tuple[set[str], bool]:
         """``user_email``'s live chat sessions ACROSS gateways — the set the
-        per-user concurrency cap counts (spec §3.2: cap = count of live chat
-        leases per user) AND the set the empty-session GC must not archive.
+        empty-session GC must not archive, and the superset the per-user
+        concurrency cap starts from (spec §3.2: cap = count of live chat
+        leases per user). The cap itself counts a narrower thing: callers
+        pass this result through :func:`session_counts_toward_cap` to drop
+        the ones that are merely idle or awaiting an answer (TEAG-214 /
+        #2833) — filtered on the way OUT of this method, never in the query
+        below, so the GC's own "is anyone using this" set stays exactly as
+        wide as it always was.
 
         One predicate for both, because they ask the same thing — is anyone
         using this session? — and a second copy of the answer is how the GC
@@ -2262,11 +2311,15 @@ class ChatManager:
         return open_ids, True
 
     def _active_count_for_user(self, user_email: str) -> int:
-        """How many sessions of ``user_email`` are live — what the cap
-        compares against. The count of :meth:`_open_session_ids`, which owns
-        the predicate; a partial answer is used as-is here, since refusing a
-        conversation over a coordination outage is the worse error."""
-        return len(self._open_session_ids(user_email)[0])
+        """How many sessions of ``user_email`` are live AND doing something —
+        what the cap compares against. Starts from :meth:`_open_session_ids`,
+        which owns the "is anyone using this" predicate, then narrows to the
+        ones :func:`session_counts_toward_cap` says are not merely idle or
+        awaiting an answer (TEAG-214 / #2833); a partial answer is used as-is
+        here, since refusing a conversation over a coordination outage is the
+        worse error."""
+        open_ids, _ = self._open_session_ids(user_email)
+        return sum(1 for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id)))
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -2653,6 +2706,45 @@ class ChatManager:
             if lock is not None and not lock.locked():
                 del self._session_locks[chat_id]
 
+    def _get_cap_lock(self, user_email: str) -> asyncio.Lock:
+        """Return (creating on first use) the per-user lock that serializes
+        ``_enforce_concurrency_cap_on_resume``'s check-then-reserve step —
+        see ``self._cap_locks``'s docstring in ``__init__``. Same bounded-LRU
+        shape as ``_get_session_lock``, keyed by user_email instead of
+        chat_id."""
+        lock = self._cap_locks.get(user_email)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._cap_locks[user_email] = lock
+        else:
+            self._cap_locks.move_to_end(user_email)
+        if len(self._cap_locks) > _CAP_LOCKS_MAX_ENTRIES:
+            self._evict_stale_cap_locks()
+        return lock
+
+    def _evict_stale_cap_locks(self) -> None:
+        """Trim ``self._cap_locks`` back toward ``_CAP_LOCKS_MAX_ENTRIES`` —
+        same LRU-oldest-unlocked-first sweep as ``_evict_stale_session_locks``."""
+        target = _CAP_LOCKS_MAX_ENTRIES
+        for user_email in list(self._cap_locks.keys()):
+            if len(self._cap_locks) <= target:
+                return
+            lock = self._cap_locks.get(user_email)
+            if lock is not None and not lock.locked():
+                del self._cap_locks[user_email]
+
+    def _release_resume_reservation(self, chat_id: str) -> None:
+        """Release a reservation ``_enforce_concurrency_cap_on_resume`` placed
+        on ``chat_id`` — called by every caller of that method once the
+        resumed turn's fate (delivered or refused before it started) is
+        known. A plain ``set.discard`` needs no lock: by the time this runs,
+        the reservation has already done its job (closing the window between
+        the cap check and the turn actually starting), and removing it a
+        moment early or late changes nothing a concurrent check would see
+        differently, since ``session_counts_toward_cap`` counts the turn
+        directly once it is genuinely running."""
+        self._resuming_chat_ids.discard(chat_id)
+
     async def attach(self, chat_id: str, ws, *, is_primary: bool = True) -> None:
         """Ensure the session is running and seat ws as a sink.
 
@@ -3035,6 +3127,31 @@ class ChatManager:
             return False
         return resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or "")
 
+    def _last_turn_marker(self, chat_id: str) -> str | None:
+        """Non-``None`` iff ``chat_id`` has ever persisted a message.
+
+        ``_spawn_live``/``_resume_from_row`` construct a brand-new
+        ``LiveSession`` with no way to know whether the conversation they are
+        (re)starting ever had a turn — the in-memory object is new either
+        way. ``session_counts_toward_cap`` reads ``live.turn_id is None`` as
+        "never turned, so it must still count toward the cap" (a freshly
+        opened, unanswered tab must not slip the cap for free); without this,
+        that same "never turned" reading also matched a RECONNECTED session
+        with real history — a crash respawn or a post-restart resume — which
+        made a genuinely idle, already-answered conversation wrongly keep
+        holding its cap slot forever (Devin review on #2862: "Reopened
+        conversations reclaim cap slots").
+
+        Returns the last message's ``turn_id`` when there is one, else the
+        message's own id as a non-``None`` stand-in — a legacy row written
+        before the ``turn_id`` column existed, or any row on the frozen
+        DuckDB backend (which drops the column on write, A3), carries
+        ``turn_id=None`` despite being real history."""
+        msgs = self._repo.list_recent_messages(chat_id, limit=1)
+        if not msgs:
+            return None
+        return msgs[0].turn_id or msgs[0].id
+
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
@@ -3184,6 +3301,11 @@ class ChatManager:
                 # `_delegation_depth_of`.
                 delegation_depth=self._delegation_depth_of(session),
             )
+            # TEAG-214 Devin finding: seed turn_id from persisted history so a
+            # crash-respawn/post-restart spawn of an ALREADY-turned
+            # conversation isn't misread by session_counts_toward_cap as
+            # "never turned" — see _last_turn_marker's docstring.
+            live.turn_id = self._last_turn_marker(chat_id)
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
             self._repo.set_sandbox_ref(chat_id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
@@ -3875,6 +3997,8 @@ class ChatManager:
             companion_fingerprint="" if is_artifact_bound(session) else None,
             delegation_depth=self._delegation_depth_of(session),
         )
+        # TEAG-214 Devin finding: see _spawn_live's identical line.
+        live.turn_id = self._last_turn_marker(session.id)
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
         self._repo.set_sandbox_paused_at(session.id, None)
@@ -4094,6 +4218,10 @@ class ChatManager:
             artifact_bound=is_artifact_bound(session),
             delegation_depth=self._delegation_depth_of(session),
         )
+        # TEAG-214 Devin finding: see _spawn_live's identical line — a
+        # takeover is by construction a session another gateway already had
+        # live, so it is never genuinely "never turned".
+        live.turn_id = self._last_turn_marker(chat_id)
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
         # _respawn_fresh does the spawn + sandbox-ref persist + ticket
@@ -6071,6 +6199,63 @@ class ChatManager:
             on_limit = _notify
         await enforce_sender_limits(self._repo, self._config, sender, chat_id, on_limit=on_limit)
 
+    async def _enforce_concurrency_cap_on_resume(self, sender: str, chat_id: str, live: LiveSession) -> bool:
+        """The per-user concurrency cap's OTHER enforcement point (TEAG-214
+        Devin finding, "Idle turns bypass concurrency cap").
+
+        ``create_session`` checks the cap once, at insert — the only moment a
+        brand-new conversation can start counting. But an EXISTING
+        conversation that is currently idle or awaiting_answer is exempt from
+        the cap (``session_counts_toward_cap``) precisely because it isn't
+        doing anything — and this send is what ends that: it is about to set
+        ``turn_in_flight`` and make ``derive_state()`` return ``running``,
+        which counts. Without a check HERE, a reader at the cap could always
+        free a slot by resuming an old conversation instead of creating a
+        new one, defeating the cap entirely.
+
+        A no-op (returns ``False``, nothing to release) for a session that
+        already counts (``running`` — a second send while one is in flight
+        fails elsewhere first — or ``awaiting_approval``, deliberately left
+        counting by TEAG-214's own scope): the transition this guards
+        against has already happened, so no new slot is needed.
+
+        **Returns ``True`` when it placed a reservation** the caller MUST
+        release via :meth:`_release_resume_reservation` once the resumed
+        turn's fate is known (delivered, or refused/failed before it
+        started) — whichever happens. Devin review follow-up on #2862
+        ("Concurrent resumes exceed conversation cap"): checking the cap and
+        then, moments later and after several ``await``s, actually starting
+        the turn is a classic check-then-act race — two concurrent resumes
+        for the SAME user's two different idle conversations could each
+        observe "one slot free" and both proceed, together exceeding the
+        cap. ``self._get_cap_lock(sender)`` (a per-user lock, cheap and
+        uncontended for the overwhelmingly common one-tab-per-user case)
+        serializes the check-and-reserve step across a user's own resumes;
+        ``self._resuming_chat_ids`` is the reservation itself, counted
+        alongside ``session_counts_toward_cap`` until the real
+        ``turn_in_flight`` flag takes over that job (or the resume never
+        reaches it, in which case releasing the reservation is what frees
+        the slot again).
+        """
+        if session_counts_toward_cap(chat_id, live):
+            return False
+        async with self._get_cap_lock(sender):
+            open_ids, _ = self._open_session_ids(sender)
+            active_ids = {cid for cid in open_ids if session_counts_toward_cap(cid, self._live.get(cid))}
+            active_ids |= self._resuming_chat_ids & open_ids
+            active = len(active_ids)
+            cap = concurrency_cap(self._config)
+            if active >= cap:
+                message = f"user {sender} has {active} active sessions; cap = {cap}"
+                for entry in [e for e in list(live.sinks) if e.participant_email == sender]:
+                    try:
+                        await entry.sink.send_json({"type": "error", "kind": "concurrency_cap", "message": message})
+                    except Exception:
+                        logger.warning("concurrency-cap notice: sink send failed for %s", chat_id)
+                raise ConcurrencyCapHit(message, active=active, cap=cap, session_ids=tuple(sorted(active_ids)))
+            self._resuming_chat_ids.add(chat_id)
+            return True
+
     async def _deliver_local_user_message(
         self,
         live: LiveSession,
@@ -6695,9 +6880,29 @@ class ChatManager:
                 # B5c, the question twin: an answer continues the turn, a
                 # dismissal does not.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_local_question(
-                live, request_id, answers=None if dismissed else clean, dismissed=dismissed
-            )
+            reserved = False
+            if not dismissed:
+                # TEAG-214 Devin finding ("Idle turns bypass concurrency
+                # cap"): answering a pending question is the OTHER place a
+                # session moves from the cap-exempt `awaiting_answer` state
+                # into `running` — send_user_message's own check
+                # (`_enforce_concurrency_cap_on_resume`) never runs for this
+                # delivery path. A dismissal is exempted: it ends the turn
+                # rather than resuming it, so it can only free a slot, never
+                # take one.
+                try:
+                    reserved = await self._enforce_concurrency_cap_on_resume(
+                        sender_email or live.user_email, chat_id, live
+                    )
+                except ConcurrencyCapHit:
+                    return Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
+            try:
+                ok = await self._deliver_local_question(
+                    live, request_id, answers=None if dismissed else clean, dismissed=dismissed
+                )
+            finally:
+                if reserved:
+                    self._release_resume_reservation(chat_id)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner — forward only when another gateway positively owns
         # the session (same posture as deliver_approval_decision).
@@ -6934,7 +7139,6 @@ class ChatManager:
                 "answer": None,
                 "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
             }
-
 
         from app.chat.headless import HeadlessSink, _wait_for_sink
 
@@ -7535,114 +7739,132 @@ class ChatManager:
         # not the session owner — each co-driver has their own daily/rate window.
         sender = sender_email or live.user_email
         await self._enforce_sender_limits(sender, chat_id, live)
-        if _artifact_bound(live):
-            # B5a: a companion turn is refused BEFORE it is persisted when
-            # the reader may no longer hold it (access, switch, chat_enabled,
-            # pin, version) or the sender is not the session's owner.
-            await self._companion_gate(chat_id, sender, live, stage="turn")
-        # The one authoritative gate. Taken HERE — after the limit checks and
-        # every path that can still raise, immediately before the row is
-        # written — so it is never burned by a send that did not persist.
-        if not await claim_user_message(chat_id, client_msg_id):
-            # Claimed elsewhere — but a claim only says a producer is AT it,
-            # not that its row committed. Only a row makes this a duplicate;
-            # otherwise the caller must wait it out (round 10). The frozen
-            # DuckDB backend has no column to look up and answers None: there
-            # the process cache above already vouches for a finished submit,
-            # so a refused claim without it really is one still in flight.
-            existing = self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) if client_msg_id else None
-            if existing is None:
-                raise UserMessageClaimBusy(chat_id, client_msg_id)
-            logger.info(
-                "dropping duplicate user_msg for %s (client_msg_id=%s already persisted as %s)",
-                chat_id,
-                client_msg_id,
-                existing.id,
-            )
-            self._note_accepted(chat_id, client_msg_id)
-            return
-        # Minted HERE, before the user row is persisted, so the row, the
-        # turn span, the frames, the assistant row and usage_turns all agree
-        # on one id (spec 3.2) — this is the one delivery path that persists
-        # the user row itself, so it is the only place that CAN mint before
-        # persist. ``_deliver_local_user_message`` reuses it instead of
-        # minting its own.
-        turn_id = str(uuid4())
+        # TEAG-214 Devin finding ("Idle turns bypass concurrency cap"): the
+        # cap was only ever checked at create_session — a NEW row. A session
+        # already exempt from the cap (idle, or awaiting_answer) was never
+        # re-checked at the one other moment it starts counting: THIS send
+        # resuming it into a running turn. Cycling through several
+        # previously-idle conversations instead of creating new ones let a
+        # reader hold more concurrent sessions than the cap allows.
+        reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
+        # Everything below either delivers this send (setting turn_in_flight,
+        # which is what session_counts_toward_cap counts from then on) or
+        # fails before that — the reservation above must be released either
+        # way, on every return/raise path, which is what this try/finally is
+        # for (Devin review follow-up: "Concurrent resumes exceed
+        # conversation cap" — see _enforce_concurrency_cap_on_resume).
         try:
-            user_message = self._repo.append_message(
-                session_id=chat_id,
-                role="user",
-                content=text,
-                sender_email=sender_email or live.user_email,
-                turn_id=turn_id,
-                client_msg_id=client_msg_id,
-            )
-            # "A question was asked" — recorded HERE, at the persist, because
-            # this is where it is true regardless of who asked or from what.
-            # It used to be written only by the browser
-            # (chat_onboarding.js's onUserMessage), which made it the one
-            # milestone in the journey that was NOT surface-agnostic: a
-            # question asked from Slack, the CLI, MCP or the agent API left
-            # the checklist saying "Ask your first question" forever, and so
-            # did any page where the onboarding module was not loaded. The
-            # module's own contract says milestones belong on the endpoint
-            # that carries out the action; this one had drifted off it.
-            # Best-effort by construction — `mark_journey_by_email` swallows.
-            mark_journey_by_email(sender_email or live.user_email, first_asked=True)
-        except DuplicateClientMessage:
-            # The row's own unique index (migration 0133) says this submit
-            # was persisted already — the claim above had forgotten it (its
-            # hour-long lease, or a restart of the process cache), which a
-            # Resend of a long-standing "Not sent" bubble can outlive. Dropped
-            # like a claim-refused duplicate: the client is acknowledged with
-            # ``duplicate: true`` and keeps its bubble (review on #2701,
-            # round 9). The claim stays taken — it now tells the truth.
-            logger.info(
-                "dropping duplicate user_msg for %s (client_msg_id=%s already persisted)",
-                chat_id,
-                client_msg_id,
-            )
-            self._note_accepted(chat_id, client_msg_id)
-            return None
-        except Exception:
-            # Hand the claim back: the row does not exist, so the client's
-            # retry must not be mistaken for a duplicate of it.
-            await release_user_message_claim(chat_id, client_msg_id)
-            raise
-        message_id = getattr(user_message, "id", None)
-        # From here on the row EXISTS: anything that fails below is reported
-        # as persisted-but-undelivered, never as a plain delivery failure the
-        # client would answer by resending (review on #2701).
-        try:
-            _unarchive_after_user_message(self._repo, chat_id)
-            self._note_accepted(chat_id, client_msg_id)
-            # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
-            # ingress point — every surface (web WS, Slack, agent runtime, headless)
-            # funnels through send_user_message, so one write here covers them all.
-            # Metadata only, per the plan's content-never-metadata-always rule: the
-            # message length, never the text itself.
-            write_audit(
-                user_email=sender,
-                action="chat.user_message",
-                details={"session_id": chat_id, "chars": len(text)},
-            )
-            self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
-            # The persisted user row's id goes onto the turn record (spec 3.2);
-            # the forwarded (produce_inbound_user_message) path threads the
-            # same id through its own persisted row via the chat-in entry's
-            # message_id (#2365 review).
-            await self._deliver_local_user_message(
-                live, text, message_id=message_id, turn_id=turn_id, sender_email=sender
-            )
-        except ChatShuttingDown:
-            raise
-        except inbound.InboundPublishFailed as e:
-            e.persisted_message_id = message_id  # type: ignore[attr-defined]
-            e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
-            raise
-        except Exception as e:
-            raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
-        return message_id
+            if _artifact_bound(live):
+                # B5a: a companion turn is refused BEFORE it is persisted when
+                # the reader may no longer hold it (access, switch, chat_enabled,
+                # pin, version) or the sender is not the session's owner.
+                await self._companion_gate(chat_id, sender, live, stage="turn")
+            # The one authoritative gate. Taken HERE — after the limit checks and
+            # every path that can still raise, immediately before the row is
+            # written — so it is never burned by a send that did not persist.
+            if not await claim_user_message(chat_id, client_msg_id):
+                # Claimed elsewhere — but a claim only says a producer is AT it,
+                # not that its row committed. Only a row makes this a duplicate;
+                # otherwise the caller must wait it out (round 10). The frozen
+                # DuckDB backend has no column to look up and answers None: there
+                # the process cache above already vouches for a finished submit,
+                # so a refused claim without it really is one still in flight.
+                existing = self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) if client_msg_id else None
+                if existing is None:
+                    raise UserMessageClaimBusy(chat_id, client_msg_id)
+                logger.info(
+                    "dropping duplicate user_msg for %s (client_msg_id=%s already persisted as %s)",
+                    chat_id,
+                    client_msg_id,
+                    existing.id,
+                )
+                self._note_accepted(chat_id, client_msg_id)
+                return
+            # Minted HERE, before the user row is persisted, so the row, the
+            # turn span, the frames, the assistant row and usage_turns all agree
+            # on one id (spec 3.2) — this is the one delivery path that persists
+            # the user row itself, so it is the only place that CAN mint before
+            # persist. ``_deliver_local_user_message`` reuses it instead of
+            # minting its own.
+            turn_id = str(uuid4())
+            try:
+                user_message = self._repo.append_message(
+                    session_id=chat_id,
+                    role="user",
+                    content=text,
+                    sender_email=sender_email or live.user_email,
+                    turn_id=turn_id,
+                    client_msg_id=client_msg_id,
+                )
+                # "A question was asked" — recorded HERE, at the persist, because
+                # this is where it is true regardless of who asked or from what.
+                # It used to be written only by the browser
+                # (chat_onboarding.js's onUserMessage), which made it the one
+                # milestone in the journey that was NOT surface-agnostic: a
+                # question asked from Slack, the CLI, MCP or the agent API left
+                # the checklist saying "Ask your first question" forever, and so
+                # did any page where the onboarding module was not loaded. The
+                # module's own contract says milestones belong on the endpoint
+                # that carries out the action; this one had drifted off it.
+                # Best-effort by construction — `mark_journey_by_email` swallows.
+                mark_journey_by_email(sender_email or live.user_email, first_asked=True)
+            except DuplicateClientMessage:
+                # The row's own unique index (migration 0133) says this submit
+                # was persisted already — the claim above had forgotten it (its
+                # hour-long lease, or a restart of the process cache), which a
+                # Resend of a long-standing "Not sent" bubble can outlive. Dropped
+                # like a claim-refused duplicate: the client is acknowledged with
+                # ``duplicate: true`` and keeps its bubble (review on #2701,
+                # round 9). The claim stays taken — it now tells the truth.
+                logger.info(
+                    "dropping duplicate user_msg for %s (client_msg_id=%s already persisted)",
+                    chat_id,
+                    client_msg_id,
+                )
+                self._note_accepted(chat_id, client_msg_id)
+                return None
+            except Exception:
+                # Hand the claim back: the row does not exist, so the client's
+                # retry must not be mistaken for a duplicate of it.
+                await release_user_message_claim(chat_id, client_msg_id)
+                raise
+            message_id = getattr(user_message, "id", None)
+            # From here on the row EXISTS: anything that fails below is reported
+            # as persisted-but-undelivered, never as a plain delivery failure the
+            # client would answer by resending (review on #2701).
+            try:
+                _unarchive_after_user_message(self._repo, chat_id)
+                self._note_accepted(chat_id, client_msg_id)
+                # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
+                # ingress point — every surface (web WS, Slack, agent runtime, headless)
+                # funnels through send_user_message, so one write here covers them all.
+                # Metadata only, per the plan's content-never-metadata-always rule: the
+                # message length, never the text itself.
+                write_audit(
+                    user_email=sender,
+                    action="chat.user_message",
+                    details={"session_id": chat_id, "chars": len(text)},
+                )
+                self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
+                # The persisted user row's id goes onto the turn record (spec 3.2);
+                # the forwarded (produce_inbound_user_message) path threads the
+                # same id through its own persisted row via the chat-in entry's
+                # message_id (#2365 review).
+                await self._deliver_local_user_message(
+                    live, text, message_id=message_id, turn_id=turn_id, sender_email=sender
+                )
+            except ChatShuttingDown:
+                raise
+            except inbound.InboundPublishFailed as e:
+                e.persisted_message_id = message_id  # type: ignore[attr-defined]
+                e.client_msg_id = client_msg_id  # type: ignore[attr-defined]
+                raise
+            except Exception as e:
+                raise UserMessagePersistedButUndelivered(message_id, client_msg_id) from e
+            return message_id
+        finally:
+            if reserved:
+                self._release_resume_reservation(chat_id)
 
     async def poll_busy_claim(self, chat_id: str, client_msg_id: str | None) -> str:
         """How a submit id another producer held (``UserMessageClaimBusy``)
@@ -9359,10 +9581,67 @@ def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_cha
 
 
 def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> int:
-    """How many of ``user_email``'s sessions are live on another gateway —
-    the count :func:`foreign_lease_session_ids` implies, kept as its own name
-    because that is what the cap check reads."""
-    return len(foreign_lease_session_ids(repo, user_email, skip_chat_ids=skip_chat_ids))
+    """How many of ``user_email``'s sessions on another gateway are doing
+    something — what the cap check (and the Slack ``/status`` command) read.
+
+    Narrows :func:`foreign_lease_session_ids`'s raw "live somewhere else" set
+    with :func:`session_counts_toward_cap`, exactly like
+    ``ChatManager._active_count_for_user`` narrows its own local-plus-foreign
+    set — this process has no local live registry to pass, so every
+    candidate takes the foreign (status-snapshot) branch (TEAG-214 / #2833).
+    """
+    ids = foreign_lease_session_ids(repo, user_email, skip_chat_ids=skip_chat_ids)
+    return sum(1 for chat_id in ids if session_counts_toward_cap(chat_id, None))
+
+
+async def enforce_concurrency_cap_on_resume(
+    repo: ChatRepository, config: ChatConfig, sender: str, chat_id: str
+) -> None:
+    """Thin-producer twin of ``ChatManager._enforce_concurrency_cap_on_resume``,
+    for processes with no local ``ChatManager`` — Devin review follow-up on
+    #2862 ("Forwarded messages bypass conversation cap"): the manager's own
+    gate only ever ran on the gateway that OWNS the session. A message for an
+    idle session hosted elsewhere takes ``send_user_message``'s early forward
+    branch straight to :func:`produce_inbound_user_message`, which used to
+    persist and publish it with no cap check at all, and the owning gateway's
+    ``_inbound_consumer_loop`` delivers a forwarded message via
+    ``_deliver_local_user_message`` directly, bypassing ``send_user_message``
+    entirely. Checking HERE, before persist, is what makes a forwarded send
+    obey the same limit as a direct one — same placement as
+    ``enforce_sender_limits`` immediately above it in this file, and the
+    same producer-side pattern :func:`resolve_or_create_slack_session` already
+    uses for the create-time cap.
+
+    No local ``_live`` registry exists in this process, so every session of
+    ``sender``'s takes the foreign (status-snapshot) branch of
+    ``session_counts_toward_cap``, exactly like :func:`count_foreign_lease_sessions`.
+
+    **Known gap** (same posture as that function's other cross-gateway
+    callers, and named explicitly in the review this closes): this process
+    has no per-user lock to hold across this check and the eventual
+    ``turn_in_flight`` transition on the OWNING gateway — unlike
+    ``ChatManager._enforce_concurrency_cap_on_resume``'s in-process
+    reservation (``_resuming_chat_ids`` / ``_get_cap_lock``), which only
+    protects sends handled by the SAME process. Two concurrent forwarded
+    resumes for the same user, landing on different processes at the same
+    instant, can still both pass this check. Closing that fully needs
+    cross-process coordination (a shared reservation in the coordination
+    backend), not a process-local lock — worth doing if forwarding becomes
+    more than the Slack-only edge case it is today (see
+    ``ChatManager.send_user_message``'s "Ordering disclosure" docstring
+    section).
+    """
+    if session_counts_toward_cap(chat_id, None):
+        return
+    try:
+        active = count_foreign_lease_sessions(repo, sender)
+    except Exception:
+        # Same fail-open-to-serving posture as resolve_or_create_slack_session.
+        logger.warning("producer-side cap-on-resume check for %s failed — allowing the resume", sender, exc_info=True)
+        return
+    cap = concurrency_cap(config)
+    if active >= cap:
+        raise ConcurrencyCapHit(f"user {sender} has {active} active sessions; cap = {cap}", active=active, cap=cap)
 
 
 def resolve_or_create_slack_session(
@@ -9463,6 +9742,12 @@ async def produce_inbound_user_message(
         raise SessionNotFound(chat_id)
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
+    # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):
+    # this is the one persist point every forwarded/producer-side send shares
+    # (a cross-gateway forward from send_user_message, or an api-role replica
+    # with no ChatManager at all) — see enforce_concurrency_cap_on_resume's
+    # docstring for the known cross-process race this does not fully close.
+    await enforce_concurrency_cap_on_resume(repo, config, sender, chat_id)
     # B5a on the role-split ingress too: a forwarded companion turn is
     # refused before it is persisted, exactly as the direct path refuses it.
     await enforce_profile_access(repo, chat_id, sender, stage="turn")
