@@ -279,6 +279,21 @@ def _zone(**overrides: Any) -> Dict[str, Any]:
     return zone
 
 
+def _with_item_bodies(handler: Callable[[httpx.Request], httpx.Response], bodies: Dict[str, Dict[str, Any]]):
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        if "/delta" not in request.url.path and "/content" not in request.url.path:
+            for item_id, body in bodies.items():
+                if request.url.path.endswith(f"/items/{item_id}"):
+                    return httpx.Response(200, json=body)
+        return handler(request)
+
+    return wrapped
+
+
+def _item_parent(item_id: str, name: str, parent: str) -> Dict[str, Any]:
+    return {"id": item_id, "name": name, "parentReference": {"path": f"/drives/b!drive1/root:{parent}"}}
+
+
 def _file_item(
     item_id: str = "item1",
     *,
@@ -4050,7 +4065,10 @@ class TestScopes:
     def test_a_folder_scope_deltas_that_folder_subtree(self, crawl_env, monkeypatch):
         seen = _install_graph(
             monkeypatch,
-            lambda request: httpx.Response(200, json={"value": [], "@odata.deltaLink": str(request.url)}),
+            _with_item_bodies(
+                lambda request: httpx.Response(200, json={"value": [], "@odata.deltaLink": str(request.url)}),
+                {"01FOLDERID": _item_parent("01FOLDERID", "HR", "")},
+            ),
         )
         scope = _drive_scope(source_scope_id="01FOLDERID", drive_id="b!drive1", display_path="Corp / Documents / HR")
         _run(_connection([scope]), monkeypatch)
@@ -4608,7 +4626,7 @@ class TestShardChildScopeMinModifiedFilter:
             "targets": [{"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1", "path": "A"}],
         }
         report = crawler.run_shard_crawl(
-            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
         )
 
         assert report["filtered_by_age"] == 1
@@ -4640,7 +4658,7 @@ class TestZoneRouting:
                 },
             )
 
-        _install_graph(monkeypatch, handler)
+        _install_graph(monkeypatch, _with_item_bodies(handler, {"zone1": _item_parent("zone1", "Private", "/Reports")}))
         scope = _drive_scope(drive_id="b!drive1")
         zone = _zone(rel_path="Reports/Private", collection_id="zonecol1")
         _run(_connection([scope], zones=[zone]), monkeypatch)
@@ -4663,7 +4681,7 @@ class TestZoneRouting:
                 },
             )
 
-        _install_graph(monkeypatch, handler)
+        _install_graph(monkeypatch, _with_item_bodies(handler, {"zoneA": _item_parent("zoneA", "Team", ""), "zoneB": _item_parent("zoneB", "Sub", "/Team")}))
         scope = _drive_scope(drive_id="b!drive1")
         zones = [
             _zone(zone_item_id="zoneA", rel_path="Team", collection_id="zoneA_col"),
@@ -4724,7 +4742,7 @@ class TestZoneRouting:
                 return _content_response()
             return httpx.Response(200, json=page_holder["page"])
 
-        _install_graph(monkeypatch, handler)
+        _install_graph(monkeypatch, _with_item_bodies(handler, {"zone1": _item_parent("zone1", "Private", "/Reports")}))
         scope = _drive_scope(drive_id="b!drive1")
         zone = _zone(rel_path="Reports/Private", collection_id="zonecol1")
         connection = _connection([scope], zones=[zone])
@@ -4933,20 +4951,23 @@ class TestExclusionFastPath:
         assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:outside"]
         assert any("/items/EXCL" in url and "/delta" not in url for url in seen)
 
-    def test_entries_carrying_rel_path_cause_zero_graph_resolution_calls(self, crawl_env, monkeypatch):
+    def test_file_entries_match_by_item_id_only_and_cause_zero_graph_resolution_calls(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
             if url.endswith("/content"):
                 return _content_response()
             if "$select=id%2Cname%2CparentReference" in url or "$select=id,name,parentReference" in url:
-                raise AssertionError(f"unexpected Graph item-resolution call for a rel_path-carrying entry: {url}")
+                raise AssertionError(f"unexpected Graph item-resolution call for a file entry: {url}")
             return httpx.Response(
                 200,
                 json={
                     "value": [
-                        _file_item("inside", name="secret.docx", parent_path="/drives/b!drive1/root:/Reports/Private"),
+                        _file_item("EXCL", name="secret.docx", parent_path="/drives/b!drive1/root:/Reports/Moved"),
                         _file_item(
-                            "outside", name="public.docx", ctag="c2", parent_path="/drives/b!drive1/root:/Reports"
+                            "replacement",
+                            name="secret.docx",
+                            ctag="c2",
+                            parent_path="/drives/b!drive1/root:/Reports/Private",
                         ),
                     ],
                     "@odata.deltaLink": f"{DRIVE_DELTA}?t=1",
@@ -4960,8 +4981,8 @@ class TestExclusionFastPath:
                 {
                     "item_id": "EXCL",
                     "path": "x",
-                    "rel_path": "Reports/Private",
-                    "kind": "folder",
+                    "rel_path": "Reports/Private/secret.docx",
+                    "kind": "file",
                     "detected_at": "2026-08-31T00:00:00+00:00",
                 }
             ],
@@ -4969,7 +4990,7 @@ class TestExclusionFastPath:
         report = _run(_connection([scope]), monkeypatch)
 
         assert report["excluded_subtree_skips"] == 1
-        assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:outside"]
+        assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:replacement"]
         assert not any("/items/EXCL?" in url for url in seen)
 
 
@@ -8985,6 +9006,15 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
                 return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 5}]}]})
             if path.endswith("/root/children") and f"/drives/{drive}/" in path:
                 return httpx.Response(200, json={"value": folders})
+            if folder_scope_root_item_id and path.endswith(f"/items/{folder_scope_root_item_id}"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": folder_scope_root_item_id,
+                        "name": "HR",
+                        "parentReference": {"path": f"/drives/{drive}/root:"},
+                    },
+                )
             if folder_scope_root_item_id and path.endswith(f"/items/{folder_scope_root_item_id}/children"):
                 return httpx.Response(200, json={"value": folders})
             if "/items/" in path and path.endswith("/children"):
@@ -9320,6 +9350,382 @@ class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(TestShardScope
         assert len(seen) == graph_calls_after_first, "a legitimate whole-drive remainder must still be reused"
 
 
+class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
+    SCOPE_ID = "01FOLDERID"
+
+    @staticmethod
+    def _transport() -> "crawler.GraphTransport":
+        stats = crawler.CrawlStats()
+
+        async def acquire() -> str:
+            return "tok"
+
+        return crawler.GraphTransport(crawler.GraphAuth(acquire=acquire, stats=stats), stats)
+
+    @staticmethod
+    def _item_body(name: str, parent: str) -> Dict[str, Any]:
+        return {"id": "x", "name": name, "parentReference": {"path": f"/drives/b!drive1/root:{parent}"}}
+
+    @pytest.mark.parametrize(
+        "display_path, name, parent, expected_root",
+        [
+            ("Acme/Client", "Client", "/Acme", "Acme/Client"),
+            ("Client", "Client", "", "Client"),
+            ("Site / Documents / Team", "Team", "", "Team"),
+            ("Site / Documents / Team / Sub", "Sub", "/Team", "Team/Sub"),
+        ],
+    )
+    def test_drive_targets_root_path_is_the_graph_path(
+        self, crawl_env, monkeypatch, display_path, name, parent, expected_root
+    ):
+        _install_graph(monkeypatch, lambda request: httpx.Response(200, json=self._item_body(name, parent)))
+        scope = _drive_scope(source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path=display_path)
+
+        targets = asyncio.run(crawler._drive_targets(self._transport(), scope))
+
+        assert [t.root_path for t in targets] == [expected_root]
+
+    def test_a_drive_scope_makes_no_root_lookup(self, crawl_env, monkeypatch):
+        seen = _install_graph(monkeypatch, lambda request: (_ for _ in ()).throw(AssertionError("no Graph call")))
+
+        targets = asyncio.run(crawler._drive_targets(self._transport(), _drive_scope()))
+
+        assert [t.root_path for t in targets] == [""]
+        assert seen == []
+
+    def test_a_failed_root_lookup_raises_crawl_error_instead_of_guessing_a_root(self, crawl_env, monkeypatch):
+        _install_graph(monkeypatch, lambda request: httpx.Response(404, json={"error": {"code": "itemNotFound"}}))
+        scope = _drive_scope(source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path="Acme/Client")
+
+        with pytest.raises(crawler.CrawlError, match="drive-relative root"):
+            asyncio.run(crawler._drive_targets(self._transport(), scope))
+
+    def test_a_failed_root_lookup_fails_that_scope_only(self, crawl_env, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response()
+            if f"/items/{self.SCOPE_ID}" in url and "/delta" not in url:
+                return httpx.Response(404, json={})
+            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        _install_graph(monkeypatch, handler)
+        broken = _drive_scope(
+            source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path="Acme/Client", collection_id="broken"
+        )
+        report = _run(_connection([broken, _drive_scope()]), monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert report["scopes"] == 1
+
+    def test_the_preview_reports_a_failed_scope_instead_of_failing(self, crawl_env, monkeypatch):
+        self._install_env(monkeypatch, target_docs=100)
+        handler = self._multi_folder_handler()
+
+        def wrapped(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith(f"/items/{self.SCOPE_ID}"):
+                return httpx.Response(404, json={})
+            return handler(request)
+
+        _install_graph(monkeypatch, wrapped)
+        broken = _drive_scope(
+            source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path="Acme/Client", collection_id="broken"
+        )
+
+        out = asyncio.run(crawler.preview_shard_plan(_connection([broken, _drive_scope()])))
+
+        assert [e["scope"] for e in out["scope_errors"]] == [self.SCOPE_ID]
+        assert out["mode"] == "sharded"
+
+    def _remainder_child_env(self, monkeypatch, *, delta_items, root_parent="/Acme"):
+        runs, jobs, store = self._install_env(monkeypatch, target_docs=100)
+        planner = self._multi_folder_handler(folder_scope_root_item_id=self.SCOPE_ID)
+
+        def plan_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith(f"/items/{self.SCOPE_ID}"):
+                return httpx.Response(200, json=self._item_body("Client", "/Acme"))
+            return planner(request)
+
+        _install_graph(monkeypatch, plan_handler)
+        scope = _drive_scope(source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path="Client")
+        connection = _connection([scope])
+        report = _run(connection, monkeypatch)
+        assert report["mode"] == "sharded"
+
+        def crawl_handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response()
+            if f"/items/{self.SCOPE_ID}" in url and "/delta" in url:
+                return httpx.Response(200, json={"value": delta_items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            if request.url.path.endswith(f"/items/{self.SCOPE_ID}"):
+                return httpx.Response(200, json=self._item_body("Client", root_parent))
+            raise AssertionError(f"unexpected request: {url}")
+
+        _install_graph(monkeypatch, crawl_handler)
+        remainder = next(j for j in jobs.enqueued if j["payload_json"]["shard"]["label"] == "remainder")
+        return runs, store, remainder["payload_json"]
+
+    def test_a_remainder_shard_skips_items_under_a_packed_sibling_folder(self, crawl_env, monkeypatch):
+        sibling = _file_item("packed", name="a.docx", parent_path="/drives/b!drive1/root:/Acme/Client/Folder0")
+        own = _file_item("own", name="b.docx", ctag="c2", parent_path="/drives/b!drive1/root:/Acme/Client")
+        _runs, store, payload = self._remainder_child_env(monkeypatch, delta_items=[sibling, own])
+
+        assert "Acme/Client/Folder0" in payload["shard"]["exclude_prefixes"]
+
+        report = crawler.run_shard_crawl(payload)
+
+        assert report["excluded_subtree_skips"] == 1
+        ctags = store.items[("crawl:b!drive1:01FOLDERID", "conn1")]["ctags"]
+        assert "graph:packed" not in ctags
+        assert "graph:own" in ctags
+
+    def test_a_shard_whose_scope_root_moved_since_planning_is_abandoned_and_the_plan_invalidated(
+        self, crawl_env, monkeypatch
+    ):
+        sibling = _file_item("packed", name="a.docx", parent_path="/drives/b!drive1/root:/Moved/Client/Folder0")
+        _runs, store, payload = self._remainder_child_env(monkeypatch, delta_items=[sibling], root_parent="/Moved")
+        runs = _runs
+        parent_before = len(runs.finished)
+        finalized = []
+        monkeypatch.setattr(crawler, "_finalize_site_run", lambda *a, **k: finalized.append(a))
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+        payload = dict(payload, parent_run_id="er_parent1")
+
+        report = crawler.run_shard_crawl(payload)
+
+        assert report["mode"] == "scope_root_moved"
+        assert finalized == []
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+        assert [f["status"] for f in runs.finished[parent_before:] if f["run_id"] == "er_parent1"] == ["interrupted"]
+        assert store.get("crawl:b!drive1:01FOLDERID", "conn1") is None
+        assert crawler._reusable_shard_plan("conn1", [_drive_scope(source_scope_id=self.SCOPE_ID, drive_id="b!drive1", display_path="Client")]) is None
+
+    def test_the_persisted_plan_carries_the_format_version(self, crawl_env, monkeypatch):
+        _runs, jobs, store = self._install_env(monkeypatch)
+        _install_graph(monkeypatch, self._handler())
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert store.get("crawl", "conn1")["shard_plan"]["plan_format_version"] == crawler.PLAN_FORMAT_VERSION
+        assert {j["payload_json"]["plan_format_version"] for j in jobs.enqueued} == {crawler.PLAN_FORMAT_VERSION}
+
+    def test_a_current_plan_is_reused_and_an_older_one_is_replanned(self, crawl_env, monkeypatch):
+        _runs, jobs, _store = self._install_env(monkeypatch)
+        seen = _install_graph(monkeypatch, self._handler())
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        calls_after_first = len(seen)
+        self._complete_all_shard_jobs(jobs)
+
+        _run(connection, monkeypatch)
+        assert len(seen) == calls_after_first
+
+        state = crawler.load_state(connection["id"])
+        state["shard_plan"]["plan_format_version"] = crawler.PLAN_FORMAT_VERSION - 1
+        crawler.save_state(connection["id"], state)
+        self._complete_all_shard_jobs(jobs)
+
+        _run(connection, monkeypatch)
+        assert len(seen) > calls_after_first
+
+    def test_a_plan_without_a_version_is_not_reusable(self, crawl_env):
+        scope = _drive_scope()
+        state = crawler.load_state("conn1")
+        state["shard_plan"] = {
+            "scope_set_hash": crawler._scope_set_hash([scope]),
+            "shards": [{"scope_id": "b!drive1", "label": "A", "targets": [{"root_item_id": "f1"}]}],
+        }
+        crawler.save_state("conn1", state)
+
+        assert crawler._reusable_shard_plan("conn1", [scope]) is None
+
+        state["shard_plan"]["plan_format_version"] = crawler.PLAN_FORMAT_VERSION
+        crawler.save_state("conn1", state)
+
+        assert crawler._reusable_shard_plan("conn1", [scope]) is not None
+
+    def test_a_shard_child_from_an_older_plan_format_does_nothing_and_closes_the_parent(self, crawl_env, monkeypatch):
+        runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+        seen = _install_graph(monkeypatch, lambda request: (_ for _ in ()).throw(AssertionError("no Graph call")))
+
+        report = crawler.run_shard_crawl(
+            {
+                "connection_id": "conn1",
+                "parent_run_id": "er_parent1",
+                "shard_index": 1,
+                "shard": {
+                    "scope_id": "b!drive1",
+                    "label": "A",
+                    "expected": 1,
+                    "exclude_prefixes": [],
+                    "targets": [
+                        {
+                            "drive_id": "b!drive1",
+                            "root_item_id": "folder1",
+                            "state_key": "b!drive1:folder1",
+                            "path": "A",
+                        }
+                    ],
+                },
+            }
+        )
+
+        assert report["mode"] == "stale_plan_format"
+        assert seen == []
+        assert runs.started == []
+        assert store.get("crawl:b!drive1:folder1", "conn1") is None
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+        final = runs.finished[-1]
+        assert final["run_id"] == "er_parent1"
+        assert final["status"] == "interrupted"
+
+    def test_a_fresh_trigger_after_stale_format_shards_replans_without_finalizing_an_empty_aggregate(
+        self, crawl_env, monkeypatch
+    ):
+        runs, jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        seen = _install_graph(monkeypatch, self._handler())
+        _run(connection, monkeypatch)
+        first_jobs = list(jobs.enqueued)
+        first_parent = runs.started[0]["run_id"]
+        finalized = []
+        monkeypatch.setattr(crawler, "_finalize_site_run", lambda *a, **k: finalized.append(a))
+        calls_after_plan = len(seen)
+
+        for job in first_jobs:
+            payload = dict(job["payload_json"], plan_format_version=crawler.PLAN_FORMAT_VERSION - 1)
+            assert crawler.run_shard_crawl(payload)["mode"] == "stale_plan_format"
+            job["status"] = "done"
+
+        assert finalized == []
+        assert len(seen) == calls_after_plan
+        closed = [f for f in runs.finished if f["run_id"] == first_parent]
+        assert [f["status"] for f in closed] == ["interrupted"]
+
+        state = crawler.load_state("conn1")
+        state["shard_plan"]["plan_format_version"] = crawler.PLAN_FORMAT_VERSION - 1
+        crawler.save_state("conn1", state)
+        _run(connection, monkeypatch)
+
+        assert runs.started[-1]["run_id"] != first_parent
+        assert len(jobs.enqueued) > len(first_jobs)
+        assert len(seen) > calls_after_plan
+        assert store.get("crawl", "conn1")["shard_plan"]["plan_format_version"] == crawler.PLAN_FORMAT_VERSION
+
+    def _inline_scope_env(self, monkeypatch, *, exclusion=None, zone=None):
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        item_bodies = {
+            self.SCOPE_ID: self._item_body("Client", "/Acme"),
+            "EXCL": self._item_body("Restricted", "/Acme/Client"),
+            "ZONE1": self._item_body("Zone", "/Acme/Client"),
+        }
+        delta_items = [
+            _file_item("inside", name="secret.docx", parent_path="/drives/b!drive1/root:/Acme/Client/Restricted"),
+            _file_item("zoned", name="z.docx", ctag="c2", parent_path="/drives/b!drive1/root:/Acme/Client/Zone"),
+            _file_item("plain", name="p.docx", ctag="c3", parent_path="/drives/b!drive1/root:/Acme/Client/Open"),
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response()
+            if "/delta" in url:
+                return httpx.Response(200, json={"value": delta_items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            for item_id, body in item_bodies.items():
+                if request.url.path.endswith(f"/items/{item_id}"):
+                    return httpx.Response(200, json=body)
+            raise AssertionError(f"unexpected request: {url}")
+
+        seen = _install_graph(monkeypatch, handler)
+        scope = _drive_scope(
+            source_scope_id=self.SCOPE_ID,
+            drive_id="b!drive1",
+            display_path="Client",
+            excluded_subtrees=[exclusion] if exclusion else [],
+        )
+        zones = [zone] if zone else None
+        return seen, _connection([scope], zones=zones)
+
+    def test_a_stale_folder_exclusion_is_re_resolved_by_item_id(self, crawl_env, monkeypatch):
+        stale = {"item_id": "EXCL", "path": "x", "rel_path": "Restricted", "kind": "folder"}
+        seen, connection = self._inline_scope_env(monkeypatch, exclusion=stale)
+
+        report = _run(connection, monkeypatch)
+
+        assert report["excluded_subtree_skips"] == 1
+        ingested = {row["stable_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert ingested == {"graph:zoned", "graph:plain"}
+        assert any(url.endswith("/items/EXCL?$select=id,name,parentReference,root") for url in seen)
+
+    def test_a_folder_exclusion_moved_within_its_scope_is_excluded_at_its_new_path(self, crawl_env, monkeypatch):
+        moved = {"item_id": "EXCL", "path": "x", "rel_path": "Acme/Client/Open", "kind": "folder"}
+        seen, connection = self._inline_scope_env(monkeypatch, exclusion=moved)
+
+        report = _run(connection, monkeypatch)
+
+        assert report["excluded_subtree_skips"] == 1
+        ingested = {row["stable_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert ingested == {"graph:zoned", "graph:plain"}
+        assert any("/items/EXCL" in url for url in seen)
+
+    def test_a_folder_exclusion_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
+        nameless = {"item_id": "", "path": "x", "rel_path": "Acme/Client/Restricted", "kind": "folder"}
+        _seen, connection = self._inline_scope_env(monkeypatch, exclusion=nameless)
+
+        report = _run(connection, monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert FakeIngestor.instances[-1].ingested == []
+
+    def test_a_stale_zone_rel_path_is_re_resolved_and_routes_to_the_zone_collection(self, crawl_env, monkeypatch):
+        zone = _zone(zone_item_id="ZONE1", parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Zone")
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        _run(connection, monkeypatch)
+
+        routed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert routed["graph:zoned"] == "zonecol1"
+        assert routed["graph:plain"] == "col1"
+
+    def test_a_zone_moved_within_its_scope_routes_by_its_new_path(self, crawl_env, monkeypatch):
+        zone = _zone(
+            zone_item_id="ZONE1", parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Acme/Client/Open"
+        )
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        _run(connection, monkeypatch)
+
+        routed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
+        assert routed["graph:zoned"] == "zonecol1"
+        assert routed["graph:plain"] == "col1"
+
+    def test_a_zone_under_the_resolved_root_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
+        zone = _zone(
+            zone_item_id=None, parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Acme/Client/Zone"
+        )
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        report = _run(connection, monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert FakeIngestor.instances[-1].ingested == []
+
+    def test_a_zone_outside_the_resolved_root_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
+        zone = _zone(zone_item_id=None, parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Zone")
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        report = _run(connection, monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert "zone" in report["scope_errors"][0]["error"]
+        assert FakeIngestor.instances[-1].ingested == []
+
+
 class TestShardPlanPreview(TestAutoParallelCrawlPlanner):
     """``connectors.sharepoint.crawler.preview_shard_plan`` — the read-only
     computation behind ``GET …/connections/{id}/shard-plan`` (2026-09-03
@@ -9436,7 +9842,7 @@ class TestShardChildStateIsolation:
                 ],
             }
 
-        base_payload = {"connection_id": "conn1", "parent_run_id": "er_parent1"}
+        base_payload = {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION}
         crawler.run_shard_crawl({**base_payload, "shard_index": 1, "shard": _shard("folderA", "A")})
         crawler.run_shard_crawl({**base_payload, "shard_index": 2, "shard": _shard("folderB", "B")})
 
@@ -9475,7 +9881,7 @@ class TestShardStopBeforeClaim:
             "exclude_prefixes": [],
             "targets": [{"drive_id": "b!drive1", "root_item_id": None, "state_key": "b!drive1", "path": ""}],
         }
-        payload = {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+        payload = {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
 
         with pytest.raises(crawler.CrawlStopped):
             crawler.run_shard_crawl(payload)
@@ -9485,6 +9891,59 @@ class TestShardStopBeforeClaim:
         assert final["report"]["interrupted_reason"] == "stopped"
         # The shard still counts as finished for the parent's own tally,
         # even though the job itself re-raises and fails.
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+
+    def test_a_failed_root_lookup_shuts_the_pool_down_and_closes_the_shard(self, crawl_env, monkeypatch):
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        runs = _install_runs_repo(monkeypatch)
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+        scope = _drive_scope(
+            source_scope_id="FOLDER1",
+            drive_id="b!drive1",
+            display_path="Client",
+            excluded_subtrees=[{"item_id": "EXCL", "path": "x", "rel_path": "Restricted", "kind": "folder"}],
+        )
+        monkeypatch.setattr(
+            "src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(_connection([scope]))
+        )
+        events: List[str] = []
+
+        class SpyPool:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def start(self) -> None:
+                events.append("start")
+
+            def shutdown(self) -> None:
+                events.append("shutdown")
+
+        monkeypatch.setattr(crawler, "_ConvertProcessPool", SpyPool)
+        _install_graph(monkeypatch, lambda request: httpx.Response(404, json={"error": {"code": "itemNotFound"}}))
+        payload = {
+            "connection_id": "conn1",
+            "parent_run_id": "er_parent1",
+            "plan_format_version": crawler.PLAN_FORMAT_VERSION,
+            "shard_index": 1,
+            "shard": {
+                "scope_id": "FOLDER1",
+                "label": "A",
+                "expected": 1,
+                "exclude_prefixes": [],
+                "targets": [
+                    {"drive_id": "b!drive1", "root_item_id": "FOLDER1", "state_key": "b!drive1:FOLDER1", "path": "A"}
+                ],
+            },
+        }
+
+        with pytest.raises(crawler.CrawlError):
+            crawler.run_shard_crawl(payload)
+
+        assert events == ["start", "shutdown"]
+        shard_row = next(f for f in runs.finished if f["run_id"] != "er_parent1")
+        assert shard_row["status"] == "failed"
+        assert "could not resolve the drive-relative root" in shard_row["error"]
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
 
@@ -9804,7 +10263,7 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
         report = crawler.run_shard_crawl(
             {
                 "connection_id": "conn1",
-                "parent_run_id": "er_parent1",
+                "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION,
                 "shard_index": 1,
                 "run_generation": stale,
                 "shard": self._shard_defs(1)[0],
@@ -9838,7 +10297,7 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
         report = crawler.run_shard_crawl(
             {
                 "connection_id": "conn1",
-                "parent_run_id": "er_parent1",
+                "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION,
                 "shard_index": 1,
                 "run_generation": generation,
                 "shard": self._shard_defs(1)[0],
@@ -9964,6 +10423,7 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
                 "parent_run_id": "er_parent_b",
                 "shard_index": 1,
                 "run_generation": 1,
+                "plan_format_version": crawler.PLAN_FORMAT_VERSION,
                 "shard": self._shard_defs(1)[0],
             }
         )
@@ -10013,7 +10473,7 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
         report = crawler.run_shard_crawl(
             {
                 "connection_id": "conn1",
-                "parent_run_id": "er_parent1",
+                "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION,
                 "shard_index": 1,
                 "run_generation": stale,
                 "shard": self._shard_defs(1)[0],
@@ -10067,6 +10527,45 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
         final = runs.finished[-1]
         assert final["run_id"] == "er_parent1"
         assert final["status"] == "interrupted"
+
+    def _moved_scope_race(self, monkeypatch, order, plan_parent="er_parent1"):
+        runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        store.put("crawl", "conn1", {"last_run": {"marker": "kept"}, "delta_links": {}, "ctags": {"graph:x": "c"}})
+        state = crawler.load_state("conn1")
+        state["shard_plan"] = {
+            "plan_format_version": crawler.PLAN_FORMAT_VERSION,
+            "parent_run_id": plan_parent,
+            "shards": [{"scope_id": "b!drive1"}],
+            crawler.PLAN_INVALIDATED_KEY: "scope root moved",
+        }
+        crawler.save_state("conn1", state)
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 2}
+        finalized: List[str] = []
+        monkeypatch.setattr(crawler, "_finalize_site_run", lambda connection, parent_run_id: finalized.append(parent_run_id))
+        for kwargs in order:
+            crawler._finish_shard_and_maybe_finalize(connection, "er_parent1", **kwargs)
+        return runs, store, finalized
+
+    def test_a_moved_root_shard_finishing_first_still_abandons_the_parent(self, crawl_env, monkeypatch):
+        runs, store, finalized = self._moved_scope_race(monkeypatch, [{"abandon_reason": "scope root moved"}, {}])
+
+        assert finalized == []
+        assert [f["status"] for f in runs.finished if f["run_id"] == "er_parent1"] == ["interrupted"]
+        assert crawler.load_state("conn1")["ctags"] == {"graph:x": "c"}
+        assert store.get("crawl", "conn1")["last_run"] == {"marker": "kept"}
+
+    def test_a_moved_root_shard_finishing_last_abandons_the_parent(self, crawl_env, monkeypatch):
+        runs, _store, finalized = self._moved_scope_race(monkeypatch, [{}, {"abandon_reason": "scope root moved"}])
+
+        assert finalized == []
+        assert [f["status"] for f in runs.finished if f["run_id"] == "er_parent1"] == ["interrupted"]
+
+    def test_an_invalidation_left_by_an_earlier_run_does_not_abandon_this_one(self, crawl_env, monkeypatch):
+        runs, _store, finalized = self._moved_scope_race(monkeypatch, [{}, {}], plan_parent="er_earlier")
+
+        assert finalized == ["er_parent1"]
+        assert [f for f in runs.finished if f["run_id"] == "er_parent1"] == []
 
 
 class TestFinalizeRaceAndAggregation:
@@ -10276,7 +10775,7 @@ class TestShardFactsStreamingCollapse:
                 ],
             }
 
-        base_payload = {"connection_id": "conn1", "parent_run_id": "er_parent1"}
+        base_payload = {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION}
         crawler.run_shard_crawl({**base_payload, "shard_index": 1, "shard": _shard("folderA", "A")})
         crawler.run_shard_crawl({**base_payload, "shard_index": 2, "shard": _shard("folderB", "B")})
 

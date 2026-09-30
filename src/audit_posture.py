@@ -1778,6 +1778,7 @@ READ_POSTURE: dict[str, str] = {
     # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
     # above, which carry their own posture.
     "GET /admin/issues": "exempt:ui_support",
+    "GET /_legacy/admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /_legacy/admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
@@ -1804,6 +1805,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
@@ -1813,6 +1815,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",
+    "GET /_legacy/admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
     "GET /admin/users": "exempt:ui_support",
     "GET /admin/users/{user_id}": "exempt:ui_support",
@@ -1833,6 +1836,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
+    "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
     # destinations` is on, folded into the Library (302) when it is off.
@@ -1907,6 +1911,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
+    "GET /_legacy/me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is

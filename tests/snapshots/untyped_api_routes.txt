@@ -27,7 +27,6 @@ GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
-GET /api/admin/issues
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools
@@ -103,7 +102,6 @@ GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
 GET /api/admin/sso/config
 GET /api/admin/sso/identities
-GET /api/admin/store/submissions
 GET /api/admin/store/submissions/{submission_id}
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost
@@ -224,7 +222,6 @@ GET /api/store/entities/{entity_id}/docs/{filename}
 GET /api/store/entities/{entity_id}/files
 GET /api/store/entities/{entity_id}/photo
 GET /api/store/entities/{entity_id}/status
-GET /api/studio/memory-mining/consent
 GET /api/studio/suggestions/mine
 GET /api/sync/manifest
 GET /api/sync/settings
@@ -470,7 +467,6 @@ POST /api/stack/subscribe
 POST /api/store/entities/builder/preview-agent
 POST /api/store/entities/builder/turn
 POST /api/store/entities/from-components
-POST /api/studio/memory-mining/consent
 POST /api/studio/suggestions
 POST /api/support/changes
 POST /api/sync/pull-confirm

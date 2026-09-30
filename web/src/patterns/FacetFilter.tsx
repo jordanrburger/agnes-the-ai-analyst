@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ToggleGroup } from '@keboola/design'
 import {
   appliedCount,
   chipValues,
@@ -448,41 +449,16 @@ export interface ExclusiveFacetFilterProps {
       (`admin_studio_suggestions.html`). Omit it for a facet with nothing
       single to point at. */
   controls?: string
+  variant?: 'segmented' | 'cards'
 }
 
-/**
- * A single-choice facet, exactly one option selected at all times — the
- * "exclusive, default-selected" mode `facets.ts`'s header comment calls
- * out as not yet modelled. Its semantics are derived from the legacy
- * moderation queue's own status toolbar (`app/web/templates/
- * admin_studio_suggestions.html` + `studio_suggestions.js`), which is
- * three `role="tab"` buttons in one `role="tablist"`, `aria-selected`
- * toggled on click, no clear affordance at all (there is no "no status"
- * view) and one default (`pending`) selected on load. That is a valid,
- * if less common, ARIA Tabs shape — several tabs sharing ONE `tabpanel`
- * whose content swaps rather than one tabpanel per tab — so this
- * component keeps the tablist/tab roles and adds what the legacy
- * `<button>`s left to the browser's default tab order: roving
- * `tabIndex` (only the selected option is tabbable) and arrow-key
- * navigation (Left/Up and Right/Down move and select the neighbour,
- * Home/End jump to the first/last option), per the WAI-ARIA APG's
- * automatic-activation Tabs pattern. There is deliberately no menu, no
- * popover and no chip: every option is always visible, so "cannot be
- * cleared to none" holds by construction — there is nothing that removes
- * an option's selected state, only another option's click or keypress
- * that replaces it.
- */
 export function ExclusiveFacetFilter({
   facet,
   value,
   onChange,
   controls,
+  variant = 'segmented',
 }: ExclusiveFacetFilterProps) {
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
-  // An unset or stale `value` (a restored choice whose option is gone) still
-  // shows one selected, tabbable option: the facet's default, else the first.
-  // The fallback is reported back through `onChange`, so a parent that loads
-  // rows by `value` loads the option the tab shows, not the stale one.
   const has = (v: string) => facet.options.some((o) => o.value === v)
   const current = has(value)
     ? value
@@ -493,61 +469,72 @@ export function ExclusiveFacetFilter({
     if (current !== undefined && current !== value) onChange(current)
   }, [current, value, onChange])
 
-  const selectAt = (index: number) => {
-    const n = facet.options.length
-    const i = ((index % n) + n) % n
-    const option = facet.options[i]
-    if (!option) return
-    onChange(option.value)
-    optionRefs.current[i]?.focus()
+  const toItem = (v: string) => String(facet.options.findIndex((o) => o.value === v))
+  const fromItem = (item: string) => facet.options[Number(item)]?.value
+
+  const handleValueChange = (next: string) => {
+    const picked = next ? fromItem(next) : undefined
+    if (picked !== undefined) onChange(picked)
+    else if (variant === 'cards') onChange(facet.defaultValue)
+  }
+
+  if (variant === 'cards') {
+    return (
+      <ToggleGroup
+        type="single"
+        className="fbar-exclusive-cards"
+        aria-label={facet.label}
+        value={current === undefined ? undefined : toItem(current)}
+        onValueChange={handleValueChange}
+      >
+        {facet.options.map((o, i) => (
+          <ToggleGroup.Item
+            key={o.value}
+            value={String(i)}
+            className="fbar-exclusive-cards__opt"
+            aria-controls={controls}
+            disabled={o.disabled}
+          >
+            {o.tone && (
+              <span
+                className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
+                aria-hidden="true"
+              />
+            )}
+            <span className="fbar-exclusive-cards__text">
+              <span className="fbar-exclusive-cards__value">{o.count}</span>
+              <span className="fbar-exclusive-cards__label">{o.label}</span>
+            </span>
+          </ToggleGroup.Item>
+        ))}
+      </ToggleGroup>
+    )
   }
 
   return (
-    <div className="fbar-exclusive" role="tablist" aria-label={facet.label}>
-      {facet.options.map((o, i) => {
-        const selected = o.value === current
-        return (
-          <button
-            key={o.value}
-            ref={(el) => {
-              optionRefs.current[i] = el
-            }}
-            type="button"
-            role="tab"
-            className={selected ? 'fbar-exclusive__opt is-active' : 'fbar-exclusive__opt'}
-            aria-selected={selected}
-            aria-controls={controls}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(o.value)}
-            onKeyDown={(e) => {
-              switch (e.key) {
-                case 'ArrowRight':
-                case 'ArrowDown':
-                  e.preventDefault()
-                  selectAt(i + 1)
-                  break
-                case 'ArrowLeft':
-                case 'ArrowUp':
-                  e.preventDefault()
-                  selectAt(i - 1)
-                  break
-                case 'Home':
-                  e.preventDefault()
-                  selectAt(0)
-                  break
-                case 'End':
-                  e.preventDefault()
-                  selectAt(facet.options.length - 1)
-                  break
-                default:
-                  break
-              }
-            }}
-          >
-            {o.label}
-          </button>
-        )
-      })}
-    </div>
+    <ToggleGroup
+      type="single"
+      size="small"
+      className="fbar-exclusive"
+      aria-label={facet.label}
+      value={current === undefined ? undefined : toItem(current)}
+      onValueChange={handleValueChange}
+    >
+      {facet.options.map((o, i) => (
+        <ToggleGroup.Item
+          key={o.value}
+          value={String(i)}
+          className="fbar-exclusive__opt"
+          aria-controls={controls}
+          disabled={o.disabled}
+          onFocus={() => {
+            if (o.value !== current) onChange(o.value)
+          }}
+        >
+          {o.label}
+          {o.count !== undefined && <span className="fbar-exclusive__count">{o.count}</span>}
+        </ToggleGroup.Item>
+      ))}
+    </ToggleGroup>
   )
 }

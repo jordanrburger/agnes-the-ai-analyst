@@ -34,6 +34,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -194,6 +195,54 @@ class IssueUnlinkExternal(BaseModel):
     """
 
     reason: str = Field(max_length=500)
+
+
+class IssueQueueRow(BaseModel):
+    """One report in the admin issue queue."""
+
+    id: str
+    number: int
+    title: str
+    body: str | None = None
+    kind: str
+    status: str
+    created_by: str
+    created_by_email: str | None = None
+    source_surface: str
+    page_url: str | None = None
+    context_json: dict[str, Any] | None = None
+    screenshot_path: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    last_activity_at: datetime
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+    resolution_note: str | None = None
+    webhook_delivered_at: datetime | None = None
+    external_key: str | None = None
+    external_filed_at: datetime | None = None
+    external_error: str | None = None
+    external_category: str | None = None
+    external_updated_at: datetime | None = None
+    next_attempt_at: datetime
+    external_attempts: int
+    screenshot_expected: bool
+    removed_attachment_ids: list[str] | None = None
+    comment_count: int
+
+
+class IssueQueueTruncated(BaseModel):
+    limit: int
+    total: int
+
+
+class IssueQueueEnvelope(BaseModel):
+    """One page of the admin issue queue."""
+
+    data: list[IssueQueueRow]
+    count: int
+    truncated: IssueQueueTruncated | None = None
+    categorizes: bool | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -1336,7 +1385,7 @@ async def add_comment(
     return {**comment, "uploads": []}
 
 
-@router.get("/api/admin/issues")
+@router.get("/api/admin/issues", response_model=IssueQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
     limit: int = 100,
@@ -1344,8 +1393,11 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
+    from app.web.router import _support_tracker_categorizes
+
     st, lim = _status_or_400(status), _clamp(limit)
-    return _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    envelope = _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")

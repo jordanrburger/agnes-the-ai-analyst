@@ -32,6 +32,18 @@ A few things on the new-chat page are worth knowing:
 - **Jumping between conversations.** On the chat page, press **Ctrl+K**
   (**Cmd+K** on a Mac) to search your conversations and open one.
 
+### Commands {{ brand }} will not run
+
+{{ brand }} runs shell commands in a sandbox with a built-in guard. Some
+commands are refused outright, and {{ brand }} tells you when that happens
+instead of running them: printing the sandbox's environment variables,
+listing system folders outside its own working folder, contacting an
+internet host that is not on the instance's short allowlist, and deleting
+its saved snapshots or scripts. A command that merely contains a web address
+to such a host is refused too. If a refusal stands in the way of something
+you need, say what you want to achieve rather than which command to run;
+there is usually another route.
+
 ### When {{ brand }} asks for permission
 
 Some actions pause and ask you first. The request appears in the
@@ -162,7 +174,8 @@ artifact.
 
 Good to know:
 
-- An uploaded file is available in the conversation you added it to. To use
+- An uploaded file is available in the conversation you added it to, and
+  is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - Some formats are not accepted — for example HEIC photos from a phone or

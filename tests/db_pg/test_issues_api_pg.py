@@ -192,6 +192,68 @@ def test_queue_filters_on_status_and_refuses_unknown_status(state_backend, seede
     assert bad_status.status_code == 400 and bad_status.json()["detail"]["error"] == "invalid_status"
 
 
+def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok, adm = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+
+    created = c.post(
+        "/api/issues",
+        json={"title": "Response model row", "body": "detail", "kind": "bug"},
+        headers=tok,
+    ).json()
+    c.post(f"/api/issues/{created['id']}/comments", json={"body": "a reply"}, headers=tok)
+
+    resp = c.get("/api/admin/issues?status=all", headers=adm)
+    assert resp.status_code == 200, resp.text
+    row = next(r for r in resp.json()["data"] if r["id"] == created["id"])
+    assert isinstance(resp.json()["categorizes"], bool)
+
+    for field in (
+        "id",
+        "number",
+        "title",
+        "body",
+        "kind",
+        "status",
+        "created_by",
+        "created_by_email",
+        "source_surface",
+        "page_url",
+        "context_json",
+        "screenshot_path",
+        "created_at",
+        "updated_at",
+        "last_activity_at",
+        "resolved_at",
+        "resolved_by",
+        "resolution_note",
+        "webhook_delivered_at",
+        "external_key",
+        "external_filed_at",
+        "external_error",
+        "external_category",
+        "external_updated_at",
+        "next_attempt_at",
+        "external_attempts",
+        "screenshot_expected",
+        "removed_attachment_ids",
+        "comment_count",
+    ):
+        assert field in row, f"IssueQueueRow dropped {field!r} from the response"
+
+    assert row["title"] == "Response model row"
+    assert row["body"] == "detail"
+    assert row["status"] == "open"
+    assert row["comment_count"] == 1
+    assert row["external_key"] is None
+    assert isinstance(row["context_json"], dict)
+
+
 def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(state_backend, seeded_app_both):
     """`awaiting_customer` is the state that asks the REPORTER to act, so the
     view they actually look at must show it.
