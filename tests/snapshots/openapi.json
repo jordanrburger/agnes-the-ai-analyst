@@ -14217,6 +14217,312 @@
         "title": "IssueCreate",
         "type": "object"
       },
+      "IssueQueueEnvelope": {
+        "description": "``_envelope``'s shape for ``GET /api/admin/issues`` only.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssueQueueRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueQueueTruncated"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "IssueQueueEnvelope",
+        "type": "object"
+      },
+      "IssueQueueRow": {
+        "description": "One ``issue_reports`` row as ``IssueReportsPgRepository.list_all``\nreturns it (``src/repositories/issue_reports_pg.py::_row`` \u2014 ``r.*`` plus\nthe joined ``comment_count``) \u2014 every stored column, so declaring this\ntype changes nothing about what ``GET /api/admin/issues`` already\nanswers. Scoped to that ONE route: ``/api/issues/mine`` shares\n``_envelope`` but is untyped here, out of this page's scope.",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "external_attempts": {
+            "title": "External Attempts",
+            "type": "integer"
+          },
+          "external_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Category"
+          },
+          "external_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Error"
+          },
+          "external_filed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Filed At"
+          },
+          "external_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Key"
+          },
+          "external_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "removed_attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Attachment Ids"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "screenshot_expected": {
+            "title": "Screenshot Expected",
+            "type": "boolean"
+          },
+          "screenshot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Path"
+          },
+          "source_surface": {
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "webhook_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Delivered At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "kind",
+          "status",
+          "created_by",
+          "source_surface",
+          "created_at",
+          "updated_at",
+          "last_activity_at",
+          "next_attempt_at",
+          "external_attempts",
+          "screenshot_expected",
+          "comment_count"
+        ],
+        "title": "IssueQueueRow",
+        "type": "object"
+      },
+      "IssueQueueTruncated": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit",
+          "total"
+        ],
+        "title": "IssueQueueTruncated",
+        "type": "object"
+      },
       "IssueResolve": {
         "properties": {
           "resolution_note": {
@@ -28854,7 +29160,7 @@
     },
     "/admin/issues": {
       "get": {
-        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply,\nresolve and clearing a report's external-tracker link all run against the\nEXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,\n``POST /api/issues/{id}/comments``, ``POST\n/api/admin/issues/{id}/resolve``, ``POST\n/api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its\nadmin mode \u2014 no new REST surface. Same Postgres-only gate as\n``/me/issues``: a DuckDB-backed instance redirects home rather than\nrendering a queue that would 501 on load.",
+        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply,\nresolve and clearing a report's external-tracker link all run against the\nEXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,\n``POST /api/issues/{id}/comments``, ``POST\n/api/admin/issues/{id}/resolve``, ``POST\n/api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its\nadmin mode \u2014 no new REST surface. Same Postgres-only gate as\n``/me/issues``: a DuckDB-backed instance redirects home rather than\nrendering a queue that would 501 on load.\n\nA React build exists for this page's list (``web/src/routes/admin/\nissues.tsx``, no detail drawer) but its ``web/spa-routes.json`` entry\nstays ``spa: false``, so this Jinja handler is still what answers\n``/admin/issues`` in production; the ``/_legacy`` mirror above is the\npre-flip parity target every manifest entry already carries\n(``test_spa_role_parity.py`` forces every entry to ``spa: True`` and\ndiffs it against this same handler). The explicit 302 (rather than\n``RedirectResponse``'s 307 default) matches the SPA shell's own guard\n(``GUARDS[\"issue_reports\"]``, ``app/web/spa.py``) so the two twins'\nstatus codes agree.",
         "operationId": "admin_issues_page_admin_issues_get",
         "parameters": [
           {
@@ -37458,7 +37764,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                }
               }
             },
             "description": "Successful Response"

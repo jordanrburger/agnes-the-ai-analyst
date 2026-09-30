@@ -49,6 +49,15 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
     },
     {
+      "path": "/admin/issues",
+      "spa": false,
+      "title": "Issue reports",
+      "chrome": "admin",
+      "guard": "issue_reports",
+      "admin": true,
+      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+    },
+    {
       "path": "/admin/store/lint",
       "spa": true,
       "title": "Store lint",

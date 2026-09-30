@@ -34,6 +34,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -194,6 +195,60 @@ class IssueUnlinkExternal(BaseModel):
     """
 
     reason: str = Field(max_length=500)
+
+
+class IssueQueueRow(BaseModel):
+    """One ``issue_reports`` row as ``IssueReportsPgRepository.list_all``
+    returns it (``src/repositories/issue_reports_pg.py::_row`` — ``r.*`` plus
+    the joined ``comment_count``) — every stored column, so declaring this
+    type changes nothing about what ``GET /api/admin/issues`` already
+    answers. Scoped to that ONE route: ``/api/issues/mine`` shares
+    ``_envelope`` but is untyped here, out of this page's scope.
+    """
+
+    id: str
+    number: int
+    title: str
+    body: str | None = None
+    kind: str
+    status: str
+    created_by: str
+    created_by_email: str | None = None
+    source_surface: str
+    page_url: str | None = None
+    context_json: dict[str, Any] | None = None
+    screenshot_path: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    last_activity_at: datetime
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+    resolution_note: str | None = None
+    webhook_delivered_at: datetime | None = None
+    external_key: str | None = None
+    external_filed_at: datetime | None = None
+    external_error: str | None = None
+    external_category: str | None = None
+    external_updated_at: datetime | None = None
+    next_attempt_at: datetime
+    external_attempts: int
+    screenshot_expected: bool
+    removed_attachment_ids: list[str] | None = None
+    #: Joined, not a stored column — ``_ROW_SELECT``'s own subquery.
+    comment_count: int
+
+
+class IssueQueueTruncated(BaseModel):
+    limit: int
+    total: int
+
+
+class IssueQueueEnvelope(BaseModel):
+    """``_envelope``'s shape for ``GET /api/admin/issues`` only."""
+
+    data: list[IssueQueueRow]
+    count: int
+    truncated: IssueQueueTruncated | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -1336,7 +1391,7 @@ async def add_comment(
     return {**comment, "uploads": []}
 
 
-@router.get("/api/admin/issues")
+@router.get("/api/admin/issues", response_model=IssueQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
     limit: int = 100,

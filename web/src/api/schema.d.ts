@@ -965,6 +965,17 @@ export interface paths {
          *     admin mode — no new REST surface. Same Postgres-only gate as
          *     ``/me/issues``: a DuckDB-backed instance redirects home rather than
          *     rendering a queue that would 501 on load.
+         *
+         *     A React build exists for this page's list (``web/src/routes/admin/
+         *     issues.tsx``, no detail drawer) but its ``web/spa-routes.json`` entry
+         *     stays ``spa: false``, so this Jinja handler is still what answers
+         *     ``/admin/issues`` in production; the ``/_legacy`` mirror above is the
+         *     pre-flip parity target every manifest entry already carries
+         *     (``test_spa_role_parity.py`` forces every entry to ``spa: True`` and
+         *     diffs it against this same handler). The explicit 302 (rather than
+         *     ``RedirectResponse``'s 307 default) matches the SPA shell's own guard
+         *     (``GUARDS["issue_reports"]``, ``app/web/spa.py``) so the two twins'
+         *     status codes agree.
          */
         get: operations["admin_issues_page_admin_issues_get"];
         put?: never;
@@ -30665,6 +30676,107 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * IssueQueueEnvelope
+         * @description ``_envelope``'s shape for ``GET /api/admin/issues`` only.
+         */
+        IssueQueueEnvelope: {
+            /** Count */
+            count: number;
+            /** Data */
+            data: components["schemas"]["IssueQueueRow"][];
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        /**
+         * IssueQueueRow
+         * @description One ``issue_reports`` row as ``IssueReportsPgRepository.list_all``
+         *     returns it (``src/repositories/issue_reports_pg.py::_row`` — ``r.*`` plus
+         *     the joined ``comment_count``) — every stored column, so declaring this
+         *     type changes nothing about what ``GET /api/admin/issues`` already
+         *     answers. Scoped to that ONE route: ``/api/issues/mine`` shares
+         *     ``_envelope`` but is untyped here, out of this page's scope.
+         */
+        IssueQueueRow: {
+            /** Body */
+            body?: string | null;
+            /** Comment Count */
+            comment_count: number;
+            /** Context Json */
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** External Attempts */
+            external_attempts: number;
+            /** External Category */
+            external_category?: string | null;
+            /** External Error */
+            external_error?: string | null;
+            /** External Filed At */
+            external_filed_at?: string | null;
+            /** External Key */
+            external_key?: string | null;
+            /** External Updated At */
+            external_updated_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Number */
+            number: number;
+            /** Page Url */
+            page_url?: string | null;
+            /** Removed Attachment Ids */
+            removed_attachment_ids?: string[] | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Screenshot Expected */
+            screenshot_expected: boolean;
+            /** Screenshot Path */
+            screenshot_path?: string | null;
+            /** Source Surface */
+            source_surface: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Webhook Delivered At */
+            webhook_delivered_at?: string | null;
+        };
+        /** IssueQueueTruncated */
+        IssueQueueTruncated: {
+            /** Limit */
+            limit: number;
+            /** Total */
+            total: number;
+        };
         /** IssueResolve */
         IssueResolve: {
             /** Resolution Note */
@@ -42078,7 +42190,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */

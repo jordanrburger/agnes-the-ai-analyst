@@ -6765,6 +6765,11 @@ async def store_lint_admin_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/issues", response_class=HTMLResponse)
 async def admin_issues_page(
     request: Request,
@@ -6783,6 +6788,17 @@ async def admin_issues_page(
     admin mode — no new REST surface. Same Postgres-only gate as
     ``/me/issues``: a DuckDB-backed instance redirects home rather than
     rendering a queue that would 501 on load.
+
+    A React build exists for this page's list (``web/src/routes/admin/
+    issues.tsx``, no detail drawer) but its ``web/spa-routes.json`` entry
+    stays ``spa: false``, so this Jinja handler is still what answers
+    ``/admin/issues`` in production; the ``/_legacy`` mirror above is the
+    pre-flip parity target every manifest entry already carries
+    (``test_spa_role_parity.py`` forces every entry to ``spa: True`` and
+    diffs it against this same handler). The explicit 302 (rather than
+    ``RedirectResponse``'s 307 default) matches the SPA shell's own guard
+    (``GUARDS["issue_reports"]``, ``app/web/spa.py``) so the two twins'
+    status codes agree.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)

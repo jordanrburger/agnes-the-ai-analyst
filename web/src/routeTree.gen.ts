@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
@@ -16,6 +17,11 @@ import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 
+const AdminIssuesRoute = AdminIssuesRouteImport.update({
+  id: '/admin/issues',
+  path: '/admin/issues',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
   id: '/admin/knowledge-digests',
   path: '/admin/knowledge-digests',
@@ -49,6 +55,7 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -57,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRoutesByTo {
+  '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -66,6 +74,7 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -76,6 +85,7 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/data-packages/$package_id'
@@ -84,6 +94,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/data-packages/$package_id'
@@ -92,6 +103,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages'
   id:
     | '__root__'
+    | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/data-packages/$package_id'
@@ -101,6 +113,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -111,6 +124,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/admin/issues': {
+      id: '/admin/issues'
+      path: '/admin/issues'
+      fullPath: '/admin/issues'
+      preLoaderRoute: typeof AdminIssuesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/knowledge-digests': {
       id: '/admin/knowledge-digests'
       path: '/admin/knowledge-digests'
@@ -157,6 +177,7 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
+  AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,

@@ -192,6 +192,81 @@ def test_queue_filters_on_status_and_refuses_unknown_status(state_backend, seede
     assert bad_status.status_code == 400 and bad_status.json()["detail"]["error"] == "invalid_status"
 
 
+def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_both):
+    """``GET /api/admin/issues`` carries a ``response_model``
+    (``IssueQueueEnvelope``) since the ``/admin/issues`` SPA-migration page —
+    this pins that FastAPI's own pydantic validation still round-trips the
+    same payload the untyped route always returned: every stored column,
+    including the ones the current list page ignores, plus the joined
+    ``comment_count``, and nothing renamed or dropped.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok, adm = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+
+    created = c.post(
+        "/api/issues",
+        json={"title": "Response model row", "body": "detail", "kind": "bug"},
+        headers=tok,
+    ).json()
+    c.post(f"/api/issues/{created['id']}/comments", json={"body": "a reply"}, headers=tok)
+
+    resp = c.get("/api/admin/issues?status=all", headers=adm)
+    assert resp.status_code == 200, resp.text
+    row = next(r for r in resp.json()["data"] if r["id"] == created["id"])
+
+    # Every column `IssueQueueRow` declares is present — a field the model
+    # dropped would silently vanish from a 200 rather than fail loudly.
+    for field in (
+        "id",
+        "number",
+        "title",
+        "body",
+        "kind",
+        "status",
+        "created_by",
+        "created_by_email",
+        "source_surface",
+        "page_url",
+        "context_json",
+        "screenshot_path",
+        "created_at",
+        "updated_at",
+        "last_activity_at",
+        "resolved_at",
+        "resolved_by",
+        "resolution_note",
+        "webhook_delivered_at",
+        "external_key",
+        "external_filed_at",
+        "external_error",
+        "external_category",
+        "external_updated_at",
+        "next_attempt_at",
+        "external_attempts",
+        "screenshot_expected",
+        "removed_attachment_ids",
+        "comment_count",
+    ):
+        assert field in row, f"IssueQueueRow dropped {field!r} from the response"
+
+    assert row["title"] == "Response model row"
+    assert row["body"] == "detail"
+    assert row["status"] == "open"
+    # The joined aggregate, not a stored column — the one field `_row()`
+    # does not copy straight off `issue_reports`.
+    assert row["comment_count"] == 1
+    assert row["external_key"] is None
+    # The route auto-fills this (app version/commit, request id) rather than
+    # leaving it null — assert the type survives serialization, not a value
+    # this test doesn't control.
+    assert isinstance(row["context_json"], dict)
+
+
 def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(state_backend, seeded_app_both):
     """`awaiting_customer` is the state that asks the REPORTER to act, so the
     view they actually look at must show it.

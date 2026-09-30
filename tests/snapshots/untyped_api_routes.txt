@@ -27,7 +27,6 @@ GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
-GET /api/admin/issues
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools

@@ -52,7 +52,13 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
-from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
+from app.web.router import (
+    _build_context,
+    _get_or_mint_web_csrf,
+    _issue_reporting_available,
+    _set_web_csrf_cookie,
+    templates,
+)
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +82,7 @@ DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
+    "issue_reports": _issue_reporting_available,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
