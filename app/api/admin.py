@@ -14200,6 +14200,60 @@ async def admin_list_store_submissions(
     return {"items": items, "total": total, "limit": limit, "skip": skip}
 
 
+class ModerationVerificationRequestItem(BaseModel):
+    """One store entity whose author requested an organization verification
+    review — the ``/admin/store`` moderation hub's "Verification requests"
+    row. ``title`` falls back to ``name`` in the caller the same way the
+    Jinja twin's ``e.title or e.name`` does."""
+
+    id: str
+    type: str
+    name: str
+    title: str | None = None
+    owner_username: str | None = None
+    created_at: datetime | None = None
+
+
+class ModerationVerificationRequestsResponse(BaseModel):
+    enabled: bool
+    items: list[ModerationVerificationRequestItem]
+    total: int
+    limit: int
+
+
+@router.get("/store/verification-requests", response_model=ModerationVerificationRequestsResponse)
+async def admin_list_verification_requests(
+    limit: int = 200,
+    user: dict = Depends(require_admin),
+):
+    """Store entities with ``verification_state='requested'`` — the
+    moderation hub's admin queue, no visibility filter so a pending/hidden
+    entity still surfaces. ``GET /api/store/entities``'s own ``verification``
+    facet only distinguishes ``verified``/``unverified`` (the union of
+    ``none``/``requested``/``changes_requested``) for the public browse
+    grid, so it cannot select ``requested`` alone; this is the read model
+    ``/admin/store`` needs that no existing endpoint gives.
+
+    ``enabled=false`` (``store.verification_enabled`` off) returns an empty
+    queue rather than 404/501 — verification is a data-shape switch, not a
+    backend requirement.
+    """
+    from app.instance_config import get_store_verification_enabled
+
+    enabled = get_store_verification_enabled()
+    limit = max(1, min(int(limit), 500))
+    if not enabled:
+        return ModerationVerificationRequestsResponse(enabled=False, items=[], total=0, limit=limit)
+
+    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit)
+    return ModerationVerificationRequestsResponse(
+        enabled=True,
+        items=[ModerationVerificationRequestItem(**e) for e in items],
+        total=total,
+        limit=limit,
+    )
+
+
 @router.get("/store/submissions/{submission_id}")
 async def admin_get_store_submission(
     submission_id: str,

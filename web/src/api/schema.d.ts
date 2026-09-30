@@ -11113,6 +11113,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/store/verification-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Verification Requests
+         * @description Store entities with ``verification_state='requested'`` — the
+         *     moderation hub's admin queue, no visibility filter so a pending/hidden
+         *     entity still surfaces. ``GET /api/store/entities``'s own ``verification``
+         *     facet only distinguishes ``verified``/``unverified`` (the union of
+         *     ``none``/``requested``/``changes_requested``) for the public browse
+         *     grid, so it cannot select ``requested`` alone; this is the read model
+         *     ``/admin/store`` needs that no existing endpoint gives.
+         *
+         *     ``enabled=false`` (``store.verification_enabled`` off) returns an empty
+         *     queue rather than 404/501 — verification is a data-shape switch, not a
+         *     backend requirement.
+         */
+        get: operations["admin_list_verification_requests_api_admin_store_verification_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/support-secrets": {
         parameters: {
             query?: never;
@@ -31950,6 +31980,38 @@ export interface components {
             /** Skipped Pii */
             skipped_pii: number;
         };
+        /**
+         * ModerationVerificationRequestItem
+         * @description One store entity whose author requested an organization verification
+         *     review — the ``/admin/store`` moderation hub's "Verification requests"
+         *     row. ``title`` falls back to ``name`` in the caller the same way the
+         *     Jinja twin's ``e.title or e.name`` does.
+         */
+        ModerationVerificationRequestItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Owner Username */
+            owner_username?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** ModerationVerificationRequestsResponse */
+        ModerationVerificationRequestsResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Items */
+            items: components["schemas"]["ModerationVerificationRequestItem"][];
+            /** Limit */
+            limit: number;
+            /** Total */
+            total: number;
+        };
         /** MoveFileBody */
         MoveFileBody: {
             /** Target Collection Id */
@@ -34064,6 +34126,53 @@ export interface components {
         ShareRequestDecisionRequest: {
             /** Decision */
             decision: string;
+        };
+        /**
+         * ShareRequestItem
+         * @description One queued (or decided) agent-share request, resolved display fields
+         *     alongside the raw ids — the exact shape ``_serialize`` has always
+         *     returned.
+         */
+        ShareRequestItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By */
+            decided_by?: string | null;
+            /** Decided By Email */
+            decided_by_email?: string | null;
+            /** Id */
+            id: string;
+            /** Note */
+            note?: string | null;
+            /** Requested By */
+            requested_by: string;
+            /** Requested By Email */
+            requested_by_email: string;
+            /** Requested Group Id */
+            requested_group_id: string;
+            /** Requested Group Name */
+            requested_group_name: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Name */
+            resource_name: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Status */
+            status: string;
+        };
+        /** ShareRequestsListResponse */
+        ShareRequestsListResponse: {
+            /** Data */
+            data: components["schemas"]["ShareRequestItem"][];
+            /** Limit */
+            limit: number;
+            /** Skip */
+            skip: number;
+            /** Total */
+            total: number;
         };
         /** ShareStateResponse */
         ShareStateResponse: {
@@ -51835,7 +51944,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ShareRequestsListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -51886,7 +51995,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ShareRequestItem"];
                 };
             };
             /** @description Not authenticated */
@@ -55567,6 +55676,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_verification_requests_api_admin_store_verification_requests_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationVerificationRequestsResponse"];
                 };
             };
             /** @description Not authenticated */

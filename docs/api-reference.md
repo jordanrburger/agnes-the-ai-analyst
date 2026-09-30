@@ -3103,6 +3103,15 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 
 ### `/api/admin/store` — Marketplace store submissions (admin)
 
+`GET /api/admin/store/verification-requests` is the `/admin/store` moderation
+hub's "Verification requests" queue: store entities with
+`verification_state='requested'`, no visibility filter (a pending/hidden
+entity still surfaces). Separate from `GET /api/store/entities`'s own
+`verification` facet, which only distinguishes `verified`/`unverified` for
+the public browse grid and cannot select `requested` alone.
+`enabled=false` (`store.verification_enabled` off) returns an empty queue
+rather than an error — see [feature-flags.md](feature-flags.md).
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
@@ -3112,6 +3121,7 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/store/submissions/{submission_id}/override
 - /api/admin/store/submissions/{submission_id}/rescan
 - /api/admin/store/submissions/{submission_id}/retry
+- /api/admin/store/verification-requests
 
 ### `/api/admin/semantic-layer` — Keboola semantic-layer import status
 

@@ -78,7 +78,6 @@ GET /api/admin/sessions/search
 GET /api/admin/sessions/views
 GET /api/admin/sessions/{username}/{session_file}/download
 GET /api/admin/sessions/{username}/{session_file}/transcript
-GET /api/admin/share-requests
 GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot
 GET /api/admin/sharepoint/connections/{connection_id}/certificate
 GET /api/admin/sharepoint/connections/{connection_id}/changes
@@ -247,7 +246,6 @@ GET /api/v2/sample/{table_id}
 GET /api/v2/schema/{table_id}
 GET /api/version
 PATCH /api/admin/registry/{table_id}/docs
-PATCH /api/admin/share-requests/{request_id}
 PATCH /api/admin/sharepoint/connections/{connection_id}/acl-site-group-map
 PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/facts-config
