@@ -243,79 +243,126 @@ def _visible_uploads(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
     monkeypatch.setattr(mod, "visible_upload_names", lambda email, chat_id: frozenset(names))
 
 
-def _synced_uploads(session_dir: Path, **files: bytes) -> Path:
-    from app.chat.workdir import UPLOADS_SYNC_MARKER
-
-    uploads = session_dir / "uploads"
-    uploads.mkdir(exist_ok=True)
-    (uploads / UPLOADS_SYNC_MARKER).write_text("")
+def _pooled_uploads(session_dir: Path, **files: bytes) -> Path:
+    pool = session_dir.resolve().parent.parent / "workspace" / "uploads"
+    pool.mkdir(parents=True, exist_ok=True)
     for name, data in files.items():
-        (uploads / name).write_bytes(data)
-    return uploads
+        (pool / name).write_bytes(data)
+    return pool
 
 
-def test_list_shows_this_chats_synced_uploads(
+def _listed(client: TestClient) -> set[str]:
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 200, resp.text
+    return {f["path"] for f in resp.json()["files"]}
+
+
+def test_list_shows_this_chats_uploads_from_the_pool(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _synced_uploads(session_dir, **{"deck.pptx": b"uploaded bytes", "other.csv": b"a,b"})
+    _pooled_uploads(session_dir, **{"deck.pptx": b"uploaded bytes", "other.csv": b"a,b"})
     _visible_uploads(monkeypatch, "deck.pptx")
 
     resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
     assert resp.status_code == 200
-    paths = {f["path"] for f in resp.json()["files"]}
-    assert "uploads/deck.pptx" in paths
-    assert "uploads/other.csv" not in paths
-    assert not any(p.startswith("uploads/.") for p in paths)
+    row = next(f for f in resp.json()["files"] if f["path"] == "uploads/deck.pptx")
+    assert row["name"] == "deck.pptx"
+    assert row["size_bytes"] == len(b"uploaded bytes")
+    assert "uploads/other.csv" not in _listed(client)
 
 
-def test_list_skips_legacy_shared_uploads_symlink(
+def test_list_shows_an_upload_the_session_dir_never_received(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.chat.workdir import UPLOADS_SYNC_MARKER
+    _pooled_uploads(session_dir, **{"late.pdf": b"uploaded mid-session"})
+    _visible_uploads(monkeypatch, "late.pdf")
 
-    ws = session_dir.resolve().parent.parent / "workspace"
-    (ws / "uploads").mkdir(parents=True, exist_ok=True)
-    (ws / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
-    (ws / "uploads" / UPLOADS_SYNC_MARKER).write_text("")
-    link = session_dir / "uploads"
-    if not link.exists():
-        link.symlink_to(ws / "uploads")
-    _visible_uploads(monkeypatch, "deck.pptx")
-
-    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
-    assert not any(p.startswith("uploads/") for p in paths), sorted(paths)
+    assert not (session_dir / "uploads").exists()
+    assert "uploads/late.pdf" in _listed(client)
 
 
-def test_list_skips_uploads_dir_without_sync_marker(
+def test_list_never_walks_the_session_uploads_dir(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (session_dir / "uploads").mkdir()
-    (session_dir / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
-    _visible_uploads(monkeypatch, "deck.pptx")
+    (session_dir / "uploads" / "stale.pptx").write_bytes(b"linked copy")
+    _visible_uploads(monkeypatch, "stale.pptx")
 
-    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
-    assert "uploads/deck.pptx" not in paths
+    assert not any(p.startswith("uploads/") for p in _listed(client))
 
 
-def test_list_skips_symlink_planted_under_a_visible_upload_name(
-    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+def test_list_skips_symlink_planted_in_the_pool(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    ws = session_dir.resolve().parent.parent / "workspace"
-    (ws / "uploads").mkdir(parents=True, exist_ok=True)
-    (ws / "uploads" / "secret.pdf").write_bytes(b"another chat's upload")
-    uploads = _synced_uploads(session_dir)
-    (uploads / "deck.pptx").symlink_to(ws / "uploads" / "secret.pdf")
+    secret = tmp_path / "secret.pdf"
+    secret.write_bytes(b"not an upload")
+    pool = _pooled_uploads(session_dir)
+    (pool / "deck.pptx").symlink_to(secret)
     _visible_uploads(monkeypatch, "deck.pptx")
 
-    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
-    assert "uploads/deck.pptx" not in paths
+    assert "uploads/deck.pptx" not in _listed(client)
 
 
 def test_list_skips_uploads_when_nothing_is_visible(client: TestClient, session_dir: Path) -> None:
-    _synced_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
+    _pooled_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
 
-    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
-    assert not any(p.startswith("uploads/") for p in paths)
+    assert not any(p.startswith("uploads/") for p in _listed(client))
+
+
+def test_download_serves_the_current_pool_bytes(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (session_dir / "uploads").mkdir()
+    (session_dir / "uploads" / "notes.txt").write_bytes(b"old bytes")
+    _pooled_uploads(session_dir, **{"notes.txt": b"replaced bytes"})
+    _visible_uploads(monkeypatch, "notes.txt")
+
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files/download", params={"path": "uploads/notes.txt"})
+    assert resp.status_code == 200
+    assert resp.content == b"replaced bytes"
+    assert "attachment" in resp.headers["content-disposition"]
+
+
+def test_preview_and_raw_serve_the_pool_bytes(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pooled_uploads(session_dir, **{"notes.txt": b"hello from the pool"})
+    _visible_uploads(monkeypatch, "notes.txt")
+
+    preview = client.get(f"/api/chat/sessions/{CHAT_ID}/files/preview", params={"path": "uploads/notes.txt"})
+    assert preview.status_code == 200
+    assert preview.json()["text"] == "hello from the pool"
+
+    _pooled_uploads(session_dir, **{"chart.png": b"\x89PNG pool bytes"})
+    _visible_uploads(monkeypatch, "notes.txt", "chart.png")
+    raw = client.get(f"/api/chat/sessions/{CHAT_ID}/files/raw", params={"path": "uploads/chart.png"})
+    assert raw.status_code == 200
+    assert raw.content == b"\x89PNG pool bytes"
+
+
+def test_invisible_upload_is_not_served(client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pooled_uploads(session_dir, **{"other.png": b"another chat's upload", "other.txt": b"another chat's text"})
+    _visible_uploads(monkeypatch, "deck.pptx")
+
+    for route in ("download", "raw"):
+        resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files/{route}", params={"path": "uploads/other.png"})
+        assert resp.status_code == 404, (route, resp.status_code)
+    preview = client.get(f"/api/chat/sessions/{CHAT_ID}/files/preview", params={"path": "uploads/other.txt"})
+    assert "another chat's text" not in preview.text
+
+
+def test_engine_chat_without_a_sandbox_lists_its_uploads(
+    data_dir: Path, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pooled_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
+    _visible_uploads(monkeypatch, "deck.pptx")
+    app = _make_app(
+        data_dir=data_dir,
+        sandbox_ids={CHAT_ID: None},
+        chat_config=SimpleNamespace(provider="kai-agent", kai_agent_url="http://engine.invalid:3000"),
+    )
+
+    assert "uploads/deck.pptx" in _listed(TestClient(app))
 
 
 def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_dir: Path) -> None:

@@ -153,18 +153,15 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
-def test_listing_skips_uploads_when_nothing_is_visible(
+def test_listing_never_walks_the_sandbox_uploads_dir(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:
-    import app.api.chat_session_files as mod
-
-    monkeypatch.setattr(mod, "visible_upload_names", lambda email, chat_id: frozenset())
     requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested.append(request.url.params.get("path") or "")
         if request.url.params.get("path") == "uploads":
-            raise AssertionError("walked into uploads/ with nothing visible in this chat")
+            raise AssertionError("walked into the sandbox uploads/ directory")
         return _entries(
             {"name": "uploads", "path": "uploads", "type": "dir"},
             {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
@@ -174,43 +171,6 @@ def test_listing_skips_uploads_when_nothing_is_visible(
     body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
     assert body["files"] == []
     assert "uploads" not in requested
-
-
-def test_listing_shows_only_this_chats_visible_uploads(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
-) -> None:
-    import app.api.chat_session_files as mod
-
-    seen: list[tuple[str, str]] = []
-
-    def _visible(email: str, chat_id: str) -> frozenset[str]:
-        seen.append((email, chat_id))
-        return frozenset({"deck.pptx"})
-
-    monkeypatch.setattr(mod, "visible_upload_names", _visible)
-    requested: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        path = request.url.params.get("path") or ""
-        requested.append(path)
-        if path == "uploads":
-            return _entries(
-                {"name": "deck.pptx", "path": "uploads/deck.pptx", "type": "file", "size": 14},
-                {"name": "other.csv", "path": "uploads/other.csv", "type": "file", "size": 3},
-                {"name": "nested", "path": "uploads/nested", "type": "dir"},
-            )
-        if path:
-            raise AssertionError(f"walked into {path!r}")
-        return _entries(
-            {"name": "uploads", "path": "uploads", "type": "dir"},
-            {"name": "scaffolds", "path": "scaffolds", "type": "dir"},
-        )
-
-    client = _make_client(data_dir, monkeypatch, handler)
-    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
-    assert [f["path"] for f in body["files"]] == ["uploads/deck.pptx"]
-    assert requested == ["", "uploads"]
-    assert seen == [(TEST_USER["email"], CHAT_ID)]
 
 
 def test_listing_engine_404_degrades_to_unsupported(

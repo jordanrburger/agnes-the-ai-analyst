@@ -92,7 +92,7 @@ from app.chat.kai_engine_files import (
     open_engine_download,
 )
 from app.chat.sandbox_uploads import visible_upload_names
-from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, WORKSPACE_LINK_ENTRIES, _safe_email_dir
+from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir, user_uploads_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src import deck_preview
@@ -293,6 +293,8 @@ _DECK_INFLIGHT_MAX = 4
 _DECK_RECENT: dict[str, tuple[float, deck_preview.DeckRender]] = {}
 _DECK_RECENT_MAX = 256
 _DECK_RECENT_TTL_S = 60.0
+
+
 @dataclass(frozen=True)
 class _DeckFailure:
     """What the pane tells the reader about a failed render, and what it offers.
@@ -675,14 +677,63 @@ def _resolve_file_or_404(email: str, chat_id: str, rel_path: str) -> Path:
     return resolved
 
 
-def _synced_uploads_dir(sdir: Path) -> Path | None:
-    uploads = sdir / UPLOADS_DIRNAME
+def _upload_pool(email: str) -> Path | None:
+    pool = user_uploads_dir(email)
     try:
-        if uploads.is_symlink() or not (uploads / UPLOADS_SYNC_MARKER).is_file():
+        if pool.is_symlink() or not pool.is_dir():
             return None
     except OSError:
         return None
-    return uploads
+    return pool
+
+
+def _pooled_upload(pool: Path, name: str) -> Path | None:
+    if not name or "/" in name or name in (".", ".."):
+        return None
+    target = pool / name
+    try:
+        if target.is_symlink() or not target.is_file():
+            return None
+    except OSError:
+        return None
+    return target
+
+
+def _chat_upload_file(email: str, chat_id: str, rel_path: str) -> Path | None:
+    prefix, _, name = rel_path.partition("/")
+    if prefix != UPLOADS_DIRNAME or not name or "/" in name:
+        return None
+    pool = _upload_pool(email)
+    if pool is None or name not in visible_upload_names(email, chat_id):
+        return None
+    return _pooled_upload(pool, name)
+
+
+def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
+    pool = _upload_pool(email)
+    try:
+        if pool is None or next(pool.iterdir(), None) is None:
+            return []
+    except OSError:
+        return []
+    entries: list[dict] = []
+    for name in sorted(visible_upload_names(email, chat_id)):
+        target = _pooled_upload(pool, name)
+        if target is None:
+            continue
+        try:
+            st = target.stat()
+        except OSError:
+            continue
+        entries.append(
+            {
+                "path": f"{UPLOADS_DIRNAME}/{name}",
+                "name": name,
+                "size_bytes": st.st_size,
+                "modified_at": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
+            }
+        )
+    return entries
 
 
 def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
@@ -692,18 +743,14 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     The workspace-template trees (``_TEMPLATE_ENTRIES``) are excluded at the
     top level — they are the operator's bundled skills/scaffolds, present in
     every session for every provider, and listing them buried the actual
-    deliverable. ``uploads/`` is the exception: listed only when it is the
-    per-chat directory ``WorkdirManager._sync_visible_uploads`` builds, and
-    then only the files this chat may see. Within what remains, ``outputs/``
-    sorts ahead of everything else and the rest is newest-first.
+    deliverable. Within what remains, ``outputs/`` sorts ahead of everything
+    else and the rest is newest-first.
     """
     sdir = _session_dir(email, chat_id)
     if not sdir.is_dir():
         return [], False
 
     bases = _containment_bases(email, chat_id)
-    uploads_dir = _synced_uploads_dir(sdir)
-    visible_uploads = visible_upload_names(email, chat_id) if uploads_dir is not None else frozenset()
     seen_dirs: set[Path] = set()
     collected: list[tuple[float, dict]] = []
     scanned = 0
@@ -714,14 +761,9 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         # Prune in-place: skip noise dirs, dirs escaping containment, and
         # already-visited real dirs (symlink cycle guard).
         at_top = root_path == sdir
-        in_uploads = uploads_dir is not None and root_path == uploads_dir
-        if in_uploads:
-            dirs[:] = []
         kept_dirs = []
         for d in sorted(dirs):
-            if d in _SKIP_DIR_NAMES:
-                continue
-            if at_top and d in _TEMPLATE_ENTRIES and not (d == UPLOADS_DIRNAME and visible_uploads):
+            if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
                 continue
             try:
                 real = (root_path / d).resolve()
@@ -739,10 +781,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
                 break
             if at_top and fname in _TEMPLATE_ENTRIES:
                 continue
-            fpath = root_path / fname
-            if in_uploads and (fname not in visible_uploads or fpath.is_symlink()):
-                continue
             scanned += 1
+            fpath = root_path / fname
             try:
                 real = fpath.resolve()
                 if not _is_contained(real, bases) or not real.is_file():
@@ -986,7 +1026,7 @@ async def list_session_files(
     """
     user, session = _owned_session_and_row_or_404(request, chat_id, user)
     cfg = _chat_config(request)
-    harvested = _harvested_entries(chat_id)
+    stored = _harvested_entries(chat_id) + await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     if _files_source(cfg) == "engine":
         if not getattr(session, "sandbox_id", None):
             # Still validate the engine URL: a provider misconfiguration
@@ -996,7 +1036,7 @@ async def list_session_files(
             _engine_base_url(cfg)
             return _merge_harvested(
                 SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
-                harvested,
+                stored,
             )
         try:
             live = await _list_engine_files(user, chat_id, cfg)
@@ -1007,7 +1047,7 @@ async def list_session_files(
             # the log — see _first_engine_listing_failure.
             loud = _first_engine_listing_failure(chat_id)
             repeat_note = "" if loud else " (repeat poll, traceback suppressed — see the first occurrence)"
-            if not harvested:
+            if not stored:
                 # Nothing of our own to serve — the outage IS the answer.
                 logger.warning(
                     "chat_session_files: engine listing unavailable for session %s%s",
@@ -1017,17 +1057,17 @@ async def list_session_files(
                 )
                 raise _engine_unavailable_502() from None
             logger.warning(
-                "chat_session_files: engine listing unavailable for session %s — serving %d harvested artifact(s)%s",
+                "chat_session_files: engine listing unavailable for session %s — serving %d stored file(s)%s",
                 chat_id,
-                len(harvested),
+                len(stored),
                 repeat_note,
                 exc_info=loud,
             )
             live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
-        return _merge_harvested(live, harvested)
+        return _merge_harvested(live, stored)
     files, truncated = _walk_session_files(user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
-    return _merge_harvested(host, harvested)
+    return _merge_harvested(host, stored)
 
 
 async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFilesResponse:
@@ -1038,16 +1078,11 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
     harvested for this session, which only the caller knows.
     """
     token = await _engine_token(user, chat_id)
-
-    async def _visible_uploads() -> frozenset[str]:
-        return await asyncio.to_thread(visible_upload_names, user["email"], chat_id)
-
     listing = await fetch_engine_listing(
         base_url=_engine_base_url(cfg),
         chat_id=chat_id,
         token=token,
         max_files=_MAX_LIST_FILES,
-        resolve_visible_uploads=_visible_uploads,
         transport=_ENGINE_TRANSPORT,
     )
     if listing is None:
@@ -1093,6 +1128,13 @@ async def download_session_file(
     """
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(path)
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        return FileResponse(
+            path=str(upload),
+            media_type=_download_media_type(upload.name),
+            headers=_attachment_headers(upload.name),
+        )
     cfg = _chat_config(request)
     if _files_source(cfg) == "engine":
         return await _download_engine_file(user, chat_id, rel, cfg)
@@ -1186,6 +1228,11 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object) -> byt
     them — or from the harvested copy when neither does (#2268). ``None``
     when the path does not resolve to a readable file anywhere: the same
     non-leaking 404 shape the download route uses."""
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        if upload.stat().st_size > _PREVIEW_MAX_BYTES:
+            raise _TooLargeToPreview
+        return await asyncio.to_thread(upload.read_bytes)
     if _files_source(cfg) == "engine":
         token = await _engine_token(user, chat_id)
         try:
@@ -1407,6 +1454,10 @@ async def raw_session_file(
         if data is None:
             return None
         return Response(content=data, media_type=media, headers=_inline_headers(name))
+
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        return FileResponse(path=str(upload), media_type=media, headers=_inline_headers(upload.name))
 
     if _files_source(cfg) == "engine":
         token = await _engine_token(user, chat_id)
