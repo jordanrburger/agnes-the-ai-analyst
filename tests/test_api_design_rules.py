@@ -458,8 +458,7 @@ def test_admin_endpoints_all_require_admin():
             continue
         if not route.path.startswith("/api/admin/"):
             continue
-        mutating = route.methods - {"GET", "HEAD", "OPTIONS"}
-        if mutating and route.path in _PUBLIC_ADMIN_MUTATING:
+        if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
             continue
         if not _has_require_admin(route.dependant):
             offenders.append(f"{','.join(sorted(route.methods))} {route.path}")

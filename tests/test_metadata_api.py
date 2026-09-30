@@ -38,11 +38,12 @@ class TestGetMetadata:
         c = seeded_app["client"]
         admin_token = seeded_app["admin_token"]
         table_id = _register_table(c, admin_token, "ungranted_meta")
-        c.post(
+        seeded = c.post(
             f"/api/admin/metadata/{table_id}",
             json={"columns": [{"column_name": "secret_col", "description": "Hidden description"}]},
             headers=_auth(admin_token),
         )
+        assert seeded.status_code == 200
 
         resp = c.get(f"/api/admin/metadata/{table_id}", headers=_auth(seeded_app["analyst_token"]))
 
@@ -58,11 +59,12 @@ class TestGetMetadata:
         c = seeded_app["client"]
         admin_token = seeded_app["admin_token"]
         table_id = _register_table(c, admin_token, "granted_meta")
-        c.post(
+        seeded = c.post(
             f"/api/admin/metadata/{table_id}",
             json={"columns": [{"column_name": "amount", "description": "Order amount"}]},
             headers=_auth(admin_token),
         )
+        assert seeded.status_code == 200
         conn = get_system_db()
         try:
             grant_table_via_package(conn, table_id, "analyst1")
