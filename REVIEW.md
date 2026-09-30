@@ -124,14 +124,14 @@ code is not precedent
 | Read or write app-state | the `*_repo()` factory from `src/repositories/` | instantiating a repository class, raw `get_system_db()` |
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
-| Gate an endpoint | `Depends(require_admin)` or `Depends(require_resource_access(...))` from `app/auth/access.py` | a hand-written role or group check |
+| Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
 | Audit a surface | declare its posture in `src/audit_posture.py`; extra rows through `log_safe` (`src/audit_helpers.py`) with an action in `src/audit_events.py` `CATALOG` | `audit_repo().log()` outside the repository layer, an uncataloged action string |
 | Put an identifier into SQL | `quote_ident` (`src/sql_ident.py`) | an f-string `f'"{name}"'` |
 | Render markdown to HTML in the browser | `window.AgnesMarkdown.render` (`app/web/static/js/components/markdown_safe.js`) | `marked.parse` into `innerHTML`, a second sanitizer |
 | Render an authored template | Jinja2 `SandboxedEnvironment` | a plain `Environment` |
 | Client IP of a request | `trusted_client_ip` (`app/auth/client_ip.py`) | the leftmost `X-Forwarded-For` entry |
 | Send a credential to an ATTACH host | `is_attach_host_allowed` (`src/orchestrator_security.py`) first | an unchecked host |
-| Write a parquet something else reads | `atomic_publish` (`src/parquet_publish.py`) | `pq.write_table`, `to_parquet` or `COPY … TO` onto the destination path |
+| Write a parquet something else reads | `atomic_publish`, or the `atomic_publish_temp_path` + `atomic_publish_finalize` pair for a staged write (`src/parquet_publish.py`) | `pq.write_table`, `to_parquet` or `COPY … TO` onto the destination path |
 | Object storage | `object_store()` (`src/object_store.py`, S3-compatible) | a native GCS, AWS or Azure client |
 | A setting | `get_value(...)` (`app/instance_config.py`) inside the function, declared in `app/api/admin.py` `_KNOWN_FIELDS` | `os.environ`, a module-level constant, an `lru_cache` |
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
