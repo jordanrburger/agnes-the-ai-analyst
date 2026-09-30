@@ -1191,7 +1191,7 @@ function reasonFor(item) {
 // drawing the text a second time, or marking another card's bubble.
 // `artifacts`: the "+ → Artifact" chips the message was sent with — they
 // belong to the message, so the card's resubmit sends them again.
-async function maybeShowGapResolver(text, composedText = text, bubble = null, artifacts = null) {
+async function maybeShowGapResolver(text, composedText = text, bubble = null, artifacts = null, selection = null) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1260,7 +1260,7 @@ async function maybeShowGapResolver(text, composedText = text, bubble = null, ar
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(composedText, bubble, artifacts);
+    hooks.resubmit(composedText, bubble, artifacts, selection);
   });
 
   return true;
@@ -1442,7 +1442,7 @@ export async function mountJourneyPanel() {
 // message actually due to be sent — attachments merged in, uploads already
 // awaited — and is only ever needed for the gap-resolver's resubmit, which
 // must not re-consume the composer's (already-taken) attachments.
-export async function onUserMessage(text, { synced, composedText, bubble, artifacts } = {}) {
+export async function onUserMessage(text, { synced, composedText, bubble, artifacts, selection } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1450,7 +1450,8 @@ export async function onUserMessage(text, { synced, composedText, bubble, artifa
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text, composedText, bubble, artifacts);
+  if (await maybeShowGapResolver(text, composedText, bubble, artifacts, selection)) return "resubmit";
+  return false;
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the

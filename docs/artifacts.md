@@ -1964,9 +1964,8 @@ from both (a `--json` body from stdout). Without a configured reader host
 `/chat` the chip shows the title (text, never markup) linked to the reader
 host, and a bare artifact id the model wrote in inline code is turned into
 the same titled link when — and only when — it is one of that turn's
-artifact sources. The companion page (`/artifacts/{ref}/ask`) draws the same
-provenance as a "Sources:" line under the answer and no longer shows the raw
-fence.
+artifact sources. (The retired Ask Agnes companion page drew the same
+provenance as a "Sources:" line under the answer.)
 
 **Artifacts in this conversation.** The "Discussing: <title> (vN)" header
 names only the artifact a conversation was started from; a session that
@@ -2285,27 +2284,28 @@ one-question-per-line field in the detail page's **Ask Agnes** panel. Every
 reader's artifact row carries the list (`chat_suggested_questions`, possibly
 empty) — empty for everyone while the instance switch is off, when no
 surface renders chat and none offers questions either (the stored list is
-kept): the companion page and a "Discuss in Agnes" conversation
-(`/chat?artifact=…`, through the session's `subject.suggested_questions`)
+kept): the artifact's conversation in the chat — opened by Ask Agnes or
+"Discuss in Agnes" (`/chat?artifact=…`, through the session's
+`subject.suggested_questions`) —
 offer them as one-click chips above the composer while the conversation is
 empty — a click puts the question in the box, focused, for the reader to edit
 and send as their own message (never sent on the click, and no special
 treatment by the agent) — and hide them once the conversation has a message
-or the conversation is reset. With none defined the Ask page shows no chips
-and `/chat` keeps pre-filling its fixed starter question. The text is
+or the conversation is reset. With none defined `/chat` keeps pre-filling its fixed starter question. The text is
 author-controlled and rendered as text only (`textContent`), never as HTML.
 The list does not depend on the artifact's `chat_enabled` opt-in (a Discuss
 conversation offers the questions without it) but it does follow the
 instance switch: while `artifacts.chat.enabled` is off every reader — over
-the API, on the detail and Ask pages, and in a Discuss conversation's
+the API, on the detail page, and in an artifact conversation's
 subject — gets an empty list, the stored list is kept, setting a non-empty
 list answers `409 artifact_chat_disabled`, and clearing (`[]` / `null`) is
 allowed.
 
-Two entry points open the companion page, `<main origin>/artifacts/<share
+Two entry points open **Ask Agnes**, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
 menu and the detail page never disagree on its shape; the share id, like
-"Open in Agnes chat", so a rotated link cuts the companion off with the link):
+"Open in Agnes chat", so a rotated link cuts the conversation off with the
+link):
 
 - the reader menu's **"Ask Agnes"** item — the menu's one chat row, which
   replaces "Open in Agnes chat" when it applies — offered under the same guard
@@ -2314,6 +2314,10 @@ menu and the detail page never disagree on its shape; the share id, like
   same sandbox reason;
 - the artifact detail page's **Ask** button (header and sticky bar), under
   the same conditions for the viewing user.
+
+That route no longer renders a chat (#2983, PR 3): it redirects an askable
+artifact into the ONE artifact conversation in the full chat — see *Ask
+Agnes entry and the retired companion page* below.
 
 Ask-mode embed codes (`POST .../embed-codes` with `purpose: "ask"`) are
 minted only while the instance switch is on — `409 artifact_chat_disabled`
@@ -2325,7 +2329,7 @@ governing the Ask Agnes entry point, the pinned agent and the suggested
 questions — the conversation's own binding checks it. Everything else about
 the code is unchanged: single use, 120 s, one version, bound to the minting
 credential, and the reader host re-checks the caller's access and the
-instance switch when it is spent. Who may mint one is the rule the companion page and the binding use
+instance switch when it is spent. Who may mint one is the rule the docked pane and the binding use
 (`resolve_agent_artifact` + `agent_read_level`): a grant, or — by the
 CURRENT share id only — a signed-in reader of a public link with no grant
 of their own; the page therefore mints by the ref it was opened with, and a
@@ -2333,8 +2337,13 @@ rotated link cuts the mint off with the page. A plain `embed` code (the
 compare modal) keeps the narrower internal-id rule it always had.
 
 The companion profile itself, `artifact-companion` (`app/chat/profiles.py`,
-`app/chat/artifact_companion.py`), runs behind the same two gates: a session
-under it is created with `POST /api/chat/sessions` and
+`app/chat/artifact_companion.py`), runs behind the same two gates. **No new
+companion session is created any more** (#2983, PR 3): `POST
+/api/chat/sessions` with `profile: "artifact-companion"` answers `410
+{"kind": "profile_retired"}` before anything about the artifact is read. The
+rest of this section describes the LEGACY rows that already exist, which keep
+working under their own gates until a later data migration archives them. A
+session under it was created with `POST /api/chat/sessions` and
 `profile_context: {artifact_id, version: <int> | "latest"}`, on the web
 surface only, never with an `agent_slug`, and only while the switch is on and
 the artifact's `chat_enabled` is set (`404 artifact_not_found` for a reader
@@ -2406,7 +2415,9 @@ closes with `4409 companion_access_revoked`, which the client does not retry).
 Forwarded continuations (an approval or answer relayed from another gateway)
 are gated by the owning gateway's consumer, and the agent-session API
 (`/api/v1/sessions/{id}/…`) answers `404` for a companion — it is a web-only
-conversation. Companion sessions are hidden from the `/chat` rail, excluded from
+conversation. Legacy companion sessions are listed in the `/chat` rail like
+any other conversation (the page that used to find them again is gone), and
+stay excluded from
 the conversation-analysis corpus, and cannot be invited into a co-session
 (`409 companion_session`).
 
@@ -2416,41 +2427,36 @@ through approval cards); narrowing the reader by a `selected`-scoped pin's
 scope (reader ∩ agent scope); resuming a companion from the artifact page
 (`RESUMABLE_PROFILES` does not include it yet).
 
-**The companion page** (`GET /artifacts/<ref>/ask`, `app/web/router.py::
-artifact_ask_page`, template `artifact_ask.html`, script
-`js/artifact_ask.js`) is what both entry points open: the artifact framed on
-the left, the companion chat docked on the right, stacked on narrow screens.
+**Ask Agnes entry and the retired companion page.** `GET /artifacts/<ref>/ask`
+(`app/web/router.py::artifact_ask_page`) used to render a separate companion
+page — the artifact framed on the left and an `artifact-companion` chat on
+the right. Since #2983 PR 3 it renders no chat:
 
 - *Access.* `<ref>` is the internal id or the share id, resolved and gated
   exactly as "Discuss in Agnes" (`resolve_agent_artifact` +
   `agent_read_level`): a grant, or — by the CURRENT share id only — a public
-  link a signed-in person may open on the reader host. Anything unreadable
-  is the ordinary 404 page (never a 403). Readable but not askable — the
-  instance switch off, `chat_enabled` off, or a reader who may not start a
-  chat (a restricted principal, a user without the chat grant,
-  `user_may_start_chat`) — renders a plain refusal with the way back to the
-  artifact (and "Discuss in Agnes" when the reader could use it), never the
-  chat. The way back (`back_url`: the header link, the refusal state, the
-  script's own refusal) is the main-origin detail page for a reader with a
-  level of their own and the reader-host URL for one admitted only through
-  the public link — `/artifacts/{id}` answers that reader 404. Like the REST
-  layer, the page drops the manager-only fields (`chat_agent_id`,
-  `chat_agent_name`, the reminder recipient) from a non-manager's template
-  context before rendering; the detail page does the same. `?v=N` opens a
-  published version the reader can read (an unpublished number is a 404);
-  the default is the head. The route is `exempt:ui_support` in
-  `READ_POSTURE`.
-- *The frame.* The page mints a one-time ask code (`POST
-  /api/artifacts/{id}/embed-codes`, `purpose: "ask"`, one version) and sets
-  the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
-  compare modal builds its frames; a reload mints afresh, and a `409
-  artifact_chat_disabled` from the mint turns the page into the refusal in
-  place. The reader host re-checks the instance switch when the code is
-  redeemed: a code minted before the switch went off renders the plain
-  read-only preview (no data tail, no selection helper), exactly as a
-  request that never asked for ask mode. The artifact's own `chat_enabled`
-  is not re-checked there (see *Ask-mode embed codes* above). The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
-  the author's document runs in an opaque origin.
+  link a signed-in person may open on the reader host. Anything unreadable,
+  and a `?v=N` that names no published version, is the ordinary 404 page
+  (never a 403, never a redirect).
+- *Askable → the chat.* When the instance switch, the artifact's
+  `chat_enabled` and `user_may_start_chat` all allow it, the answer is a
+  `302` to `/chat?artifact=<ref as given>&ask=1` (plus `&v=N` when asked),
+  the adopt-or-create path of the bound conversation (*The artifact docked
+  beside the conversation* below). On the frozen DuckDB app-state backend,
+  which cannot store a binding, it is a `302` to `/chat?artifact=<ref>` — the
+  unbound Discuss conversation.
+- *Refusal.* Readable but not askable renders `artifact_ask.html`: one
+  sentence, the way back (`back_url`: the main-origin detail page for a
+  reader with a level of their own, the reader-host URL for one admitted
+  only through the public link) and "Discuss in Agnes" when the reader could
+  use it. No script, no frame; the page carries the site-wide CSP. The route
+  is `exempt:ui_support` in `READ_POSTURE`.
+
+The bullets below describe the selection and grounding model the retired
+page introduced. The selection module (`js/artifact_selection_panel.js`), the
+reader-host helper and the server-side grounding are unchanged and now serve
+the docked pane in `/chat`; where they say "the page", read the docked pane.
+
 - *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
   Region: highlighting a passage stages it at once, Off is the toggle for a
   reader who wants to select text in the document without staging it, and
@@ -2509,8 +2515,7 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   (`fence_untrusted`) — the persona already treats fenced content as data,
   and JSON keeps a quote that itself contains a line like `after: …` intact
   — then the question. The transcript, a restore and
-  "Open in full chat" all carry that block; both transcripts — the
-  companion page and `/chat` — show such a row as the quote chip plus the
+  "Open in full chat" all carry that block; `/chat` shows such a row as the quote chip plus the
   question through one shared parser (`js/grounded_selection.js`, mirrored
   by `split_grounded` server-side), never as the raw block, and the
   conversation's auto-title is derived from the reader's question behind
@@ -2616,59 +2621,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
   `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
   `GroundedRich.audit_params`), never a key or a row.
-- *The chat.* A `BuilderPreview` session created with
-  `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
-  given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
-  agent is applied server-side). Assistant Markdown is rendered by
-  `AgnesIssueMarkdown.render` — an AST built with `createElement`, never an
-  HTML string — and every link shows its full URL beside its label. A turn
-  the server refuses with kind `companion_access` (a nack or an error) reads
-  "This conversation is closed — you no longer have access, or chat was
-  turned off", and offers **Start a new conversation** — the page drops the
-  refused session (it is never upgraded or archived) and the next send
-  creates a fresh companion bound to whatever is pinned now. On load the
-  page looks for the reader's live companion session on this artifact AND
-  version (`GET /api/chat/sessions?profile=artifact-companion&subject=<ref>
-  &version=<n>` — the finder alone answers the newest per subject, so a
-  page showing an older version asks for that version's) and adopts it with
-  its transcript only when the row reports that bound version
-  (`profile_context.version` — the one thing of the binding the listing
-  projects; never the pin or the stored reference) and the server has not
-  flagged it `profile_context.refused` (the finder re-runs the companion
-  validator on the row it found and names the reason; a refused row would
-  trap the page in a conversation every send is refused on). The transcript
-  is fetched through the paged messages route (`limit=500` + `next_cursor`,
-  up to 20 pages; a longer conversation keeps its newest pages and says so
-  at the top). The draft and its staged chip stay in the composer until the
-  turn is on the socket, so a session that fails to start loses neither. An adopted
-  session is reconnected right away without sending a turn
-  (`BuilderPreview.connect()`): the seat's `ready` frame says whether an
-  answer is still being written (`turn_in_flight` → the pane shows it busy
-  until that answer lands) and the server replays a pending approval or
-  question card to the new seat, so a reload mid-answer loses neither. A
-  companion session is pinned to one version, and *Switch to latest*
-  (`?v=<head>`) starts a new one. **New conversation** (toolbar, enabled
-  once a conversation is adopted or started and no answer is in flight)
-  drops the adoption exactly as the refusal's *Start a new conversation*
-  does — the old session is neither archived nor deleted — and the next
-  Send creates a fresh companion bound to whatever is pinned now. The
-  finder orders a row WITH a message ahead of a newer EMPTY one, so a
-  reload after "New conversation" restores the conversation the reader was
-  having until the fresh one has a message, and a fresh session the server
-  refused before its first message never hides it.
-- *Headers.* The page sends its own Content-Security-Policy — the site
-  default's three clauses restated (`frame-ancestors 'none'; object-src
-  'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
-  is model output; a Markdown image in it must never fetch a remote URL from
-  the reader's browser) and `frame-src <reader host origin>` (the one frame
-  the page may open). Under that image policy the rail shows the reader's
-  initials instead of an OAuth avatar and an externally hosted
-  `instance_favicon` falls back to the built-in icon; operator
-  `custom_scripts` that load remote images do not load on this page.
-- *"Open in full chat"* (spec §11 P3). The toolbar button, shown once there
-  is a conversation to carry over, calls `POST /api/chat/sessions/{id}/
-  open-in-full-chat` and navigates — in the same tab — to the `/chat` URL it
-  answers. The route is owner-only and re-validates the companion's binding
+- *"Open in full chat"* (spec §11 P3), for LEGACY companion rows only. The
+  retired page's toolbar button called `POST /api/chat/sessions/{id}/
+  open-in-full-chat` and navigated to the `/chat` URL it answers. In `/chat`
+  a legacy companion row now offers **Continue in a new chat** beside its
+  "Discussing" line, which calls the same route and opens the copy. The route is owner-only and re-validates the companion's binding
   first (the same `404 artifact_not_found` / `409` every companion turn
   answers; `409 not_a_companion_session` for any other conversation; `409
   companion_busy` while an answer is still being written — the copy would
@@ -2711,9 +2668,9 @@ the left, the companion chat docked on the right, stacked on narrow screens.
 
 #### Artifact-bound Discuss conversations (server side of #2983)
 
-Ask Agnes and "Discuss in Agnes" are being unified into ONE conversation
-about an artifact, held in the full chat. The server half is in place; no
-page sends the opt-in yet, so nothing a reader sees has changed.
+Ask Agnes and "Discuss in Agnes" open ONE conversation about an artifact,
+held in the full chat. The server half is described here; the entry points
+and the docked pane in the next sections.
 
 An `artifact-discuss` session is **bound** when it is created with
 `POST /api/chat/sessions`, `profile: "artifact-discuss"` and
@@ -2788,6 +2745,91 @@ lends a persona — a docked artifact's pin contributes nothing. The grounded
 block names the target (`… version 2 of the artifact <ref>`) and the audit
 row `chat.companion_selection` records its reference. On a companion a
 `target`, when sent, must name exactly its bound artifact and version.
+
+#### The artifact docked beside the conversation (web chat side of #2983)
+
+The web chat shows a bound Discuss conversation's artifact **beside** the
+transcript (`app/web/static/js/artifact_dock.js`, markup in `chat.html` as
+`<aside id="chat-artifact-dock">`). What is there:
+
+- **Opening one.** `/chat?artifact=<ref>&ask=1` continues the reader's newest
+  bound conversation about the artifact (the finder,
+  `GET /api/chat/sessions?profile=artifact-discuss&subject=<ref>`), or creates
+  one with `profile_context: {artifact_id, ask: true}`. A row the finder flags
+  `artifact_chat.refused` is not adopted — every turn on it would be refused —
+  so a new one is created. `&comment=<thread id>` ("Incorporate into a new
+  version") skips the adoption and always creates one, since a started
+  conversation is never pre-filled over; `&v=N` docks that version once the
+  conversation is open (the conversation itself follows the head). A `501`
+  from the create (a saved link on the DuckDB app-state backend) falls back
+  to the unbound Discuss conversation.
+- **Every entry point, one conversation.** `/artifacts/{ref}/ask` redirects
+  an askable artifact here. `/chat?artifact=<ref>` without `ask` — the reader
+  menu's "Discuss in Agnes", the detail page's "Incorporate into a new
+  version", the Ask refusal page's link, a saved link — is upgraded
+  server-side (`app/web/router.py::_upgrade_discuss_to_bound`) with a `302`
+  to the same URL plus `ask=1` when the artifact is askable for the reader
+  (the instance switch, the artifact's `chat_enabled`, the chat grant) AND
+  the app-state backend is Postgres; otherwise the page renders and the chat
+  creates today's unbound Discuss conversation, no dock. A URL naming a
+  `session`, or already carrying `ask`, is left alone.
+- **New conversation.** A button beside the "Discussing" line, shown only in
+  a bound conversation, creates a NEW bound conversation about the same
+  artifact (PM decision 3: the newest is adopted, so starting over is
+  explicit); the old one stays in the history.
+- **What is docked.** By default the conversation's subject at its head. On a
+  bound conversation, every row of "Artifacts in this conversation" and every
+  staged "+ → Artifact" chip that carries a reader URL offers **Show beside
+  chat**, for any artifact the reader can read (PM decision 2 — not gated by
+  that artifact's own `chat_enabled`). The mint decides: a `404` or `409` from
+  `POST /api/artifacts/{ref}/embed-codes` frames nothing and the dock says why.
+  The dock can be hidden, and **Show beside chat** on the "Discussing" line
+  brings it back; a sidebar refresh neither reloads the frame nor reopens a
+  dock the reader hid.
+- **The frame.** The reader host's ask-mode embed, minted per load for ONE
+  version (`purpose: "ask"`, single-use, 120 s), in an iframe with
+  `sandbox="allow-scripts"` (no `allow-same-origin`) and
+  `referrerpolicy="no-referrer"`; only a URL on the reader host's origin
+  (`data-artifact-reader-origin` on the page's `<body>`, from
+  `artifacts.host`) is ever framed. /chat's page CSP sets no `frame-src` or
+  `default-src`, so the reader host frames without the policy being widened;
+  a `frame-src` would also have cut off the data-app preview pane.
+- **Messages.** A frame message counts only when `event.source` is the
+  CURRENT frame's window and `event.origin` is `"null"` or the reader host's.
+  Showing another artifact replaces the iframe element, so a message still
+  in flight from the previous document is dropped; it also resets the mode
+  to Text and clears the staged chip, and a mint still in flight for the
+  previous target frames nothing. Mode, validation, caps, capture ids and the
+  user-activation gate are `ArtifactSelectionPanel`'s, unchanged.
+- **Sending.** The staged selection is shown above the composer as text only,
+  with the full text behind "Show all", and rides the next message as
+  `selection: {...panel payload, target: {artifact, version}}` — the reference
+  the frame was minted with (the share id when there is one) and its version,
+  which the server re-checks as the sender. Every path that does not send puts
+  it back, including the onboarding gap resolver: its card's resubmit carries
+  the selection, and the "add <thing>" command, which never resubmits, hands
+  it back to the dock. The server refuses a selection with a
+  `user_message_nack` alone (no `error` frame), so the chat reads the nack's
+  `reason` (`selection_*`, `artifact_not_found`, `artifact_chat_disabled`) for
+  a submit that carried one, turns the message into a "Not sent" row and says
+  why. **Restore** on that row is all or nothing: it goes through only when
+  the dock shows the same artifact version and has nothing staged; otherwise
+  the row stays and says what to do.
+- **Layout.** The dock is fixed to the right edge. From 1100 px wide it sets
+  `--chat-side-panel-w`, so the thread header, transcript, scroll bands and
+  composer (absolutely positioned in a live thread) end where the dock
+  begins, as they do for the files drawer and the citation panel. Below that
+  width it overlays the conversation and its close button is the way back.
+- **Closed conversations.** The server's `companion_access` error frame
+  carries `reason` (the refusal code) beside its `message`.
+  On a bound Discuss conversation the chat words the closure itself — "This
+  conversation about “<title>” was closed because …" — and offers **Start a
+  new conversation**, a new bound conversation about the same artifact.
+- **Answers.** In any artifact conversation, a remote image in the rendered
+  answer (and any other element that would fetch from another origin) is
+  turned into a link or loses the attribute before it is inserted: an answer
+  can repeat author text, and an image URL sends data out without a click.
+  Same-origin and `data:` images still render.
 
 ### `artifact-publisher` skill
 
@@ -3006,7 +3048,7 @@ in `src/artifacts/viewer_authors.py`.
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
   own reader host, for its `/data` routes. The one framable document,
   `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
-  carries no data token and gets `connect-src 'none'`; the companion page's
+  carries no data token and gets `connect-src 'none'`; the docked pane's
   ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
   the reading page's read-only data token and therefore the reading page's
   `connect-src` — the reader host and nothing else. In both, `frame-ancestors`
@@ -3094,11 +3136,11 @@ the same logout, deactivation or view-as change that would have refused the
 code; viewer-mode data stays behind the approved-author and code-review
 gates exactly as on `/p/{s}`), `connect-src` naming the reader host as on
 the reading page, and `/_static/ask-helper.js` bound to the main origin,
-which posts the reader's selections to the companion page and nothing
+which posts the reader's selections to the docked pane in `/chat` and nothing
 else — a text selection (`ask-select`, at most 2 000 + 64 + 64
 characters), a picked element (`ask-pick`) or a dragged region
 (`ask-region`) — no image of any kind — and only in the mode the page has
-turned on (`ask-mode`); see *Pick and Region* under the companion page. It sends **no**
+turned on (`ask-mode`); see *Pick and Region* under *Ask Agnes entry and the retired companion page*. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`
 onto it). The sandbox stays exactly as it is, access is the version view's
