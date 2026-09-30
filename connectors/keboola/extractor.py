@@ -4,7 +4,6 @@ import contextlib
 import fcntl
 import logging
 import os
-import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1009,55 +1008,60 @@ def _persist_materialized_inner_view(
 
 def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path) -> int:
     """Copy the previous extract's ``query_mode='materialized'`` ``_meta`` rows
-    and their inner views into the extract being built (#3077).
+    into the extract being built and rebuild their inner views (#3077).
 
     ``run(merge=False)`` builds ``extract.duckdb`` from scratch, which is what
     prunes deleted/renamed ``local``/``remote`` rows. It must not also prune
     the rows the materialize pass registered: ``run()`` never writes those
     (it skips ``materialized`` rows), so nothing in the same call can restore
     them, and until the next materialize each of them lost its master view to
-    the orchestrator's filesystem-fallback. Fail-soft: the parquet stays the
-    canonical artifact, so a carry-over problem is logged and skipped.
+    the orchestrator's filesystem-fallback.
 
-    The live file is copied and the copy read, never the original — the
-    orchestrator may hold a read ATTACH on it.
+    Only the ``_meta`` values are read from the old file. The view is rebuilt
+    here over ``data/<name>.parquet``, never by replaying the SQL stored in the
+    old file, which a connector-produced ``extract.duckdb`` does not vouch for.
+    A row whose parquet is gone (the table was unregistered, which deletes it)
+    or whose name fails the strict identifier check is not carried, so an
+    unregistered table cannot keep its master-view claim alive.
+
+    Fail-soft: the parquet stays the canonical artifact, so a problem here is
+    logged and the affected rows are skipped. The old file is attached
+    read-only in place (no copy of a possibly large file).
     """
-    import shutil
-
     if not previous_db.exists():
         return 0
-    snapshot = previous_db.with_name(previous_db.name + ".carry")
+    data_dir = previous_db.parent / "data"
     carried = 0
+    attached = False
     try:
-        shutil.copy2(str(previous_db), str(snapshot))
-        conn.execute(f"ATTACH '{str(snapshot).replace(chr(39), chr(39) * 2)}' AS _prev (READ_ONLY)")
-        try:
-            rows = conn.execute(
-                "SELECT table_name, description, rows, size_bytes, extracted_at "
-                "FROM _prev._meta WHERE query_mode = 'materialized'"
-            ).fetchall()
-            for name, description, n_rows, size_bytes, extracted_at in rows:
-                view = conn.execute(
-                    "SELECT sql FROM duckdb_views() WHERE database_name = '_prev' "
-                    "AND schema_name = 'main' AND view_name = ?",
-                    [name],
-                ).fetchone()
-                if not view or not view[0]:
-                    continue
-                conn.execute("DELETE FROM _meta WHERE table_name = ?", [name])
-                conn.execute(
-                    "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'materialized')",
-                    [name, description, n_rows, size_bytes, extracted_at],
-                )
-                conn.execute(re.sub(r"^\s*CREATE\s+(OR\s+REPLACE\s+)?VIEW", "CREATE OR REPLACE VIEW", view[0], count=1, flags=re.I))
-                carried += 1
-        finally:
-            conn.execute("DETACH _prev")
+        conn.execute(f"ATTACH '{str(previous_db).replace(chr(39), chr(39) * 2)}' AS _prev (READ_ONLY)")
+        attached = True
+        rows = conn.execute(
+            "SELECT table_name, description, rows, size_bytes, extracted_at "
+            "FROM _prev._meta WHERE query_mode = 'materialized'"
+        ).fetchall()
+        for name, description, n_rows, size_bytes, extracted_at in rows:
+            if not validate_identifier(name, "Keboola table_name"):
+                continue
+            pq = data_dir / f"{name}.parquet"
+            if not pq.is_file():
+                continue
+            safe_pq = str(pq).replace("'", "''")
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [name])
+            conn.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'materialized')",
+                [name, description, n_rows, size_bytes, extracted_at],
+            )
+            conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(name)} AS SELECT * FROM read_parquet('{safe_pq}')")
+            carried += 1
     except Exception as exc:
         logger.warning("could not carry materialized _meta rows over from %s: %s", previous_db, exc)
     finally:
-        snapshot.unlink(missing_ok=True)
-        Path(str(snapshot) + ".wal").unlink(missing_ok=True)
+        if attached:
+            try:
+                conn.execute("DETACH _prev")
+            except Exception:
+                pass
     return carried
 
 

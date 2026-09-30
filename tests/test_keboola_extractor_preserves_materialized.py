@@ -99,3 +99,41 @@ def test_total_failure_with_no_previous_extract_writes_nothing_harmful(tmp_path,
     assert result["tables_failed"] == 1
     assert (tmp_path / "extract.duckdb").exists()
     assert _meta(tmp_path / "extract.duckdb") == {}
+
+
+def test_carry_over_skips_a_table_whose_parquet_is_gone(tmp_path, monkeypatch):
+    """Unregistering deletes the parquet; the stale `_meta` row and view must
+    not survive the next full pass and keep claiming the master-view name."""
+    from connectors.keboola import extractor
+
+    pq = _seed_materialized(tmp_path, "dropped")
+    _seed_materialized(tmp_path, "kept")
+    pq.unlink()
+    _fake_attach(monkeypatch, {"in.c-a": ["orders"]})
+
+    extractor.run(str(tmp_path), [_local_cfg("orders", "in.c-a")], "https://x", "t", merge=False)
+
+    assert _meta(tmp_path / "extract.duckdb") == {"orders": "local", "kept": "materialized"}
+
+
+def test_carry_over_never_replays_stored_view_sql(tmp_path, monkeypatch):
+    """The old file is not trusted: the view is rebuilt over data/<name>.parquet,
+    whatever SQL the old file's view carried."""
+    from connectors.keboola import extractor
+
+    _seed_materialized(tmp_path, "mrr", rows=3)
+    marker = tmp_path / "other.csv"
+    marker.write_text("id\n1\n")
+    c = duckdb.connect(str(tmp_path / "extract.duckdb"))
+    c.execute(f"CREATE OR REPLACE VIEW \"mrr\" AS SELECT * FROM read_csv('{marker}')")
+    c.close()
+    _fake_attach(monkeypatch, {"in.c-a": ["orders"]})
+
+    extractor.run(str(tmp_path), [_local_cfg("orders", "in.c-a")], "https://x", "t", merge=False)
+
+    c = duckdb.connect(str(tmp_path / "extract.duckdb"), read_only=True)
+    try:
+        assert c.execute('SELECT COUNT(*) FROM "mrr"').fetchone()[0] == 3
+    finally:
+        c.close()
+    assert not list(tmp_path.glob("extract.duckdb.carry*"))
