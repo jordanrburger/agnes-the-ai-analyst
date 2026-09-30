@@ -3301,7 +3301,6 @@ function _renderSpSplitPlan(id, plan) {
     ? `<p class="field-hint" style="flex-basis:100%;">⚠ ${loose.length} file${loose.length === 1 ? "" : "s"} sit directly at the drive root and will NOT be covered by any part: ${shown}${loose.length > 10 ? ", …" : ""}</p>`
     : "";
   resultEl.innerHTML = `
-    ${scopeErrorsHtml}
     <table class="ds-sp-split-table" style="flex-basis:100%;width:100%;">
       <thead><tr><th>Part</th><th>Folders</th><th>Documents</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="3">No folders found at the drive root.</td></tr>`}</tbody>

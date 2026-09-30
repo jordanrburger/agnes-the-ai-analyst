@@ -4627,6 +4627,16 @@ class TestSharePointShardPlanControl:
         assert render.count("scopeErrorsHtml") >= 3
         assert "plan.scope_errors" in render
 
+    def test_every_function_using_scope_errors_html_defines_it(self):
+        import re
+        from pathlib import Path
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        chunks = re.split(r"(?m)^(?:async )?function ", script)
+        for chunk in chunks:
+            if "${scopeErrorsHtml}" in chunk:
+                assert "const scopeErrorsHtml" in chunk, chunk.split("(")[0]
+
 
 class TestSharePointSplitControl:
     """The "Split this site" control on the SharePoint connection card (see
