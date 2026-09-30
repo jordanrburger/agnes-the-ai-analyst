@@ -57,7 +57,7 @@ export const LINT_FINDING_COLUMNS: Column<LintFinding>[] = [
   },
 ]
 
-export const LINT_ACTIONS_COLUMN = { header: 'Actions', headClassName: 'num lint-th' }
+export const LINT_ACTIONS_COLUMN = { headClassName: 'num lint-th' }
 
 export function lintFindingRowActions(
   f: LintFinding,
