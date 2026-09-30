@@ -8538,6 +8538,60 @@
         "title": "ConsolidateTargetSpec",
         "type": "object"
       },
+      "ContentExportSummary": {
+        "properties": {
+          "approved_at": {
+            "title": "Approved At",
+            "type": "string"
+          },
+          "approved_by": {
+            "title": "Approved By",
+            "type": "string"
+          },
+          "basis_recorded": {
+            "title": "Basis Recorded",
+            "type": "boolean"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "placement": {
+            "title": "Placement",
+            "type": "string"
+          },
+          "requested_mode": {
+            "title": "Requested Mode",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "workloads": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Workloads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "requested_mode",
+          "placement",
+          "approved_by",
+          "approved_at",
+          "basis_recorded",
+          "workloads",
+          "warnings"
+        ],
+        "title": "ContentExportSummary",
+        "type": "object"
+      },
       "CoverageTagCreate": {
         "properties": {
           "resource_id": {
@@ -16815,6 +16869,57 @@
         "title": "OpenInFullChatResponse",
         "type": "object"
       },
+      "OtlpExportStatus": {
+        "properties": {
+          "content_export": {
+            "$ref": "#/components/schemas/ContentExportSummary"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "endpoint_refused": {
+            "title": "Endpoint Refused",
+            "type": "boolean"
+          },
+          "headers_set": {
+            "title": "Headers Set",
+            "type": "boolean"
+          },
+          "headers_valid": {
+            "title": "Headers Valid",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "source",
+          "endpoint_host",
+          "endpoint_refused",
+          "headers_set",
+          "headers_valid",
+          "content_export"
+        ],
+        "title": "OtlpExportStatus",
+        "type": "object"
+      },
       "OtlpHeadersBody": {
         "properties": {
           "value": {
@@ -16839,6 +16944,60 @@
           "has_value"
         ],
         "title": "OtlpHeadersStatus",
+        "type": "object"
+      },
+      "OtlpTestResult": {
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "ok",
+          "status_code",
+          "error",
+          "duration_ms",
+          "endpoint_host"
+        ],
+        "title": "OtlpTestResult",
         "type": "object"
       },
       "OverviewDelivery": {
@@ -42479,6 +42638,118 @@
           }
         },
         "summary": "Set Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      }
+    },
+    "/api/admin/observability/otlp-status": {
+      "get": {
+        "description": "Where trace export goes (by host) and the effective content-export\npolicy, read-only: the policy is a recorded consent decision and changes\nonly in ``instance.yaml``.",
+        "operationId": "get_otlp_status_api_admin_observability_otlp_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Otlp Status",
+        "tags": [
+          "admin-observability"
+        ]
+      }
+    },
+    "/api/admin/observability/otlp-test": {
+      "post": {
+        "description": "Send ONE synthetic span (``agnes.otlp.connection_test``) to the\ninstance's collector with the vault headers, through the same SSRF-safe\nclient as the exporter, and report how it was taken. ``200`` whatever the\ncollector said \u2014 the result is the answer, never an API error. Only the\ninstance's own configuration is tested; the deprecated environment\nfallback is named, not sent to. 20 per hour per client (``429``).",
+        "operationId": "send_otlp_test_api_admin_observability_otlp_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Otlp Test",
         "tags": [
           "admin-observability"
         ]

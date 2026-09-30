@@ -925,8 +925,9 @@ names the collector, and both halves live in the instance:
   other endpoints a server-held credential is sent to.
 - **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
   percent-encoded, e.g. `Authorization=Bearer%20<token>`), set with
-  `agnes admin telemetry otlp-headers set` (hidden prompt, or one line on
-  stdin) or `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
+  the *Trace export* card in `/admin/server-config`, `agnes admin telemetry
+  otlp-headers set` (hidden prompt, or one line on stdin) or
+  `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
   returns it. Without a row the export is sent without headers; a row that
   cannot be read or is not a valid header set pauses the export (and the
   engine relay) with a one-time warning rather than sending it without the
@@ -937,6 +938,25 @@ observability:
   otlp:
     endpoint: https://<collector>/<base-path>
 ```
+
+**Checking it from the admin UI.** The same card has **Send test**
+(`agnes admin telemetry otlp-test`, `POST /api/admin/observability/otlp-test`):
+one synthetic span named `agnes.otlp.connection_test` (attribute
+`agnes.test=true`, so a collector-side query can drop it) sent once, without
+retries, to the endpoint above with the vault headers, through the same
+egress guard and encoding as the exporter. The answer is the collector's
+status, an egress-guard reason or an exception class, never an exception
+message, which could quote a header value. Nothing is sent while the
+endpoint is unset, including on the environment fallback below (the test
+names it instead), or while the headers row cannot be read. The test is
+limited to 20 an hour per client address. The card also shows the export
+posture (`agnes admin telemetry otlp-status`,
+`GET /api/admin/observability/otlp-status`): where the collector comes
+from, its host, whether the egress guard refuses it, whether the headers are
+set and readable, and the effective content-export policy below. The policy
+is shown, never edited there: consent to export content is recorded in
+`instance.yaml` only, and the recorded basis text is never returned, only
+whether one exists.
 
 Prompt/completion TEXT export is a separate decision — see *Content policy*
 below. It is governed by `observability.content_export` in `instance.yaml`,

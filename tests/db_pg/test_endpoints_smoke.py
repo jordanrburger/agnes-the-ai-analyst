@@ -137,6 +137,8 @@ class TestOtlpHeadersSmoke:
         "GET /api/admin/observability/otlp-headers",
         "PUT /api/admin/observability/otlp-headers",
         "DELETE /api/admin/observability/otlp-headers",
+        "POST /api/admin/observability/otlp-test",
+        "GET /api/admin/observability/otlp-status",
     }
     _PATH = "/api/admin/observability/otlp-headers"
 
@@ -158,6 +160,15 @@ class TestOtlpHeadersSmoke:
             assert c.get(self._PATH, headers=h).json() == {"has_value": False}
         finally:
             _reset_ephemeral_key_for_tests()
+
+    def test_status_and_test_without_a_collector(self, seeded_app_both, monkeypatch):
+        for var in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+            monkeypatch.delenv(var, raising=False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/admin/observability/otlp-status", headers=h)
+        assert r.status_code == 200 and r.json()["source"] is None
+        r = c.post("/api/admin/observability/otlp-test", headers=h)
+        assert r.status_code == 200 and r.json()["ok"] is False
 
 
 class TestArtifactsUsageTelemetrySmoke:

@@ -1,9 +1,12 @@
 /* =====================================================================
  * markdown_safe.js — the ONE markdown→HTML sanitizer in the web app.
  *
- * `window.AgnesMarkdown.render(text, decorate) -> string` parses `text` with
- * `marked` into an inert <template>, strips what the sanitizer below strips,
- * calls `decorate(fragment)` when a function is given, and serializes.
+ * `window.AgnesMarkdown.render(text, decorate, parseOptions) -> string` parses
+ * `text` with `marked` (handing it `parseOptions`, e.g. chat's answer
+ * renderer that draws an ```svg fence as its chart) into an inert <template>,
+ * strips what the sanitizer below strips, calls `decorate(fragment)` when a
+ * function is given, and serializes. Whatever the options make marked emit
+ * is sanitized like any other markup.
  * `window.AgnesMarkdown.isSafeUrl(url) -> boolean` is the same URL-scheme
  * allowlist, for a caller that builds a link element itself.
  *
@@ -93,10 +96,10 @@
     return root;
   }
 
-  function render(text, decorate) {
+  function render(text, decorate, parseOptions) {
     const tpl = document.createElement("template");
     // Parsing into a <template> is inert: no network fetches, no handler firing.
-    tpl.innerHTML = window.marked.parse(text || "");
+    tpl.innerHTML = window.marked.parse(text || "", parseOptions);
     _sanitizeFragment(tpl.content);
     // AFTER the sanitizer on purpose: a decorator (chat's icon pass, see
     // chat_icons.js) builds its nodes itself from allowlisted input, so it

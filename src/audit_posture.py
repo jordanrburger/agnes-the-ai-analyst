@@ -984,6 +984,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
+    "POST /api/admin/observability/otlp-test": "observability.otlp_test",
 }
 
 
@@ -2063,6 +2064,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
+    "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

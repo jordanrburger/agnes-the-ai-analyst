@@ -145,6 +145,24 @@ Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
 `.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
 ruff and mypy on every edited Python file.
 
+## Codex and other agents
+
+Codex and other tools read this file through `AGENTS.md`, a symlink to it.
+The Claude Code kit under `.claude/` is the source of truth;
+`scripts/dev/sync_codex_kit.py` derives `.agents/skills/` and
+`.codex/agents/` from it, and `tests/test_codex_kit.py` fails when they are
+stale. `.codex/hooks.json` dispatches to `scripts/codex_hook.py`, which runs
+the same post-edit check. Setup and known gaps:
+[`docs/codex-development.md`](docs/codex-development.md). Where the kit names
+a Claude Code tool, use the Codex equivalent:
+
+| Claude Code | Codex |
+|---|---|
+| the `Skill` tool, `/agnes-review`, `/agnes-build` | a `$skill` mention: `$agnes-review`, `$agnes-build` |
+| `Task`, `TeamCreate`, a named agent | the Codex subagent of the same name |
+| `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |
+| `CLAUDE.local.md` | nothing; it is a personal Claude Code file |
+
 ## Commands
 
 ```bash
