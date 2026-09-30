@@ -81,6 +81,21 @@
       "admin": true,
       "section_tabs": true,
       "stylesheets": ["css/admin_tokens.css"]
+    },
+    {
+      "path": "/agents/schedules",
+      "spa": false,
+      "title": "Schedules",
+      "chrome": "app",
+      "guard": "agent_profiles",
+      "admin": false,
+      "stylesheets": [
+        "css/filter_toolbar.css",
+        "css/ds_dropdown.css",
+        "css/catalog_card.css",
+        "css/icon_btn.css",
+        "css/agent_schedules.css"
+      ]
     }
   ]
 }

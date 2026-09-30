@@ -13,6 +13,7 @@ import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
@@ -37,6 +38,11 @@ const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
 const AdminTokensRoute = AdminTokensRouteImport.update({
   id: '/admin/tokens',
   path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AgentsSchedulesRoute = AgentsSchedulesRouteImport.update({
+  id: '/agents/schedules',
+  path: '/agents/schedules',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDataPackagesIndexRoute = AdminDataPackagesIndexRouteImport.update({
@@ -71,6 +77,7 @@ export interface FileRoutesByFullPath {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
@@ -82,6 +89,7 @@ export interface FileRoutesByTo {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
@@ -94,6 +102,7 @@ export interface FileRoutesById {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
@@ -107,6 +116,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
+    | '/agents/schedules'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
@@ -118,6 +128,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
+    | '/agents/schedules'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
@@ -129,6 +140,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
+    | '/agents/schedules'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
@@ -141,6 +153,7 @@ export interface RootRouteChildren {
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminTokensRoute: typeof AdminTokensRoute
+  AgentsSchedulesRoute: typeof AgentsSchedulesRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStoreSubmissionsRoute: typeof AdminStoreSubmissionsRoute
@@ -176,6 +189,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/tokens'
       fullPath: '/admin/tokens'
       preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/agents/schedules': {
+      id: '/agents/schedules'
+      path: '/agents/schedules'
+      fullPath: '/agents/schedules'
+      preLoaderRoute: typeof AgentsSchedulesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/data-packages/': {
@@ -221,6 +241,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminTokensRoute: AdminTokensRoute,
+  AgentsSchedulesRoute: AgentsSchedulesRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStoreSubmissionsRoute: AdminStoreSubmissionsRoute,

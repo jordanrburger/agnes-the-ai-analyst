@@ -838,3 +838,5 @@
     .act-new-wrap { margin-left: 0; }
     .act-new-menu { max-width: calc(100vw - 32px); }
 }
+
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }

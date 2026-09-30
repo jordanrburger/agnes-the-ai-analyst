@@ -1,0 +1,169 @@
+import type { Column } from '../../patterns'
+import type { ScheduleRow } from './types'
+
+export function matchesFilter(s: ScheduleRow, filter: string): boolean {
+  const q = filter.trim().toLowerCase()
+  if (!q) return true
+  return (
+    (s.name ?? '').toLowerCase().includes(q) ||
+    (s.agent_name ?? '').toLowerCase().includes(q) ||
+    (s.prompt ?? '').toLowerCase().includes(q)
+  )
+}
+
+const NO_AGENT_TITLE = 'This agent no longer has a slug — actions are unavailable'
+
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+}
+
+function NextRun({ s }: { s: ScheduleRow }) {
+  const [first] = s.connection_issues
+  if (first) {
+    const label =
+      s.connection_issues.length === 1
+        ? `Connection to ${first.name} ${first.kind === 'expired' ? 'expired' : 'not connected'}`
+        : `${s.connection_issues.length} connections expired or unavailable`
+    return <span className="act-conn-note">{label}</span>
+  }
+  if (!s.enabled) return <span className="muted">Paused</span>
+  if (s.agent_is_draft) return <span className="muted">Agent is a draft</span>
+  if (!s.next_run_at) return <span className="muted">—</span>
+  return <time dateTime={s.next_run_at}>{formatTime(s.next_run_at)}</time>
+}
+
+const LAST_RUN_TONE: Record<string, string> = {
+  succeeded: 'success',
+  failed: 'danger',
+  running: 'info',
+  queued: 'info',
+  needs_input: 'warn',
+  needs_attention: 'warn',
+  cancelled: 'muted',
+  expired: 'warn',
+}
+
+const DISPATCH_LABEL: Record<string, string> = {
+  enqueued: 'Queued',
+  backlogged: 'Still queued',
+  failed_enqueue: 'Could not queue',
+}
+
+function LastRun({ s }: { s: ScheduleRow }) {
+  if (s.last_run) {
+    const tone = LAST_RUN_TONE[s.last_run.status] ?? 'muted'
+    return (
+      <>
+        <span className={'status-pill status-' + tone}>{s.last_run.status}</span>
+        {s.last_run.started_at ? (
+          <time dateTime={s.last_run.started_at}>{formatTime(s.last_run.started_at)}</time>
+        ) : null}
+      </>
+    )
+  }
+  if (s.last_dispatch_status) {
+    const tone = s.last_dispatch_status === 'failed_enqueue' ? 'danger' : 'muted'
+    return (
+      <span className={'status-pill status-' + tone}>
+        {DISPATCH_LABEL[s.last_dispatch_status] ?? s.last_dispatch_status}
+      </span>
+    )
+  }
+  return <span className="muted">Hasn't run yet</span>
+}
+
+export const SCHEDULE_COLUMNS: Column<ScheduleRow>[] = [
+  {
+    id: 'schedule',
+    header: 'Schedule',
+    cell: (s) => (
+      <>
+        <div className="act-name">{s.name}</div>
+        {s.agent_slug ? (
+          <a
+            className="act-agent"
+            href={`/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules`}
+          >
+            {s.agent_name || s.agent_slug}
+          </a>
+        ) : (
+          <span className="muted">{s.agent_name || s.agent_id}</span>
+        )}
+      </>
+    ),
+  },
+  {
+    id: 'cadence',
+    header: 'Cadence',
+    cell: (s) =>
+      s.schedule_label ? (
+        <span title={s.schedule}>{s.schedule_label}</span>
+      ) : (
+        <code>{s.schedule}</code>
+      ),
+  },
+  {
+    id: 'next_run',
+    header: 'Next run',
+    cell: (s) => <NextRun s={s} />,
+  },
+  {
+    id: 'last_run',
+    header: 'Last run',
+    cell: (s) => <LastRun s={s} />,
+  },
+]
+
+export function scheduleRowActions(
+  s: ScheduleRow,
+  onRunNow: (s: ScheduleRow) => void,
+  onTogglePause: (s: ScheduleRow) => void,
+  onDelete: (s: ScheduleRow) => void,
+  writing: readonly string[],
+) {
+  const disabled = !s.agent_slug
+  const title = disabled ? NO_AGENT_TITLE : undefined
+  return (
+    <div className="row-actions" data-row-actions>
+      <button
+        className="icon-btn"
+        title={title}
+        disabled={disabled || writing.includes('run:' + s.id)}
+        onClick={() => onRunNow(s)}
+      >
+        Run now
+      </button>
+      <button
+        className="icon-btn"
+        title={title}
+        disabled={disabled || writing.includes('pause:' + s.id)}
+        onClick={() => onTogglePause(s)}
+      >
+        {s.enabled ? 'Pause' : 'Resume'}
+      </button>
+      {s.agent_slug ? (
+        <a
+          className="icon-btn primary"
+          href={`/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules`}
+        >
+          Edit
+        </a>
+      ) : (
+        <span className="icon-btn primary" aria-disabled="true" title={title}>
+          Edit
+        </span>
+      )}
+      <button
+        className="icon-btn danger"
+        title={title}
+        disabled={disabled || writing.includes('delete:' + s.id)}
+        onClick={() => onDelete(s)}
+      >
+        Delete
+      </button>
+    </div>
+  )
+}

@@ -3584,6 +3584,11 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/agents/schedules",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/agents/schedules", response_class=HTMLResponse)
 async def agents_activity_page(
     request: Request,
@@ -3602,6 +3607,16 @@ async def agents_activity_page(
     already the answer rather than a spinner over a fetch. Run history for one
     schedule loads on demand when a row is opened (`agent_schedules.js`), which
     is the only part that is worth a round trip.
+
+    A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+    but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+    handler is still what answers `/agents/schedules` in production; the
+    `/_legacy` mirror above is the pre-flip parity target every other route in
+    the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to `spa: True` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+    `RedirectResponse`'s 307 default, so the two twins' status codes agree.
     """
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
