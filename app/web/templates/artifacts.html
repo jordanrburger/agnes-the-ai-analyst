@@ -373,7 +373,7 @@
 {% macro sort_th(key, label, klass='') -%}
   {%- set _active = sort == key -%}
   <th{% if klass %} class="{{ klass }}"{% endif %}{% if _active %} aria-sort="{{ 'ascending' if key == 'title' else 'descending' }}"{% endif %}>
-    <a class="art-sort{{ ' is-active' if _active }}" href="{{ list_url(sort=(key if key != 'updated' else None), offset=None) }}">{{ label }}</a>
+    <a class="art-sort{{ ' is-active' if _active }}" href="{{ list_url(sort=(key if key != default_sort else None), offset=None) }}">{{ label }}</a>
   </th>
 {%- endmacro %}
 

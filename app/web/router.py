@@ -15270,8 +15270,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     # "Watching": only artifacts the caller watches (any of their channels).
     watching = qp.get("watching") == "1"
     q = (qp.get("q") or "").strip()[:200]
-    explicit_sort = qp.get("sort") in dict(_ARTIFACT_LIST_SORTS)
-    sort = qp.get("sort") if explicit_sort else "updated"
+    sorts = ((("relevance", "Best match"),) if q else ()) + _ARTIFACT_LIST_SORTS
+    default_sort = "relevance" if q else "updated"
+    sort = qp.get("sort") if qp.get("sort") in dict(sorts) else default_sort
     # Exact "filter by owner": unlike `q` (which ORs an owner name/email
     # substring in with title/summary/tags), `owner` is a single
     # `owner_user_id` and clears `q` on the link that sets it — see the
@@ -15321,7 +15322,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         include_trashed=status == "trashed",
         has_live_data=True if live else None,
         watching=watching,
-        sort="relevance" if q and not explicit_sort else sort,
+        sort=sort,
         limit=limit,
         offset=offset,
         owner=owner,
@@ -15477,7 +15478,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "status": status,
             "live": "1" if live else None,
             "watching": "1" if watching else None,
-            "sort": sort if sort != "updated" else None,
+            "sort": sort if sort != default_sort else None,
             "group": group_by if grouped and group_by != "group" else None,
         }
         params.update(over)
@@ -15552,8 +15553,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "group_by": group_by,
             "views": views,
             "view": view,
-            "sorts": _ARTIFACT_LIST_SORTS,
+            "sorts": sorts,
             "sort": sort,
+            "default_sort": default_sort,
             "q": q,
             "tag": tag,
             "keyword": keyword,

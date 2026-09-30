@@ -2565,14 +2565,15 @@ class ArtifactsPgRepository:
 
     _STALE_INDEX_WHERE = "p.head_version IS NOT NULL AND (s.artifact_id IS NULL OR s.version_number <> p.head_version)"
 
-    def stale_index_ids(self, limit: int) -> list[str]:
+    def stale_index_ids(self, limit: int, exclude: Collection[str] = ()) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT p.id FROM artifacts p LEFT JOIN artifact_search_index s ON s.artifact_id = p.id "
-                    f"WHERE {self._STALE_INDEX_WHERE} ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                    f"WHERE {self._STALE_INDEX_WHERE} AND p.id <> ALL(:exclude) "
+                    "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
                 ),
-                {"limit": int(limit)},
+                {"limit": int(limit), "exclude": list(exclude)},
             ).all()
         return [r[0] for r in rows]
 
@@ -2589,7 +2590,8 @@ class ArtifactsPgRepository:
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
                     "', MaxFragments=1, MaxWords=30, MinWords=10, ShortWord=2') "
                     "FROM artifact_search_index "
-                    "WHERE artifact_id = ANY(:ids) AND tsv @@ websearch_to_tsquery('simple', :q)"
+                    "WHERE artifact_id = ANY(:ids) "
+                    "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"
                 ),
                 {"ids": list(artifact_ids), "q": query, "start": SNIPPET_START, "stop": SNIPPET_STOP},
             ).all()
@@ -2613,25 +2615,16 @@ class ArtifactsPgRepository:
                 )
 
     def add_related_link(self, source_id: str, target_id: str, created_by: str | None) -> bool:
+        first, second = sorted((source_id, target_id))
         with self._engine.begin() as conn:
-            exists = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM artifact_links WHERE kind = 'related' AND "
-                    "((source_artifact_id = :a AND target_artifact_id = :b) "
-                    "OR (source_artifact_id = :b AND target_artifact_id = :a))"
-                ),
-                {"a": source_id, "b": target_id},
-            ).first()
-            if exists:
-                return False
-            conn.execute(
+            result = conn.execute(
                 sa.text(
                     "INSERT INTO artifact_links (id, source_artifact_id, target_artifact_id, kind, created_by) "
-                    "VALUES (:id, :a, :b, 'related', :by)"
+                    "VALUES (:id, :a, :b, 'related', :by) ON CONFLICT DO NOTHING"
                 ),
-                {"id": prefixed("alk"), "a": source_id, "b": target_id, "by": created_by},
+                {"id": prefixed("alk"), "a": first, "b": second, "by": created_by},
             )
-        return True
+        return bool(result.rowcount)
 
     def remove_related_links(self, artifact_id: str, other_id: str) -> int:
         with self._engine.begin() as conn:

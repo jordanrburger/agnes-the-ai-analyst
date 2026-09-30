@@ -15,6 +15,7 @@ MAX_BODY_CHARS = 200_000
 MAX_REFERENCES = 50
 MAX_CANDIDATES = 200
 SWEEP_BATCH = 100
+SWEEP_BATCHES_PER_RUN = 10
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -73,6 +74,7 @@ def index_artifact(svc: Any, artifact_id: str) -> str:
         log.warning("artifacts: no stored document to index for %s/v%s", artifact_id, number)
         html_text = ""
     markdown = svc._source_markdown(version) if html_text else None
+    authored = markdown if markdown and markdown.strip() else html_text
     meta = " ".join([version.get("summary") or "", *[str(k) for k in (version.get("keywords") or [])]])
     repo.upsert_search_index(
         artifact_id,
@@ -81,7 +83,7 @@ def index_artifact(svc: Any, artifact_id: str) -> str:
         meta=meta,
         body=text_of_html(html_text)[:MAX_BODY_CHARS],
     )
-    targets = [t for t in referenced_artifact_ids(repo, html_text, markdown) if t != artifact_id]
+    targets = [t for t in referenced_artifact_ids(repo, authored) if t != artifact_id]
     repo.replace_reference_links(artifact_id, number, targets)
     return "indexed"
 
@@ -93,24 +95,34 @@ def run_index_job(payload: dict) -> dict:
     artifact_id = payload.get("artifact_id")
     if artifact_id:
         return {"status": index_artifact(svc, str(artifact_id))}
-    ids = svc.repo.stale_index_ids(SWEEP_BATCH)
+    attempted: set[str] = set()
     errors = 0
-    for one in ids:
-        try:
-            index_artifact(svc, one)
-        except Exception:
-            errors += 1
-            log.exception("artifacts: indexing %s failed", one)
-    if len(ids) == SWEEP_BATCH and errors < len(ids):
-        enqueue_index()
-    return {"status": "swept", "artifacts": len(ids), "errors": errors}
+    for _ in range(SWEEP_BATCHES_PER_RUN):
+        ids = svc.repo.stale_index_ids(SWEEP_BATCH, exclude=attempted)
+        if not ids:
+            return {"status": "swept", "artifacts": len(attempted), "errors": errors}
+        for one in ids:
+            attempted.add(one)
+            try:
+                index_artifact(svc, one)
+            except Exception:
+                errors += 1
+                log.exception("artifacts: indexing %s failed", one)
+    enqueue_index(continuation=True)
+    return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": True}
 
 
-def enqueue_index(artifact_id: str | None = None) -> None:
+def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False) -> None:
     try:
+        from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
 
-        key = f"artifacts-index:{artifact_id}" if artifact_id else "artifacts-index:sweep"
+        if artifact_id:
+            key = f"artifacts-index:{artifact_id}"
+        elif continuation:
+            key = prefixed("artifacts-index-sweep")
+        else:
+            key = "artifacts-index:sweep"
         payload = {"artifact_id": artifact_id} if artifact_id else {}
         jobs_repo().enqueue("artifacts-index", payload, idempotency_key=key)
     except Exception:

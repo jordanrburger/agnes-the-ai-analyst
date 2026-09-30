@@ -1,9 +1,3 @@
-"""Artifact body search and links between artifacts, over HTTP on Postgres.
-
-The index and the detected links are filled by the ``artifacts-index`` job;
-these tests run its handler directly, the way the worker would.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -189,10 +183,11 @@ def test_context_graph_shape(state_backend, seeded_app_both):
     assert set(nodes) == {a["id"], b["id"], d["id"]}
     assert nodes[a["id"]]["is_center"] is True and nodes[b["id"]]["is_center"] is False
     assert all(n["type"] == "artifact" for n in nodes.values())
-    assert {(e["source"], e["target"], e["kind"]) for e in graph["edges"]} == {
-        (a["id"], b["id"], "related"),
-        (d["id"], a["id"], "reference"),
+    assert {(frozenset((e["source"], e["target"])), e["kind"]) for e in graph["edges"]} == {
+        (frozenset((a["id"], b["id"])), "related"),
+        (frozenset((d["id"], a["id"])), "reference"),
     }
+    assert [e for e in graph["edges"] if e["kind"] == "reference"][0]["source"] == d["id"]
 
 
 def test_trash_hides_and_purge_drops_links(state_backend, seeded_app_both):
@@ -235,3 +230,39 @@ def test_list_page_shows_the_escaped_snippet_and_the_links_card(state_backend, s
     detail = c.get(f"/artifacts/{pub['id']}", headers=me)
     assert detail.status_code == 200
     assert 'id="pd-links-panel"' in detail.text and 'data-can-manage="true"' in detail.text
+
+
+def test_sweep_drains_more_stale_artifacts_than_one_batch(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(5):
+        _create(c, me, f"Doc {n}", f"marmot {n}")
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCH", 2)
+    from src.repositories import artifacts_repo
+
+    result = run_index_job({})
+    assert result["artifacts"] == 5 and result["errors"] == 0
+    assert artifacts_repo().has_stale_index() is False
+
+
+def test_snippet_is_null_when_only_the_summary_matches(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.post("/api/artifacts", json={"markdown": "# Heading\n\nShort page.", "title": "Overview", "summary": "Narwhal sightings"}, headers=me)
+    assert r.status_code == 201, r.text
+    _index()
+    rows = _search(c, me, "narwhal")
+    assert len(rows) == 1 and rows[0]["search_snippet"] is None
+
+
+def test_reversed_related_link_is_not_duplicated(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    a = _create(c, me, "A")
+    b = _create(c, me, "B")
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    assert repo.add_related_link(a["id"], b["id"], None) is True
+    assert repo.add_related_link(b["id"], a["id"], None) is False
+    assert len(repo.link_rows(a["id"])["related"]) == 1

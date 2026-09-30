@@ -707,13 +707,6 @@ ARTIFACT_LINK_KINDS: tuple[str, ...] = ("reference", "related")
 
 
 class ArtifactSearchIndex(Base):
-    """The searchable text of an artifact's head version (migration ``0182``).
-
-    ``version_number`` names the version the row was built from; a row whose
-    number differs from the artifact's ``head_version`` is stale and is
-    rebuilt by the ``artifacts-index`` job.
-    """
-
     __tablename__ = "artifact_search_index"
 
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
@@ -726,10 +719,6 @@ class ArtifactSearchIndex(Base):
 
 
 class ArtifactLink(Base):
-    """One edge between two artifacts (migration ``0182``): a ``reference``
-    detected in the source's head version, or a ``related`` link added by
-    hand."""
-
     __tablename__ = "artifact_links"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
