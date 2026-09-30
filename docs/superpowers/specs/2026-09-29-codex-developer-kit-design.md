@@ -250,10 +250,16 @@ inside the git toplevel.
 - **`post-tool-use`** runs `scripts/post-edit-quality.sh` once per existing
   file, passing `{"tool_input": {"file_path": "<absolute path>"}}` on stdin,
   the contract that script already has.
-  - It exits 2 with the collected stderr when any run exited 2. That is the
-    blocking feedback channel in both clients.
+  - It exits 2 with the collected output when any run exited 2. That is the
+    blocking feedback channel in both clients. The output is the script's own
+    lines plus what the tools printed, so the model sees the ruff violations
+    and not only "ruff found unresolved issues".
   - Any other non-zero exit is passed through as a hook error.
-  - Otherwise it exits 0.
+  - Otherwise it exits 0. What passing runs printed, such as advisory mypy or
+    `tsc` findings or a "toolchain missing, check skipped" hint, goes to the
+    model as `hookSpecificOutput.additionalContext`. Claude Code drops that
+    output on exit 0; measured in Codex, it arrives as a developer message.
+  - Feedback is capped at 8,000 characters.
 
   `scripts/post-edit-quality.sh` is unchanged apart from a header line naming
   the Codex caller.
@@ -333,6 +339,10 @@ generator runs in the project venv, unlike the hooks):
   symlink by its target. In `SKILL.md` the marker is a YAML comment inside the
   frontmatter, because the file's first line must stay `---`. Codex parses a
   frontmatter with such a comment.
+- **It never replaces what it did not generate.** A hand-written file or a
+  foreign symlink at a path the generator would write stops the run before
+  anything is written or pruned, with the path in the message. `--check`
+  reports the same collision.
 - **`--check`** writes nothing, lists every drifted path and exits 1.
 - Output is deterministic: sorted inputs, stable formatting.
 

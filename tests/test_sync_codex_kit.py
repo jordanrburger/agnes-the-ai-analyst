@@ -147,6 +147,44 @@ def test_foreign_entries_are_left_alone(kit):
     assert sync.main(["--check", "--repo", str(kit)]) == 0
 
 
+@pytest.mark.parametrize(
+    "rel",
+    [
+        ".codex/agents/rev.toml",
+        ".agents/skills/review/SKILL.md",
+        ".agents/skills/review/agents/openai.yaml",
+        ".agents/skills/front/SKILL.md",
+        ".claude/skills/hidden/agents/openai.yaml",
+    ],
+)
+def test_hand_written_file_with_a_generated_name_is_never_overwritten(kit, capsys, rel):
+    _write(kit / rel, "hand-written, keep me\n")
+    assert sync.main(["--repo", str(kit)]) == 2
+    assert "did not generate" in capsys.readouterr().err
+    assert (kit / rel).read_text() == "hand-written, keep me\n"
+    # Refused before anything was written or pruned, not half-way through.
+    assert not (kit / ".agents" / "skills" / "alpha").is_symlink()
+    assert sync.main(["--check", "--repo", str(kit)]) == 1
+    assert "did not generate" in capsys.readouterr().err
+
+
+def test_non_utf8_file_with_a_generated_name_is_refused_not_crashed(kit):
+    target = kit / ".codex" / "agents" / "rev.toml"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"\xff\xfe custom")
+    assert sync.main(["--repo", str(kit)]) == 2
+    assert target.read_bytes() == b"\xff\xfe custom"
+
+
+def test_foreign_symlink_with_a_skill_name_is_refused(kit, capsys):
+    link = kit / ".agents" / "skills" / "alpha"
+    link.parent.mkdir(parents=True)
+    os.symlink("/nonexistent/elsewhere", link)
+    assert sync.main(["--repo", str(kit)]) == 2
+    assert "did not create" in capsys.readouterr().err
+    assert os.readlink(link) == "/nonexistent/elsewhere"
+
+
 def test_apply_is_idempotent(kit):
     _apply(kit)
     outputs = sync.build_outputs(kit)

@@ -135,6 +135,39 @@ def test_post_tool_use_maps_exit_codes(tmp_path, codes, expected):
     assert calls == [os.path.join(root, "a.py"), os.path.join(root, "b.py")]
 
 
+def _fixed(code: int, stderr: str = "", stdout: str = ""):
+    def runner(script: str, path: str) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess([script], code, stdout=stdout, stderr=stderr)
+
+    return runner
+
+
+def test_post_tool_use_returns_advisory_output_of_passing_files(tmp_path):
+    root = _quality_root(tmp_path)
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py"}}
+    result = codex_hook.post_tool_use(payload, root, _fixed(0, stderr="a.py:1: error: advisory from mypy\n"))
+    assert result == (0, "a.py:1: error: advisory from mypy")
+
+
+def test_post_tool_use_feedback_carries_stderr_then_stdout(tmp_path):
+    root = _quality_root(tmp_path)
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py"}}
+    runner = _fixed(2, stderr="post-edit: ruff found unresolved issues\n", stdout="a.py:1:9: F821 Undefined name\n")
+    assert codex_hook.post_tool_use(payload, root, runner) == (
+        2,
+        "post-edit: ruff found unresolved issues\na.py:1:9: F821 Undefined name",
+    )
+
+
+def test_post_tool_use_caps_feedback_length(tmp_path):
+    root = _quality_root(tmp_path)
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py"}}
+    code, message = codex_hook.post_tool_use(payload, root, _fixed(2, stdout="x" * 50_000))
+    assert code == 2
+    assert len(message) < 10_000
+    assert message.endswith("[output truncated]")
+
+
 def test_post_tool_use_skips_missing_quality_script(tmp_path):
     root = _quality_root(tmp_path, executable=False)
     runner, calls = _stub({"a.py": 2})
@@ -276,6 +309,22 @@ def test_main_post_tool_use_surfaces_quality_failure(tmp_path):
     result = _run(["post-tool-use"], json.dumps(payload))
     assert result.returncode == 2
     assert "BOOM ruff failed" in result.stderr
+
+
+def test_main_post_tool_use_delivers_advisory_output_without_blocking(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    script = tmp_path / "scripts" / "post-edit-quality.sh"
+    script.parent.mkdir()
+    script.write_text('#!/bin/sh\ncat >/dev/null\necho "post-edit: web/node_modules missing" >&2\nexit 0\n')
+    script.chmod(0o755)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    root = _root(tmp_path)
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py"}}
+    result = _run(["post-tool-use"], json.dumps(payload))
+    assert result.returncode == 0
+    assert result.stderr == ""
+    out = json.loads(result.stdout)["hookSpecificOutput"]
+    assert out == {"hookEventName": "PostToolUse", "additionalContext": "post-edit: web/node_modules missing"}
 
 
 @pytest.mark.parametrize("stdin", ["", "not json", "[]", '{"cwd": 5}'])

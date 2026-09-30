@@ -11,7 +11,9 @@ Subcommands (the Codex hook JSON arrives on stdin):
   post-tool-use  run scripts/post-edit-quality.sh on every file an apply_patch
                  added, updated or moved to -- Claude Code's PostToolUse quality
                  hook, once per file. Exit 2 with the failures on stderr is the
-                 feedback channel Codex shows the model.
+                 feedback channel Codex shows the model; what a passing run
+                 printed (advisory findings, a skipped-check hint) goes out as
+                 additionalContext with exit 0.
   pre-tool-use   add the body of each .claude/rules/*.md whose `paths` match a
                  patched file to the model's context, once per session.
 
@@ -37,6 +39,7 @@ QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
 RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
+MAX_FEEDBACK_CHARS = 8000
 
 
 def git_toplevel(cwd: str) -> str | None:
@@ -93,10 +96,19 @@ def run_quality(script: str, file_path: str) -> subprocess.CompletedProcess:
     )
 
 
+def _output_of(result: subprocess.CompletedProcess) -> str:
+    """Everything the quality script printed for one file: its own lines (stderr), then the tools' (stdout)."""
+    return "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
+
+
 def post_tool_use(
     payload: dict, root: str, runner: Callable[[str, str], subprocess.CompletedProcess] = run_quality
 ) -> tuple[int, str]:
-    """(exit code, stderr text) for Codex: 2 when any file failed a blocking check."""
+    """(exit code, feedback) for Codex: code 2 when any file failed a blocking check.
+
+    The feedback also carries what passing runs printed (mypy and tsc findings, a
+    "toolchain missing, check skipped" hint), so with code 0 it is advisory.
+    """
     script = os.path.join(root, QUALITY_SCRIPT)
     if not os.access(script, os.X_OK):
         return 0, ""
@@ -106,16 +118,17 @@ def post_tool_use(
         if not os.path.isfile(path):
             continue
         result = runner(script, path)
-        if result.returncode == 0:
-            continue
-        message = (result.stderr or result.stdout or "").strip()
+        message = _output_of(result)
         if message:
             messages.append(message)
-        if result.returncode == 2 or code == 2:
+        if result.returncode == 2:
             code = 2
-        elif code == 0:
+        elif result.returncode != 0 and code == 0:
             code = result.returncode
-    return code, "\n\n".join(messages)
+    feedback = "\n\n".join(messages)
+    if len(feedback) > MAX_FEEDBACK_CHARS:
+        feedback = feedback[:MAX_FEEDBACK_CHARS].rstrip() + "\n[output truncated]"
+    return code, feedback
 
 
 def parse_rule(text: str) -> tuple[list[str], str]:
@@ -202,7 +215,11 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)
-        if message:
+        if message and code == 0:
+            # Advisory: reaches the model as extra context without blocking the turn.
+            advisory = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}
+            sys.stdout.write(json.dumps(advisory) + "\n")
+        elif message:
             sys.stderr.write(message + "\n")
         return code
     output = pre_tool_use(payload, root)
