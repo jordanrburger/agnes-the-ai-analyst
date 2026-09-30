@@ -31883,10 +31883,21 @@ export interface components {
             icon?: string | null;
             /** Id */
             id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** In Stack Is Local */
+            in_stack_is_local: boolean;
             /** Items */
             items: components["schemas"]["MemoryDomainItemSummary"][];
             /** Name */
             name?: string | null;
+            /** Required Count */
+            required_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
             /** Slug */
             slug: string;
         };
@@ -31894,16 +31905,69 @@ export interface components {
         MemoryDomainItemSummary: {
             /** Category */
             category?: string | null;
+            /** Confidence */
+            confidence?: number | null;
             /** Content */
             content?: string | null;
+            /**
+             * Contributors
+             * @default []
+             */
+            contributors: components["schemas"]["MemoryItemContributor"][];
+            /**
+             * Dismissed By Me
+             * @default false
+             */
+            dismissed_by_me: boolean;
+            /**
+             * Downvotes
+             * @default 0
+             */
+            downvotes: number;
+            /**
+             * Follow Ups
+             * @default []
+             */
+            follow_ups: components["schemas"]["MemoryItemFollowUp"][];
             /** Id */
             id: string;
             /** Is Required */
             is_required: boolean;
+            /** Source Type */
+            source_type?: string | null;
             /** Status */
             status?: string | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
             /** Title */
             title?: string | null;
+            /**
+             * Upvotes
+             * @default 0
+             */
+            upvotes: number;
+        };
+        /** MemoryItemContributor */
+        MemoryItemContributor: {
+            /** Initials */
+            initials: string;
+            /** Name */
+            name: string;
+        };
+        /** MemoryItemFollowUp */
+        MemoryItemFollowUp: {
+            /**
+             * Applies To
+             * @default []
+             */
+            applies_to: string[];
+            /** Source */
+            source?: string | null;
+            /** Text */
+            text: string;
         };
         /** MemoryOverviewEntry */
         MemoryOverviewEntry: {

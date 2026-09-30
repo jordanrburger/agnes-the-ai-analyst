@@ -8,3 +8,8 @@
   memory-domain lists and the admin pending-review count the
   `/corporate-memory` page computes, for the page's upcoming SPA rewrite
   (issue #3132).
+- `GET /api/memory/domains/{slug}` now also carries each item's votes, tags,
+  contributors, follow-ups and dismissed-by-me flag, plus the domain's own
+  requirement/in-stack state — the per-item richness the `/memory/d/{slug}`
+  Jinja page composes server-side, exposed for its upcoming SPA rewrite
+  (issue #3132).

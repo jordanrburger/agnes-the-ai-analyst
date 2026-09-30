@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 from app.api.memory import DismissResponse, MemoryStatsResponse, VoteCountsResponse
 from app.api.memory_domain_suggestions import SuggestionCreatedResponse
 from app.api.stack import StackItemsResponse, SubscribeResponse
@@ -75,9 +73,7 @@ class TestStackTyping:
         gid = _create_group_with_analyst("TypeStackG")
         did = _create_domain("type-stack-dom")
         _grant(gid, "memory_domain", did)
-        resp = seeded_app["client"].get(
-            "/api/stack?type=memory_domain", headers=_auth(seeded_app["analyst_token"])
-        )
+        resp = seeded_app["client"].get("/api/stack?type=memory_domain", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         body = resp.json()
         assert set(body.keys()) == {"items"}
@@ -130,16 +126,70 @@ class TestMemoryDomainDetailTyping:
         from src.repositories import memory_domains_repo
 
         memory_domains_repo().add_item(did, item_id, added_by="test")
+        resp = seeded_app["client"].get("/api/memory/domains/type-detail-dom", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200
+        body = resp.json()
+        assert set(body.keys()) == {
+            "id",
+            "slug",
+            "name",
+            "description",
+            "icon",
+            "color",
+            "requirement",
+            "in_stack",
+            "in_stack_is_local",
+            "required_count",
+            "items",
+        }
+        row = body["items"][0]
+        assert set(row.keys()) == {
+            "id",
+            "title",
+            "content",
+            "status",
+            "is_required",
+            "category",
+            "source_type",
+            "confidence",
+            "tags",
+            "upvotes",
+            "downvotes",
+            "dismissed_by_me",
+            "contributors",
+            "follow_ups",
+        }
+        assert row["upvotes"] == 0
+        assert row["downvotes"] == 0
+        assert row["contributors"] == [{"name": "analyst", "initials": "AN"}]
+        validated = MemoryDomainDetailResponse.model_validate(body)
+        assert validated.model_dump(mode="json") == body
+
+    def test_required_count_and_in_stack_reflect_the_domain(self, seeded_app):
+        from src.repositories import knowledge_repo, memory_domains_repo
+
+        did = _create_domain("type-detail-required-dom")
+        gid = _create_group_with_analyst("TypeDetailRequiredG")
+        _grant(gid, "memory_domain", did, requirement="required")
+        item_id = "type-detail-required-item"
+        knowledge_repo().create(
+            id=item_id,
+            title="Typing item",
+            content="body",
+            category="fixture",
+            source_user="analyst@test.com",
+            status="approved",
+            is_required=True,
+        )
+        memory_domains_repo().add_item(did, item_id, added_by="test")
         resp = seeded_app["client"].get(
-            "/api/memory/domains/type-detail-dom", headers=_auth(seeded_app["admin_token"])
+            "/api/memory/domains/type-detail-required-dom", headers=_auth(seeded_app["analyst_token"])
         )
         assert resp.status_code == 200
         body = resp.json()
-        assert set(body.keys()) == {"id", "slug", "name", "description", "icon", "color", "items"}
-        row = body["items"][0]
-        assert set(row.keys()) == {"id", "title", "content", "status", "is_required", "category"}
-        validated = MemoryDomainDetailResponse.model_validate(body)
-        assert validated.model_dump(mode="json") == body
+        assert body["required_count"] == 1
+        assert body["requirement"] == "required"
+        assert body["in_stack"] is True
 
 
 class TestMemoryStatsTyping:
@@ -197,9 +247,7 @@ class TestMemoryOverviewTyping:
         from src.repositories import memory_domains_repo
 
         memory_domains_repo().add_item(did, item_id, added_by="test")
-        resp = seeded_app["client"].get(
-            "/api/memory/overview", headers=_auth(seeded_app["analyst_token"])
-        )
+        resp = seeded_app["client"].get("/api/memory/overview", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         body = resp.json()
         assert set(body.keys()) == {"entries", "stack_entries", "pending_review_count"}

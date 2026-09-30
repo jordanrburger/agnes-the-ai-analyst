@@ -14,7 +14,7 @@ Section 9.2 of the design spec.
 from __future__ import annotations
 
 import logging
-from typing import List, Literal, Optional
+from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -30,6 +30,7 @@ from src.repositories import (
     knowledge_repo,
     memory_domains_repo,
     usage_repo,
+    user_stack_subscriptions_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,23 +38,46 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["stack-views"])
 
 
+class MemoryItemFollowUp(BaseModel):
+    text: str
+    applies_to: list[str] = []
+    source: str | None = None
+
+
+class MemoryItemContributor(BaseModel):
+    name: str
+    initials: str
+
+
 class MemoryDomainItemSummary(BaseModel):
     id: str
-    title: Optional[str] = None
-    content: Optional[str] = None
-    status: Optional[str] = None
+    title: str | None = None
+    content: str | None = None
+    status: str | None = None
     is_required: bool
-    category: Optional[str] = None
+    category: str | None = None
+    source_type: str | None = None
+    confidence: float | None = None
+    tags: list[str] = []
+    upvotes: int = 0
+    downvotes: int = 0
+    dismissed_by_me: bool = False
+    contributors: list[MemoryItemContributor] = []
+    follow_ups: list[MemoryItemFollowUp] = []
 
 
 class MemoryDomainDetailResponse(BaseModel):
     id: str
     slug: str
-    name: Optional[str] = None
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
-    items: List[MemoryDomainItemSummary]
+    name: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    requirement: Literal["available", "required"]
+    in_stack: bool
+    in_stack_is_local: bool
+    required_count: int
+    items: list[MemoryDomainItemSummary]
 
 
 def _emit_view(
@@ -146,6 +170,21 @@ async def view_data_package(
 # ---------------------------------------------------------------------------
 
 
+def _contributor_avatars(source_user: str | None) -> list[dict]:
+    su = (source_user or "").strip()
+    if not su:
+        return []
+    name = su.split("@", 1)[0]
+    parts = [p for p in name.replace(".", " ").replace("_", " ").split() if p]
+    if len(parts) >= 2:
+        initials = (parts[0][0] + parts[1][0]).upper()
+    elif parts:
+        initials = parts[0][:2].upper()
+    else:
+        initials = name[:2].upper()
+    return [{"name": name, "initials": initials}]
+
+
 def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     """A memory domain's detail: metadata + the tagged items THIS caller may
     see, hydrated through the knowledge repo. Extracted from
@@ -172,28 +211,31 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     `package_detail_payload`'s docstring above for why a second,
     already-authorized caller must not inherit either.
     """
-    from app.api.memory import _can_view_item, _is_privileged_viewer
+    from app.api.memory import _attach_follow_ups, _can_view_item, _is_privileged_viewer
 
     repo = memory_domains_repo()
     dom = repo.get(domain_id)
     if not dom:
         return None
-    # `_can_view_item` reads `email` off a plain dict; a restricted
-    # principal has none to offer, and an empty viewer matches no
-    # contributor — exactly the fail-closed answer that principal should get.
     viewer = user if isinstance(user, dict) else {}
+    viewer_id = viewer.get("id")
     is_priv = bool(_is_privileged_viewer(user, conn))
     item_summaries = repo.list_items_of_domain(domain_id, limit=1000)
-    # Hydrate item titles + is_required from the knowledge repo for the
-    # drill-down — the junction's projection is intentionally minimal.
     knowledge = knowledge_repo()
-    items: list = []
+    dismissed_set = set(knowledge.list_dismissed_ids(viewer_id)) if viewer_id else set()
+    raw_items: list[dict] = []
     for s in item_summaries:
         item = knowledge.get_by_id(s["id"])
         if not item:
             continue
         if not _can_view_item(viewer, item, is_priv):
             continue
+        raw_items.append(item)
+    _attach_follow_ups(raw_items, include_evidence=False)
+    required_count = sum(1 for item in raw_items if item.get("is_required"))
+    items: list[dict] = []
+    for item in raw_items:
+        votes = knowledge.get_votes(item["id"])
         items.append(
             {
                 "id": item["id"],
@@ -202,7 +244,31 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
                 "status": item.get("status"),
                 "is_required": bool(item.get("is_required")),
                 "category": item.get("category"),
+                "source_type": item.get("source_type"),
+                "confidence": item.get("confidence"),
+                "tags": item.get("tags") or [],
+                "upvotes": votes["upvotes"],
+                "downvotes": votes["downvotes"],
+                "dismissed_by_me": item["id"] in dismissed_set,
+                "contributors": _contributor_avatars(item.get("source_user")),
+                "follow_ups": [
+                    {
+                        "text": f["text"],
+                        "applies_to": f.get("applies_to") or [],
+                        "source": f.get("source"),
+                    }
+                    for f in item.get("follow_ups") or []
+                ],
             }
+        )
+    requirement: Literal["available", "required"] = "available"
+    in_stack = False
+    if conn is not None and viewer_id:
+        resolver = StackResolver(conn)
+        effective_required = resolver.is_required(viewer_id, ResourceType.MEMORY_DOMAIN, dom["id"])
+        requirement = "required" if effective_required else "available"
+        in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
+            viewer_id, ResourceType.MEMORY_DOMAIN.value, dom["id"]
         )
     return {
         "id": dom["id"],
@@ -211,6 +277,10 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
         "description": dom.get("description"),
         "icon": dom.get("icon"),
         "color": dom.get("color"),
+        "requirement": requirement,
+        "in_stack": in_stack,
+        "in_stack_is_local": get_stack_auto_membership(),
+        "required_count": required_count,
         "items": items,
     }
 
@@ -250,11 +320,11 @@ async def view_memory_domain(
 class MemoryOverviewEntry(BaseModel):
     id: str
     slug: str
-    name: Optional[str] = None
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
-    status: Optional[str] = None
+    name: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    status: str | None = None
     requirement: Literal["available", "required"]
     in_stack: bool
     in_stack_is_local: bool
@@ -263,8 +333,8 @@ class MemoryOverviewEntry(BaseModel):
 
 
 class MemoryOverviewResponse(BaseModel):
-    entries: List[MemoryOverviewEntry]
-    stack_entries: List[MemoryOverviewEntry]
+    entries: list[MemoryOverviewEntry]
+    stack_entries: list[MemoryOverviewEntry]
     pending_review_count: int
 
 

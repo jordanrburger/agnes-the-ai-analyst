@@ -16733,6 +16733,14 @@
             "title": "Id",
             "type": "string"
           },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "in_stack_is_local": {
+            "title": "In Stack Is Local",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/MemoryDomainItemSummary"
@@ -16751,6 +16759,18 @@
             ],
             "title": "Name"
           },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -16759,6 +16779,10 @@
         "required": [
           "id",
           "slug",
+          "requirement",
+          "in_stack",
+          "in_stack_is_local",
+          "required_count",
           "items"
         ],
         "title": "MemoryDomainDetailResponse",
@@ -16777,6 +16801,17 @@
             ],
             "title": "Category"
           },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
           "content": {
             "anyOf": [
               {
@@ -16788,6 +16823,32 @@
             ],
             "title": "Content"
           },
+          "contributors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemContributor"
+            },
+            "title": "Contributors",
+            "type": "array"
+          },
+          "dismissed_by_me": {
+            "default": false,
+            "title": "Dismissed By Me",
+            "type": "boolean"
+          },
+          "downvotes": {
+            "default": 0,
+            "title": "Downvotes",
+            "type": "integer"
+          },
+          "follow_ups": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemFollowUp"
+            },
+            "title": "Follow Ups",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -16795,6 +16856,17 @@
           "is_required": {
             "title": "Is Required",
             "type": "boolean"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
           },
           "status": {
             "anyOf": [
@@ -16807,6 +16879,14 @@
             ],
             "title": "Status"
           },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
           "title": {
             "anyOf": [
               {
@@ -16817,6 +16897,11 @@
               }
             ],
             "title": "Title"
+          },
+          "upvotes": {
+            "default": 0,
+            "title": "Upvotes",
+            "type": "integer"
           }
         },
         "required": [
@@ -16824,6 +16909,56 @@
           "is_required"
         ],
         "title": "MemoryDomainItemSummary",
+        "type": "object"
+      },
+      "MemoryItemContributor": {
+        "properties": {
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "initials"
+        ],
+        "title": "MemoryItemContributor",
+        "type": "object"
+      },
+      "MemoryItemFollowUp": {
+        "properties": {
+          "applies_to": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MemoryItemFollowUp",
         "type": "object"
       },
       "MemoryOverviewEntry": {
