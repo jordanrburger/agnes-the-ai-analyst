@@ -30960,9 +30960,8 @@ export interface components {
         /**
          * IssueQueueEnvelope
          * @description ``_envelope``'s shape, shared by the admin queue and a caller's own
-         *     ``/api/issues/mine`` list. ``categorizes`` is admin-only — ``/api/issues/
-         *     mine`` never sets it, which the client reads the same as an unknown
-         *     instance and falls back to inspecting the loaded rows.
+         *     ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+         *     column can ever fill on this instance; ``null`` means unknown.
          */
         IssueQueueEnvelope: {
             /** Categorizes */

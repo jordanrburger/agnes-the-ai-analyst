@@ -239,9 +239,8 @@ class IssueQueueTruncated(BaseModel):
 
 class IssueQueueEnvelope(BaseModel):
     """``_envelope``'s shape, shared by the admin queue and a caller's own
-    ``/api/issues/mine`` list. ``categorizes`` is admin-only — ``/api/issues/
-    mine`` never sets it, which the client reads the same as an unknown
-    instance and falls back to inspecting the loaded rows."""
+    ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+    column can ever fill on this instance; ``null`` means unknown."""
 
     data: list[IssueQueueRow]
     count: int
@@ -1294,7 +1293,10 @@ async def list_my_issues(
     st, lim = _status_or_400(status), _clamp(limit)
     reporter_id, _ = _reporter(user)
     rows = repo.list_for_user(reporter_id, status=st, limit=lim)
-    return _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    from app.web.router import _support_tracker_categorizes
+
+    envelope = _envelope(rows, repo.count_for_user(reporter_id, status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
 @router.get("/api/issues/{issue_id}")
