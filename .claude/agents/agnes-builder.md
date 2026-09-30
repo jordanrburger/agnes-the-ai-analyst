@@ -77,6 +77,10 @@ PR descriptions and CHANGELOG stay English.
     endpoint. Never a new env var, `.env` line, Terraform variable or Secret
     Manager entry, and never read once at import. See `CLAUDE.md` → *New
     configuration values and secrets*.
+12. **Existing code is not precedent.** Before extending a pattern you found
+    next door, check it against `CLAUDE.md` and the paved-path table in
+    `REVIEW.md` → *Paved paths*; a neighbour that breaks a rule is the thing
+    to migrate, not the pattern to copy.
 
 ## Routing — load the matching playbook
 
