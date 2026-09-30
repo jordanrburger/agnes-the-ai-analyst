@@ -5,7 +5,10 @@
       "legacy": "/_legacy/admin/data-packages/{package_id}",
       "flipped": "2026-09-25",
       "jinja": ["app/web/templates/admin_package_detail.html"],
-      "react": ["web/src/routes/admin/data-packages/$package_id.tsx", "web/src/features/data-package-detail"],
+      "react": [
+        "web/src/routes/admin/data-packages/$package_id.tsx",
+        "web/src/features/data-package-detail"
+      ],
       "shared": [
         {
           "path": "app/web/static/css/section_card.css",
@@ -21,8 +24,16 @@
       "path": "/admin/data-packages",
       "legacy": "/_legacy/admin/data-packages",
       "flipped": "2026-09-29",
-      "jinja": ["app/web/templates/admin_data_packages.html", "app/web/static/js/filter_toolbar.js"],
-      "react": ["web/src/routes/admin/data-packages/index.tsx", "web/src/features/data-packages-index"],
+      "jinja": [
+        "app/web/templates/admin_data_packages.html",
+        "app/web/templates/macros/_fbar_card.html",
+        "app/web/templates/macros/_catalog_card.html",
+        "app/web/static/js/filter_toolbar.js"
+      ],
+      "react": [
+        "web/src/routes/admin/data-packages/index.tsx",
+        "web/src/features/data-packages-index"
+      ],
       "shared": [
         {
           "path": "app/web/static/css/filter_toolbar.css",

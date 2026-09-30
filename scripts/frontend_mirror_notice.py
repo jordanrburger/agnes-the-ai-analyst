@@ -19,6 +19,11 @@ def load_mirrors(root: Path) -> list[dict]:
     return [m for m in mirrors if isinstance(m, dict)] if isinstance(mirrors, list) else []
 
 
+def _paths(mirror: dict, key: str) -> list[str]:
+    value = mirror.get(key)
+    return [p for p in value if isinstance(p, str) and p] if isinstance(value, list) else []
+
+
 def _covers(entry: str, rel: str) -> bool:
     entry = entry.rstrip("/")
     return rel == entry or rel.startswith(entry + "/")
@@ -37,7 +42,7 @@ def _compare(mirror: dict) -> str:
 
 
 def _head_notice(rel: str, mirror: dict, head: str, twin: str) -> str:
-    twin_files = ", ".join(f"`{p}`" for p in mirror.get(twin, []))
+    twin_files = ", ".join(f"`{p}`" for p in _paths(mirror, twin))
     return (
         f"`{rel}` is the {head} head of `{mirror['path']}`, which has a second head at "
         f"`{mirror['legacy']}` (web/mirrors.json). A change to this page changes both heads in one "
@@ -63,11 +68,12 @@ def notice_for(path: str, root: Path) -> str:
     for mirror in load_mirrors(root):
         if not isinstance(mirror.get("path"), str) or not isinstance(mirror.get("legacy"), str):
             continue
-        if any(_covers(p, rel) for p in mirror.get("react", [])):
+        if any(_covers(p, rel) for p in _paths(mirror, "react")):
             notices.append(_head_notice(rel, mirror, "React", "jinja"))
-        elif any(_covers(p, rel) for p in mirror.get("jinja", [])):
+        elif any(_covers(p, rel) for p in _paths(mirror, "jinja")):
             notices.append(_head_notice(rel, mirror, "Jinja", "react"))
-        for item in mirror.get("shared", []):
+        shared = mirror.get("shared")
+        for item in shared if isinstance(shared, list) else []:
             if isinstance(item, dict) and item.get("path") == rel:
                 shared_hits.append((mirror, str(item.get("note", ""))))
     if shared_hits:

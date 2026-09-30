@@ -168,6 +168,14 @@ def test_missing_or_malformed_registry_is_silent(tmp_path):
     assert notice.notice_for("web/src/routes/admin/a.tsx", tmp_path) == ""
 
 
+@pytest.mark.parametrize("bad", [None, "web/src/x.tsx", 3, [None, 3]])
+def test_a_malformed_entry_field_is_skipped_not_raised(tmp_path, bad):
+    (tmp_path / "web").mkdir()
+    entry = {"path": "/admin/a", "legacy": "/_legacy/admin/a", "jinja": bad, "react": bad, "shared": bad}
+    (tmp_path / "web" / "mirrors.json").write_text(json.dumps({"mirrors": [entry]}), encoding="utf-8")
+    assert notice.notice_for("web/src/routes/admin/a.tsx", tmp_path) == ""
+
+
 def _run(payload: str, root: pathlib.Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(NOTICE_SCRIPT)],
