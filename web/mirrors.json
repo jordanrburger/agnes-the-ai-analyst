@@ -26,8 +26,6 @@
       "flipped": "2026-09-29",
       "jinja": [
         "app/web/templates/admin_data_packages.html",
-        "app/web/templates/macros/_fbar_card.html",
-        "app/web/templates/macros/_catalog_card.html",
         "app/web/static/js/filter_toolbar.js"
       ],
       "react": [
