@@ -10,12 +10,14 @@
   carried the same wrong prefix and never matched, so content under an unreadable or
   inheritance-breaking folder could be ingested into the wider-audience collection.
   The crawl now resolves every permission zone and every folder exclusion from Graph
-  by its item id on each run and ignores the path stored with it, so an item moved
-  or renamed inside its scope is still excluded or routed at its new location; the
-  next ACL sweep rewrites the stored paths and removes documents that had leaked. A
-  zone or folder exclusion with no item id, a scope whose root cannot be resolved
-  from Graph, or an item Graph returns without a parent path fails that scope only
-  and leaves its previous exclusions untouched in the ACL sweep.
+  by its item id on each run and ignores the path stored with it, so a folder moved
+  or renamed inside its scope is still excluded or routed at its new location. A file
+  exclusion is matched by the file's item id alone, never by its stored path, so a
+  moved or renamed file stays excluded and a different file that later lands at the
+  old path is not. The next ACL sweep rewrites the stored paths and removes documents
+  that had leaked. A zone or folder exclusion with no item id, a scope whose root
+  cannot be resolved from Graph, or an item Graph returns without a parent path fails
+  that scope only and leaves its previous exclusions untouched in the ACL sweep.
 - **SharePoint: persisted shard plans are versioned.** A plan written before this fix
   (or before the 2026-09 remainder-scope fix) is re-planned on the next run instead of
   being reused, and a shard job queued before the upgrade ends without crawling and

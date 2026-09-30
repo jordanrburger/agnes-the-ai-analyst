@@ -4951,20 +4951,23 @@ class TestExclusionFastPath:
         assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:outside"]
         assert any("/items/EXCL" in url and "/delta" not in url for url in seen)
 
-    def test_file_entries_carrying_rel_path_cause_zero_graph_resolution_calls(self, crawl_env, monkeypatch):
+    def test_file_entries_match_by_item_id_only_and_cause_zero_graph_resolution_calls(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
             if url.endswith("/content"):
                 return _content_response()
             if "$select=id%2Cname%2CparentReference" in url or "$select=id,name,parentReference" in url:
-                raise AssertionError(f"unexpected Graph item-resolution call for a rel_path-carrying entry: {url}")
+                raise AssertionError(f"unexpected Graph item-resolution call for a file entry: {url}")
             return httpx.Response(
                 200,
                 json={
                     "value": [
-                        _file_item("inside", name="secret.docx", parent_path="/drives/b!drive1/root:/Reports/Private"),
+                        _file_item("EXCL", name="secret.docx", parent_path="/drives/b!drive1/root:/Reports/Moved"),
                         _file_item(
-                            "outside", name="public.docx", ctag="c2", parent_path="/drives/b!drive1/root:/Reports"
+                            "replacement",
+                            name="secret.docx",
+                            ctag="c2",
+                            parent_path="/drives/b!drive1/root:/Reports/Private",
                         ),
                     ],
                     "@odata.deltaLink": f"{DRIVE_DELTA}?t=1",
@@ -4987,7 +4990,7 @@ class TestExclusionFastPath:
         report = _run(_connection([scope]), monkeypatch)
 
         assert report["excluded_subtree_skips"] == 1
-        assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:outside"]
+        assert [row["stable_id"] for row in FakeIngestor.instances[-1].ingested] == ["graph:replacement"]
         assert not any("/items/EXCL?" in url for url in seen)
 
 
@@ -10524,6 +10527,45 @@ class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
         final = runs.finished[-1]
         assert final["run_id"] == "er_parent1"
         assert final["status"] == "interrupted"
+
+    def _moved_scope_race(self, monkeypatch, order, plan_parent="er_parent1"):
+        runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        store.put("crawl", "conn1", {"last_run": {"marker": "kept"}, "delta_links": {}, "ctags": {"graph:x": "c"}})
+        state = crawler.load_state("conn1")
+        state["shard_plan"] = {
+            "plan_format_version": crawler.PLAN_FORMAT_VERSION,
+            "parent_run_id": plan_parent,
+            "shards": [{"scope_id": "b!drive1"}],
+            crawler.PLAN_INVALIDATED_KEY: "scope root moved",
+        }
+        crawler.save_state("conn1", state)
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 2}
+        finalized: List[str] = []
+        monkeypatch.setattr(crawler, "_finalize_site_run", lambda connection, parent_run_id: finalized.append(parent_run_id))
+        for kwargs in order:
+            crawler._finish_shard_and_maybe_finalize(connection, "er_parent1", **kwargs)
+        return runs, store, finalized
+
+    def test_a_moved_root_shard_finishing_first_still_abandons_the_parent(self, crawl_env, monkeypatch):
+        runs, store, finalized = self._moved_scope_race(monkeypatch, [{"abandon_reason": "scope root moved"}, {}])
+
+        assert finalized == []
+        assert [f["status"] for f in runs.finished if f["run_id"] == "er_parent1"] == ["interrupted"]
+        assert crawler.load_state("conn1")["ctags"] == {"graph:x": "c"}
+        assert store.get("crawl", "conn1")["last_run"] == {"marker": "kept"}
+
+    def test_a_moved_root_shard_finishing_last_abandons_the_parent(self, crawl_env, monkeypatch):
+        runs, _store, finalized = self._moved_scope_race(monkeypatch, [{}, {"abandon_reason": "scope root moved"}])
+
+        assert finalized == []
+        assert [f["status"] for f in runs.finished if f["run_id"] == "er_parent1"] == ["interrupted"]
+
+    def test_an_invalidation_left_by_an_earlier_run_does_not_abandon_this_one(self, crawl_env, monkeypatch):
+        runs, _store, finalized = self._moved_scope_race(monkeypatch, [{}, {}], plan_parent="er_earlier")
+
+        assert finalized == ["er_parent1"]
+        assert [f for f in runs.finished if f["run_id"] == "er_parent1"] == []
 
 
 class TestFinalizeRaceAndAggregation:

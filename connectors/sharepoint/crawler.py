@@ -3062,12 +3062,11 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
 class _ExclusionIndex:
 
     folder_prefixes: Tuple[str, ...] = ()
-    file_paths: "frozenset[str]" = frozenset()
     file_ids: "frozenset[str]" = frozenset()
 
 
-def _excluded_file(path: str, stable_id: str, index: _ExclusionIndex) -> bool:
-    return stable_id in index.file_ids or (bool(path) and path in index.file_paths)
+def _excluded_file(stable_id: str, index: _ExclusionIndex) -> bool:
+    return stable_id in index.file_ids
 
 
 async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, Any]) -> _ExclusionIndex:
@@ -3079,7 +3078,6 @@ async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, An
     drive_id = scope.get("drive_id")
 
     folder_prefixes: List[str] = []
-    file_paths: set = set()
     file_ids: set = set()
 
     for entry in excluded:
@@ -3094,28 +3092,21 @@ async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, An
                 "cannot resolve it from Graph, refusing to crawl it"
             )
         item_id = str(entry["item_id"])
-        rel_path = entry.get("rel_path") if is_file else None
 
-        if not rel_path:
-            if not drive_id:
-                raise CrawlError(
-                    f"scope {scope.get('source_scope_id')!r} has excluded subtrees but no drive_id — "
-                    "cannot resolve them to paths, refusing to crawl it"
-                )
-            rel_path = await _item_rel_path(transport, str(drive_id), item_id)
-        rel_path = str(rel_path)
-        if not rel_path:
+        if is_file:
+            file_ids.add(f"graph:{item_id}")
             continue
 
-        if entry.get("kind") == "file":
-            file_paths.add(rel_path)
-            file_ids.add(f"graph:{item_id}")
-        else:
+        if not drive_id:
+            raise CrawlError(
+                f"scope {scope.get('source_scope_id')!r} has excluded subtrees but no drive_id — "
+                "cannot resolve them to paths, refusing to crawl it"
+            )
+        rel_path = str(await _item_rel_path(transport, str(drive_id), item_id))
+        if rel_path:
             folder_prefixes.append(rel_path)
 
-    return _ExclusionIndex(
-        folder_prefixes=tuple(folder_prefixes), file_paths=frozenset(file_paths), file_ids=frozenset(file_ids)
-    )
+    return _ExclusionIndex(folder_prefixes=tuple(folder_prefixes), file_ids=frozenset(file_ids))
 
 
 def _exclusion_index_with_extra_prefixes(index: _ExclusionIndex, extra: Sequence[str]) -> _ExclusionIndex:
@@ -3132,7 +3123,6 @@ def _exclusion_index_with_extra_prefixes(index: _ExclusionIndex, extra: Sequence
         return index
     return _ExclusionIndex(
         folder_prefixes=tuple(index.folder_prefixes) + tuple(extra),
-        file_paths=index.file_paths,
         file_ids=index.file_ids,
     )
 
@@ -5322,7 +5312,7 @@ async def _process_item(
         return
 
     path = drive_relative_path(item.get("parentReference") or {}, name)
-    if _excluded_file(path, stable_id, ctx.exclusions):
+    if _excluded_file(stable_id, ctx.exclusions):
         stats.add(excluded_subtree_skips=1)
         return
     if ctx.exclusions.folder_prefixes and under_prefix(path, ctx.exclusions.folder_prefixes):
@@ -7936,6 +7926,15 @@ class _ScopeRootMoved(Exception):
     pass
 
 
+def _invalidated_plan_reason(connection_id: str, parent_run_id: str) -> Optional[str]:
+    persisted = load_state(connection_id).get("shard_plan")
+    if not isinstance(persisted, dict):
+        return None
+    if str(persisted.get("parent_run_id") or "") != str(parent_run_id):
+        return None
+    return persisted.get(PLAN_INVALIDATED_KEY) or None
+
+
 def _plan_version(plan: Any) -> int:
     try:
         return int((plan or {}).get("plan_format_version") or 1)
@@ -8772,7 +8771,12 @@ def _finish_shard_and_maybe_finalize(
                 # Read as LATE as possible — only the winner of the race
                 # needs the answer, and the later it is read the narrower
                 # the window between it and the write it guards.
-                superseded = abandon_reason or _superseded_reason(str(connection.get("id") or ""), run_generation)
+                connection_id = str(connection.get("id") or "")
+                superseded = (
+                    abandon_reason
+                    or _superseded_reason(connection_id, run_generation)
+                    or _invalidated_plan_reason(connection_id, parent_run_id)
+                )
                 if superseded is not None:
                     _abandon_site_run(connection, parent_run_id, reason=superseded)
                 else:
