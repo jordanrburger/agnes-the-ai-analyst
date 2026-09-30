@@ -395,6 +395,7 @@ async def harvest_session_artifacts(
     *,
     max_bytes: int = DEFAULT_ARTIFACT_MAX_BYTES,
     max_files: int = DEFAULT_ARTIFACT_MAX_FILES,
+    turn_id: str | None = None,
 ) -> list[dict]:
     """Harvest every file under the sandbox's ``outputs/`` dir.
 
@@ -406,6 +407,10 @@ async def harvest_session_artifacts(
     ``agent_artifacts`` row. Returns the metadata for every artifact
     actually harvested (a subset of what was in the outputs dir if any
     caps were hit or any individual file failed).
+
+    ``turn_id`` is stamped on every row this call writes (PG-only,
+    ``agent_artifacts.turn_id``) — every file harvested in one batch is a
+    product of the same turn.
 
     Never raises into the caller:
 
@@ -637,6 +642,7 @@ async def harvest_session_artifacts(
                 size_bytes=len(data),
                 content_type=content_type,
                 md5=md5,
+                turn_id=turn_id,
             )
         except Exception:
             logger.exception(

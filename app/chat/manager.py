@@ -5536,7 +5536,7 @@ class ChatManager:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
-    async def harvest_session_now(self, session_id: str) -> HarvestSummary:
+    async def harvest_session_now(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
         that method for what a harvest actually does.
 
@@ -5545,9 +5545,13 @@ class ChatManager:
         session never list ``outputs/`` concurrently and the second one
         skips what the first already stored instead of duplicating it. The
         registry entry is refcounted and dropped by its last caller.
+
+        ``turn_id`` names the turn this harvest is for — the turn-end call
+        site passes its own, the delete path passes none (a session teardown
+        harvests whatever is left, owned by no single turn).
         """
         async with self.harvest_gate(session_id):
-            return await self._harvest_session_locked(session_id)
+            return await self._harvest_session_locked(session_id, turn_id=turn_id)
 
     @contextlib.asynccontextmanager
     async def harvest_gate(self, session_id: str) -> AsyncIterator[None]:
@@ -5581,7 +5585,7 @@ class ChatManager:
             if gate.waiters <= 0 and self._harvest_gates.get(session_id) is gate:
                 del self._harvest_gates[session_id]
 
-    async def _harvest_session_locked(self, session_id: str) -> HarvestSummary:
+    async def _harvest_session_locked(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Copy whatever this session wrote to ``outputs/`` out of the
         sandbox and into the object store + ``agent_artifacts`` — the ONE
         harvest both call sites run (#2268, spec 2026-09-15).
@@ -5695,6 +5699,7 @@ class ChatManager:
                 handle,
                 max_bytes=max_bytes,
                 max_files=max_files,
+                turn_id=turn_id,
             )
             return HarvestSummary(
                 session_id=session_id,
@@ -5723,8 +5728,10 @@ class ChatManager:
 
         A thin wrapper on purpose: ``harvest_session_now`` is the shared
         implementation the delete path runs too, so a fix here reaches both.
+        ``live.turn_id`` is threaded through so every file this batch writes
+        is attributed to the turn that made it (see ``harvest_session_now``).
         """
-        await self.harvest_session_now(live.chat_id)
+        await self.harvest_session_now(live.chat_id, turn_id=live.turn_id)
 
     async def _artifact_files_handle(self, live: LiveSession):
         """The sandbox file API the harvest reads ``outputs/`` through, or
