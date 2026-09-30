@@ -83,7 +83,7 @@ def test_upstream_error_echoing_the_secret_is_redacted(seeded_app, monkeypatch, 
 
 def test_edit_mode_source_id_uses_the_stored_vault_secret(seeded_app, probe, audited, monkeypatch):
     conn = get_system_db()
-    MCPSourceRepository(conn).upsert(id="stored_src", name="stored_src", transport="http", url=URL)
+    MCPSourceRepository(conn).upsert(id="stored_src", name="stored_src", transport="http", url=URL, auth_method="bearer")
     conn.close()
 
     class _Vault:
@@ -100,7 +100,7 @@ def test_edit_mode_source_id_uses_the_stored_vault_secret(seeded_app, probe, aud
 
 def _seed_stored(monkeypatch, **over):
     conn = get_system_db()
-    fields = {"id": "stored_src", "name": "stored_src", "transport": "http", "url": URL}
+    fields = {"id": "stored_src", "name": "stored_src", "transport": "http", "url": URL, "auth_method": "bearer"}
     fields.update(over)
     MCPSourceRepository(conn).upsert(**fields)
     conn.close()
@@ -150,3 +150,31 @@ def test_echoed_basic_and_base64_credentials_are_redacted(seeded_app, monkeypatc
     r = _post(seeded_app, secret_value=SECRET)
     assert r.status_code == 502
     assert basic not in r.text and plain not in r.text and SECRET not in r.text
+
+
+def test_changed_url_on_unauthenticated_connection_dials_without_credential(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch)
+    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", auth_method="none")
+    assert r.status_code == 200, r.text
+    assert probe["cred"] == (None, "none")
+
+
+def test_changed_url_on_bearer_connection_without_token_is_400(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch, auth_method="bearer")
+    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", auth_method="bearer")
+    assert r.status_code == 400
+
+
+def test_stdio_changed_auth_secret_env_does_not_get_the_stored_token(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch, transport="stdio", url=None, command="mcp-server", auth_secret_env="OLD_ENV")
+    r = _post(
+        seeded_app,
+        source_id="stored_src",
+        transport="stdio",
+        url=None,
+        command="mcp-server",
+        auth_method="bearer",
+        auth_secret_env="NEW_ENV",
+    )
+    assert r.status_code == 400
+    assert "row" not in probe

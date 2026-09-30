@@ -1774,11 +1774,23 @@ async def set_oauth_client_config(
 def _same_endpoint(row: dict, stored: dict) -> bool:
     if (row["transport"] or "") != (stored.get("transport") or ""):
         return False
+    if (row["auth_method"] or "") != (stored.get("auth_method") or ""):
+        return False
+    if (row["auth_secret_env"] or "") != (stored.get("auth_secret_env") or ""):
+        return False
     if row["transport"] == "stdio":
-        return (row["command"] or "") == (stored.get("command") or "") and list(row["args"] or []) == list(
-            stored.get("args") or []
+        return (
+            (row["command"] or "") == (stored.get("command") or "")
+            and list(row["args"] or []) == list(stored.get("args") or [])
+            and dict(row["env"] or {}) == dict(stored.get("env") or {})
         )
     return (row["url"] or "").strip() == (stored.get("url") or "").strip()
+
+
+def _needs_credential(row: dict) -> bool:
+    if (row["auth_method"] or "").lower() not in ("", "none"):
+        return True
+    return row["transport"] == "stdio" and bool(row["auth_secret_env"])
 
 
 _AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
@@ -1873,6 +1885,8 @@ async def preview_introspect_mcp_source(
     caller_user_id = user["id"]
     if payload.source_id and not payload.secret_value:
         stored = mcp_sources_repo().get(payload.source_id)
+        if stored and not _same_endpoint(row, stored) and not _needs_credential(row):
+            stored = None
         if stored:
             if not _same_endpoint(row, stored):
                 raise HTTPException(
