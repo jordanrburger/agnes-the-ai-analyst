@@ -825,17 +825,85 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
     return findings
 
 
-def check_cloud_provider_dependencies(added: dict[str, list[tuple[int, str]]]) -> list[Finding]:
+_CLOUD_MODULE_PREFIXES = (
+    "google.cloud",
+    "google.auth",
+    "google.api_core",
+    "googleapiclient",
+    "boto3",
+    "botocore",
+    "aioboto3",
+    "aiobotocore",
+    "azure",
+)
+
+
+def _parse(source: str | None) -> ast.Module | None:
+    if source is None:
+        return None
+    try:
+        return ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _first_added_line(node: ast.AST, added_linenos: set[int]) -> int | None:
+    start = getattr(node, "lineno", None)
+    if start is None:
+        return None
+    end = getattr(node, "end_lineno", None) or start
+    return next((n for n in range(start, end + 1) if n in added_linenos), None)
+
+
+def _cloud_module(name: str) -> bool:
+    return any(name == prefix or name.startswith(prefix + ".") for prefix in _CLOUD_MODULE_PREFIXES)
+
+
+def _cloud_signal(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Import):
+        return next((alias.name for alias in node.names if _cloud_module(alias.name)), None)
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        if _cloud_module(node.module):
+            return node.module
+        return next(
+            (f"{node.module}.{alias.name}" for alias in node.names if _cloud_module(f"{node.module}.{alias.name}")),
+            None,
+        )
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        endpoint = _CLOUD_ENDPOINT_RE.search(node.value)
+        return endpoint.group(0) if endpoint else None
+    return None
+
+
+def _python_cloud_signals(lines: list[tuple[int, str]], source: str | None) -> list[tuple[int, str]]:
+    tree = _parse(source)
+    if tree is None:
+        return [
+            (n, m.group(1) if m.lastindex else m.group(0))
+            for n, text in lines
+            if (m := _CLOUD_IMPORT_RE.match(text) or _CLOUD_ENDPOINT_RE.search(text))
+        ]
+    added_linenos = {n for n, _ in lines}
+    signals: dict[int, str] = {}
+    for node in ast.walk(tree):
+        signal = _cloud_signal(node)
+        if signal is None:
+            continue
+        lineno = _first_added_line(node, added_linenos)
+        if lineno is not None:
+            signals.setdefault(lineno, signal)
+    return sorted(signals.items())
+
+
+def check_cloud_provider_dependencies(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str] | None = None
+) -> list[Finding]:
     findings: list[Finding] = []
     for path, lines in added.items():
         if path == "pyproject.toml":
             signals = [(n, m.group(1)) for n, text in lines if (m := _CLOUD_PACKAGE_RE.search(text))]
         elif path.endswith(".py") and not path.startswith(_CLOUD_EXEMPT_PREFIXES) and path not in _CLOUD_SEAM_FILES:
-            signals = [
-                (n, m.group(1) if m.lastindex else m.group(0))
-                for n, text in lines
-                if (m := _CLOUD_IMPORT_RE.match(text) or _CLOUD_ENDPOINT_RE.search(text))
-            ]
+            signals = _python_cloud_signals(lines, (sources or {}).get(path))
         else:
             continue
         for lineno, signal in signals:
@@ -857,12 +925,75 @@ def check_cloud_provider_dependencies(added: dict[str, list[tuple[int, str]]]) -
     return findings
 
 
+def _is_environ(node: ast.AST) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == "environ"
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "environ"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "os"
+    )
+
+
+def _env_read_argument(node: ast.AST) -> tuple[bool, ast.AST | None]:
+    if isinstance(node, ast.Call):
+        func = node.func
+        is_read = (
+            (isinstance(func, ast.Attribute) and func.attr in {"get", "setdefault"} and _is_environ(func.value))
+            or (
+                isinstance(func, ast.Attribute)
+                and func.attr == "getenv"
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "os"
+            )
+            or (isinstance(func, ast.Name) and func.id == "getenv")
+        )
+        return is_read, (node.args[0] if is_read and node.args else None)
+    if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _is_environ(node.value):
+        return True, node.slice
+    return False, None
+
+
+def _python_env_reads(tree: ast.Module) -> list[tuple[ast.AST, str | None]]:
+    reads: list[tuple[ast.AST, str | None]] = []
+    for node in ast.walk(tree):
+        is_read, argument = _env_read_argument(node)
+        if not is_read:
+            continue
+        name = argument.value if isinstance(argument, ast.Constant) and isinstance(argument.value, str) else None
+        reads.append((node, name))
+    return reads
+
+
+def env_names_read(path: str, content: str) -> set[str]:
+    if path == ENV_TEMPLATE_PATH:
+        return {m.group(1) for line in content.splitlines() if (m := _ENV_TEMPLATE_ENTRY_RE.match(line))}
+    tree = _parse(content) if path.endswith(".py") else None
+    if tree is None:
+        return set()
+    return {name for _, name in _python_env_reads(tree) if name is not None}
+
+
 def _env_read_names(text: str) -> list[str | None]:
     names: list[str | None] = []
     for match in [*_ENV_CALL_RE.finditer(text), *_ENV_SUBSCRIPT_RE.finditer(text)]:
         literal = _ENV_LITERAL_RE.match(match.group(1).strip())
         names.append(literal.group(1) if literal else None)
     return names
+
+
+def _added_env_reads(lines: list[tuple[int, str]], source: str | None) -> list[tuple[int, str | None]]:
+    tree = _parse(source)
+    if tree is None:
+        return [(n, name) for n, text in lines for name in _env_read_names(text)]
+    added_linenos = {n for n, _ in lines}
+    reads: list[tuple[int, str | None]] = []
+    for node, name in _python_env_reads(tree):
+        lineno = _first_added_line(node, added_linenos)
+        if lineno is not None:
+            reads.append((lineno, name))
+    return sorted(reads, key=lambda read: read[0])
 
 
 def _env_finding(path: str, lineno: int, name: str | None) -> Finding:
@@ -882,7 +1013,11 @@ def _env_finding(path: str, lineno: int, name: str | None) -> Finding:
     )
 
 
-def check_new_env_reads(added: dict[str, list[tuple[int, str]]], is_existing: Callable[[str], bool]) -> list[Finding]:
+def check_new_env_reads(
+    added: dict[str, list[tuple[int, str]]],
+    is_existing: Callable[[str], bool],
+    sources: dict[str, str] | None = None,
+) -> list[Finding]:
     findings: list[Finding] = []
     for path, lines in added.items():
         if path == ENV_TEMPLATE_PATH:
@@ -893,11 +1028,10 @@ def check_new_env_reads(added: dict[str, list[tuple[int, str]]], is_existing: Ca
             continue
         if not path.endswith(".py") or not path.startswith(_ENV_READ_PREFIXES):
             continue
-        for lineno, text in lines:
-            for name in _env_read_names(text):
-                if name is not None and (name in TIER_ZERO_ENV or is_existing(name)):
-                    continue
-                findings.append(_env_finding(path, lineno, name))
+        for lineno, name in _added_env_reads(lines, (sources or {}).get(path)):
+            if name is not None and (name in TIER_ZERO_ENV or is_existing(name)):
+                continue
+            findings.append(_env_finding(path, lineno, name))
     return findings
 
 
@@ -988,7 +1122,8 @@ def _env_name_exists_at(base: str) -> Callable[[str], bool]:
                 "cli",
                 "config",
             )
-            cache[name] = bool(hits.strip())
+            paths = [line.split(":", 1)[1] for line in hits.splitlines() if ":" in line]
+            cache[name] = any(name in env_names_read(path, _git_or_empty("show", f"{base}:{path}")) for path in paths)
         return cache[name]
 
     return exists
@@ -1012,8 +1147,8 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     order = {BLOCKING: 0, WARN: 1}
     agent_rule_findings = [
         *check_code_comments(added, sources),
-        *check_cloud_provider_dependencies(added),
-        *check_new_env_reads(added, _env_name_exists_at(base)),
+        *check_cloud_provider_dependencies(added, sources),
+        *check_new_env_reads(added, _env_name_exists_at(base), sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))

@@ -11,6 +11,7 @@ from scripts.verify_syncmap import (
     check_cloud_provider_dependencies,
     check_code_comments,
     check_new_env_reads,
+    env_names_read,
 )
 
 
@@ -245,3 +246,64 @@ def test_warning_renders_as_a_github_annotation():
 def test_blocking_finding_renders_as_an_error_annotation():
     finding = Finding(file="a.py", line=1, severity=BLOCKING, rule="r", message="100% wrong", mirror="m")
     assert finding.annotation() == "::error file=a.py,line=1,title=r::100%25 wrong%0Amirror: m"
+
+
+def test_multiline_environment_read_reports_the_added_argument_line():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    "AGNES_NEW_SETTING",\n)\n', added=[2])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [(f.line, "AGNES_NEW_SETTING" in f.message) for f in findings] == [(2, True)]
+
+
+def test_multiline_read_of_a_tier_zero_value_is_not_reported_as_computed():
+    added, sources = _py("app/main.py", 'url = os.environ.get(\n    "DATABASE_URL",\n    "",\n)\n')
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '# Avoid os.getenv("AGNES_NEW_SETTING"); use get_value instead\nx = 1\n',
+        "HELP = \"set os.environ['AGNES_NEW_SETTING'] before start\"\n",
+    ],
+)
+def test_environment_reads_in_comments_and_strings_are_not_reads(source: str):
+    added, sources = _py("src/foo.py", source)
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_names_read_counts_actual_reads_not_mentions():
+    source = '# AGNES_LATER will be introduced\nLABEL = "AGNES_LATER"\nx = os.getenv("AGNES_REAL")\n'
+    assert env_names_read("src/foo.py", source) == {"AGNES_REAL"}
+
+
+def test_names_read_in_the_env_template_are_its_entries():
+    assert env_names_read("config/.env.template", "JIRA_TOKEN=\n# SLACK_TOKEN=\nsee AGNES_X docs\n") == {
+        "JIRA_TOKEN",
+        "SLACK_TOKEN",
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "signal"),
+    [
+        ("import os, boto3\n", "boto3"),
+        ("from google import cloud\n", "google.cloud"),
+        ("from azure.storage import blob\n", "azure.storage"),
+        ('URL = f"http://metadata.google.internal/{path}"\n', "metadata.google.internal"),
+    ],
+)
+def test_cloud_imports_are_read_from_the_syntax_tree(source: str, signal: str):
+    added, sources = _py("src/foo.py", source)
+    findings = check_cloud_provider_dependencies(added, sources=sources)
+    assert len(findings) == 1
+    assert signal in findings[0].message
+
+
+def test_cloud_names_in_comments_are_not_dependencies():
+    added, sources = _py("src/foo.py", "# boto3 is not used here; see metadata.google.internal notes\nx = 1\n")
+    assert check_cloud_provider_dependencies(added, sources=sources) == []
+
+
+def test_multiline_cloud_import_reports_the_added_line():
+    added, sources = _py("src/foo.py", "from google.cloud import (\n    storage,\n)\n", added=[2])
+    assert [f.line for f in check_cloud_provider_dependencies(added, sources=sources)] == [2]
