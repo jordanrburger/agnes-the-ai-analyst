@@ -29,21 +29,31 @@ def scrub_group_from_connections(group_id: str, *, actor_id: str | None = None) 
     repo = source_connections_repo()
     changed: list[str] = []
     for connection in repo.list("sharepoint"):
-        config = connection.get("config") or {}
-        mapping = config.get("acl_site_group_map")
-        scrubbed = scrub_group_id(mapping, group_id)
-        if scrubbed is None:
+        connection_id = connection["id"]
+        site_groups_changed = 0
+
+        def transform(mapping: Any) -> dict[str, list[str]] | None:
+            nonlocal site_groups_changed
+            scrubbed = scrub_group_id(mapping, group_id)
+            if scrubbed is not None:
+                site_groups_changed = sum(1 for ids in mapping.values() if isinstance(ids, list) and group_id in ids)
+            return scrubbed
+
+        try:
+            updated = repo.config_transform_key(connection_id, "acl_site_group_map", transform)
+        except Exception:
+            logger.exception(
+                "could not scrub deleted group %s from the site-group map of connection %s", group_id, connection_id
+            )
             continue
-        repo.config_patch(connection["id"], {"acl_site_group_map": scrubbed})
-        changed.append(connection["id"])
+        if updated is None:
+            continue
+        changed.append(connection_id)
         log_safe(
             user_id=actor_id,
             action="sharepoint_connection.acl_site_group_map_scrubbed",
-            resource=f"source_connection:{connection['id']}",
-            params={
-                "group_id": group_id,
-                "site_groups_changed": sum(1 for ids in mapping.values() if isinstance(ids, list) and group_id in ids),
-            },
+            resource=f"source_connection:{connection_id}",
+            params={"group_id": group_id, "site_groups_changed": site_groups_changed},
             result="success",
         )
     return changed

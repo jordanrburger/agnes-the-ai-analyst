@@ -5323,6 +5323,32 @@ class TestAclSiteGroupMapScrubOnGroupDelete:
         assert scrubbed[0]["resource"] == f"source_connection:{conn_id}"
         assert _audit_params(scrubbed[0]) == {"group_id": gone, "site_groups_changed": 1}
 
+    def test_one_connection_failing_to_scrub_does_not_stop_the_others(self, seeded_app, monkeypatch):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        first = _create_connection(c, token, name="scrub-iso-first")
+        second = _create_connection(c, token, name="scrub-iso-second")
+        gone = self._make_group(c, token, "scrub-iso-gone")
+        self._set_map(c, token, first, {"Owners": [gone]})
+        self._set_map(c, token, second, {"Owners": [gone]})
+
+        repo_cls = type(source_connections_repo())
+        real = repo_cls.config_transform_key
+
+        def _flaky(self_, connection_id, key, transform):
+            if connection_id == first:
+                raise RuntimeError("boom")
+            return real(self_, connection_id, key, transform)
+
+        monkeypatch.setattr(repo_cls, "config_transform_key", _flaky)
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(first) == {"Owners": [gone]}
+        assert self._map(second) == {}
+
     def test_a_failing_scrub_never_fails_the_delete(self, seeded_app, monkeypatch):
         from connectors.sharepoint import site_group_map
 
