@@ -59,7 +59,10 @@ flip is what turns them on for a page.
    (`tests/test_spa_role_parity.py`, every legacy role × anonymous against the
    `/_legacy` twin), so land it only with the `frontend-gates` workflow green
    on the flipped entry. Re-point the server-rendered assertions in the page
-   test to `/_legacy<path>` and add a shell test in the same change. The pixel
+   test to `/_legacy<path>` and add a shell test in the same change, and
+   register the pair in `web/mirrors.json` (both heads' files, and every route
+   stylesheet under `shared` with a note — `.claude/rules/frontend-mirrors.md`;
+   `tests/test_frontend_mirrors.py` fails a flip without it). The pixel
    diff (`gates:parity`'s "legacy" mode) is advisory only now — a review aid
    attached to the PR, not a gate — because a deliberate visual rewrite is
    expected to diff in pixels; structural parity plus the a11y twin audit are

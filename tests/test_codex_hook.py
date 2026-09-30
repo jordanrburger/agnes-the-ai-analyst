@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import random
+import shutil
 import subprocess
 import sys
 
@@ -270,6 +271,26 @@ def test_pack_invariants_hold_on_seeded_random_inputs():
             assert packed == "\n\n".join(messages)
         elif budget >= 40:
             assert packed
+
+
+def test_post_tool_use_adds_the_mirror_notice_for_a_mirrored_file(tmp_path):
+    root = _quality_root(tmp_path)
+    shutil.copy(REPO_ROOT / "scripts" / "frontend_mirror_notice.py", tmp_path / "scripts")
+    (tmp_path / "web").mkdir()
+    mirror = {
+        "path": "/admin/a",
+        "legacy": "/_legacy/admin/a",
+        "flipped": "2026-09-30",
+        "jinja": ["a.py"],
+        "react": ["web/src/routes/admin/a.tsx"],
+        "shared": [],
+    }
+    (tmp_path / "web" / "mirrors.json").write_text(json.dumps({"mirrors": [mirror]}))
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py\n*** Update File: b.py"}}
+    code, message = codex_hook.post_tool_use(payload, root, _fixed(0))
+    assert code == 0
+    assert message.startswith("`a.py` is the Jinja head of `/admin/a`")
+    assert "b.py" not in message
 
 
 def test_post_tool_use_skips_missing_quality_script(tmp_path):

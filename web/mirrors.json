@@ -1,0 +1,89 @@
+{
+  "mirrors": [
+    {
+      "path": "/admin/data-packages/{package_id}",
+      "legacy": "/_legacy/admin/data-packages/{package_id}",
+      "flipped": "2026-09-25",
+      "jinja": ["app/web/templates/admin_package_detail.html"],
+      "react": ["web/src/routes/admin/data-packages/$package_id.tsx", "web/src/features/data-package-detail"],
+      "shared": [
+        {
+          "path": "app/web/static/css/section_card.css",
+          "note": "Section card styles; other Jinja pages load it too."
+        },
+        {
+          "path": "app/web/static/css/admin_package_detail.css",
+          "note": "Page CSS both heads load."
+        }
+      ]
+    },
+    {
+      "path": "/admin/data-packages",
+      "legacy": "/_legacy/admin/data-packages",
+      "flipped": "2026-09-29",
+      "jinja": ["app/web/templates/admin_data_packages.html", "app/web/static/js/filter_toolbar.js"],
+      "react": ["web/src/routes/admin/data-packages/index.tsx", "web/src/features/data-packages-index"],
+      "shared": [
+        {
+          "path": "app/web/static/css/filter_toolbar.css",
+          "note": "Filter bar and card grid; other Jinja pages load it too."
+        },
+        {
+          "path": "app/web/static/css/catalog_card.css",
+          "note": "Package card styles; the catalog pages load it too."
+        },
+        {
+          "path": "app/web/static/css/admin_data_packages.css",
+          "note": "Page CSS both heads load."
+        }
+      ]
+    },
+    {
+      "path": "/admin/mcp-sources",
+      "legacy": "/_legacy/admin/mcp-sources",
+      "flipped": "2026-09-29",
+      "jinja": ["app/web/templates/admin_mcp_sources.html"],
+      "react": ["web/src/routes/admin/mcp-sources.tsx", "web/src/features/mcp-sources"],
+      "shared": [
+        {
+          "path": "app/web/static/css/icon_btn.css",
+          "note": "Row icon buttons; other Jinja pages load it too."
+        },
+        {
+          "path": "app/web/static/css/admin_mcp_sources.css",
+          "note": "Page CSS both heads load."
+        }
+      ]
+    },
+    {
+      "path": "/admin/knowledge-digests",
+      "legacy": "/_legacy/admin/knowledge-digests",
+      "flipped": "2026-09-30",
+      "jinja": ["app/web/templates/admin_knowledge_digests.html"],
+      "react": ["web/src/routes/admin/knowledge-digests.tsx", "web/src/features/knowledge-digests"],
+      "shared": [
+        {
+          "path": "app/web/static/css/icon_btn.css",
+          "note": "Row icon buttons; other Jinja pages load it too."
+        },
+        {
+          "path": "app/web/static/css/knowledge_digests.css",
+          "note": "Page CSS both heads load."
+        }
+      ]
+    },
+    {
+      "path": "/admin/store/lint",
+      "legacy": "/_legacy/admin/store/lint",
+      "flipped": "2026-09-30",
+      "jinja": ["app/web/templates/admin_store_lint.html", "app/web/static/js/admin_store_lint.js"],
+      "react": ["web/src/routes/admin/store/lint.tsx", "web/src/features/store-lint"],
+      "shared": [
+        {
+          "path": "app/web/static/css/admin_store_lint.css",
+          "note": "Page CSS both heads load."
+        }
+      ]
+    }
+  ]
+}

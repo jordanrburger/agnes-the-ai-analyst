@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 
 _PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
+MIRROR_NOTICE_SCRIPT = os.path.join("scripts", "frontend_mirror_notice.py")
 RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
@@ -75,6 +77,18 @@ def run_quality(script: str, file_path: str) -> subprocess.CompletedProcess:
     )
 
 
+def mirror_notice(path: str, root: str) -> str:
+    script = os.path.join(root, MIRROR_NOTICE_SCRIPT)
+    if not os.path.isfile(script):
+        return ""
+    spec = importlib.util.spec_from_file_location("frontend_mirror_notice", script)
+    if spec is None or spec.loader is None:
+        return ""
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.notice_for(path, Path(root))
+
+
 def _output_of(result: subprocess.CompletedProcess) -> str:
     return "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
 
@@ -123,6 +137,9 @@ def post_tool_use(
         message = _output_of(result)
         if message:
             (failures if result.returncode else advisories).append(message)
+        notice = mirror_notice(path, root)
+        if notice:
+            advisories.append(notice)
         if result.returncode == 2:
             code = 2
         elif result.returncode != 0 and code == 0:
