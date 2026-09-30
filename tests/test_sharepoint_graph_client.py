@@ -1199,6 +1199,7 @@ class TestSearchDocumentCountRegion:
     @pytest.fixture(autouse=True)
     def _fresh_region_cache(self, monkeypatch):
         monkeypatch.setattr(gc, "_SEARCH_REGIONS_BY_TENANT", {})
+        monkeypatch.setattr(gc, "_REGION_DISCOVERIES", {})
 
     def test_retries_with_the_region_graph_names(self, monkeypatch):
         regions: List[str] = []
@@ -1363,3 +1364,64 @@ class TestSearchDocumentCountRegion:
         assert totals == [3] * 8
         assert regions.count("NAM") == 1
         assert regions.count("EUR") == 8
+        assert gc._REGION_DISCOVERIES == {}
+
+    def test_a_failed_discovery_releases_its_waiters_to_run_concurrently(self, monkeypatch):
+        """While Graph is failing, the first cold count's failure must not be
+        replayed one waiter at a time (eight serial 20s timeouts would overrun
+        the planner's search budget): once discovery ends, learned or not,
+        the waiters proceed together."""
+        in_flight = 0
+        peak = 0
+        calls: List[str] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal in_flight, peak
+            calls.append(json.loads(request.content)["requests"][0]["region"])
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            return httpx.Response(503, text="unavailable")
+
+        _install_transport(monkeypatch, handler)
+        token = _tenant_token("t-outage")
+
+        async def _eight():
+            return await asyncio.gather(
+                *(gc.search_document_count(token, f"https://example.sharepoint.com/sites/s/F{i}") for i in range(8))
+            )
+
+        assert asyncio.run(_eight()) == [0] * 8
+        assert len(calls) == 8
+        assert peak == 7  # the discoverer alone, then its seven waiters together
+        assert gc._REGION_DISCOVERIES == {}
+
+    def test_no_event_loop_outlives_its_discovery(self, monkeypatch):
+        """A worker runs every crawl in a fresh ``asyncio.run`` loop; the
+        discovery bookkeeping must not keep a closed loop reachable."""
+        import gc as garbage
+        import weakref as wr
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            await asyncio.sleep(0.005)
+            if region != "EUR":
+                return _region_rejection("EUR")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 1}]}]})
+
+        _install_transport(monkeypatch, handler)
+        loops = []
+
+        async def _cold_counts(tenant: str):
+            loops.append(wr.ref(asyncio.get_running_loop()))
+            token = _tenant_token(tenant)
+            await asyncio.gather(
+                *(gc.search_document_count(token, f"https://example.sharepoint.com/sites/s/F{i}") for i in range(4))
+            )
+
+        asyncio.run(_cold_counts("t-a"))
+        asyncio.run(_cold_counts("t-b"))
+        garbage.collect()
+        assert gc._REGION_DISCOVERIES == {}
+        assert [ref() for ref in loops] == [None, None]
