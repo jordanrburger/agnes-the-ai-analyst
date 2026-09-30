@@ -45,7 +45,8 @@
       "title": "Studio suggestions",
       "chrome": "admin",
       "guard": "studio",
-      "admin": true
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
     }
   ]
 }
