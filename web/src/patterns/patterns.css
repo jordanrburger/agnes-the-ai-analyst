@@ -230,3 +230,9 @@
   color: #fff;
   border-color: var(--ds-primary);
 }
+
+/* The plain header is `display: block`, so an `actions` slot stacks under the
+   subtitle and inherits no gap from the `.page-header` flex rule. */
+.page-header--plain .page-header__actions {
+  margin-top: 16px;
+}

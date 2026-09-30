@@ -47,6 +47,14 @@
       "guard": "studio",
       "admin": true,
       "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
+    },
+    {
+      "path": "/admin/store/lint",
+      "spa": true,
+      "title": "Store lint",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_lint.css"]
     }
   ]
 }

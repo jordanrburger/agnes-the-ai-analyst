@@ -30879,6 +30879,41 @@ export interface components {
             force: boolean;
         };
         /**
+         * LintAuditResult
+         * @description ``POST /lint-audit``'s three possible shapes, unioned: the self-guard
+         *     skip (``skipped`` + ``last_run``), the normal completed run, and the
+         *     failed-to-list-skills branch (adds ``error``, counts all zero).
+         */
+        LintAuditResult: {
+            /**
+             * Entities Linted
+             * @default 0
+             */
+            entities_linted: number;
+            /**
+             * Entities Skipped
+             * @default 0
+             */
+            entities_skipped: number;
+            /** Error */
+            error?: string | null;
+            /**
+             * Findings Count
+             * @default 0
+             */
+            findings_count: number;
+            last_run?: components["schemas"]["LintRun"] | null;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Skipped
+             * @default false
+             */
+            skipped: boolean;
+            /** Trigger */
+            trigger?: string | null;
+        };
+        /**
          * LintDismissBody
          * @description Body for ``POST /lint-dismiss``.
          */
@@ -30887,6 +30922,92 @@ export interface components {
             entity_id: string;
             /** Rule Id */
             rule_id: string;
+        };
+        /** LintDismissResult */
+        LintDismissResult: {
+            /** Dismissed */
+            dismissed: boolean;
+        };
+        /**
+         * LintFinding
+         * @description One ``store_lint_findings`` row, enriched with the entity's name and
+         *     type so a caller (the React admin page, ``agnes admin store lint-findings``,
+         *     the MCP tool) never has to look the entity up separately — the legacy
+         *     Jinja route (``app/web/router.py::store_lint_admin_page``) already did
+         *     this join server-side before rendering, this just moves it into the API
+         *     response instead of leaving it Jinja-only.
+         */
+        LintFinding: {
+            /**
+             * Content Hash
+             * @default
+             */
+            content_hash: string;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Doc Url
+             * @default
+             */
+            doc_url: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Entity Name */
+            entity_name: string;
+            /** Entity Type */
+            entity_type: string;
+            /**
+             * Evidence
+             * @default {}
+             */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            /** Rule Id */
+            rule_id: string;
+            /** Run Id */
+            run_id: string;
+            /** Severity */
+            severity: string;
+        };
+        /** LintFindingsResponse */
+        LintFindingsResponse: {
+            /** Findings */
+            findings: components["schemas"]["LintFinding"][];
+            last_run?: components["schemas"]["LintRun"] | null;
+        };
+        /** LintRun */
+        LintRun: {
+            /**
+             * Entities Linted
+             * @default 0
+             */
+            entities_linted: number;
+            /**
+             * Entities Skipped
+             * @default 0
+             */
+            entities_skipped: number;
+            /**
+             * Findings Count
+             * @default 0
+             */
+            findings_count: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Trigger */
+            trigger: string;
         };
         /** LocalMdRequest */
         LocalMdRequest: {
@@ -54015,9 +54136,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LintAuditResult"];
                 };
             };
             /** @description Not authenticated */
@@ -54066,9 +54185,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LintDismissResult"];
                 };
             };
             /** @description Not authenticated */
@@ -54115,9 +54232,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["LintFindingsResponse"];
                 };
             };
             /** @description Not authenticated */

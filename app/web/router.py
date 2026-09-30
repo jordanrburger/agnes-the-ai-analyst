@@ -6602,6 +6602,17 @@ async def me_issues_page(
     )
 
 
+#
+# /admin/store/lint itself is flipped to the React shell (web/spa-routes.json,
+# "spa": true); ``spa_router`` is registered before ``web_router`` (app/main.py)
+# so it wins that path and this Jinja handler now only actually answers at
+# /_legacy/admin/store/lint, the parity gates' reference rendering — same
+# pattern as admin_mcp_sources_page above.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/lint",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/lint", response_class=HTMLResponse)
 async def store_lint_admin_page(
     request: Request,
