@@ -308,6 +308,18 @@ describe('ExclusiveFacetFilter', () => {
     expect(pending).toHaveAttribute('tabIndex', '0')
   })
 
+  it('reports the fallback to the parent, so the value matches the shown tab', () => {
+    const onChange = vi.fn()
+    render(<ExclusiveFacetFilter facet={facet} value="archived" onChange={onChange} />)
+    expect(onChange).toHaveBeenCalledWith('pending')
+  })
+
+  it('does not report anything while the value is a valid option', () => {
+    const onChange = vi.fn()
+    render(<ExclusiveFacetFilter facet={facet} value="approved" onChange={onChange} />)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('switches selection on click', () => {
     render(<Harness />)
     fireEvent.click(screen.getByRole('tab', { name: 'Approved' }))

@@ -481,12 +481,17 @@ export function ExclusiveFacetFilter({
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
   // An unset or stale `value` (a restored choice whose option is gone) still
   // shows one selected, tabbable option: the facet's default, else the first.
+  // The fallback is reported back through `onChange`, so a parent that loads
+  // rows by `value` loads the option the tab shows, not the stale one.
   const has = (v: string) => facet.options.some((o) => o.value === v)
   const current = has(value)
     ? value
     : has(facet.defaultValue)
       ? facet.defaultValue
       : facet.options[0]?.value
+  useEffect(() => {
+    if (current !== undefined && current !== value) onChange(current)
+  }, [current, value, onChange])
 
   const selectAt = (index: number) => {
     const n = facet.options.length
