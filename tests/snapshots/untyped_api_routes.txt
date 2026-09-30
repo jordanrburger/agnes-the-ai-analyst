@@ -104,7 +104,6 @@ GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
 GET /api/admin/sso/config
 GET /api/admin/sso/identities
-GET /api/admin/store/lint-findings
 GET /api/admin/store/submissions
 GET /api/admin/store/submissions/{submission_id}
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
@@ -380,8 +379,6 @@ POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
 POST /api/admin/source-connections/{connection_id}/test
 POST /api/admin/sso/test-config
-POST /api/admin/store/lint-audit
-POST /api/admin/store/lint-dismiss
 POST /api/admin/store/submissions/{submission_id}/override
 POST /api/admin/store/submissions/{submission_id}/rescan
 POST /api/admin/store/submissions/{submission_id}/retry
