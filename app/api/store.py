@@ -34,7 +34,6 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 import duckdb
 from fastapi import (
@@ -83,6 +82,7 @@ from src.repositories.store_submissions import (
 )
 from src.store_categories import STORE_CATEGORIES, normalize_category
 from src.store_guardrails import InlineResult, run_inline_checks, run_llm_review
+from src.store_guardrails._frontmatter import match_frontmatter
 from src.store_guardrails.runner import (
     default_api_key_loader,
     default_model_loader,
@@ -93,6 +93,7 @@ from src.store_naming import (
     suffixed_name,
 )
 from src.store_purge import purge_entity_records
+from src.url_safety import EXTERNAL_HTTP, UrlReason, classify
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/store", tags=["store"])
@@ -118,9 +119,6 @@ _PUBLISHER_FACETS = {"organization", "me", "other_users"}
 _VERIFICATION_FACETS = {"verified", "unverified"}
 _UNVERIFIED_STATES = ["none", "requested", "changes_requested"]
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
-_ALLOWED_VIDEO_SCHEMES = {"http", "https"}
-
 # Cap on uncompressed total size of an uploaded ZIP. The compressed-side cap
 # is MAX_ZIP_SIZE; an attacker could craft a 50 MB ZIP that decompresses to
 # >>10 GB and DOS the host disk via _safe_zip_extract. We sum infolist()
@@ -181,16 +179,21 @@ def _validate_video_url(value: str | None) -> str | None:
     would execute in the viewer's session if rendered inside an ``href``.
     Jinja2 autoescape only HTML-escapes characters; it does not block URI
     schemes inside attribute values.
+
+    Uses :data:`~src.url_safety.EXTERNAL_HTTP` (#2664) — which closes a
+    latent gap this check used to carry: it checked ``parsed.netloc``
+    (truthy even for an authority that names no real host, e.g.
+    ``https://user:pw@/x``) rather than ``parsed.hostname``, the same
+    class of hole #2549 already fixed in ``src/data_apps/external_url.py``.
     """
     if value is None:
         return None
-    s = value.strip()
-    if not s:
+    result = classify(value, EXTERNAL_HTTP)
+    if result.reason is UrlReason.EMPTY:
         return None
-    parsed = urlparse(s)
-    if parsed.scheme.lower() not in _ALLOWED_VIDEO_SCHEMES or not parsed.netloc:
+    if not result.ok:
         raise HTTPException(status_code=400, detail="invalid_video_url")
-    return s
+    return result.value
 
 
 # ---------------------------------------------------------------------------
@@ -1218,11 +1221,12 @@ def _set_frontmatter_name(text: str, new_name: str) -> str:
     the document has frontmatter without a ``name`` key. If there is no
     frontmatter at all, prepend a minimal block.
     """
-    m = _FRONTMATTER_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         return f"---\nname: {new_name}\n---\n\n{text}"
 
-    body = m.group(1)
+    body_start, body_end, match_end = m
+    body = text[body_start:body_end]
     new_body_lines: list[str] = []
     found = False
     for line in body.splitlines():
@@ -1234,7 +1238,7 @@ def _set_frontmatter_name(text: str, new_name: str) -> str:
     if not found:
         new_body_lines.insert(0, f"name: {new_name}")
     new_body = "\n".join(new_body_lines)
-    return f"---\n{new_body}\n---" + text[m.end() :]
+    return f"---\n{new_body}\n---" + text[match_end:]
 
 
 def _is_junk_path(root: Path, p: Path) -> bool:
@@ -2573,7 +2577,7 @@ async def create_entity_from_markdown(
     # position 0, no lstrip) so leading whitespace before `---` doesn't
     # cause the real frontmatter to be shadowed by a synthesized one.
     text = body.skill_md.lstrip()
-    if not _FRONTMATTER_RE.match(text):
+    if not match_frontmatter(text):
         import yaml
 
         fm = yaml.safe_dump(
@@ -2779,7 +2783,7 @@ async def update_entity_from_markdown(
     # when the author's text does not already carry it, anchored the way
     # parse_frontmatter anchors.
     text = body.skill_md.lstrip()
-    if not _FRONTMATTER_RE.match(text):
+    if not match_frontmatter(text):
         import yaml
 
         fm = yaml.safe_dump(

@@ -416,6 +416,7 @@ def test_lockable_paths_cover_every_credential_endpoint_from_2515():
             ("data_source", "keboola", "stack_url"),
             ("data_source", "databricks", "host"),
             ("support", "intake_url"),
+            ("observability", "otlp", "endpoint"),
         }
     )
 

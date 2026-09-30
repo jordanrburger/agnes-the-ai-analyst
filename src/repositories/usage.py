@@ -1810,18 +1810,44 @@ class UsageRepository:
             return None
         return {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
 
-    def delete_older_than(self, days: int) -> int:
-        """Retention prune — DELETE events older than now - days."""
+    def delete_older_than(self, days: int, *, limit: int | None = None) -> int:
+        """Retention prune — DELETE events older than now - days.
+
+        ``limit`` bounds how many rows this ONE call deletes, oldest first (``None`` = every
+        expired row). Callers on this backend pass one because duckdb 1.5.2 aborts the whole
+        process at the next checkpoint when a single DELETE (nearly) empties a large
+        ``usage_events`` table (six secondary indexes; measured: leaving 0 or 1 of 300,000 rows
+        crashed 3 of 3, leaving 100 or more did not, and emptying a table of up to 150,000 rows
+        did not), so a bounded call keeps a big backlog off that path and the backlog drains
+        over successive calls. Postgres has no such limit.
+        """
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be at least 1, or None for no limit")
         # DuckDB DELETE without RETURNING reports rowcount = -1, so count the
         # RETURNING rows instead (matches reset_all / the other delete methods).
-        rows = self.conn.execute(
-            """
-            DELETE FROM usage_events
-            WHERE occurred_at < (CURRENT_TIMESTAMP - INTERVAL (?) DAY)
-            RETURNING 1
-            """,
-            [days],
-        ).fetchall()
+        if limit is None:
+            rows = self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE occurred_at < (CURRENT_TIMESTAMP - INTERVAL (?) DAY)
+                RETURNING 1
+                """,
+                [days],
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE id IN (
+                    SELECT id FROM usage_events
+                    WHERE occurred_at < (CURRENT_TIMESTAMP - INTERVAL (?) DAY)
+                    ORDER BY occurred_at, id
+                    LIMIT ?
+                )
+                RETURNING 1
+                """,
+                [days, limit],
+            ).fetchall()
         return len(rows)
 
     def count_events(self) -> int:

@@ -58,9 +58,64 @@ _SKIP_EXTENSIONS = {
 # Cap per file so a 50 MB README full of `eval(` doesn't OOM the worker.
 _MAX_FILE_BYTES = 256 * 1024
 
-# Strip Jinja-style placeholders before scanning. A finding inside
-# `{{ASANA_PROJECT}}` is not a real exec call.
-_TEMPLATE_RE = re.compile(r"\{\{[^}]*\}\}")
+def _strip_template_placeholders(line: str) -> str:
+    """``line`` with every ``{{...}}`` Jinja-style placeholder removed.
+
+    A finding inside ``{{ASANA_PROJECT}}`` is not a real exec call, so this
+    runs before every rule below sees the line.
+
+    Replaces ``_TEMPLATE_RE = re.compile(r"\\{\\{[^}]*\\}\\}")``, applied via
+    ``.sub("", raw_line)``. ``[^}]*`` alone has no internal ambiguity — it can
+    only stop at the first ``}``, deterministically — but ``.sub()`` retries
+    that whole cost at EVERY ``{{`` it finds, and a line dense with unclosed
+    ``{{`` runs (an attacker's bundle, or just unbalanced braces in a config
+    snippet) supplies plenty of them: a real 256 KiB line (this module's own
+    per-file cap) built from repeated ``{{a`` took just over 7 seconds. ``re``
+    holds the GIL for the whole call.
+
+    Rewritten as one linear pass. The `{{` openers found below are strictly
+    increasing (`pos` only grows), so the position each one's closing-`}`
+    search must start from is strictly increasing too — a single forward-only
+    cursor resolves every opener in amortized O(1) instead of re-scanning the
+    remaining line, with no per-character lookup structure: an earlier draft
+    (same finding as the sibling fix in `content_check.py`) precomputed one
+    array entry per character, which is
+    O(n) memory beyond the output regardless of content — for a template-free
+    256 KiB file at this module's own per-file cap, over 2 MB wasted on every
+    line of every file in every uploaded bundle.
+    """
+    n = len(line)
+    # The most recent `str.find("}", ...)` result: `None` before the first
+    # search, `-1` once a search finds no `}` at all from some point on (and
+    # every later opener's search-start is at or past that point, so it never
+    # will either), else the position found.
+    close_pos: int | None = None
+    out: list[str] = []
+    pos = 0
+    while True:
+        i = line.find("{{", pos)
+        if i == -1:
+            out.append(line[pos:])
+            break
+        search_from = i + 2
+        if close_pos != -1 and (close_pos is None or close_pos < search_from):
+            close_pos = line.find("}", search_from)
+        if (
+            close_pos is not None
+            and close_pos != -1
+            and close_pos + 1 < n
+            and line[close_pos] == "}"
+            and line[close_pos + 1] == "}"
+        ):
+            out.append(line[pos:i])
+            pos = close_pos + 2
+        else:
+            # Not a placeholder — keep scanning one character later so an
+            # overlapping `{{` (`{{{x}}`) still gets a chance, mirroring
+            # where `.sub()` would retry next.
+            out.append(line[pos : i + 1])
+            pos = i + 1
+    return "".join(out)
 
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
@@ -169,7 +224,7 @@ def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
 
         rel = path.relative_to(plugin_dir).as_posix()
         for lineno, raw_line in enumerate(text.splitlines(), start=1):
-            stripped = _TEMPLATE_RE.sub("", raw_line)  # template-aware
+            stripped = _strip_template_placeholders(raw_line)  # template-aware
             for severity, category, regex, reason in _RULES:
                 if regex.search(stripped):
                     findings.append({

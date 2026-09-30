@@ -147,6 +147,23 @@ class Artifact(Base):
     expiry_remind_editors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     expiry_reminder_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     expiry_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # -- migration 0170 -- "Ask Agnes" companion chat settings (spec §5.2):
+    # ``chat_enabled`` is the per-artifact opt-in (behind the instance switch
+    # ``artifacts.chat.enabled``); ``chat_agent_id`` optionally pins an agent
+    # the SETTING user owns, FK-less like ``expiry_reminder_agent_id`` and
+    # cleared by the agent-delete cascade rather than a constraint.
+    chat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    chat_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- migration 0173 -- per-item reader-menu deny-list (``src/artifacts/
+    # reader_menu.py``): the item keys the author hides. Empty list (the
+    # default) is today's full menu. Hiding a shortcut is discoverability,
+    # never access control.
+    reader_menu_hidden: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    # -- migration 0176 -- an Editor's suggested questions for the companion
+    # chat (issue #2983): a JSON list of short strings, NULL when none.
+    # Validated by ``ArtifactsService.update_settings``, offered as one-click
+    # chips on the Ask page and in a Discuss conversation.
+    chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

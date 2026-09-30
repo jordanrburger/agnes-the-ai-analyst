@@ -35,6 +35,7 @@
 {# The builder workspace: two panes, the shell header, the full-bleed
    breakout. Shared with the other builders — see builder.css. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# The Add-data wizard's own styles. Of the 144 classes that drawer uses, 118
    were defined only inside admin_data_sources.html, so without this it
    arrives here as unstyled markup. #}
@@ -60,6 +61,8 @@
 {% block scripts %}
 {# Not deferred: the builder mounts on boot, so BuilderShell has to exist
    before the script below runs. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 {# The category picker initialises itself from this; without it the drawer
    renders the branded dropdown's markup with nothing driving it. #}

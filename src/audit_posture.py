@@ -158,6 +158,13 @@ POSTURE: dict[str, str] = {
     # whether a job was actually force-finalized — more than the fallback
     # middleware could say (it never sees the response body's job details).
     "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel": "sharepoint_extraction_run.cancel",
+    # -- app.api.admin_processes (spec 2026-09-29) ------------------------------
+    # The handler writes its OWN row (log_safe) with the target, lane, the new
+    # request id and whether the serving process is itself a target.
+    "POST /api/admin/processes/restart": "process.restart.request",
+    # The scheduler's answer; the fallback middleware emits it with the
+    # request id from the path. App processes ack in the row directly.
+    "POST /api/admin/processes/restarts/{request_id}/ack": "process.restart.ack",
     # Per-connection override for extraction.facts.retry_mode (cost-levers
     # task, lever A). The handler writes its OWN row (log_safe) carrying the
     # requested value, the resolved value and its source — more than the
@@ -341,6 +348,8 @@ POSTURE: dict[str, str] = {
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "POST /api/v1/agent-runs/attention/acknowledge": "agent_run.acknowledge_bulk",
+    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "agent_schedule.run_now",
     "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
@@ -415,6 +424,9 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/sessions": "chat.session.create",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
+    # Handler-written (the resource is the NEW session, which the middleware
+    # cannot derive from the path).
+    "POST /api/chat/sessions/{chat_id}/open-in-full-chat": "chat.session.open_in_full_chat",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/status/ticket": "chat.status.ticket",
@@ -799,6 +811,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/welcome-template": "welcome_template.reset",
     "POST /api/admin/welcome-template/preview": "welcome_template.preview",
     "PUT /api/admin/welcome-template": "welcome_template.update",
+    # -- app.api.web_telemetry (#2951 phase 1) ----------------------------------
+    # Client-measured chat journey timings — no content, no user id, one row
+    # of numbers per sample; there's nothing an admin needs to see PER
+    # request beyond what the aggregate read below already answers.
+    "POST /api/telemetry/web-journeys": "exempt:noise",
     # -- app.auth.mcp_oauth ----------------------------------------------------
     "POST /api/mcp/oauth/consent": "mcp_oauth.consent_decision",
     # -- app.auth.providers.email ----------------------------------------------
@@ -966,6 +983,10 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
     "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
+    # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
+    "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
+    "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
+    "POST /api/admin/observability/otlp-test": "observability.otlp_test",
 }
 
 
@@ -1110,6 +1131,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sessions/views": "exempt:ui_support",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
+    # -- app.api.admin_processes (spec 2026-09-29) ------------------------------
+    # Request history + this process's roles: ids, targets and timestamps,
+    # no data content.
+    "GET /api/admin/processes/restarts": "exempt:ui_support",
+    # The scheduler's once-per-tick poll for a newer restart request.
+    "GET /api/admin/processes/restart-signal": "exempt:noise",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
     # A1 is the source card's poll (3 s while a run is active, 30 s idle) and
     # returns run COUNTERS, no document content — the same class as
@@ -1221,6 +1248,9 @@ READ_POSTURE: dict[str, str] = {
     # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
     # aggregate like chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/next-actions": "usage.next_actions",
+    # Web-chat journey timings (#2951 phase 1) — a cross-user aggregate like
+    # chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -1237,6 +1267,9 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    # The owner's own schedules across their own agents — `self`, like the
+    # attention feed above and the per-agent `/schedules` below.
+    "GET /api/v1/agent-schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
@@ -1412,6 +1445,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
     "GET /api/admin/data-packages/{pkg_id}": "exempt:ui_support",
+    "GET /api/admin/data-packages/overview": "exempt:ui_support",
+    "GET /api/admin/data-packages/{pkg_id}/overview": "exempt:ui_support",
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
@@ -1431,6 +1466,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/graph/ingest-runs": "exempt:ui_support",
     "GET /api/graph/type-map": "exempt:ui_support",
     "GET /api/graph/{subject_id}/claims": "graph.claims",
+    # -- app.api.documentation --
+    "GET /api/documentation": "exempt:static",
+    "GET /api/documentation/{slug}": "exempt:static",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",
@@ -1721,8 +1759,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
     "GET /admin/data-packages": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages": "exempt:ui_support",
     "GET /admin/data-packages/new": "exempt:ui_support",
     "GET /admin/data-packages/{package_id}": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
@@ -1744,6 +1784,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
     "GET /admin/data-packages/{pkg_id}/edit": "exempt:ui_support",
@@ -1761,10 +1802,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
     "GET /admin/store/lint": "exempt:ui_support",
+    "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
+    "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
     "GET /admin/sync": "exempt:ui_support",
     "GET /admin/tables": "exempt:ui_support",
@@ -1775,6 +1818,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/workspace-prompt": "exempt:ui_support",
     "GET /agents": "exempt:ui_support",
+    # The second tab on /agents — an HTML page reading the caller's own
+    # schedules and their outcomes. Same posture as the builder beside it.
+    "GET /agents/schedules": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
@@ -1794,6 +1840,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
+    "GET /documentation": "exempt:static",
+    "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
@@ -1808,6 +1856,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    # The file page's graph card (TEAG-237), split out like the collection
+    # Facts section below and gated on the same file access as the page.
+    "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
     # The Facts section of `GET /library/{slug}`, split into its own HTML
     # fragment so the page no longer waits on the fact-graph read. Same
     # collection-access gate and same read as the section it replaced, so it
@@ -2007,11 +2058,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
+    # -- app.api.admin_otlp_headers --
+    "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
+    "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2401,6 +2456,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
+    "documentation_search": "exempt:static",  # GET /api/documentation — shipped user-guide pages
+    "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
@@ -2449,6 +2506,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
+    # The caller's own schedules across their own agents — a read of their
+    # own stack, like the runs tools beside it.
+    "agent_schedules": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

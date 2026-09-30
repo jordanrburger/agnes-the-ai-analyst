@@ -1081,9 +1081,19 @@
           // tabbed through must not disappear because the pointer drifted off it.
           // Without this, reaching for a long category's options with the mouse
           // and then typing was a race against the 140ms grace period.
-          if (cat.contains(document.activeElement)) return;
+          //
+          // …but only KEYBOARD focus. A mouse click on the category row focuses
+          // its button too, and treating that as "being tabbed through" left
+          // the submenu open for good once the pointer moved away.
+          var a = document.activeElement;
+          if (a && cat.contains(a) && isKeyboardFocus(a)) return;
           setCatOpen(cat, false);
         }, 140);
+      }
+      // Typing in a field, or focus the browser marks as keyboard-driven.
+      function isKeyboardFocus(el) {
+        if (el.tagName === 'INPUT' && /^(search|text)$/.test(el.type || 'text')) return true;
+        try { return el.matches(':focus-visible'); } catch (e) { return true; }
       }
       function openOnly(cat) {
         cancelClose();
@@ -1104,6 +1114,16 @@
           // Click/Enter toggles — the keyboard and touch path.
           on(btn, 'click', function (e) {
             e.stopPropagation();
+            // A POINTER click on a category hover already opened is the reader
+            // confirming it, not asking to close it: toggling here shut the
+            // submenu under the cursor the moment they clicked. The mouse closes
+            // it by moving away; Enter / Space (detail 0) still toggle.
+            // Touch has no hover, so there a tap on an open category still
+            // folds it away.
+            var byMouse = e.pointerType
+              ? e.pointerType === 'mouse'
+              : !!(global.matchMedia && global.matchMedia('(hover: hover)').matches);
+            if (e.detail > 0 && byMouse && pop && !pop.hidden) { cancelClose(); return; }
             var willOpen = pop ? pop.hidden : true;
             cancelClose();
             cats.forEach(function (c) { setCatOpen(c, false); });

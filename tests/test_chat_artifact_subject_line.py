@@ -77,7 +77,7 @@ def test_leaving_a_conversation_clears_the_line():
     src = _chat()
     for fn in ("_clearInaccessibleRestore",):
         assert "_syncSubjectLine(null)" in _fn(fn)
-    delete_body = _slice(src, "async function deleteSession(", "\n}\n")
+    delete_body = _slice(src, "async function archiveSession(", "\n}\n")
     assert "_syncSubjectLine(null)" in delete_body
 
 
@@ -93,9 +93,19 @@ def test_the_deep_link_prefills_but_never_sends():
     assert "value.trim()" in prefill
 
     deep_link = _slice(_chat(), "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
-    assert "_prefillArtifactStarter()" in deep_link
+    assert "_prefillArtifactStarter(" in deep_link
+    # (Whether the Editor's suggested questions stand in for the starter is
+    # decided inside `_prefillArtifactStarter` — issue #2983,
+    # tests/test_suggested_questions_chips.py.)
     # Only once a session actually exists: `newChat` can swallow a failure.
-    assert "if (_artifactId && currentChatId) _prefillArtifactStarter();" in deep_link
+    # (The two arguments are the `&comment=` fold request's — see
+    # tests/test_artifacts_fold_comment.py; without one the starter is as before.)
+    # Pinned to the id `newChat` resolves with — the session it created —
+    # not to whatever conversation is current once its awaits settle.
+    assert (
+        "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);"
+        in deep_link
+    )
 
 
 def test_css_uses_design_tokens_only():

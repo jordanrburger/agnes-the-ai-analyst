@@ -1,15 +1,21 @@
-"""The `agents.html` list card, rendered from `card`, matches what it
-rendered before this task's switch-over — with the ONE deliberate fix
-(review Important 1): a shared **default** agent keeps its owner label.
+"""The `agents.html` list card, rendered from `card`, matches its recorded
+render in `tests/fixtures/agents_page/before.json` — a snapshot of the REAL
+`agentCard`/`agentCounts`/`statusPill`/`ownedByHtml` run under node against
+the fixed row set in `agent_rows.py`.
 
-`tests/fixtures/agents_page/before.json` was recorded (via `render_fixture.py`,
-run from a temporary worktree at commit `676b375ef`) by executing the REAL
-pre-switch-over `agentCard`/`agentCounts`/`statusPill`/`ownedByHtml` — pulled
-verbatim from that commit's `agents.html`/`builder_shell.js` and run under
-node — against the fixed row set in `agent_rows.py`. This test extracts the
-CURRENT versions of the same functions (plus `cardOf`/`trailingControlHtml`,
-new in this task), attaches each row's `card` via
-`app.agents_model.build_agent_card` exactly as `_serialize` now does, and
+The snapshot was first recorded at the card-projection switch-over (commit
+`676b375ef`, via `render_fixture.py`) to prove the new card-driven code
+reproduced the old render, with the ONE deliberate fix (review Important 1):
+a shared **default** agent keeps its owner label. It was RE-RECORDED on
+2026-09-24 when the card was redesigned — status pill out of the header, a
+meta line under the name, a three-slot icon-and-number footer, Delete behind the row menu — so
+from that point it pins the redesigned card, and a6's "Owned by Dana" remains
+the case it guards. Re-record deliberately (the `rendered` fixture below is
+the recorder), never to clear a red run you did not mean.
+
+This test extracts the CURRENT versions of the same functions (plus
+`cardOf`/`metaLineHtml`/`trailingControlHtml`), attaches each row's `card`
+via `app.agents_model.build_agent_card` exactly as `_serialize` does, and
 renders them the SAME way. Asserting on source text (as
 `tests/test_agents_page_governance.py` and
 `tests/test_agents_index_ready_vs_draft.py` do for OTHER properties) would
@@ -20,9 +26,9 @@ renders the same page — this is the review's Important 3 fix.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -75,12 +81,20 @@ def rendered() -> dict:
             extract_function(builder_shell_src, "esc"),
             extract_var(template_src, "SURFACE_DEFS"),
             extract_var(template_src, "AVA_SVG"),
+            # `FACT_ICONS` is rendered by the `ico` macro at template time, so
+            # the raw source holds Jinja, not JavaScript; the snapshot records
+            # the slots with empty icons and pins everything around them.
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '' };",
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
             extract_function(template_src, "statusPill"),
             extract_function(template_src, "ownedByHtml"),
+            extract_function(template_src, "metaLineHtml"),
             extract_function(template_src, "trailingControlHtml"),
+            extract_function(template_src, "agentMarkHtml"),
+            extract_function(template_src, "agentName"),
+            extract_function(template_src, "attentionLineHtml"),
             extract_function(template_src, "agentCard"),
             "",
             "const rows = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));",
@@ -98,20 +112,21 @@ def rendered() -> dict:
         ]
     )
 
-    tmp_harness = FIXTURE_DIR / "_after_harness.js"
-    tmp_rows = FIXTURE_DIR / "_after_rows.json"
-    tmp_harness.write_text(harness, encoding="utf-8")
-    tmp_rows.write_text(json.dumps(_rows_with_card()), encoding="utf-8")
-    try:
+    # A directory of this process's own, not a fixed name under FIXTURE_DIR:
+    # the fixture is module-scoped, so under xdist every worker built and
+    # deleted the SAME two files and one worker's node ran against another's
+    # `os.remove` ("Cannot find module _after_harness.js").
+    with tempfile.TemporaryDirectory(prefix="agents_page_parity_") as tmp:
+        tmp_harness = Path(tmp) / "after_harness.js"
+        tmp_rows = Path(tmp) / "after_rows.json"
+        tmp_harness.write_text(harness, encoding="utf-8")
+        tmp_rows.write_text(json.dumps(_rows_with_card()), encoding="utf-8")
         result = subprocess.run(
             ["node", str(tmp_harness), str(tmp_rows)],
             capture_output=True,
             text=True,
             check=True,
         )
-    finally:
-        os.remove(tmp_harness)
-        os.remove(tmp_rows)
     return json.loads(result.stdout)
 
 
@@ -123,12 +138,10 @@ def before() -> dict:
 
 @pytest.mark.parametrize("row_id", [r["id"] for r in ROWS])
 def test_the_switched_functions_render_the_same_html_as_before_the_card(rendered, before, row_id):
-    """Every row renders IDENTICALLY to the pre-switch-over capture —
-    including a6, the shared-default-agent regression case (Important 1):
-    `before.json` was captured from the OLD, correct-by-accident code
-    (ownership checked before `is_default`), so matching it here proves
-    the NEW card-driven code reproduces "Owned by Dana" rather than
-    regressing to "Default"."""
+    """Every row renders IDENTICALLY to the recorded capture — including a6,
+    the shared-default-agent regression case (Important 1): a shared agent
+    that happens to be its owner's default reads "Owned by Dana", never
+    "Default agent"."""
     assert rendered[row_id] == before[row_id]
 
 
@@ -136,7 +149,7 @@ def test_the_shared_default_agent_case_is_exercised_and_says_owned_by_dana(befor
     """Guard the guard: if `agent_rows.py` ever drops the a6 scenario, the
     parametrized test above would silently stop covering Important 1."""
     assert before["a6"]["ownedByHtml"] == (
-        '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">'
+        '<span class="ag-card-metaitem" title="Shared with you — only the owner can edit or delete it">'
         "Owned by Dana</span>"
     )
     assert "Owned by Dana" in before["a6"]["agentCard"]

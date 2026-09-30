@@ -185,6 +185,32 @@ def test_create_slug_reserved(mgmt_client):
     assert r.json()["detail"]["code"] == "slug_reserved"
 
 
+def test_create_explicit_uuid_shaped_slug_rejected(mgmt_client):
+    """TEAG-220 (Devin review on PR #2865): `get_runnable_by_slug` checks the
+    caller's own slug namespace before falling back to an id lookup, so an
+    owned slug shaped like some OTHER agent's real id (always
+    `str(uuid.uuid4())`) would silently run THIS agent instead of the one a
+    caller meant to address by that id. Reject the shape outright at
+    create."""
+    r = mgmt_client.post(
+        "/api/v1/agents",
+        json={"name": "Collision", "slug": "a7db705e-a711-402a-be8a-db292cb8c880"},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"]["code"] == "invalid_slug"
+
+
+def test_create_with_uuid_shaped_name_does_not_auto_derive_a_colliding_slug(mgmt_client):
+    """Same hazard via the auto-derive path (no explicit slug): a name that
+    happens to BE a UUID string must not produce that exact slug either."""
+    r = mgmt_client.post(
+        "/api/v1/agents",
+        json={"name": "a7db705e-a711-402a-be8a-db292cb8c880"},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["slug"] != "a7db705e-a711-402a-be8a-db292cb8c880"
+
+
 def test_create_slug_conflict(mgmt_client):
     r1 = mgmt_client.post("/api/v1/agents", json={"name": "A", "slug": "dup"})
     assert r1.status_code == 201

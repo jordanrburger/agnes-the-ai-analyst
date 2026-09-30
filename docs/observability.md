@@ -66,7 +66,7 @@ Retention, per trail:
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
-| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`) |
+| `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`); on the DuckDB app-state backend at most 50,000 rows per run |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
 | Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
@@ -586,6 +586,50 @@ measurement must never cost the call it observes.
 `retention.llm_calls_days` (default `0` = forever), pruned by the same
 daily `retention-prune` job as the other trails above.
 
+## Web journey metrics — client-measured, no content, no user id
+
+Phase 1 of #2951: the browser measures four web-chat journeys and posts
+timings; the server stores them (Postgres-only, A3 ratchet) and an admin
+reads aggregated p50/p75/p95 next to the other telemetry endpoints above.
+
+The four journeys: `chat_load` (page load to interactive), `chat_new` (New
+chat click to ready), `chat_open` (opening a past session to ready) and
+`chat_first_token` (send to first streamed token). Each sample carries
+`duration_ms`, `long_tasks` (count of >50ms tasks observed in the window),
+`long_task_ms` (their summed duration) and `layout_shift` (summed
+layout-shift value of entries without recent input) — a timing and a label,
+nothing else. No message content, no user id, no session id.
+
+`POST /api/telemetry/web-journeys` accepts 1-20 samples per call, same auth
+as the chat API (a restricted/agent principal is refused), rate limited
+60/minute, `extra="forbid"` so an unknown key is a `422` rather than a
+silently-accepted smuggling channel. It returns `204` and stores nothing
+when `features.web_journey_metrics` is off, and a typed `501
+requires_postgres_backend` on the frozen DuckDB app-state backend — resolved
+as a dependency, before the body is even validated, same pattern as the
+next-actions/LLM-ledger routes above.
+
+The `/chat` page stamps `data-web-journey-metrics="1"` on `<body>` only when
+BOTH the switch is on AND the app-state backend is Postgres; the JS sends
+nothing otherwise, so a DuckDB-backed instance never fires a request that
+could only 501.
+
+`GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`)
+reads the aggregate: `{window, journeys: [{journey, n, p50_ms, p75_ms,
+p95_ms, long_tasks_mean, long_task_ms_p95, layout_shift_p75}], notes}`. A
+journey with fewer than 5 samples in the window is still listed (its `n`)
+but its percentiles come back `null` rather than being computed on a
+handful of points, called out in `notes`. Admin-only, Postgres-backed only
+(typed `501` otherwise), mirrored by `agnes admin telemetry web-journeys`.
+
+### Retention
+
+`retention.web_journeys_days` (default **90** — unlike the opt-in-only
+knobs elsewhere in this document, these rows carry no content and no user
+id, so a bounded default window is the safer default without needing an
+admin to opt in first), pruned by the same daily `retention-prune` job as
+the other trails above.
+
 ## Knowledge packaging — worker job, single-run, checkpointed
 
 ```bash
@@ -855,35 +899,105 @@ role's `/healthz`/`/readyz` already answer on, at a similar interval.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
-Agnes can ship traces to any OTLP/HTTP collector. It is off until the
-standard variables are set on the process (every process: the app, the
-scheduler, a collector — they share one logging entrypoint and that is where
-the exporter is installed):
+Agnes can ship traces to any OTLP/HTTP collector. It is off until an admin
+names the collector, and both halves live in the instance:
 
-```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=https://<collector>/<base-path>   # the SDK appends /v1/traces
-OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>    # whatever the collector wants
-# Prompt/completion TEXT export is a separate decision — see *Content policy*
-# below. It is governed by `observability.content_export` in instance.yaml,
-# never by an environment variable; AGNES_OTEL_CAPTURE_CONTENT is a
-# deprecated alias that no longer enables anything on its own.
+- **Endpoint:** `observability.otlp.endpoint` in `instance.yaml`, editable in
+  `/admin/server-config` → *Trace export (OTLP)*. The collector's base URL
+  (`https://<collector>/<base-path>`); `/v1/traces` is appended. It must be
+  https, with no credentials, query or fragment in the URL, and it is reached
+  only through the SSRF-safe client (`src/net/ssrf_safe_client.py`): public
+  addresses only, the connection pinned to the address it validated, no
+  redirects — the vault headers are sent there, and an admin chooses it. A
+  collector on a private address (a sidecar, a VPC collector) stays on the
+  environment fallback below for now. A deployment can pin it with
+  `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>`, like the
+  other endpoints a server-held credential is sent to.
+- **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
+  percent-encoded, e.g. `Authorization=Bearer%20<token>`), set with
+  the *Trace export* card in `/admin/server-config`, `agnes admin telemetry
+  otlp-headers set` (hidden prompt, or one line on stdin) or
+  `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
+  returns it. Without a row the export is sent without headers; a row that
+  cannot be read or is not a valid header set pauses the export (and the
+  engine relay) with a one-time warning rather than sending it without the
+  credential.
+
+```yaml
+observability:
+  otlp:
+    endpoint: https://<collector>/<base-path>
 ```
 
-On a VM built by the `customer-instance` Terraform module the endpoint and
-headers come from the per-instance `otlp_endpoint` and `otlp_headers_secret`
-fields (a Secret Manager secret name — the value is fetched at boot, never
-stored in state); the module also writes `AGNES_DEPLOYMENT_ENV` for every VM
-(the VM's name unless `deployment_env` says otherwise). The module's
-`otlp_capture_content` boolean no longer enables content export on its own —
-carrying the `observability.content_export` policy record instead is a
-separate module change, out of scope here. Like everything the startup
-script renders, these reach a running VM only through a recreate.
+**Checking it from the admin UI.** The same card has **Send test**
+(`agnes admin telemetry otlp-test`, `POST /api/admin/observability/otlp-test`):
+one synthetic span named `agnes.otlp.connection_test` (attribute
+`agnes.test=true`, so a collector-side query can drop it) sent once, without
+retries, to the endpoint above with the vault headers, through the same
+egress guard and encoding as the exporter. The answer is the collector's
+status, an egress-guard reason or an exception class, never an exception
+message, which could quote a header value. Nothing is sent while the
+endpoint is unset, including on the environment fallback below (the test
+names it instead), or while the headers row cannot be read. The test is
+limited to 20 an hour per client address. The card also shows the export
+posture (`agnes admin telemetry otlp-status`,
+`GET /api/admin/observability/otlp-status`): where the collector comes
+from, its host, whether the egress guard refuses it, whether the headers are
+set and readable, and the effective content-export policy below. The policy
+is shown, never edited there: consent to export content is recorded in
+`instance.yaml` only, and the recorded basis text is never returned, only
+whether one exists.
 
-An unset endpoint leaves the OpenTelemetry API's no-op tracer in place: no
-exporter, no background thread, a dictionary lookup per call. The log line
-`otel: OTLP trace export enabled` at startup says it is on; a collector
-that refuses the batches shows up as the SDK's own
+Prompt/completion TEXT export is a separate decision — see *Content policy*
+below. It is governed by `observability.content_export` in `instance.yaml`,
+never by an environment variable; `AGNES_OTEL_CAPTURE_CONTENT` is a
+deprecated alias that no longer enables anything on its own.
+
+**A change needs no restart.** Every process that carries the OpenTelemetry
+SDK (the app, the scheduler, a collector — they share one logging entrypoint)
+installs a tracer provider at start, whether or not a collector is
+configured. A sampler checks the endpoint per span and drops the span while
+there is none, so an instance that exports nothing pays for a non-recording
+span only. The exporter resolves the endpoint and the headers per batch and
+rebuilds its OTLP client when either changed, so setting, repointing or
+clearing the endpoint and rotating the headers all take effect within one
+batch (a few seconds) in every process. The log line
+`otel: OTLP trace export sends to <host>` marks each new target; a
+collector that refuses the batches shows up as the SDK's own
 `Failed to export span batch` warnings.
+
+**The standard `OTEL_EXPORTER_OTLP_*` variables are a deprecated fallback.**
+They are used, as a pair, only while `observability.otlp.endpoint` is unset:
+`OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, which the SDK honours for this
+process's own spans but which is no base for the engine relay below) with
+`OTEL_EXPORTER_OTLP_HEADERS`. Once the endpoint is set in the instance, its
+headers come from the vault only; a credential from the environment is never
+sent to an endpoint set in the instance, and a missing vault row is not
+papered over by one. An endpoint set in the instance that is refused (not
+https, say) or cannot be read stops the export; it never hands it back to
+the environment. A process running on the fallback logs a one-time
+warning. The fallback will be removed, so move an instance off it:
+
+1. Set the headers: `agnes admin telemetry otlp-headers set`.
+2. Set `observability.otlp.endpoint` in `/admin/server-config`. From this
+   save on, the instance's values win over the environment, and the log line
+   `otel: OTLP trace export sends to <host>` confirms it.
+3. Check the collector receives spans, then remove the variables from the
+   deployment.
+
+On a VM built by the `customer-instance` Terraform module the variables come
+from the per-instance `otlp_endpoint` and `otlp_headers_secret` fields (a
+Secret Manager secret name — the value is fetched at boot, never stored in
+state); they reach a running VM only through a recreate. The module also
+writes `AGNES_DEPLOYMENT_ENV` for every VM (the VM's name unless
+`deployment_env` says otherwise). Its `otlp_capture_content` boolean no
+longer enables content export on its own. The SDK's transport settings
+(`OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE`) apply to the
+fallback only. An instance-set collector is sent uncompressed protobuf with
+the SDK's default 10-second export timeout, verified against the system CA
+bundle, and a transient failure (a transport error, 408, 429 or 5xx) is
+retried with exponential backoff within that timeout, as the SDK does.
 
 ### What is exported
 
@@ -1066,8 +1180,8 @@ model step and per tool call, properly nested — and exports it through its
 in-sandbox relay's `otlp` scope to `POST /api/broker/otlp/v1/{signal}` on
 this instance, which swaps the per-turn `kai_otlp` ticket for the same
 collector credential the app's own export uses and forwards the batch. The
-scope is minted by `/api/kai/tickets` exactly when `OTEL_EXPORTER_OTLP_ENDPOINT`
-is set, so the sandbox's traces land wherever the broker's do, and nowhere
+scope is minted by `/api/kai/tickets` exactly when `observability.otlp.endpoint`
+(or, as the fallback, `OTEL_EXPORTER_OTLP_ENDPOINT`) is set, so the sandbox's traces land wherever the broker's do, and nowhere
 when the instance exports nothing.
 
 Two halves, in this order: the app version carrying the route first, the

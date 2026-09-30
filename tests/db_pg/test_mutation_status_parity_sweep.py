@@ -78,6 +78,15 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/processes/restart": (
+        "a restart request writes `process_restart_requests`, a PG-only table "
+        "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
+        "body validation"
+    ),
+    "POST /api/telemetry/web-journeys": (
+        "storing a journey sample writes `web_journey_samples`, a PG-only table "
+        "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"
+    ),
     "POST /api/admin/session-analysis/backfill/estimate": (
         "the estimate reports analyzed_count via session_facets_repo().count_rows(), a "
         "PG-only repo (0122_session_facets, A3 ratchet) -- DuckDB has no implementation to "
@@ -202,6 +211,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # `system_secrets` vault row (a frozen pre-A3 pair) -- no entry.
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    # Dismiss-all on the Schedules tab stamps `agent_runs` rows, and run
+    # history is Postgres-only; DuckDB answers the typed 501.
+    "POST /api/v1/agent-runs/attention/acknowledge": (
+        "agent_runs_repo() is PG-only (A3 ratchet); see src/repositories/agent_runs_pg.py"
     ),
 }
 

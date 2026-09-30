@@ -9,11 +9,9 @@ tests/test_chat_db_migration.py) are:
 
 import pytest
 
-
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from tests._system_db import migrated_system_db
-
 
 # ---------------------------------------------------------------------------
 # Fixture
@@ -433,6 +431,15 @@ def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
     # Listed like any other conversation, because nothing marks it.
     assert [s.id for s in repo.list_sessions("o@x.com")] == [created.id]
     assert repo.find_profile_session("o@x.com", "agent-builder", "agent-1") is None
+    # ...and the artifact-bound Discuss lookup (#2983) answers the same: no
+    # binding can be stored here (`profile_context` is refused with a typed
+    # 501), so there is nothing bound to find.
+    assert (
+        repo.find_profile_session(
+            "o@x.com", "artifact-discuss", "shr_1", subject_aliases=["art-1"], artifact_bound=True
+        )
+        is None
+    )
 
 
 def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):
@@ -453,3 +460,29 @@ def test_duckdb_releases_no_subject_because_it_marks_none(tmp_path):
     )
 
     assert repo.release_profile_subject("agent-1") == 0
+
+
+def test_a_companion_binding_is_refused_on_the_duckdb_backend(repo: ChatRepository):
+    """A3: ``chat_sessions.profile_context`` (0171) is Postgres-only, and a
+    companion session without its binding would be a plain chat wearing a
+    companion marker — the frozen DuckDB app-state backend refuses it with
+    the typed error ``app/main.py`` turns into a clean 501, and leaves no
+    half-bound row behind."""
+    from src.repositories import RequiresPostgresBackend
+
+    before = {s.id for s in repo.list_sessions("u@x", include_profiled=True)}
+    with pytest.raises(RequiresPostgresBackend) as exc:
+        repo.create_session(
+            user_email="u@x",
+            surface=Surface.WEB,
+            profile="artifact-companion",
+            profile_subject_id="shr_1",
+            profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+        )
+    assert "companion" in exc.value.feature
+    assert {s.id for s in repo.list_sessions("u@x", include_profiled=True)} == before
+
+
+def test_a_session_without_a_binding_still_reads_back_none(repo: ChatRepository):
+    s = repo.create_session(user_email="u@x", surface=Surface.WEB)
+    assert repo.get_session(s.id).profile_context is None

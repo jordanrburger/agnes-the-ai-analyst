@@ -2,12 +2,59 @@
   "routes": [
     {
       "path": "/admin/knowledge-digests",
-      "spa": false,
+      "spa": true,
       "title": "Knowledge digests",
       "chrome": "admin",
       "guard": "knowledge_digests",
       "admin": true,
       "stylesheets": ["css/icon_btn.css", "css/knowledge_digests.css"]
+    },
+    {
+      "path": "/admin/data-packages/{package_id}",
+      "spa": true,
+      "title": "Data package",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "data_package",
+      "stylesheets": ["css/section_card.css", "css/admin_package_detail.css"]
+    },
+    {
+      "path": "/admin/data-packages",
+      "spa": true,
+      "title": "Data Packages",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": [
+        "css/filter_toolbar.css",
+        "css/catalog_card.css",
+        "css/admin_data_packages.css"
+      ]
+    },
+    {
+      "path": "/admin/mcp-sources",
+      "spa": true,
+      "title": "MCP sources",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
+    },
+    {
+      "path": "/admin/studio/suggestions",
+      "spa": false,
+      "title": "Studio suggestions",
+      "chrome": "admin",
+      "guard": "studio",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
+    },
+    {
+      "path": "/admin/store/lint",
+      "spa": true,
+      "title": "Store lint",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_lint.css"]
     }
   ]
 }

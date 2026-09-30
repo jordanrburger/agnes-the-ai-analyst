@@ -75,3 +75,21 @@ export function ToastStack({ toasts }: { toasts: Toast[] }) {
     </div>
   )
 }
+
+declare global {
+  interface Window {
+    /** app/web/static/app.js — the instance-wide floating toast (icon,
+        message, dismiss control) every Jinja page without its own stack uses. */
+    appToast?: (opts: { msg: string; kind?: string }) => unknown
+  }
+}
+
+/** For a page whose Jinja twin reports through `window.appToast` rather than
+    its own `.toast-stack`: the same global toast, so both twins read alike.
+    app.js is loaded by base_ds.html under the SPA shell too; outside it the
+    call is a no-op. */
+export function useAppToast() {
+  return useCallback((text: string, kind: ToastKind = '') => {
+    window.appToast?.({ msg: text, kind: kind || 'info' })
+  }, [])
+}

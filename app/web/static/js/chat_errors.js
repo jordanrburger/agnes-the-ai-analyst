@@ -35,12 +35,15 @@ export const BRAND = (typeof window !== "undefined" && window.AGNES_BRAND_SHORT)
  *  the reader was doing ("your file" is wrong on a rename), so they name the
  *  CAUSE and the way out instead. */
 export const SAY = {
-  // Delete is the control that frees a slot right away — DELETE
-  // /sessions/{id} kills the live session before archiving it. Naming a
-  // "close" action would send the reader looking for one that isn't there.
+  // A finished conversation and one waiting on a question card no longer
+  // hold a slot (TEAG-214 / #2833) — every conversation this can still name
+  // is genuinely running right now, so deleting one no longer throws away an
+  // answer the reader already has (the old reason this stayed unsaid). It
+  // still throws away whatever that turn was doing, so it rides alongside
+  // waiting rather than replacing it.
   conversationCap:
     "You already have the maximum number of conversations running. " +
-    "Delete one you're finished with from the sidebar, then try again.",
+    "Wait for one to finish, or delete it, then try again.",
   // "instance" is a deployment word; the reader has a workspace.
   monthlyBudget:
     "This workspace has used its AI budget for the month. An admin can raise it.",
@@ -109,7 +112,7 @@ export function conversationCapCopy(open, cap) {
   if (!Number.isFinite(n) || !Number.isFinite(c) || n < 1 || c < 1) return SAY.conversationCap;
   return (
     `You have ${n} conversation${n === 1 ? "" : "s"} running and this workspace allows ${c} at a time. ` +
-    "Delete one you're finished with from the sidebar, then try again."
+    "Wait for one to finish, or delete it, then try again."
   );
 }
 
@@ -307,6 +310,14 @@ export function chatErrorCopy(raw, kind, opts) {
   // sender-facing detail to add to it.
   if (/delivery_failed/i.test(k)) {
     return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
+  }
+  /* A message refused for the artifacts attached to it ("+ → Artifact",
+     app/api/chat.py `_ARTIFACT_ATTACH_MESSAGES`): the server's sentence is
+     authored copy that already says what to do and names no artifact, so it
+     is shown verbatim — the generic fallback would frame a refused
+     attachment as the engine breaking. */
+  if (/^artifact/i.test(k) && msg) {
+    return msg;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return `${BRAND} needs a chat engine to answer, and none is configured on this ` +

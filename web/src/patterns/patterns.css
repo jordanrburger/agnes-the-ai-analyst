@@ -1,0 +1,214 @@
+/* web/src/patterns/patterns.css — layout the legacy per-page stylesheets do
+   not already provide. Everything else (`.page-header`, `.data-table`,
+   `.modal-backdrop`/`.modal-card`/`.modal-actions`, `.state-panel`) is the
+   app's existing design-system vocabulary, loaded globally by
+   app/web/templates/base_ds.html for every page including the SPA shell —
+   see the ADR-FE-6 amendment (Deviation 1) in the frontend contracts spec.
+   Colors and radii are `--ds-*` tokens only; there are no `--ds-space-*`
+   tokens yet, so gaps/padding below are literal pixels, matching the rest
+   of the codebase. */
+
+.index-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+/* Passed as `@keboola/design`'s SearchInput's own `className` prop
+   (IndexPage.tsx), landing on its root wrapper. The wrapper has no intrinsic
+   width, so without this it collapses to content inside `.index-toolbar`'s
+   flex row; border/padding/background are the DS component's own and are
+   deliberately not repeated here (that used to style a bare `<input>` before
+   this archetype adopted SearchInput). */
+.index-toolbar__search {
+  flex: 1 1 auto;
+  max-width: 360px;
+}
+
+/* The view switch and the primary action, pushed to the row's far end. */
+.index-toolbar__end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* Table / Cards — a two-segment toggle, one bordered group. */
+/* The view switch is the design system's ToggleGroup; nothing to restyle. */
+
+/* Cards view: a fluid grid — as many ~360px columns as the page fits, one on
+   a phone. `min(100%, …)` keeps a single card from overflowing a narrow
+   viewport. */
+.index-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 12px;
+}
+
+.index-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-surface);
+}
+
+.index-card__body {
+  min-width: 0;
+}
+
+.index-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+/* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
+   `.adp-section + .adp-section` (admin_data_packages.html). */
+.index-section + .index-section {
+  margin-top: 28px;
+}
+
+/* Mirrors the Jinja `.apg-back` (app/web/static/css/admin_page.css): the arrow
+   and the label are separate flex items, so the page reads the same. Scoped
+   under `.page-header--plain` to outrank style-custom.css's
+   `.page-header--plain a`, which would paint it as a body link. */
+.page-header--plain .page-header__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.page-header--plain .page-header__back:hover {
+  color: var(--ds-primary);
+  text-decoration: underline;
+}
+
+/* DetailPage — the two-column layout `.apd-cols` gives admin_package_detail
+   today, generalized so any DetailPage consumer can use it; same breakpoint,
+   `--ds-*` tokens only. Section CARD styling itself is `section_card.css`'s
+   existing `.dsec` family (loaded per-route via its own stylesheet link),
+   not duplicated here. */
+.detail-page__cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .detail-page__cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dsec-actions {
+  flex-shrink: 0;
+}
+
+/* `section_card.css` sets only the size of `.dsec-head h3` and leaves the
+   weight to the UA default; `@keboola/design`'s base layer sets every `h3`
+   to 500, which wins over that default and thinned every section title.
+   Pinned to what the Jinja twin's section heading renders: its
+   `.apg-sechead__title` h2 sits in a `.ds-card`, so style-custom.css's
+   `.ds-card h2` (--text-md / 600 / 1.3) outranks admin_page.css's 15px and
+   it computes to 16px / 600 / 20.8px. */
+.dsec-head h3 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.detail-page__section-footer {
+  margin: 16px 0 0;
+  font-size: 12.5px;
+  color: var(--ds-text-secondary);
+}
+
+/* Note — a warning or neutral strip above a DetailPage's sections, with an
+   optional trailing button-styled link. Shape mirrors admin_page.css's
+   `.apg-strip` context strip, but built only from globally-loaded tokens:
+   `.apg-strip` is scoped to admin surfaces (admin_page.css's own header
+   comment), and Note must work on any DetailPage. `warn` uses the
+   `--ds-warn-*` tokens `components.css`'s `.callout-rec` already uses — a
+   universally-defined family. */
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin: 0 0 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.note__body {
+  flex: 1 1 0;
+}
+
+.note--warn {
+  border-color: var(--ds-warn-line);
+  background: var(--ds-warn-bg);
+  color: var(--ds-warn-ink);
+}
+
+.note--neutral {
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+}
+
+.note--neutral b {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+
+.note__end {
+  flex: 0 0 auto;
+}
+
+/* ExclusiveFacetFilter — a persistent tablist, not a menu, so it needs its
+   own small vocabulary rather than `filter_toolbar.css`'s pill/menu chrome
+   (built for a popover). Mirrors the legacy `.sug-tab` pill shape closely
+   enough that the pilot page (`/admin/studio/suggestions`, currently
+   `spa: false`) reads the same once flipped. */
+.fbar-exclusive {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.fbar-exclusive__opt {
+  padding: 4px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.fbar-exclusive__opt.is-active {
+  background: var(--ds-primary);
+  color: #fff;
+  border-color: var(--ds-primary);
+}
+
+/* The plain header is `display: block`, so an `actions` slot stacks under the
+   subtitle and inherits no gap from the `.page-header` flex rule. */
+.page-header--plain .page-header__actions {
+  margin-top: 16px;
+}

@@ -396,7 +396,7 @@ auth:
 #   sampling:
 #     chat.tool_call: 0.1   # keep 1 in 10 chat tool-call rows
 
-# --- Observability: content export policy (LLM observability design, 2026-09-08) ---
+# --- Observability: OTLP trace export and the content export policy (LLM observability design, 2026-09-08) ---
 # Prompt and completion TEXT leaves this instance (on OTLP spans, and through
 # the embedded engine's telemetry relay) only under a recorded decision. Sizes
 # and token counts are always exported; text never is unless `mode` is set AND
@@ -405,6 +405,14 @@ auth:
 # no longer enables content on its own. The effective policy is written to the
 # audit trail once per start (`observability.content_export`).
 # observability:
+#   otlp:
+#     endpoint: ""          # OTLP/HTTP trace collector base URL (/v1/traces is
+#                           # appended); blank = no trace export. Editable in
+#                           # /admin/server-config, read per span and per batch,
+#                           # so no restart. Its auth headers are the vault row
+#                           # `otlp/headers` (`agnes admin telemetry otlp-headers
+#                           # set`), never a key here. Wins over the deprecated
+#                           # OTEL_EXPORTER_OTLP_* env fallback.
 #   content_export:
 #     mode: off             # off | pseudonymized | full
 #                           # pseudonymized = every exported text goes through
@@ -1434,6 +1442,12 @@ chat:
   # the agent is never told to guess the answer it just said it needed — and
   # the user is shown "no answer provided; reply and it picks up from here".
   question_timeout_seconds: 1800
+  # Ask Agnes in artifacts, "Open in full chat": with no published session
+  # status for the companion conversation, an unanswered question younger
+  # than this counts as an answer still being written (the copy is refused
+  # with companion_busy); older, it is taken as abandoned. Editable in
+  # /admin/server-config, read per call.
+  # companion_copy_stale_after_seconds: 1800
   marketplace_sha_debounce_seconds: 300
   # How the chat broker authenticates to Anthropic:
   #   api_key           (default) — use the static ANTHROPIC_API_KEY.
@@ -2597,6 +2611,12 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   chat:
+#     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
+#     # reader opens from the reader menu (docs/artifacts.md → "Companion
+#     # chat"). Also editable in /admin/server-config, read per call (no
+#     # restart). Each artifact is then opted in by its Editors.
+#     enabled: false
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts

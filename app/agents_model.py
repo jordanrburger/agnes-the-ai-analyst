@@ -36,6 +36,12 @@ def _counts(row: dict[str, Any]) -> dict[str, int]:
         "knowledge": len(row.get("knowledge") or []),
         "tools": len(row.get("plugins") or []),
         "surfaces": len([k for k, v in surfaces.items() if v]) if isinstance(surfaces, dict) else len(surfaces),
+        # How many schedules run this agent unattended. A schedule is a
+        # surface — the one where the agent acts with nobody watching — and a
+        # card that listed "web chat" but not "3 schedules" could not tell a
+        # passive agent from an autonomous one. Supplied by the serializer
+        # (`schedule_count`); absent means unknown and reads as none.
+        "schedules": int(row.get("schedule_count") or 0),
     }
 
 

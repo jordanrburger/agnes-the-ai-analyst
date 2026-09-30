@@ -354,6 +354,10 @@ class TestToolRegistration:
             # the curated REST guide without leaving the chat. See
             # tests/test_documentation_api_triple_surface.py for the policy.
             "documentation_api",
+            # The user guide (app/user_docs/) — the chat agent's way to answer
+            # "how do I…?" from the pages /documentation renders.
+            "documentation_search",
+            "documentation_get",
             # On-demand full tool docs (progressive descriptions) — wire
             # descriptions carry only the first docstring paragraph.
             "tool_docs",
@@ -645,6 +649,7 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and

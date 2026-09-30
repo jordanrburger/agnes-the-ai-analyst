@@ -3,11 +3,12 @@ import manifest from '../spa-routes.json'
 import { createApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
 import { createAppRouter } from './router'
+import { templateToRouterPath } from './routePattern'
 
 const BOOTSTRAP: Bootstrap = {
   user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
   csrf_token: 'tok',
-  instance: { name: 'Agnes' },
+  instance: { name: 'Agnes', brand: 'Agnes' },
   route: '/',
   routes: [],
 }
@@ -19,7 +20,7 @@ const bundledPaths = () =>
 /** `spa: true` paths the bundle has no screen for. */
 function unrouted(routes: { path: string; spa: boolean }[], bundled: Iterable<string>): string[] {
   const known = new Set(bundled)
-  return routes.filter((r) => r.spa && !known.has(r.path)).map((r) => r.path)
+  return routes.filter((r) => r.spa && !known.has(templateToRouterPath(r.path))).map((r) => r.path)
 }
 
 /**
@@ -32,7 +33,7 @@ function unrouted(routes: { path: string; spa: boolean }[], bundled: Iterable<st
  * server-gate.test.tsx. Only a screen with no entry is one nobody decided on.
  */
 function unserved(routes: { path: string; spa: boolean }[], bundled: Iterable<string>): string[] {
-  const declared = new Set(routes.map((r) => r.path))
+  const declared = new Set(routes.map((r) => templateToRouterPath(r.path)))
   return [...bundled].filter((p) => !declared.has(p))
 }
 

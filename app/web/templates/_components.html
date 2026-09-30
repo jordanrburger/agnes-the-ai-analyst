@@ -226,6 +226,12 @@
        ) }}
    ───────────────────────────────────────────────────────────────────── #}
 {% macro tabs(items=[], aria_label='Sections', kind='link') -%}
+{#- An item may carry an optional `count`: a number shown ON the tab, for
+    "there are N things waiting in here". A tab is the right place for it —
+    it is a fixed part of the page chrome, so a count appearing or clearing
+    never moves anything, and it sits next to the word it is counting, which
+    is what makes the number mean something without a sentence explaining it.
+    `count_label` is what a screen reader hears instead of the bare digit. -#}
 <nav class="tab-strip" role="tablist" aria-label="{{ aria_label }}">
     {%- for item in items %}
     {%- if kind == 'button' %}
@@ -235,6 +241,7 @@
             {%- if item.id %} id="{{ item.id }}"{% endif -%}
             aria-selected="{{ 'true' if item.active else 'false' }}">
         {{- item.label -}}
+        {%- if item.count %} <span class="tab-strip__count"{% if item.count_label %} aria-label="{{ item.count_label }}"{% endif %}>{{ item.count }}</span>{% endif -%}
     </button>
     {%- else %}
     <a class="tab-strip__item{% if item.active %} is-active{% endif %}"
@@ -242,6 +249,7 @@
        role="tab"
        aria-selected="{{ 'true' if item.active else 'false' }}">
         {{- item.label -}}
+        {%- if item.count %} <span class="tab-strip__count"{% if item.count_label %} aria-label="{{ item.count_label }}"{% endif %}>{{ item.count }}</span>{% endif -%}
     </a>
     {%- endif %}
     {%- endfor %}

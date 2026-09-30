@@ -80,6 +80,8 @@ from src.artifacts.secrets import (
 
 #: The viewer cookie the handoff mints. Host-only (no ``Domain=``), so it
 #: cannot travel to the main origin even if the two share a parent domain.
+#: This and the other cookie constants below are BASE names: over HTTPS they
+#: travel as ``__Host-<base>`` (see :func:`cookie_name`).
 VIEWER_COOKIE = "pub_session"
 
 #: The one-time handoff nonce, set by the reader host before the redirect and
@@ -173,7 +175,36 @@ EMBED_CODE_TTL_SECONDS = 120
 
 
 def unlock_cookie_name(share_id: str) -> str:
+    """The BASE name of a share's unlock cookie; wrap it in :func:`cookie_name`."""
     return f"{UNLOCK_COOKIE_PREFIX}{share_id}"
+
+
+def is_https(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def cookie_name(request: Request, base: str) -> str:
+    """The name a reader-host cookie travels under on this request.
+
+    Over HTTPS every reader-host cookie is ``__Host-`` prefixed: the browser then
+    refuses it unless it is ``Secure``, ``Path=/`` and has no ``Domain``, so a
+    sibling subdomain (a hosted data app) sharing the parent domain cannot plant
+    ``pub_hs`` / ``pub_session`` here (session fixation) with a ``Domain=`` cookie.
+    The prefix is only possible over HTTPS (browsers reject it on plain http), so
+    local dev and tests keep the bare name. The bare name is deliberately NOT
+    read on HTTPS: honouring it would keep the planting hole open.
+    """
+    return f"__Host-{base}" if is_https(request) else base
+
+
+def set_reader_cookie(response, request: Request, base: str, value: str, **kwargs) -> None:
+    """``set_cookie`` under :func:`cookie_name`, always ``Secure`` on HTTPS, ``Path=/``, host-only."""
+    response.set_cookie(cookie_name(request, base), value, secure=is_https(request), path="/", **kwargs)
+
+
+def delete_reader_cookie(response, request: Request, base: str) -> None:
+    """Expire a reader-host cookie; a ``__Host-`` one is ignored unless the delete is Secure + ``Path=/``."""
+    response.delete_cookie(cookie_name(request, base), path="/", secure=is_https(request), httponly=True)
 
 
 # ---------------------------------------------------------------------------
@@ -608,7 +639,7 @@ def session_is_stale(session: Any) -> bool:
 
 def _current_session(request: Request, host: str) -> Any:
     """The valid ``pub_session`` claims, or ``None`` (no cookie, a bad one)."""
-    token = request.cookies.get(VIEWER_COOKIE)
+    token = request.cookies.get(cookie_name(request, VIEWER_COOKIE))
     return read_viewer_claims(token, host) if token else None
 
 
@@ -833,7 +864,7 @@ def _password_satisfied(request: Request, artifact: dict) -> bool:
     from src.artifacts.secrets import verify_secret
 
     epoch = int(artifact.get("password_epoch") or 0)
-    cookie = request.cookies.get(unlock_cookie_name(artifact["share_id"]))
+    cookie = request.cookies.get(cookie_name(request, unlock_cookie_name(artifact["share_id"])))
     if cookie and read_unlock_cookie(cookie, artifact["share_id"], epoch):
         return True
     supplied = request.headers.get(PASSWORD_HEADER) or ""
@@ -863,7 +894,7 @@ def resolve_reader_context(request: Request, share_id: str, *, need: str = "read
     from src.repositories import artifacts_repo
 
     if request.method in _MUTATING:
-        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(VIEWER_COOKIE)))
+        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
@@ -1201,7 +1232,12 @@ def _binding_holds(claims: dict, subject: str) -> bool:
     account usable, sessions not revoked since, no view-as change since, the
     originating main-origin credential still live — plus the session's
     expiry and its not having been signed out (:func:`reader_session_ended`). ``pat``: the PAT row still exists for this
-    subject, unrevoked and unexpired. Anything else, including no binding at
+    subject, unrevoked and unexpired. ``code``: an embed code minted for
+    ``ask`` mode — exactly :func:`code_binding_user`'s rule on the claims
+    copy (``cms`` the code's issue time, ``cadm`` whose view-as governs it,
+    ``org`` the main-origin credential it was minted under), so the token
+    dies with the same logout, deactivation or view-as change that would
+    have refused the code itself. Anything else, including no binding at
     all, fails closed.
     """
     import time as _time
@@ -1228,6 +1264,16 @@ def _binding_holds(claims: dict, subject: str) -> bool:
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     if kind == "pat":
         return _pat_live(str(binding.get("pjti") or ""), subject)
+    if kind == "code":
+        try:
+            issued_ms = int(binding.get("cms") or 0)
+        except (TypeError, ValueError):
+            return False
+        origin = binding.get("org")
+        if not issued_ms or not isinstance(origin, dict):
+            return False
+        admin = str(binding.get("cadm") or "") or None
+        return live_session_user(subject, admin, issued_ms, origin=origin) is not None
     return False
 
 
@@ -1292,24 +1338,17 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
 def mint_csrf(request: Request) -> str:
     """Reuse the caller's ``pub_csrf`` value or mint one, so several open
     tabs keep working (same shape as ``app/web/router.py``'s ``web_csrf``)."""
-    return request.cookies.get(CSRF_COOKIE) or _secrets.token_urlsafe(32)
+    return request.cookies.get(cookie_name(request, CSRF_COOKIE)) or _secrets.token_urlsafe(32)
 
 
 def set_csrf_cookie(response, request: Request, token: str) -> None:
-    response.set_cookie(
-        CSRF_COOKIE,
-        token,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="strict",
-        path="/",
-    )
+    set_reader_cookie(response, request, CSRF_COOKIE, token, httponly=True, samesite="strict")
 
 
 def csrf_ok(request: Request, supplied: str) -> bool:
     """Timing-safe double-submit check. A cross-site page cannot read the
     ``SameSite=Strict`` cookie, so it cannot forge a matching field."""
-    cookie = request.cookies.get(CSRF_COOKIE, "")
+    cookie = request.cookies.get(cookie_name(request, CSRF_COOKIE), "")
     return bool(supplied) and bool(cookie) and _secrets.compare_digest(supplied.encode(), cookie.encode())
 
 
@@ -1335,9 +1374,12 @@ __all__ = [
     "account_usable",
     "charge_password_attempt",
     "code_binding_user",
+    "cookie_name",
     "csrf_ok",
     "data_token_ttl",
+    "delete_reader_cookie",
     "end_reader_session",
+    "is_https",
     "live_session_user",
     "mint_csrf",
     "mint_data_token",
@@ -1351,6 +1393,7 @@ __all__ = [
     "resolve_reader_context",
     "session_is_stale",
     "set_csrf_cookie",
+    "set_reader_cookie",
     "unlock_cookie_name",
     "verify_data_token",
     "view_as_read_only_error",

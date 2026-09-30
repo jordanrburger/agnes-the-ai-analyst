@@ -1,0 +1,415 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { ConfirmAction } from './ConfirmAction'
+import { IndexPage } from './IndexPage'
+import { PageHeader } from './PageHeader'
+import { SectionTabs } from './SectionTabs'
+import type { QueryLike } from './IndexPage'
+
+interface Row {
+  id: string
+  name: string
+}
+
+const ROWS: Row[] = [
+  { id: '1', name: 'alpha' },
+  { id: '2', name: 'beta' },
+]
+
+const COLUMNS = [{ id: 'name', header: 'Name', cell: (r: Row) => r.name }]
+
+const MESSAGES = {
+  loading: 'Loading rows…',
+  empty: 'No rows yet',
+  nothingFound: 'No matches',
+  failed: 'Failed to load',
+}
+
+function baseProps(query: QueryLike<Row[]>) {
+  return {
+    header: { title: 'Rows' },
+    query,
+    body: { columns: COLUMNS, rowKey: (r: Row) => r.id, messages: MESSAGES },
+  }
+}
+
+describe('IndexPage — state derivation', () => {
+  it('renders only the loading message while the query is pending', () => {
+    render(<IndexPage {...baseProps({ isPending: true, isError: false })} />)
+    expect(screen.getByText('Loading rows…')).toBeInTheDocument()
+    expect(screen.queryByText('No rows yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('alpha')).not.toBeInTheDocument()
+  })
+
+  it('renders only the failed message when the query errors', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: true })} />)
+    expect(screen.getByText('Failed to load')).toBeInTheDocument()
+    expect(screen.queryByText('Loading rows…')).not.toBeInTheDocument()
+    expect(screen.queryByText('No rows yet')).not.toBeInTheDocument()
+  })
+
+  it('renders only the empty message when the query returns no rows', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: [] })} />)
+    expect(screen.getByText('No rows yet')).toBeInTheDocument()
+    expect(screen.queryByText('Loading rows…')).not.toBeInTheDocument()
+    expect(screen.queryByText('Failed to load')).not.toBeInTheDocument()
+  })
+
+  it('renders only the ready rows once data is present and there is no search', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.getByText('beta')).toBeInTheDocument()
+    expect(screen.queryByText('No rows yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('No matches')).not.toBeInTheDocument()
+  })
+
+  it('renders only the nothing-found message when a search term matches no row', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{
+          label: 'Filter',
+          value: 'zzz',
+          onChange: () => {},
+          matches: (row: Row, term: string) => row.name.includes(term),
+        }}
+      />,
+    )
+    expect(screen.getByText('No matches')).toBeInTheDocument()
+    expect(screen.queryByText('alpha')).not.toBeInTheDocument()
+    expect(screen.queryByText('No rows yet')).not.toBeInTheDocument()
+  })
+})
+
+describe('IndexPage — search', () => {
+  it('filters rows through the supplied matches function', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{
+          label: 'Filter',
+          value: 'alp',
+          onChange: () => {},
+          matches: (row: Row, term: string) => row.name.includes(term),
+        }}
+      />,
+    )
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.queryByText('beta')).not.toBeInTheDocument()
+  })
+
+  it('calls onChange as the search field is typed into', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{ label: 'Filter', value: '', onChange, matches: () => true }}
+      />,
+    )
+    await user.type(screen.getByRole('searchbox', { name: 'Filter' }), 'a')
+    expect(onChange).toHaveBeenCalledWith('a')
+  })
+})
+
+describe('IndexPage — primary action', () => {
+  it('renders a button when the primary action carries onClick', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        primaryAction={{ label: 'New row', onClick }}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'New row' }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders a link when the primary action carries href', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        primaryAction={{ label: 'New row', href: '/admin/rows/new' }}
+      />,
+    )
+    const link = screen.getByRole('link', { name: 'New row' })
+    expect(link).toHaveAttribute('href', '/admin/rows/new')
+  })
+})
+
+describe('IndexPage — filter slot', () => {
+  it('renders the filter in the toolbar ahead of the trailing group', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        filter={<span>status facet</span>}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    const filter = screen.getByText('status facet')
+    const end = screen.getByRole('button', { name: 'New row' }).closest('.index-toolbar__end')
+    expect(filter.closest('.index-toolbar')).not.toBeNull()
+    expect(end).not.toBeNull()
+    expect(end).not.toContainElement(filter)
+  })
+})
+
+describe('IndexPage — view switch', () => {
+  const cardProps = () => ({
+    ...baseProps({ isPending: false, isError: false, data: ROWS }),
+    cards: { card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'rows-test' },
+  })
+
+  it('offers no switch when the page declares no card', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
+    expect(screen.queryByRole('group', { name: 'View' })).toBeNull()
+  })
+
+  it('starts on the table and switches to one card per row', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(<IndexPage {...cardProps()} />)
+    expect(screen.getByRole('radio', { name: 'Table view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('alpha card').closest('article')).toHaveClass('index-card')
+    expect(screen.getByText('beta card')).toBeInTheDocument()
+    expect(window.localStorage.getItem('agnes.indexView:rows-test')).toBe('cards')
+  })
+
+  it('renders row actions inside each card', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, rowActions: (r: Row) => <button>Open {r.name}</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    const card = screen.getByText('alpha card').closest('article') as HTMLElement
+    expect(within(card).getByRole('button', { name: 'Open alpha' })).toBeInTheDocument()
+  })
+
+  it('keeps the body footer below the cards', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, footer: <button>Next page</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeInTheDocument()
+  })
+
+  it('restores the remembered view on the next mount', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
+    render(<IndexPage {...cardProps()} />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+    window.localStorage.clear()
+  })
+
+  it('opens on the declared default view until the viewer picks one', () => {
+    window.localStorage.clear()
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('lets a remembered choice outrank the default view', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'table')
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    window.localStorage.clear()
+  })
+
+  it('falls back to the default view when the remembered value is unknown', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'grid')
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.queryByRole('table')).toBeNull()
+    window.localStorage.clear()
+  })
+
+  it('adds the row class to each table row and each card', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    const props = cardProps()
+    const rowClassName = (r: Row) => (r.name === 'beta' ? 'is-revoked' : undefined)
+    render(<IndexPage {...props} body={{ ...props.body, rowClassName }} />)
+    expect(screen.getByText('beta').closest('tr')).toHaveClass('is-revoked')
+    expect(screen.getByText('alpha').closest('tr')).not.toHaveAttribute('class', 'is-revoked')
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('beta card').closest('article')).toHaveClass('index-card', 'is-revoked')
+    expect(screen.getByText('alpha card').closest('article')).toHaveAttribute('class', 'index-card')
+  })
+
+  it('shows the state message instead of cards while loading', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
+    render(<IndexPage {...cardProps()} query={{ isPending: true, isError: false }} />)
+    expect(screen.getByText('Loading rows…')).toBeInTheDocument()
+    expect(screen.queryByText('alpha card')).toBeNull()
+    window.localStorage.clear()
+  })
+})
+
+describe('PageHeader', () => {
+  it('renders back as a link above the title', () => {
+    render(<PageHeader title="Rows" back={{ href: '/admin', label: 'Back to admin' }} />)
+    const back = screen.getByRole('link', { name: 'Back to admin' })
+    const title = screen.getByRole('heading', { name: 'Rows' })
+    expect(back).toBeInTheDocument()
+    expect(title).toBeInTheDocument()
+    // "above" — the back link precedes the title in document order.
+    expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('renders no back link when none is given', () => {
+    render(<PageHeader title="Rows" />)
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+})
+
+describe('ConfirmAction', () => {
+  it('calls onCancel on Escape', async () => {
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    render(
+      <ConfirmAction
+        open
+        title="Delete row?"
+        confirmLabel="Delete"
+        busy={false}
+        onCancel={onCancel}
+        onConfirm={() => {}}
+      />,
+    )
+    await user.keyboard('{Escape}')
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('calls onCancel when the cancel button is clicked', async () => {
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    render(
+      <ConfirmAction
+        open
+        title="Delete row?"
+        confirmLabel="Delete"
+        busy={false}
+        onCancel={onCancel}
+        onConfirm={() => {}}
+      />,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Delete row?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the confirm button while busy', () => {
+    render(
+      <ConfirmAction
+        open
+        title="Delete row?"
+        confirmLabel="Delete"
+        busyLabel="Deleting…"
+        busy
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Delete row?' })
+    expect(within(dialog).getByRole('button', { name: 'Deleting…' })).toBeDisabled()
+  })
+
+  it('calls onConfirm when confirm is clicked and not busy', async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn()
+    render(
+      <ConfirmAction
+        open
+        title="Delete row?"
+        confirmLabel="Delete"
+        busy={false}
+        onCancel={() => {}}
+        onConfirm={onConfirm}
+      />,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Delete row?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('IndexPage with sections', () => {
+  it('renders the notice before the sections and no page toolbar', () => {
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        notice={<div className="apg-strip">2 tables in no package</div>}
+        sections={
+          <>
+            <section className="index-section">
+              <h2>Data Packages</h2>
+            </section>
+            <section className="index-section">
+              <h2>Memory Domains</h2>
+            </section>
+          </>
+        }
+      />,
+    )
+    const notice = container.querySelector('.apg-strip')!
+    const firstSection = container.querySelector('.index-section')!
+    expect(
+      notice.compareDocumentPosition(firstSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(container.querySelector('.index-toolbar')).toBeNull()
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
+  })
+
+  it('stays in sections mode while sections is undefined', () => {
+    const { container } = render(
+      <IndexPage header={{ title: 'Data Packages & Memory Domains' }} sections={undefined} />,
+    )
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
+})
+
+describe('IndexPage — tabs', () => {
+  it('renders the section tab strip as the header’s next sibling', () => {
+    const TABS = [
+      { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
+      { label: 'Data packages', href: '/admin/data-packages', active: true, chain: true },
+    ]
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        tabs={<SectionTabs items={TABS} />}
+        sections={<section className="index-section" />}
+      />,
+    )
+    const header = container.querySelector('section.page-header')!
+    const tabs = container.querySelector('.admin-tabs')!
+    expect(header.nextElementSibling).toBe(tabs)
+  })
+})

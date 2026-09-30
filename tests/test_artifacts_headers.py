@@ -52,7 +52,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
-    assert csp.startswith("sandbox allow-scripts allow-popups allow-downloads;")
+    assert csp.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads;")
     # The absence of allow-same-origin is the whole mechanism: without it
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
@@ -320,7 +320,7 @@ def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
-    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
+    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
     reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
@@ -374,7 +374,7 @@ def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_clie
     assert 'data-reason="sign_in"' in body
     # No handoff is started from inside a frame: the main origin's handoff
     # page cannot be framed, so a nonce cookie here would be a dead end.
-    assert "pub_hs" not in (response.headers.get("set-cookie") or "")
+    assert "pub_hs=" not in (response.headers.get("set-cookie") or "")
     assert reader_state["service"].closed == []
 
 
@@ -482,3 +482,68 @@ def test_embed_diff_script_is_allowlisted(reader_client):
     response = reader_client.get("/_static/embed-diff.js")
     assert response.status_code == 200
     assert "agnes-embed-diff" in response.text
+
+
+# ---------------------------------------------------------------------------
+# ask mode (``?ask=1`` with a code minted for it) — the CSP half
+# ---------------------------------------------------------------------------
+#
+# The full redemption flow (a code minted on the main origin with
+# ``purpose="ask"``) is in ``tests/test_artifacts_embed_codes.py``; what is
+# pinned here is the policy itself and that the plain embed did not move.
+
+
+def test_embed_csp_ask_mode_keeps_the_reader_host_channel_and_the_parent():
+    from app.artifacts.headers import embed_csp
+
+    origin = "https://hub.localhost:8010"
+    plain = embed_csp(origin, _fx.MAIN_URL)
+    ask = embed_csp(origin, _fx.MAIN_URL, ask=True)
+    assert "connect-src 'none'" in plain
+    assert f"connect-src {origin}" in ask
+    assert "connect-src 'none'" not in ask
+    # Ask mode differs from the plain embed in that ONE directive: the
+    # sandbox, the parent and everything else are the same policy.
+    assert ask.replace(f"connect-src {origin}", "connect-src 'none'") == plain
+    assert _frame_ancestors(ask) == f"frame-ancestors {_fx.MAIN_URL}"
+    assert ask.startswith("sandbox allow-scripts")
+    assert "allow-same-origin" not in ask
+    # ...and it is exactly the reading page's policy with the parent named.
+    from app.artifacts.headers import content_csp
+
+    assert ask == content_csp(origin).replace("frame-ancestors 'none'", f"frame-ancestors {_fx.MAIN_URL}")
+
+
+def test_embed_csp_default_is_the_plain_embed():
+    from app.artifacts.headers import embed_csp
+
+    origin = "https://hub.localhost:8010"
+    assert embed_csp(origin, _fx.MAIN_URL) == embed_csp(origin, _fx.MAIN_URL, ask=False)
+
+
+def test_embed_csp_ask_mode_without_a_public_url_is_still_unframable():
+    from app.artifacts.headers import embed_csp
+
+    assert _frame_ancestors(embed_csp("https://hub.localhost:8010", "", ask=True)) == "frame-ancestors 'none'"
+
+
+def test_plain_embed_is_unchanged_by_the_ask_flag(reader_client, reader_state):
+    """Without a code minted for ask mode, ``?ask=1`` changes nothing: the
+    response is byte-for-byte the plain embed, headers included."""
+    plain = reader_client.get(f"/p/{SHARE}/v/1/embed")
+    flagged = reader_client.get(f"/p/{SHARE}/v/1/embed?ask=1")
+    assert plain.status_code == flagged.status_code == 200
+    assert plain.content == flagged.content
+    assert plain.headers["content-security-policy"] == flagged.headers["content-security-policy"]
+    assert "connect-src 'none'" in plain.headers["content-security-policy"]
+    assert b"ask-helper.js" not in flagged.content
+    assert b"data-token" not in flagged.content
+    for name in ("x-frame-options", "referrer-policy", "cache-control", "permissions-policy", "x-robots-tag"):
+        assert plain.headers.get(name) == flagged.headers.get(name), name
+
+
+def test_ask_helper_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/ask-helper.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert "ask-select" in response.text

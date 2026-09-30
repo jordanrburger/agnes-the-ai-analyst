@@ -90,7 +90,10 @@ class TestFeatureFlagsRegistry:
             "knowledge_digests",
             "contribute_skill",
             "store_moderation",
+            "issue_reports",
             "onboarding",
+            "chat_stream_block_sealing",
+            "web_journey_metrics",
             "guardrails",
             "chat",
             "chat_provider",
@@ -318,7 +321,10 @@ class TestServerConfigFeatureFlagsInventory:
             "knowledge_digests",
             "contribute_skill",
             "store_moderation",
+            "issue_reports",
             "onboarding",
+            "chat_stream_block_sealing",
+            "web_journey_metrics",
             "guardrails",
             "chat",
             "chat_provider",
@@ -664,7 +670,7 @@ class TestFeatureFlagDocsMatchTheRegistry:
 
         doc = (Path(__file__).resolve().parents[1] / "docs/feature-flags.md").read_text()
         # `| \`name\` | \`config.key\` | ...` — the switch table's shape.
-        return {m.group(1) for m in re.finditer(r"^\|\s*`([a-z0-9_]+)`\s*\|\s*`[a-z0-9_.]+`\s*\|", doc, re.M)}
+        return {m.group(1) for m in re.finditer(r"^\|\s*`([a-z0-9_]+)`\s*\|\s*`[a-z0-9_.]+`\s*\|", doc, re.MULTILINE)}
 
     def test_every_documented_switch_is_registered(self):
         from app.switches import SWITCHES

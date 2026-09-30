@@ -1635,6 +1635,158 @@ def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, f
     assert 'value="agt_unknown"' in field
 
 
+# -- Ask Agnes (spec §5.2 / §5.7): the Chat block and the Ask button ----------
+
+
+class _Agents:
+    """Just enough of the agents repo for the picker and the name lookup."""
+
+    def __init__(self, rows):
+        self.rows = {r["id"]: r for r in rows}
+
+    def get_by_id(self, agent_id):
+        return self.rows.get(agent_id)
+
+    def list_for_user(self, owner_user_id):
+        return [r for r in self.rows.values() if r["owner_user_id"] == owner_user_id]
+
+
+@pytest.fixture
+def chat_on(monkeypatch):
+    """The instance switch on, chat startable for the viewer, and two agents
+    on the instance — one the owner's, one another editor's."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    agents = _Agents(
+        [
+            {"id": "agt_mine", "owner_user_id": "analyst1", "name": "My Companion", "slug": "my-companion"},
+            {"id": "agt_theirs", "owner_user_id": "editor2", "name": "Their Companion", "slug": "their-companion"},
+        ]
+    )
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
+    return agents
+
+
+def _chat_section(text: str) -> str:
+    return text.split('id="pd-chat"', 1)[1].split("</section>", 1)[0]
+
+
+def test_chat_block_is_absent_while_the_instance_switch_is_off(web_client, owner_headers, fake_service, monkeypatch):
+    """Rendered only when `artifacts.chat.enabled` is on — absent from the
+    markup, never hidden with CSS — so an instance with the feature dark
+    shows no control that would only answer `artifact_chat_disabled`."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    pub = _make_pub(fake_service, "Dark doc")
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-chat"' not in text and 'id="pd-chat-enabled"' not in text
+    assert 'id="pd-ask"' not in text
+
+
+def test_chat_block_lists_only_the_viewers_own_agents_plus_none(web_client, owner_headers, fake_service, chat_on):
+    pub = _make_pub(fake_service, "Chat doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    assert 'id="pd-chat-enabled"' in section
+    assert "checked" not in section.split('id="pd-chat-enabled"', 1)[1].split(">", 1)[0]
+    select = section.split('id="pd-chat-agent"', 1)[1].split("</select>", 1)[0]
+    assert '<option value="" selected>None</option>' in select
+    assert 'value="agt_mine"' in select and "My Companion" in select
+    assert "agt_theirs" not in select and "Their Companion" not in select
+    # The copy says what a pin means: instructions only, the reader's access.
+    assert "instructions" in section and "own access" in section
+    assert 'id="pd-save-chat"' in section
+
+
+def test_chat_block_shows_another_editors_pin_without_offering_their_agents(
+    web_client, owner_headers, fake_service, chat_on
+):
+    """An Editor sees the current pin by name even when it is not theirs
+    (the name comes from the artifact, `chat_agent_name`), selected, so a
+    save that does not touch it re-sends nothing and never trips
+    `chat_agent_not_owned`."""
+    pub = _make_pub(fake_service, "Pinned doc")
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True, chat_agent_id="agt_theirs")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    assert "checked" in section.split('id="pd-chat-enabled"', 1)[1].split(">", 1)[0]
+    select = section.split('id="pd-chat-agent"', 1)[1].split("</select>", 1)[0]
+    assert 'value="agt_theirs" selected' in select and "Their Companion" in select
+    assert "another editor" in select
+    assert select.count("agt_theirs") == 1
+
+
+@pytest.mark.parametrize(
+    ("chat_enabled", "may_chat", "shown"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+)
+def test_ask_button_follows_the_reader_menu_guard(
+    web_client, owner_headers, fake_service, chat_on, monkeypatch, chat_enabled, may_chat, shown
+):
+    """The header's "Ask" button links the same companion page the reader
+    menu's "Ask Agnes" does (`pages.ask_page_path`, by share id), under the
+    same conditions: switch on, the artifact opted in, the viewer may start
+    a chat. Same tab: no target."""
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: may_chat)
+    pub = _make_pub(fake_service, "Ask doc")
+    fake_service.repo.update_settings(pub["id"], chat_enabled=chat_enabled)
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert ('id="pd-ask"' in text) is shown
+    if shown:
+        button = text.split('id="pd-ask"', 1)[1].split(">", 1)[0]
+        assert f'href="/artifacts/{pub["share_id"]}/ask"' in button
+        assert "target=" not in button
+        # ...and once more in the sticky bar.
+        assert text.count(f'href="/artifacts/{pub["share_id"]}/ask"') == 2
+
+
+def test_chat_block_carries_the_suggested_questions_one_per_line(web_client, owner_headers, fake_service, chat_on):
+    """Issue #2983: the Ask Agnes panel has a textarea with the stored
+    questions one per line (autoescaped — author text), its caps from the
+    service, and nothing of it while the switch is off (the whole block is
+    absent then, covered above)."""
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    pub = _make_pub(fake_service, "Questions doc")
+    fake_service.repo.update_settings(
+        pub["id"], chat_enabled=True, chat_suggested_questions=["Why <b>this</b>?", "How much?"]
+    )
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    textarea = section.split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
+    assert "Why &lt;b&gt;this&lt;/b&gt;?\nHow much?" in textarea
+    assert "<b>this</b>" not in textarea
+    assert f'data-max="{CHAT_QUESTIONS_MAX}"' in textarea and f'data-max-chars="{CHAT_QUESTION_MAX_CHARS}"' in textarea
+    assert f"up to {CHAT_QUESTIONS_MAX}" in section and f"{CHAT_QUESTION_MAX_CHARS} characters" in section
+    # The Save button is the panel's existing one: one PATCH for all three fields.
+    assert 'id="pd-save-chat"' in section
+
+
+def test_chat_block_textarea_is_empty_without_questions(web_client, owner_headers, fake_service, chat_on):
+    pub = _make_pub(fake_service, "No questions")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    textarea = _chat_section(text).split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
+    assert textarea.endswith(">"), textarea  # nothing between the tags
+
+
+def test_a_reader_gets_the_ask_button_but_no_chat_block(web_client, viewer_headers, fake_service, chat_on):
+    pub = fake_service.create(
+        actor={"id": "analyst1"},
+        title="Shared doc",
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True, chat_agent_id="agt_mine")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert 'id="pd-ask"' in text
+    assert 'id="pd-chat"' not in text and "agt_mine" not in text
+
+
 def test_lifecycle_rows_stack_the_status_select_label_like_its_neighbours(web_client, owner_headers, fake_service):
     """Lifecycle reuses the drawer's two-column row; in a page card the
     select's label must stack above it like the date field beside it, or

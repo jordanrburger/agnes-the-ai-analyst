@@ -53,11 +53,11 @@ import time
 from collections import defaultdict
 from datetime import date, datetime
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src import url_safety
 from src.ingest.member_identity import is_reserved_member_stable_id
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,15 @@ _INLINE_CLAIMS_WINDOW = 25
 # Hard ceiling on rows `claims()` reads before dedup + cap (bounded DB read
 # for a pathological subject; the statement timeout is the other guard).
 _CLAIMS_FETCH_CAP = 5_000
+
+# The file detail page's graph card (TEAG-237): how many nodes/edges it lists
+# and how many quotes it keeps per row. A tabular file can name hundreds of
+# nodes; the card is a read-out of what the file contributed, not a dump.
+FILE_SUMMARY_NODE_LIMIT = 100
+FILE_SUMMARY_EDGE_LIMIT = 100
+FILE_SUMMARY_QUOTES_PER_SUBJECT = 3
+# How many disagreeing values (and documents per value) an attribute names.
+FILE_SUMMARY_OTHER_DOCUMENTS = 3
 # P2 review finding: a 1-char `q` drives a full-scan ILIKE over every
 # node_aliases row with no useful selectivity. Enforced here (repo layer),
 # not only in the REST Pydantic model, so an MCP/CLI caller reaching
@@ -3454,7 +3463,7 @@ class GraphPgRepository:
     # ------------------------------------------------------------------
 
     def _visible_nodes_for_corpus_cte(
-        self, is_admin: bool, all_evidence: bool, *, all_collections: bool = False
+        self, is_admin: bool, all_evidence: bool, *, all_collections: bool = False, file_scoped: bool = False
     ) -> str:
         """SQL for a ``visible(subject_id, is_revealed)`` CTE: facts with at
         least one OWN claim evidenced by ``:corpus_id`` (bound by the
@@ -3497,6 +3506,16 @@ class GraphPgRepository:
         rebuilt since the migration that created these tables) — see
         `rebuild_collection_stats`'s docstring.
 
+        With ``file_scoped=True`` (TEAG-237, the file detail page's graph
+        card) candidacy is ONE file instead: every node this file's claims
+        name, either as the claim's own subject or as an endpoint of an edge
+        this file claims. The caller binds ``:file_id`` (and NOT
+        ``:corpus_id``). Read straight off ``claims`` through
+        ``idx_claims_corpus_file_id`` — the collection membership table is
+        per collection and cannot answer "which nodes does this file name".
+        Everything below the candidate set is unchanged, for the same
+        drift reason as ``all_collections``.
+
         **Admin fast path (TCRD-296 gap #70).** When `is_admin` is True and
         `all_evidence` is False, `visible` collapses to `candidates` verbatim
         (plus the `is_revealed` flag) instead of re-verifying every candidate
@@ -3534,7 +3553,23 @@ class GraphPgRepository:
             "c.fact_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.fact_id IS NOT NULL"
         )
         membership_where = "TRUE" if all_collections else "corpus_id = :corpus_id"
-        candidates_sql = f"""
+        if file_scoped:
+            candidate_ids_sql = """
+            candidate_ids AS (
+                SELECT c.fact_id AS subject_id
+                FROM claims c
+                WHERE c.corpus_file_id = :file_id AND c.fact_id IS NOT NULL
+                UNION
+                SELECT e.src AS subject_id
+                FROM claims c JOIN edges e ON e.id = c.edge_id
+                WHERE c.corpus_file_id = :file_id
+                UNION
+                SELECT e.dst AS subject_id
+                FROM claims c JOIN edges e ON e.id = c.edge_id
+                WHERE c.corpus_file_id = :file_id
+            ),"""
+        else:
+            candidate_ids_sql = f"""
             candidate_ids AS (
                 SELECT fact_id AS subject_id FROM node_collection_membership
                 WHERE {membership_where} AND EXISTS (SELECT 1 FROM graph_collection_stats)
@@ -3542,7 +3577,10 @@ class GraphPgRepository:
                 SELECT DISTINCT c.fact_id AS subject_id
                 FROM claims c
                 WHERE {candidate_where} AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)
-            ),
+            ),"""
+        candidates_sql = (
+            candidate_ids_sql
+            + """
             candidates AS (
                 SELECT ci.subject_id
                 FROM candidate_ids ci
@@ -3555,6 +3593,7 @@ class GraphPgRepository:
             revealed_ids AS (
                 SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'
             )"""
+        )
         if is_admin and not all_evidence:
             return (
                 candidates_sql
@@ -4393,6 +4432,385 @@ class GraphPgRepository:
         for r in rows:
             out[r["corpus_file_id"]] = int(r["n"])
         return out
+
+    def file_graph_summary(
+        self,
+        caller,
+        file_id: str,
+        *,
+        corpus_id: str,
+        via_file_grant: bool = False,
+        node_limit: int = FILE_SUMMARY_NODE_LIMIT,
+        edge_limit: int = FILE_SUMMARY_EDGE_LIMIT,
+        quotes_per_subject: int = FILE_SUMMARY_QUOTES_PER_SUBJECT,
+    ) -> Dict[str, Any]:
+        """What the graph learned from ONE file, for the file detail page
+        (TEAG-237): the nodes this file's claims are about, with the
+        attribute values THIS file states, the edges it states, and the
+        verbatim quotes behind both.
+
+        Scope is the file's own claims, never the node's wider projection —
+        an attribute another document asserts never appears here as if this
+        file said it. The one cross-document signal is
+        ``differs_elsewhere`` on an attribute: true when a claim from
+        another file the caller can read, under their ORDINARY grants, gives
+        the same node a different value for the same key. ``elsewhere``
+        names those values and, newest first, the documents stating them,
+        so the reader can open the one that disagrees.
+
+        Visibility is the shared gate, unchanged: the node set comes from
+        :meth:`_visible_nodes_for_corpus_cte` in its ``file_scoped`` mode,
+        every claim passes :meth:`_visibility_predicate` (audience tiers
+        included) and is collapsed with :func:`_pick_most_privileged`, a
+        ``wrong``/``restricted`` subject never appears, and a ``revealed``
+        one shows with its quotes blanked, as in :meth:`claims`.
+
+        ``via_file_grant`` is the route's statement that the caller reached
+        this file through a per-file share rather than its collection. The
+        collection membership check cannot see that grant, so for THIS read
+        only the file's collection is added to the caller's readable set —
+        every claim is still filtered to ``corpus_file_id = :file_id``, so
+        the widening reaches this file's evidence and nothing else in the
+        collection. ``differs_elsewhere`` and display names deliberately use
+        the UNWIDENED set, so another document in that collection never leaks
+        in — not its values, and not a name only it established. The one
+        exception is a node's SOLE alias, which is necessarily the name this
+        file itself used for it (see the display-name block below).
+        """
+        readable = _readable_ids(caller)
+        is_admin = readable is None
+        all_evidence = _visibility_mode() == "all_evidence"
+        scoped_readable = readable
+        if not is_admin and via_file_grant and readable is not None and corpus_id not in readable:
+            scoped_readable = readable | {corpus_id}
+        tiered_hidden, audience_pairs = _audience_context(caller, scoped_readable)
+
+        cte = self._visible_nodes_for_corpus_cte(is_admin, all_evidence, file_scoped=True)
+        vis_fc = self._visibility_predicate("fc.corpus_id", is_admin)
+        sql = sa.text(
+            f"""
+            WITH {cte},
+            file_claims AS (
+                SELECT c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
+                       c.quote, c.attrs, c.document_date
+                FROM claims c
+                WHERE c.corpus_file_id = :file_id
+            ),
+            revealed_edges AS (
+                SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'
+            )
+            -- Nodes and edges are capped SEPARATELY: under one shared cap an
+            -- edge-heavy file could fill it with edge claims (they sort first)
+            -- and drop every node before the per-subject limits ran.
+            (SELECT 'node' AS kind, fc.id, fc.fact_id, NULL::text AS edge_id, fc.corpus_id, fc.corpus_file_id,
+                   fc.audience, fc.quote, fc.attrs, fc.document_date, v.is_revealed AS is_revealed,
+                   f.type AS subject_type, NULL::text AS src, NULL::text AS dst
+            FROM file_claims fc
+            JOIN visible v ON v.subject_id = fc.fact_id
+            JOIN nodes f ON f.id = fc.fact_id
+            WHERE v.is_revealed OR ({vis_fc})
+            ORDER BY f.type, fc.document_date DESC NULLS LAST, fc.id
+            LIMIT :fetch_cap)
+            UNION ALL
+            (SELECT 'edge' AS kind, fc.id, NULL::text AS fact_id, fc.edge_id, fc.corpus_id, fc.corpus_file_id,
+                   fc.audience, fc.quote, fc.attrs, fc.document_date,
+                   (e.id IN (SELECT subject_id FROM revealed_edges)) AS is_revealed,
+                   e.type AS subject_type, e.src, e.dst
+            FROM file_claims fc
+            JOIN edges e ON e.id = fc.edge_id
+            WHERE e.src IN (SELECT subject_id FROM visible)
+              AND e.dst IN (SELECT subject_id FROM visible)
+              AND NOT EXISTS (
+                  SELECT 1 FROM corrections co
+                  WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
+                    AND co.verdict IN ('wrong', 'restricted')
+              )
+              AND (e.id IN (SELECT subject_id FROM revealed_edges) OR ({vis_fc}))
+            ORDER BY e.type, fc.document_date DESC NULLS LAST, fc.id
+            LIMIT :fetch_cap)
+            -- The branches' own ORDER BYs only choose what survives each cap;
+            -- a UNION guarantees no order, so the rows are re-sorted here
+            -- (newest first within a subject: the quotes shown are the
+            -- first few per subject).
+            ORDER BY kind, subject_type, document_date DESC NULLS LAST, id
+            """
+        )
+        params: Dict[str, Any] = {"file_id": file_id, "fetch_cap": _CLAIMS_FETCH_CAP}
+        if not is_admin:
+            assert scoped_readable is not None
+            params["readable"] = list(scoped_readable)
+            params["tiered_hidden"] = tiered_hidden
+            params["audience_pairs"] = audience_pairs
+
+        budget = _ReadBudget(
+            _STATEMENT_TIMEOUT_MS,
+            reason="facts_summary_timeout",
+            message=_read_timeout_message("file summary", _STATEMENT_TIMEOUT_MS),
+        )
+        with _typed_statement_timeout(budget), self._engine.begin() as conn:
+            budget.arm(conn)
+            rows = [dict(r) for r in conn.execute(sql, params).mappings().all()]
+            fetch_capped = (
+                sum(r["kind"] == "node" for r in rows) >= _CLAIMS_FETCH_CAP
+                or sum(r["kind"] == "edge" for r in rows) >= _CLAIMS_FETCH_CAP
+            )
+
+            # Audience variants: keep only the best-privileged variant of
+            # each claim, never for an admin or a revealed subject — the same
+            # split `claims()` makes.
+            if not is_admin:
+                plain = [r for r in rows if not r["is_revealed"]]
+                kept = {id(r) for r in _pick_most_privileged(plain, _class_rank_map())}
+                rows = [r for r in rows if r["is_revealed"] or id(r) in kept]
+
+            node_rows = [r for r in rows if r["kind"] == "node"]
+            edge_rows = [r for r in rows if r["kind"] == "edge"]
+
+            nodes_by_id: Dict[str, Dict[str, Any]] = {}
+            for r in node_rows:
+                nid = r["fact_id"]
+                node = nodes_by_id.get(nid)
+                if node is None:
+                    node = nodes_by_id[nid] = {
+                        "id": nid,
+                        "type": r["subject_type"],
+                        "revealed": bool(r["is_revealed"]),
+                        "claim_count": 0,
+                        "_attrs": {},
+                        "_quoted": [],
+                        "quotes": [],
+                    }
+                node["claim_count"] += 1
+                claim_attrs = _decode_jsonb(r["attrs"]) or {}
+                for key, value in claim_attrs.items():
+                    node["_attrs"].setdefault(key, {}).setdefault(json.dumps(value, sort_keys=True), value)
+                if not node["revealed"] and r["quote"]:
+                    node["_quoted"].append((set(claim_attrs), r))
+
+            # The quotes kept per node cover its attributes first: an
+            # attribute shown without any quote behind it is exactly the
+            # unsupported value the card must not present. Claims arrive
+            # newest first, so the newest claim stating each attribute is
+            # chosen, then the remaining slots go to the newest of the rest.
+            for node in nodes_by_id.values():
+                chosen: List[Any] = []
+                covered: Set[str] = set()
+                for keys, r in node["_quoted"]:
+                    if len(chosen) < quotes_per_subject and keys - covered:
+                        chosen.append(r)
+                        covered |= keys
+                for _keys, r in node["_quoted"]:
+                    if len(chosen) >= quotes_per_subject:
+                        break
+                    if r not in chosen:
+                        chosen.append(r)
+                chosen.sort(
+                    key=lambda r: (
+                        r["document_date"] is None,
+                        -(r["document_date"].toordinal() if r["document_date"] else 0),
+                        r["id"],
+                    )
+                )
+                node["quotes"] = [
+                    {
+                        "quote": r["quote"],
+                        "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+                    }
+                    for r in chosen
+                ]
+
+            edges_by_id: Dict[str, Dict[str, Any]] = {}
+            for r in edge_rows:
+                eid = r["edge_id"]
+                edge = edges_by_id.get(eid)
+                if edge is None:
+                    edge = edges_by_id[eid] = {
+                        "id": eid,
+                        "type": r["subject_type"],
+                        "src": r["src"],
+                        "dst": r["dst"],
+                        "revealed": bool(r["is_revealed"]),
+                        "claim_count": 0,
+                        "quotes": [],
+                    }
+                edge["claim_count"] += 1
+                if not edge["revealed"] and r["quote"] and len(edge["quotes"]) < quotes_per_subject:
+                    edge["quotes"].append(
+                        {
+                            "quote": r["quote"],
+                            "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+                        }
+                    )
+
+            type_counts: Dict[str, int] = {}
+            for node in nodes_by_id.values():
+                type_counts[node["type"]] = type_counts.get(node["type"], 0) + 1
+            total_nodes = len(nodes_by_id)
+            total_edges = len(edges_by_id)
+            node_list = sorted(nodes_by_id.values(), key=lambda n: (n["type"] or "", n["id"]))[:node_limit]
+            edge_list = sorted(edges_by_id.values(), key=lambda e: (e["type"] or "", e["id"]))[:edge_limit]
+
+            # Display names: the same alias rule every other read applies,
+            # under the caller's UNWIDENED grants. An alias's provenance is a
+            # whole collection (`node_alias_sources.corpus_id`), not a file,
+            # so reading it under the file-widened set could surface a name
+            # only a sibling document established.
+            #
+            # One more name is always safe, though: every node a producer
+            # names is resolved through its natural key (`_resolve_alias`),
+            # so a node this file's claims name — as subject or as an edge
+            # endpoint — was named by one of its aliases. When the node has
+            # exactly ONE alias, that alias is the one this file used, and
+            # showing it reveals nothing beyond the file itself. A node with
+            # several (merged duplicates) keeps the opaque id: which of them
+            # this file used is not recorded. Every id in `named_ids` is
+            # named by a claim this caller can read from this file.
+            named_ids = {n["id"] for n in node_list} | {e["src"] for e in edge_list} | {e["dst"] for e in edge_list}
+            revealed_ids = [n["id"] for n in node_list if n["revealed"]]
+            display_name: Dict[str, str] = {}
+            node_type: Dict[str, str] = {n["id"]: n["type"] for n in node_list}
+            if named_ids:
+                alias_readable = self._alias_readable_sql(
+                    revealed_expr="fa.fact_id = ANY(:revealed_ids)", is_admin=is_admin
+                )
+                alias_params: Dict[str, Any] = {"ids": list(named_ids), "revealed_ids": revealed_ids}
+                if not is_admin:
+                    alias_params["readable"] = list(readable or ())
+                budget.arm(conn)
+                for a in conn.execute(
+                    sa.text(
+                        f"""
+                        SELECT fa.fact_id, fa.natural_key
+                        FROM node_aliases fa
+                        WHERE fa.fact_id = ANY(:ids) AND {alias_readable}
+                        ORDER BY fa.fact_id, fa.natural_key
+                        """
+                    ),
+                    alias_params,
+                ).mappings():
+                    display_name.setdefault(a["fact_id"], a["natural_key"])
+                unnamed = [i for i in named_ids if i not in display_name]
+                if unnamed:
+                    budget.arm(conn)
+                    for a in conn.execute(
+                        sa.text(
+                            """
+                            SELECT fact_id, MIN(natural_key) AS natural_key
+                            FROM node_aliases
+                            WHERE fact_id = ANY(:ids)
+                            GROUP BY fact_id
+                            HAVING COUNT(*) = 1
+                            """
+                        ),
+                        {"ids": unnamed},
+                    ).mappings():
+                        display_name[a["fact_id"]] = a["natural_key"]
+                missing_types = [i for i in named_ids if i not in node_type]
+                if missing_types:
+                    for t in conn.execute(
+                        sa.text("SELECT id, type FROM nodes WHERE id = ANY(:ids)"), {"ids": missing_types}
+                    ).mappings():
+                        node_type[t["id"]] = t["type"]
+
+            # `differs_elsewhere`: other files' readable claims on the listed
+            # nodes, under the caller's UNWIDENED grants (see docstring).
+            # node id -> attr key -> value's json key -> {"value", "documents"}
+            other_values: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = {}
+            listed_ids = [n["id"] for n in node_list if n["_attrs"]]
+            if listed_ids:
+                vis_o = self._visibility_predicate("c.corpus_id", is_admin)
+                other_params: Dict[str, Any] = {"ids": listed_ids, "file_id": file_id}
+                if not is_admin:
+                    o_hidden, o_pairs = _audience_context(caller, readable)
+                    other_params["readable"] = list(readable or ())
+                    other_params["tiered_hidden"] = o_hidden
+                    other_params["audience_pairs"] = o_pairs
+                budget.arm(conn)
+                other_rows = [
+                    dict(o)
+                    for o in conn.execute(
+                        sa.text(
+                            f"""
+                            SELECT c.fact_id, NULL::text AS edge_id, c.corpus_id, c.corpus_file_id, c.audience,
+                                   c.attrs, c.document_date, cf.filename, fc.slug AS collection_slug
+                            FROM claims c
+                            JOIN corpus_files cf ON cf.id = c.corpus_file_id
+                            JOIN file_corpora fc ON fc.id = c.corpus_id
+                            WHERE c.fact_id = ANY(:ids) AND c.corpus_file_id <> :file_id
+                              AND c.attrs IS NOT NULL AND ({vis_o})
+                            ORDER BY c.document_date DESC NULLS LAST, c.id
+                            LIMIT :fetch_cap
+                            """
+                        ),
+                        {**other_params, "fetch_cap": _CLAIMS_FETCH_CAP},
+                    ).mappings()
+                ]
+                if not is_admin:
+                    other_rows = _pick_most_privileged(other_rows, _class_rank_map())
+                for o in other_rows:
+                    document = {
+                        "name": o["filename"],
+                        "date": o["document_date"].isoformat() if o["document_date"] else None,
+                        "file_id": o["corpus_file_id"],
+                        "collection_slug": o["collection_slug"],
+                    }
+                    for key, value in (_decode_jsonb(o["attrs"]) or {}).items():
+                        bucket = other_values.setdefault(o["fact_id"], {}).setdefault(key, {})
+                        entry = bucket.setdefault(json.dumps(value, sort_keys=True), {"value": value, "documents": []})
+                        if len(entry["documents"]) < FILE_SUMMARY_OTHER_DOCUMENTS and all(
+                            d["file_id"] != document["file_id"] for d in entry["documents"]
+                        ):
+                            entry["documents"].append(document)
+
+        def _ref(node_id: str) -> Dict[str, Any]:
+            return {"id": node_id, "type": node_type.get(node_id), "display_name": display_name.get(node_id, node_id)}
+
+        nodes_out: List[Dict[str, Any]] = []
+        for n in node_list:
+            attrs_out = []
+            for key in sorted(n["_attrs"]):
+                own = n["_attrs"][key]
+                differing = [
+                    entry
+                    for value_key, entry in (other_values.get(n["id"], {}).get(key) or {}).items()
+                    if value_key not in own
+                ][:FILE_SUMMARY_OTHER_DOCUMENTS]
+                for value in own.values():
+                    attrs_out.append(
+                        {"key": key, "value": value, "differs_elsewhere": bool(differing), "elsewhere": differing}
+                    )
+            nodes_out.append(
+                {
+                    "id": n["id"],
+                    "type": n["type"],
+                    "display_name": display_name.get(n["id"], n["id"]),
+                    "revealed": n["revealed"],
+                    "claim_count": n["claim_count"],
+                    "attrs": attrs_out,
+                    "quotes": n["quotes"],
+                }
+            )
+        edges_out = [
+            {
+                "id": e["id"],
+                "type": e["type"],
+                "src": _ref(e["src"]),
+                "dst": _ref(e["dst"]),
+                "revealed": e["revealed"],
+                "claim_count": e["claim_count"],
+                "quotes": e["quotes"],
+            }
+            for e in edge_list
+        ]
+        return {
+            "file_id": file_id,
+            "total_nodes": total_nodes,
+            "total_edges": total_edges,
+            "type_counts": dict(sorted(type_counts.items())),
+            "nodes": nodes_out,
+            "edges": edges_out,
+            "limit_applied": fetch_capped or total_nodes > len(node_list) or total_edges > len(edge_list),
+        }
 
     def corpus_graph_version(self, corpus_id: str) -> int:
         """Current write-version for ``corpus_id`` (see the module-level
@@ -6569,17 +6987,16 @@ def _validate_source_url(value: Any) -> Tuple[Optional[str], Optional[str]]:
     s = str(value).strip()
     if not s:
         return None, None
-    if len(s) > _MAX_SOURCE_URL_LEN:
-        return None, "too_long"
-    try:
-        parsed = urlsplit(s)
-    except ValueError:
-        return None, "unparseable"
-    if parsed.scheme.lower() != "https":
-        return None, "not_https"
-    if not parsed.netloc:
-        return None, "no_host"
-    return s, None
+    result = url_safety.classify(s, url_safety.SOURCE_CITATION, max_length=_MAX_SOURCE_URL_LEN)
+    if result.ok:
+        return result.value, None
+    reason = {
+        url_safety.UrlReason.TOO_LONG: "too_long",
+        url_safety.UrlReason.UNPARSEABLE: "unparseable",
+        url_safety.UrlReason.BAD_SCHEME: "not_https",
+        url_safety.UrlReason.NO_HOST: "no_host",
+    }[result.reason]
+    return None, reason
 
 
 def _parse_document_date(value: Any) -> Optional[date]:

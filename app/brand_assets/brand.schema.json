@@ -23,9 +23,21 @@
           "$ref": "#/$defs/colorSetPartial",
           "$comment": "Dark-palette overrides. Accepted and preserved; Agnes consumes it from Phase 6 (AppShell) on."
         },
-        "typography": { "type": "object", "$comment": "Registry shape; passed through to the SPA, unused by the Jinja chrome." },
-        "radii": { "type": "object", "$comment": "Registry shape; passed through." },
-        "shadows": { "type": "object", "$comment": "Registry shape; passed through." },
+        "typography": {
+          "type": "object",
+          "$comment": "Registry shape; passed through to the SPA as scoped CSS custom properties (app/branding.py::spa_theme_css_vars), so every value is a cssValue like extensions.agnes.tokens, not free-form.",
+          "additionalProperties": { "$ref": "#/$defs/cssValue" }
+        },
+        "radii": {
+          "type": "object",
+          "$comment": "Registry shape; passed through to the SPA as scoped CSS custom properties.",
+          "additionalProperties": { "$ref": "#/$defs/cssValue" }
+        },
+        "shadows": {
+          "type": "object",
+          "$comment": "Registry shape; passed through to the SPA as scoped CSS custom properties.",
+          "additionalProperties": { "$ref": "#/$defs/cssValue" }
+        },
         "spacing": { "type": "object", "$comment": "Registry shape; passed through." },
         "motion": { "type": "object", "$comment": "Registry shape; passed through." },
         "gradient": { "type": "object", "$comment": "Registry shape; passed through." }

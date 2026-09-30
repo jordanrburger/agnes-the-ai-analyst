@@ -57,6 +57,23 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/processes/restarts": (
+        "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
+        "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/process_restart_requests_pg.py. A DuckDB instance is single-process "
+        "by construction and is restarted from the host."
+    ),
+    "GET /api/admin/processes/restart-signal": (
+        "same PG-only repo as /api/admin/processes/restarts above; the gate resolves before the "
+        "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
+        "answers 422 for the sweep's parameter-less call"
+    ),
+    "GET /api/admin/telemetry/web-journeys": (
+        "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
+        "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "
+        "instance never collects a sample (the chat page does not enable the client there), so "
+        "the 501 says so rather than reporting an empty distribution as if it were measured."
+    ),
     "GET /api/chat/uploads": (
         "chat_uploads_repo() is PG-only (0164_chat_upload_visibility, TEAG-212, A3 ratchet) -- "
         "DuckDB has no implementation to resolve; see src/repositories/chat_uploads_pg.py. The "
@@ -260,47 +277,20 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
 }
 
-# A different shape of the same A3 divergence: `/me/issues` and `/admin/issues`
-# (issue reporting, step 3 of the design, pulled forward) are PAGE routes, not
-# JSON API routes — they gate on the SAME flag as their JSON siblings above
-# (`_issue_reporting_available()` == `use_pg()`), but a page that redirects
-# home rather than 501s reads better than one whose every client-side fetch
-# fails after the shell has already rendered (same reasoning `/news` and
-# `/admin/news` already apply to their own off-by-default flags). So their
-# clean-failure shape on DuckDB is "redirects to /" (302), not the typed 501
-# `_PG_ONLY_ROUTE_EXEMPTIONS` / `assert_pg_only_exemptions_fail_clean` prove —
-# hence a second, purpose-built exemption dict with its own proof just below,
-# rather than stretching that mechanism to cover a status it was not built for.
-_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS: dict[str, str] = {
-    "GET /me/issues": (
-        "gated on _issue_reporting_available() (A3 ratchet, issue_reports is "
-        "Postgres-only) -- redirects home on DuckDB rather than rendering a "
-        "shell whose fetches would all 501"
-    ),
-    "GET /admin/issues": (
-        "gated on _issue_reporting_available() (A3 ratchet, issue_reports is "
-        "Postgres-only) -- redirects home on DuckDB rather than rendering a "
-        "shell whose fetches would all 501"
-    ),
-}
-
-
-def _assert_page_redirect_exemptions_fail_clean(duck: dict[str, int], exempt: dict[str, str]) -> None:
-    """Sibling of ``assert_pg_only_exemptions_fail_clean`` for the redirect
-    shape: every exempted page must actually redirect (302) on DuckDB, not
-    silently 200 (which would mean the gate regressed) or crash."""
-    bad = {}
-    for key, reason in exempt.items():
-        if not reason or not reason.strip():
-            bad[key] = "exemption has no reason recorded"
-            continue
-        got = duck.get(key)
-        if got != 302:
-            bad[key] = f"expected a clean 302 redirect on DuckDB, got {got}"
-    assert not bad, (
-        "PG-only page-redirect exemption(s) did not fail clean on DuckDB "
-        "(expected a 302 redirect home):\n" + "\n".join(f"  {k}: {v}" for k, v in sorted(bad.items()))
-    )
+# `/me/issues` and `/admin/issues` used to be a different shape of the same
+# A3 divergence (PG-only feature, redirects home on DuckDB instead of 501ing)
+# and needed their own exemption here. TCRD-396 added the `issue_reports`
+# switch (`app/switches.py`) to `_issue_reporting_available()`, requiring
+# BOTH it and Postgres — neither this sweep nor its `build_seeded_client`
+# fixture sets the switch, so it resolves to its OFF default on both the
+# DuckDB and the Postgres client built below, and both pages redirect home
+# identically for that reason, not because the predicate is unconditional.
+# The purpose-built exemption mechanism that used to carry these two routes
+# (`_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS` / `_assert_page_redirect_exemptions_
+# fail_clean`) was removed rather than left empty. If a future change makes
+# this sweep exercise the switch ON, the PG/DuckDB divergence this comment
+# describes reappears and needs its exemption back — `diff_statuses` below
+# will say so plainly (a real, un-exempted mismatch), not fail silently.
 
 
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
@@ -317,7 +307,6 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # so re-querying `duck_client` after that point would silently exercise
     # Postgres repos through DuckDB-configured routes.
     assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
-    _assert_page_redirect_exemptions_fail_clean(duck, _PG_ONLY_PAGE_REDIRECT_EXEMPTIONS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -331,7 +320,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
 
-    divergences = diff_statuses(duck, pg, exempt={**_PG_ONLY_ROUTE_EXEMPTIONS, **_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS})
+    divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
     assert not divergences, "GET status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(
         f"  {k}: duck={d} pg={g}" for k, (d, g) in sorted(divergences.items())
     )

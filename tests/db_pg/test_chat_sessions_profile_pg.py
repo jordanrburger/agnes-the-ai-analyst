@@ -185,8 +185,11 @@ def test_the_corpus_export_skips_every_builder_resumable_or_not(repo):
     conversation about the owner's data, whoever can reach it afterwards."""
     now = datetime.now(UTC)
     other = repo.create_session(
-        user_email="owner@x", surface=Surface.WEB, title="Skill author · Untitled",
-        profile="skill-author", profile_subject_id=None,
+        user_email="owner@x",
+        surface=Surface.WEB,
+        title="Skill author · Untitled",
+        profile="skill-author",
+        profile_subject_id=None,
     )
     plain = _plain(repo)
     with repo._engine.begin() as conn:
@@ -272,3 +275,172 @@ def test_deleting_the_draft_hands_its_conversation_back(repo):
     assert row.profile == AGENT
     # The sibling is untouched.
     assert repo.get_session(other.id).profile_subject_id == "agent-stays"
+
+
+# ---------------------------------------------------------------------------
+# 0171: the artifact-companion binding (Ask Agnes phase 2, spec §5.4)
+# ---------------------------------------------------------------------------
+
+COMPANION = "artifact-companion"
+_BINDING = {"artifact_id": "shr_abc", "version": 3, "agent_id": "agent-pin", "pin_fingerprint": "a" * 64}
+
+
+def _companion(repo, *, user="reader@x", subject="shr_abc", binding=_BINDING):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        title="Ask Agnes",
+        profile=COMPANION,
+        profile_subject_id=subject,
+        profile_context=binding,
+    )
+
+
+def test_the_companion_binding_survives_the_round_trip(repo):
+    s = _companion(repo)
+
+    fetched = repo.get_session(s.id)
+
+    assert fetched is not None
+    assert fetched.profile == COMPANION
+    assert fetched.profile_subject_id == "shr_abc"
+    assert fetched.profile_context == _BINDING
+
+
+def test_a_null_pin_is_stored_as_an_explicit_null(repo):
+    """Explicit ``null`` (no agent pinned at creation) is distinguishable from
+    a missing key: the validator treats a missing key as malformed."""
+    s = _companion(repo, binding={"artifact_id": "shr_abc", "version": 1, "agent_id": None, "pin_fingerprint": None})
+
+    fetched = repo.get_session(s.id)
+
+    assert fetched is not None
+    assert fetched.profile_context == {
+        "artifact_id": "shr_abc",
+        "version": 1,
+        "agent_id": None,
+        "pin_fingerprint": None,
+    }
+    assert "agent_id" in fetched.profile_context
+
+
+def test_every_other_session_carries_no_binding(repo):
+    assert repo.get_session(_plain(repo).id).profile_context is None
+    assert repo.get_session(_builder(repo).id).profile_context is None
+
+
+def test_a_companion_session_is_hidden_from_the_rail_by_its_own_predicate(repo):
+    """A companion conversation belongs to the artifact page, not the ``/chat``
+    rail — hidden by a predicate of its own, independent of
+    ``RESUMABLE_PROFILES`` membership (which it is deliberately not in)."""
+    from app.chat.profiles import RESUMABLE_PROFILES
+
+    assert COMPANION not in RESUMABLE_PROFILES
+    plain = _plain(repo, user="reader@x")
+    _companion(repo)
+
+    listed = [s.id for s in repo.list_sessions("reader@x")]
+
+    assert listed == [plain.id]
+
+
+def test_the_cross_gateway_enumerator_still_counts_a_companion(repo):
+    plain = _plain(repo, user="reader@x")
+    companion = _companion(repo)
+
+    listed = {s.id for s in repo.list_sessions("reader@x", include_profiled=True)}
+
+    assert listed == {plain.id, companion.id}
+
+
+def test_the_corpus_export_skips_companion_conversations(repo):
+    """Private to the reader (spec D6): never analysed, never billed a facet
+    call."""
+    now = datetime.now(UTC)
+    plain = _plain(repo, user="reader@x")
+    companion = _companion(repo)
+    with repo._engine.begin() as conn:
+        for sid in (plain.id, companion.id):
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = :id"),
+                {"t": now - timedelta(minutes=1), "id": sid},
+            )
+
+    rows = repo.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
+
+    assert [r["id"] for r in rows] == [plain.id]
+
+
+# ---------------------------------------------------------------------------
+# #2983: the artifact-bound Discuss lookup — aliases + newest bound row
+# ---------------------------------------------------------------------------
+
+DISCUSS = "artifact-discuss"
+
+
+def _bound_discuss(repo, *, user="reader@x", subject="shr_abc", binding=None):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        title="Discuss",
+        profile=DISCUSS,
+        profile_subject_id=subject,
+        profile_context=binding
+        or {"kind": "artifact_chat", "artifact_id": subject, "agent_id": None, "pin_fingerprint": None},
+    )
+
+
+def test_the_bound_lookup_matches_any_alias_and_answers_the_newest(repo):
+    older = _bound_discuss(repo, subject="shr_abc")
+    newer = _bound_discuss(repo, subject="art-1")
+    for subject, aliases in (("shr_abc", ["art-1"]), ("art-1", ["shr_abc"])):
+        found = repo.find_profile_session("reader@x", DISCUSS, subject, subject_aliases=aliases, artifact_bound=True)
+        assert found is not None and found.id == newer.id
+    only_share = repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True)
+    assert only_share is not None and only_share.id == older.id
+
+
+def test_the_bound_lookup_skips_unbound_rows_and_other_readers(repo):
+    repo.create_session(
+        user_email="reader@x", surface=Surface.WEB, title="Discuss", profile=DISCUSS, profile_subject_id="shr_abc"
+    )
+    _bound_discuss(repo, user="someone.else@x")
+    assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True) is None
+    # The unbound row is still what the plain lookup finds.
+    assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc") is not None
+
+
+def test_the_bound_lookup_skips_an_archived_row(repo):
+    s = _bound_discuss(repo)
+    repo.archive_session(s.id)
+    assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True) is None
+
+
+@pytest.mark.parametrize("stored", ["'[]'::jsonb", "'\"shr_abc\"'::jsonb", "'42'::jsonb", "'true'::jsonb"])
+def test_a_non_object_binding_is_refused_never_read_as_unbound(repo, pg_engine, stored):
+    """A discuss row whose ``profile_context`` holds JSON that is not an
+    object must not read back as ``None`` — that is an UNBOUND Discuss
+    conversation, which would then spawn without its artifact's gates. It
+    reads back as a malformed binding, which every seam refuses."""
+    from app.chat.artifact_chat import is_artifact_bound, validate_bound_session
+    from app.chat.artifact_companion import CompanionRefused
+    from app.chat.profile_context import resolve_session_profile
+
+    s = _bound_discuss(repo)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text(f"UPDATE chat_sessions SET profile_context = {stored} WHERE id = :id"), {"id": s.id})
+    row = repo.get_session(s.id)
+    assert row.profile_context is not None
+    assert is_artifact_bound(row) is True
+    with pytest.raises(CompanionRefused) as refused:
+        validate_bound_session(row)
+    assert refused.value.reason == "artifact_chat_context_malformed"
+    with pytest.raises(CompanionRefused):
+        resolve_session_profile(row)
+
+
+def test_a_sql_null_binding_still_reads_as_none(repo):
+    s = repo.create_session(
+        user_email="reader@x", surface=Surface.WEB, title="Discuss", profile=DISCUSS, profile_subject_id="shr_abc"
+    )
+    assert repo.get_session(s.id).profile_context is None

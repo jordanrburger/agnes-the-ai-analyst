@@ -229,13 +229,11 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
 def create_agent(
     name: str = typer.Argument(..., help="Display name"),
     slug: str = typer.Option(..., "--slug", help="Lowercase kebab-case unique id (immutable after creation)"),
-    prompt_file: Optional[str] = typer.Option(
-        None, "--prompt-file", help="Path to a file containing the system prompt"
-    ),
-    model: Optional[str] = typer.Option(
+    prompt_file: str | None = typer.Option(None, "--prompt-file", help="Path to a file containing the system prompt"),
+    model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: Optional[int] = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -424,9 +422,7 @@ def create_token(
 @agent_app.command("usage")
 def agent_usage(
     slug: str = typer.Argument(..., help="Agent slug"),
-    period: Optional[str] = typer.Option(
-        None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"
-    ),
+    period: str | None = typer.Option(None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show one agent's monthly token usage against its budget.
@@ -516,8 +512,8 @@ def _run_row_text(row: dict) -> str:
 def agent_runs(
     slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
     attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
-    status: Optional[str] = typer.Option(None, "--status", help="Filter by run status"),
-    trigger: Optional[str] = typer.Option(None, "--trigger", help="Filter by trigger kind"),
+    status: str | None = typer.Option(None, "--status", help="Filter by run status"),
+    trigger: str | None = typer.Option(None, "--trigger", help="Filter by trigger kind"),
     limit: int = typer.Option(20, "--limit", help="Max runs to show"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -564,7 +560,9 @@ def agent_runs(
             typer.echo(f"Try: agnes agent ask {slug} '<prompt>'   |   agnes agent schedule list {slug}")
         return
     if attention:
-        typer.echo(f"{body.get('count', len(rows))} run(s) waiting on you:")
+        # `count` is SCHEDULES with something waiting (distinct causes), the
+        # badge's number; the rows below are every run behind them.
+        typer.echo(f"{body.get('count', len(rows))} schedule(s) need you — {len(rows)} run(s):")
     for row in rows:
         _print_run_row(row)
     if body.get("has_more"):
@@ -755,7 +753,7 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
 def ask(
     slug: str = typer.Argument(..., help="Agent slug"),
     prompt: str = typer.Argument(..., help="Prompt to send"),
-    timeout: Optional[int] = typer.Option(
+    timeout: int | None = typer.Option(
         None,
         "--timeout",
         help=(
@@ -924,7 +922,7 @@ def _print_memory(row: dict) -> None:
 @memory_app.command("list")
 def memory_list(
     slug: str = typer.Argument(..., help="Agent slug"),
-    status: Optional[str] = typer.Option(
+    status: str | None = typer.Option(
         None, "--status", help=f"Filter by status: {'|'.join(_MEMORY_STATUS_VALUES)} (default: all)"
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -1150,11 +1148,40 @@ def credential_remove(
 def _print_schedule(row: dict) -> None:
     typer.echo(f"id:          {row.get('id')}")
     typer.echo(f"name:        {row.get('name')}")
-    typer.echo(f"schedule:    {row.get('schedule')}")
+    # Only the owner-wide listing joins the agent in; the per-agent one is
+    # already scoped to it, so printing "agent: None" there would be noise.
+    if row.get("agent_name"):
+        typer.echo(f"agent:       {row.get('agent_name')} ({row.get('agent_slug')})")
+    label = row.get("schedule_label")
+    raw = row.get("schedule")
+    # The cadence the way a person says it, with the stored expression beside
+    # it when they differ — the expression is what `schedule edit` takes.
+    typer.echo(f"schedule:    {label} ({raw})" if label and label != raw else f"schedule:    {raw}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
+    if "next_run_at" in row:
+        # Two different reasons for no next run, and they have different fixes.
+        # "(paused)" over a draft agent would send someone to the schedule's own
+        # switch, which is already on and cannot help.
+        held = "(agent is a draft)" if row.get("agent_is_draft") else "(paused)"
+        typer.echo(f"next_run:    {row.get('next_run_at') or held}")
     typer.echo(f"last_run_at: {row.get('last_run_at') or '(never)'}")
-    typer.echo(f"last_status: {row.get('last_status') or '-'}")
+    # Two different facts, never collapsed: dispatch says whether Agnes queued
+    # a job, the run says whether the agent succeeded.
+    dispatch = row.get("last_dispatch_status") or row.get("last_status")
+    typer.echo(f"last_queued: {dispatch or '-'}")
+    last_run = row.get("last_run")
+    if last_run:
+        summary = last_run.get("summary") or last_run.get("error_message") or ""
+        typer.echo(f"last_run:    {last_run.get('status')}{(' — ' + summary) if summary else ''}")
+    elif "last_run" in row:
+        typer.echo("last_run:    (no run recorded)")
+    # Unseen failures, HOWEVER old — the newest run above may well have
+    # succeeded since, which is exactly when a reader could not otherwise
+    # tell this schedule is what the rail badge is counting.
+    if row.get("attention_count"):
+        n = row["attention_count"]
+        typer.echo(f"needs_you:   {n} run{'s' if n != 1 else ''} not yet dismissed")
     typer.echo(f"last_job_id: {row.get('last_job_id') or '-'}")
 
 
@@ -1175,24 +1202,43 @@ def _resolve_schedule(slug: str, name: str) -> dict:
 
 @schedule_app.command("list")
 def schedule_list(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument("", help="Agent slug. Omit for every agent you own."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List an agent's scheduled runs."""
-    resp = api_get(f"/api/v1/agents/{slug}/schedules")
+    """List scheduled runs — every agent you own, or just one.
+
+    Default scope is EVERYWHERE, per the command-UX standard: "what have I got
+    scheduled" is the question people arrive with, and answering it used to
+    mean running this command once per agent. Naming a slug narrows it.
+
+    The owner-wide form also carries what the per-agent one cannot: when each
+    schedule next runs, and how its last run actually went (as opposed to
+    whether Agnes managed to queue it).
+    """
+    if slug:
+        resp = api_get(f"/api/v1/agents/{slug}/schedules")
+    else:
+        resp = api_get("/api/v1/agent-schedules")
     if resp.status_code != 200:
         _fail(resp)
-    rows = resp.json().get("data", [])
+    body = resp.json()
+    rows = body.get("data", [])
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
-    typer.echo(f"Schedules: {len(rows)}")
+    scope = f"for {slug}" if slug else "across every agent you own"
+    typer.echo(f"Schedules {scope}: {len(rows)}")
     if not rows:
+        target = slug or "<agent-slug>"
         typer.echo(
-            f"No schedules yet. Add one with: agnes agent schedule add {slug} "
+            f"No schedules yet. Add one with: agnes agent schedule add {target} "
             f'--name <name> --schedule "cron 0 7 * * 1-5" --prompt <prompt>'
         )
         return
+    # Outcomes need Postgres (`agent_runs` is PG-only). Say so once, rather
+    # than printing "-" on every row and letting it read as "nothing ran".
+    if not slug and body.get("runs_available") is False:
+        typer.echo("Run outcomes are unavailable on this instance (they need the Postgres backend).")
     for i, row in enumerate(rows):
         if i:
             typer.echo("")
@@ -1244,17 +1290,35 @@ def _skill_templated_prompt(skill: str) -> str:
     return f"Run the {label} skill" + (f": {description}" if description else ".")
 
 
+def _fail_schedule_write(resp) -> None:
+    """`_fail` for a schedule CHANGE. Every one of them (add, edit, run,
+    remove, enable, disable) needs an interactive session and the server
+    refuses a personal access token, which is what `agnes auth login` stores
+    — so the bare 403 left a CLI user with nothing to do. Say where the
+    change can be made instead."""
+    if resp.status_code == 403 and "interactive session" in (resp.text or ""):
+        from cli.config import get_server_url
+
+        typer.echo(
+            "Error: changing a schedule needs a browser sign-in; the CLI's token can only read schedules.\n"
+            f"Make this change on the Schedules tab: {get_server_url().rstrip('/')}/agents/schedules",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
 @schedule_app.command("add")
 def schedule_add(
     slug: str = typer.Argument(..., help="Agent slug"),
-    name: str = typer.Option(..., "--name", help="Run-type label, unique per agent (e.g. morning-briefing)"),
+    name: str = typer.Option(..., "--name", help="What you call it, unique per agent (e.g. 'Morning briefing')"),
     schedule: str = typer.Option(
         ...,
         "--schedule",
         help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
     ),
-    prompt: Optional[str] = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
-    skill: Optional[str] = typer.Option(
+    prompt: str | None = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
+    skill: str | None = typer.Option(
         None,
         "--skill",
         help="Template the prompt from a marketplace skill ('<name>' or '<plugin>:<skill>'); "
@@ -1276,12 +1340,80 @@ def schedule_add(
     payload = {"name": name, "schedule": schedule, "prompt": prompt, "enabled": not disabled}
     resp = api_post(f"/api/v1/agents/{slug}/schedules", json=payload)
     if resp.status_code != 201:
-        _fail(resp)
+        _fail_schedule_write(resp)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2))
         return
     typer.echo(f"Created schedule id={row.get('id')} name={row.get('name')} schedule={row.get('schedule')}")
+
+
+@schedule_app.command("edit")
+def schedule_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    new_name: str | None = typer.Option(None, "--name", help="Rename the schedule"),
+    schedule: str | None = typer.Option(
+        None,
+        "--schedule",
+        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+    ),
+    prompt: str | None = typer.Option(None, "--prompt", help="New prompt sent to the agent on each run"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change a scheduled run's name, cadence or prompt — its run history stays.
+
+    A changed cadence counts from now: the next run is the new cadence's next
+    tick, never an immediate catch-up. Maps to
+    `PATCH /api/v1/agents/{slug}/schedules/{id}`."""
+    payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
+    if not payload:
+        typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
+        typer.echo(f"Try: agnes agent schedule edit {slug} '{name}' --prompt '<new prompt>'", err=True)
+        raise typer.Exit(2)
+    row = _resolve_schedule(slug, name)
+    resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json=payload)
+    if resp.status_code != 200:
+        _fail_schedule_write(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    changed = ", ".join(sorted(payload))
+    typer.echo(f"Updated schedule {out.get('name')} ({changed}).")
+    if "schedule" in payload:
+        typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
+
+
+@schedule_app.command("run")
+def schedule_run(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Run a scheduled run once, now — to test it without waiting for its tick.
+
+    The next scheduled run is not moved, and a failure here does not count
+    towards what needs you: you are watching this one. Works on a paused
+    schedule and on a draft agent. Maps to
+    `POST /api/v1/agents/{slug}/schedules/{id}/runs`."""
+    row = _resolve_schedule(slug, name)
+    resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/runs", json={})
+    if resp.status_code == 409:
+        detail = (resp.json() or {}).get("detail") or {}
+        typer.echo(f"{name} is already running. Wait for it to finish.", err=True)
+        if detail.get("run_id"):
+            typer.echo(f"Follow it: agnes agent run {slug} {detail['run_id']}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 202:
+        _fail_schedule_write(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    typer.echo(f"Started {name}.")
+    if out.get("run_id"):
+        typer.echo(f"Follow it: agnes agent run {slug} {out['run_id']}")
 
 
 @schedule_app.command("remove")
@@ -1298,7 +1430,7 @@ def schedule_remove(
             raise typer.Abort()
     resp = api_delete(f"/api/v1/agents/{slug}/schedules/{row['id']}")
     if resp.status_code != 204:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Deleted schedule {name}")
 
 
@@ -1306,7 +1438,7 @@ def _set_schedule_enabled(slug: str, name: str, enabled: bool) -> None:
     row = _resolve_schedule(slug, name)
     resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json={"enabled": enabled})
     if resp.status_code != 200:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Schedule {name} {'enabled' if enabled else 'disabled'}")
 
 

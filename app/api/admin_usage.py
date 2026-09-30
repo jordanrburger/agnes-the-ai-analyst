@@ -1,8 +1,8 @@
-"""Admin telemetry endpoints: /api/admin/usage/*.
+"""Admin telemetry endpoints: /api/admin/telemetry/*.
 
-Phase C.1: GET /api/admin/usage/export — stream telemetry export as csv|json|parquet
-Phase C.3: POST /api/admin/usage/ask  — LLM Text-to-SQL over usage_* tables
-Phase C.4: POST /api/admin/usage/reprocess, POST /api/admin/usage/prune
+Phase C.1: GET /api/admin/telemetry/export — stream telemetry export as csv|json|parquet
+Phase C.3: POST /api/admin/telemetry/ask  — LLM Text-to-SQL over usage_* tables
+Phase C.4: POST /api/admin/telemetry/reprocess, POST /api/admin/telemetry/prune
 
 All endpoints admin-only. Export writes one audit_log row per call.
 """
@@ -189,7 +189,7 @@ def _stream_parquet(cols, rows):
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/ask — LLM Text-to-SQL (Phase C.3)
+# POST /api/admin/telemetry/ask — LLM Text-to-SQL (Phase C.3)
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
@@ -344,7 +344,7 @@ def ask_usage(
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/reprocess — force re-extraction (Phase C.4)
+# POST /api/admin/telemetry/reprocess — force re-extraction (Phase C.4)
 # ---------------------------------------------------------------------------
 
 
@@ -410,8 +410,20 @@ def reprocess_usage(
 
 
 # ---------------------------------------------------------------------------
-# POST /api/admin/usage/prune — retention-based event pruning (Phase C.4)
+# POST /api/admin/telemetry/prune — retention-based event pruning (Phase C.4)
 # ---------------------------------------------------------------------------
+
+# Most expired rows ONE prune call deletes on the DuckDB app-state backend, oldest first; the daily job carries a
+# larger backlog over to its next runs. duckdb 1.5.2 aborts the whole process at the next checkpoint when a single
+# delete (nearly) empties a large usage_events table (see UsageRepository.delete_older_than). A call this size took
+# about 5 s on a laptop even with a distinct key per row in every indexed column (100,000 took about 12 s), well
+# inside the scheduler's 60 s request timeout. Postgres has no such limit.
+_DUCKDB_PRUNE_MAX_ROWS = 50_000
+
+
+def _prune_batch_limit() -> int | None:
+    """Rows one prune call may delete: capped on the DuckDB app-state backend, unlimited on Postgres."""
+    return None if use_pg() else _DUCKDB_PRUNE_MAX_ROWS
 
 
 @router.post("/prune")
@@ -425,30 +437,45 @@ def prune_usage(
     see ``app.instance_config.get_usage_events_retention_days``. Default
     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
     untouched — they're tiny and lossy-by-design.
+
+    On the DuckDB app-state backend one call deletes at most a fixed number of
+    expired rows, oldest first; ``capped`` is true in the response when it
+    stopped at that limit, and the daily job carries on with the rest on its
+    next runs. Postgres deletes every expired row in one call.
     """
     from app.instance_config import get_usage_events_retention_days
 
     retention = get_usage_events_retention_days()
     if retention <= 0:
         return {"status": "skipped", "reason": "usage_events retention window unset or 0"}
+    limit = _prune_batch_limit()
     try:
-        deleted = usage_repo().delete_older_than(retention)
+        deleted = usage_repo().delete_older_than(retention, limit=limit)
         after = usage_repo().count_events()
     except Exception as e:
         logger.exception("prune failed")
         raise HTTPException(status_code=500, detail=f"prune failed: {e}")
+    # Stopped at the cap, so there may be more: the next run continues. Never true on Postgres, which has no cap.
+    capped = limit is not None and deleted >= limit
+    if capped:
+        logger.info(
+            "usage prune stopped at its per-run cap of %d rows (DuckDB app-state backend); "
+            "the table now holds %d events and the next runs continue",
+            limit,
+            after,
+        )
 
     try:
         audit_repo().log(
             user_id=user.get("id"),
             action="usage.prune",
-            params={"retention_days": retention, "deleted": deleted, "remaining": after},
+            params={"retention_days": retention, "deleted": deleted, "remaining": after, "capped": capped},
             result="success",
         )
     except Exception:
         logger.exception("audit_log write failed for usage.prune; continuing")
 
-    return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after}
+    return {"status": "ok", "retention_days": retention, "deleted": deleted, "remaining": after, "capped": capped}
 
 
 # Alias kept for the two sibling endpoints below (llm_cost, feedback) that
@@ -795,6 +822,58 @@ def llm_calls(
     )
 
     return {"rows": rows, "next_before": next_before, "next_before_id": next_before_id, "notes": notes}
+
+
+def _web_journeys_repo() -> Any:
+    """Resolve the Postgres-only ``web_journey_samples`` repository AS A
+    DEPENDENCY — same reasoning as :func:`_llm_calls_repo` above."""
+    from src.repositories import web_journeys_repo
+
+    return web_journeys_repo()
+
+
+_WEB_JOURNEY_WINDOWS = ("1d", "7d", "30d")
+
+
+@router.get("/web-journeys")
+def web_journeys(
+    window: str = Query("7d", description="1d|7d|30d"),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_web_journeys_repo),
+):
+    """Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,
+    and p75 layout shift) per client-measured web-chat journey — the server
+    side of #2951 phase 1. No per-caller row is ever readable here, only the
+    per-journey aggregate the repository computes. Postgres-backed instances
+    only (typed 501 otherwise, since the repo dependency above is resolved
+    before ``window`` is even validated).
+    """
+    if window not in _WEB_JOURNEY_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {list(_WEB_JOURNEY_WINDOWS)}")
+    since = window_since(window)
+    raw = repo.summary(since)
+
+    low_sample = [row["journey"] for row in raw if row["low_sample"]]
+    journeys = [{k: v for k, v in row.items() if k != "low_sample"} for row in raw]
+
+    notes = []
+    if low_sample:
+        notes.append(
+            f"{', '.join(sorted(low_sample))}: fewer than 5 samples in this window, so percentiles are "
+            "withheld rather than shown on a handful of points."
+        )
+    if not journeys:
+        notes.append("No web-journey samples recorded in this window.")
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.web_journeys",
+        params={"window": window, "journey_count": len(journeys)},
+        result="success",
+        client_kind="web",
+    )
+
+    return {"window": window, "journeys": journeys, "notes": notes}
 
 
 @router.get("/feedback")

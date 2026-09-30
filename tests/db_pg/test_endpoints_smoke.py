@@ -128,6 +128,49 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestOtlpHeadersSmoke:
+    """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
+    (a frozen pre-A3 pair), so the round trip works on both backends.
+    Behaviour is in tests/test_admin_otlp_headers.py."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/observability/otlp-headers",
+        "PUT /api/admin/observability/otlp-headers",
+        "DELETE /api/admin/observability/otlp-headers",
+        "POST /api/admin/observability/otlp-test",
+        "GET /api/admin/observability/otlp-status",
+    }
+    _PATH = "/api/admin/observability/otlp-headers"
+
+    def test_headers_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+            assert c.put(self._PATH, json={"value": "authorization=Bearer smoke-tok"}, headers=h).status_code == 204
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert "smoke-tok" not in r.text
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_status_and_test_without_a_collector(self, seeded_app_both, monkeypatch):
+        for var in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+            monkeypatch.delenv(var, raising=False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/admin/observability/otlp-status", headers=h)
+        assert r.status_code == 200 and r.json()["source"] is None
+        r = c.post("/api/admin/observability/otlp-test", headers=h)
+        assert r.status_code == 200 and r.json()["ok"] is False
+
+
 class TestArtifactsUsageTelemetrySmoke:
     """Workspace usage telemetry admin surface. The auth-header vault row is
     ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both
@@ -1087,6 +1130,33 @@ class TestGlossarySmoke:
     def test_glossary_get_by_id(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/glossary/does-not-exist", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# User documentation (app/user_docs/) — shipped files, no app-state; behaviour
+# is in tests/test_user_docs.py.
+# ---------------------------------------------------------------------------
+
+
+class TestUserDocumentationSmoke:
+    COVERED_ROUTES = {
+        "GET /api/documentation",
+        "GET /api/documentation/{slug}",
+        "GET /documentation",
+        "GET /documentation/{slug}",
+    }
+
+    def test_api_list_and_get(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = client.get("/api/documentation", headers=headers)
+        assert r.status_code == 200 and r.json()["count"] > 0
+        assert client.get("/api/documentation/getting-started", headers=headers).status_code == 200
+        assert client.get("/api/documentation/does-not-exist", headers=headers).status_code == 404
+
+    def test_web_index_and_page(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert client.get("/documentation", headers=headers).status_code == 200
+        assert client.get("/documentation/getting-started", headers=headers).status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -3575,10 +3645,8 @@ KNOWN_UNTESTED = {
     # DB state (internal migration endpoint)
     "GET /api/admin/db-state",
     "POST /api/admin/db-state/migrate",
-    # Admin adoption / usage dashboards — DuckDB analytics, not business state
+    # Admin adoption / user-session dashboards — DuckDB analytics, not business state
     "GET /api/admin/adoption",
-    "GET /api/admin/usage",
-    "GET /api/admin/usage/summary",
     "GET /api/admin/user-sessions",
     # Cowork bundle — complex real-time feature, dedicated suite planned
     "GET /api/cowork/sessions",
@@ -4067,6 +4135,27 @@ KNOWN_UNTESTED = {
     # not the actual grouping/paging/filtering. Behaviourally covered in
     # tests/db_pg/test_admin_llm_cost_pg.py (grouping, paging, 400s) and
     # tests/test_admin_llm_cost_api.py (admin gate, typed 501).
+    # Web chat journey metrics (#2951 phase 1): the ingest takes a JSON body
+    # and the admin read a `window`, and both resolve the Postgres-only
+    # web_journeys repo (A3) before anything else, so this sweep's DuckDB
+    # instance would only see the typed 501. Behaviourally covered on Postgres
+    # in tests/db_pg/test_web_journeys_api_pg.py (round trip, the five-sample
+    # floor, a smuggled key refused) and on DuckDB in
+    # tests/test_web_telemetry_api.py (501 before validation, 422s, switch off,
+    # restricted principal).
+    "POST /api/telemetry/web-journeys",
+    "GET /api/admin/telemetry/web-journeys",
+    # Admin-triggered process restarts (spec 2026-09-29): all four resolve the
+    # Postgres-only process_restart_requests repo (A3) behind a gate that runs
+    # before any validation, so this sweep's DuckDB instance would only see
+    # the typed 501. Behaviourally covered on Postgres in
+    # tests/db_pg/test_process_restart_requests_pg.py (round trip, cooldown,
+    # acks, audit rows) and on DuckDB in tests/test_process_restart.py (admin
+    # gate, typed 501, validation, cooldown, the watcher and the scheduler).
+    "POST /api/admin/processes/restart",
+    "GET /api/admin/processes/restarts",
+    "GET /api/admin/processes/restart-signal",
+    "POST /api/admin/processes/restarts/{request_id}/ack",
     "GET /api/admin/telemetry/llm-cost",
     "GET /api/admin/telemetry/llm-calls",
     "GET /api/admin/telemetry/feedback",
@@ -4263,6 +4352,11 @@ KNOWN_UNTESTED = {
     # tests/test_chat_next_actions_memory.py.
     "GET /api/chat/sessions/{chat_id}/next-actions/memory",
     "POST /api/chat/sessions/{chat_id}/ticket",
+    # Needs a companion session (PG-only binding, doubled artifact +
+    # switch): covered end to end — the 201 copy, the gates, owner-only,
+    # the audit row — in tests/db_pg/test_chat_companion_api_pg.py, and the
+    # DuckDB typed 501 in tests/test_chat_api_companion.py.
+    "POST /api/chat/sessions/{chat_id}/open-in-full-chat",
     # Ticket for the caller's OWN per-user session status stream — same
     # one-shot, coordination-backed ticket mechanism as the session ticket
     # above, no repo of its own. Covered end to end (201 shape, one-shot
@@ -4354,6 +4448,11 @@ KNOWN_UNTESTED = {
     # covered by tests/test_web_library_files_folders.py (DuckDB) and, for the
     # repository layer, tests/db_pg/test_corpus_files_contract.py.
     "GET /library/{slug}/f/{file_id}",
+    # The file page's graph card (TEAG-237) — behaviourally covered on
+    # Postgres by tests/db_pg/test_library_file_graph_card_pg.py (placeholder,
+    # collection reader, file-share-only viewer, 404, extraction states, the
+    # empty body for an uploaded file and for the graph switched off).
+    "GET /library/{slug}/f/{file_id}/facts",
     "POST /api/collections/{collection_id}/files/{file_id}/move",
     # Library: agent registry (v103) + owner-initiated sharing — covered by
     # tests/test_web_library_sharing.py (DuckDB) and, for the repository layer,
@@ -4522,6 +4621,11 @@ KNOWN_UNTESTED = {
     "POST /api/v1/agents/{slug}/schedules",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}",
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}",
+    # Run now (scheduled-agents UX plan, Task 8) — the 202, the untouched
+    # cadence, the 409 while in flight, the draft agent, another owner's 404
+    # and the DuckDB typed 501 are covered against both backends by
+    # tests/db_pg/test_agent_schedule_run_now.py.
+    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs",
     "POST /api/v1/agents/run-due",
     # Inbound agent triggers (0150, PG-only) — owner CRUD + the public signed
     # fire route. Auth matrix, validation, signatures, dedupe, rate limit and
@@ -5024,6 +5128,9 @@ KNOWN_UNTESTED = {
     "GET /artifacts/design-systems",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
+    # The "Ask Agnes" companion page — access matrix, refusal states and
+    # its per-page CSP in tests/test_artifacts_ask_page.py.
+    "GET /artifacts/{artifact_id}/ask",
     "POST /api/chat/sessions/{chat_id}/files/publish",
     "POST /api/collections/{collection_id}/files/{file_id}/publish",
     # Ask Agnes in Artifacts, phase 1 — the agent read surface: both need a
@@ -5061,6 +5168,7 @@ class TestAgentRunsSmoke:
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
         "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
+        "POST /api/v1/agent-runs/attention/acknowledge",
     }
 
     @staticmethod
@@ -5121,8 +5229,13 @@ class TestAgentRunsSmoke:
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
-        from src.repositories import agent_runs_repo
+        from src.repositories import agent_runs_repo, agent_schedules_repo
 
+        # The run belongs to a schedule that EXISTS: the owner-level attention
+        # set counts only runs the Schedules page can show a row for, and a
+        # deleted schedule's failures stop asking (there is nothing left to
+        # pause, edit or open).
+        agent_schedules_repo().create(id="sch_1", agent_id=agent_id, name="smoke", schedule="daily 06:00", prompt="p")
         agent_runs_repo().open_run(
             id="run_smoke_1",
             agent_id=agent_id,
@@ -5161,6 +5274,36 @@ class TestAgentRunsSmoke:
 
         after = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
         assert after.json()["count"] == 0
+
+    def test_dismiss_all_clears_every_schedule_in_one_request(self, seeded_app_both):
+        env = seeded_app_both
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agent-runs/attention/acknowledge", headers=self._headers(env))
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        agent_id = self._seed_agent(env)
+        from src.repositories import agent_runs_repo, agent_schedules_repo
+
+        for sid in ("sch_a", "sch_b"):
+            agent_schedules_repo().create(id=sid, agent_id=agent_id, name=sid, schedule="daily 06:00", prompt="p")
+            agent_runs_repo().open_run(
+                id=f"run_{sid}", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule",
+                prompt="p", trigger_ref=sid,
+            )
+            agent_runs_repo().close_run(f"run_{sid}", "failed", error_code="boom")
+        headers = self._headers(env)
+
+        one = env["client"].post(
+            "/api/v1/agent-runs/attention/acknowledge", json={"schedule_id": "sch_a"}, headers=headers
+        )
+        assert one.status_code == 200, one.text
+        assert one.json() == {"acknowledged": 1, "count": 1}
+
+        rest = env["client"].post("/api/v1/agent-runs/attention/acknowledge", headers=headers)
+        assert rest.json() == {"acknowledged": 1, "count": 0}
+        # Dismissed, not rewritten: the run is still failed.
+        assert agent_runs_repo().get("run_sch_b")["status"] == "failed"
 
     def test_another_users_agent_is_not_readable(self, seeded_app_both):
         # The other half of the visibility contract: being able to read your
@@ -5207,6 +5350,45 @@ class TestAgentRunsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "run_has_no_session"
+
+
+class TestAgentActivitySmoke:
+    """The agent activity surface: the owner-wide schedule listing and the page
+    that renders it.
+
+    Run OUTCOMES are Postgres-only, so the DuckDB leg of `seeded_app_both`
+    exercises the degraded path on purpose — the listing must still answer 200
+    there, with `runs_available` false, because the schedules are real on both
+    backends and only their outcomes are not.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/v1/agent-schedules",
+        "GET /agents/schedules",
+    }
+
+    def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert isinstance(body.get("data"), list)
+        # The flag a client uses to tell "nothing has run" from "we cannot see
+        # what ran" — absent, those two render identically.
+        assert "runs_available" in body
+
+    def test_schedule_listing_refuses_an_unauthenticated_caller(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules")
+        assert r.status_code in (401, 403)
+
+    def test_the_activity_page_renders(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/agents/schedules",
+            cookies={"access_token": seeded_app_both["analyst_token"]},
+            follow_redirects=False,
+        )
+        # 200 with agent profiles on, 302 home when the instance has them off —
+        # both are the contract; a 500 is not.
+        assert r.status_code in (200, 302), r.text
 
 
 class TestAgentPromptBindingSmoke:
@@ -5292,6 +5474,100 @@ class TestAgentPromptBindingSmoke:
             return
         assert r.status_code == 200, r.text
         assert "agents" in r.json()
+
+
+class TestDataPackageOverviewSmoke:
+    """The read model behind the package detail page, on both backends.
+
+    `tests/test_api_package_overview.py` covers 404, RBAC, the arrival lenses and
+    Jinja parity on DuckDB. This is the happy path on both, because the service
+    reconciles naive (DuckDB) and aware (Postgres) timestamps for a table's last
+    sync and a member's last pull, and a mismatch would raise, not differ."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/data-packages/{pkg_id}/overview",
+        "GET /api/admin/data-packages/overview",
+    }
+
+    def test_index_overview_lists_a_shared_package(self, seeded_app_both):
+        """The admin index read model: grants and memory domains are read
+        through different repositories on Postgres, so the happy path runs on
+        both backends."""
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        pkg = client.post(
+            "/api/admin/data-packages", json={"name": "Index Smoke", "slug": "index-smoke"}, headers=headers
+        )
+        assert pkg.status_code == 201, pkg.text
+        grp = client.post("/api/admin/groups", json={"name": "IndexSmokeGroup"}, headers=headers)
+        assert grp.status_code == 201, grp.text
+        rg = client.post(
+            "/api/admin/grants",
+            json={
+                "group_id": grp.json()["id"],
+                "resource_type": "data_package",
+                "resource_id": pkg.json()["id"],
+                "requirement": "required",
+            },
+            headers=headers,
+        )
+        assert rg.status_code in (200, 201), rg.text
+
+        r = client.get("/api/admin/data-packages/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"packages", "domains", "unpackaged_tables"}
+        row = next(p for p in body["packages"] if p["id"] == pkg.json()["id"])
+        assert [sh["group_name"] for sh in row["sharing"]] == ["IndexSmokeGroup"]
+        assert row["sharing"][0]["requirement"] == "required"
+        assert client.get("/api/admin/data-packages/overview", headers=_analyst_headers(s)).status_code == 403
+
+    def test_overview_with_a_synced_table_and_a_member_who_pulled(self, seeded_app_both, registered_table_both):
+        from datetime import UTC, datetime
+
+        from src.repositories import users_repo
+
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        pkg = client.post(
+            "/api/admin/data-packages", json={"name": "Overview Smoke", "slug": "overview-smoke"}, headers=headers
+        )
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        rt = client.post(
+            f"/api/admin/data-packages/{pkg_id}/tables",
+            json={"table_id": registered_table_both["table_id"]},
+            headers=headers,
+        )
+        assert rt.status_code == 200, rt.text
+        grp = client.post("/api/admin/groups", json={"name": "OverviewSmokeGroup"}, headers=headers)
+        assert grp.status_code == 201, grp.text
+        group_id = grp.json()["id"]
+        client.post(f"/api/admin/groups/{group_id}/members", json={"email": "analyst@test.com"}, headers=headers)
+        rg = client.post(
+            "/api/admin/grants",
+            json={
+                "group_id": group_id,
+                "resource_type": "data_package",
+                "resource_id": pkg_id,
+                "requirement": "required",
+            },
+            headers=headers,
+        )
+        assert rg.status_code == 201, rg.text
+        users_repo().update(id="analyst1", last_pull_at=datetime.now(UTC))
+
+        r = client.get(f"/api/admin/data-packages/{pkg_id}/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert [t["missing"] for t in body["tables"]] == [False]
+        assert body["tables"][0]["last_sync"] is not None
+        assert body["tables"][0]["age_minutes"] >= 0
+        assert [g["group_name"] for g in body["sharing"]] == ["OverviewSmokeGroup"]
+        assert body["delivery"]["auto_people"] == 1
+        assert body["delivery"]["pulled"] == 1
 
 
 def _collect_covered_routes() -> set:

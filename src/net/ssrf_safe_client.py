@@ -222,7 +222,7 @@ def build_client(
 
 def build_async_client(
     *,
-    timeout: float = DEFAULT_TIMEOUT_SEC,
+    timeout: float | httpx.Timeout = DEFAULT_TIMEOUT_SEC,
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     follow_redirects: bool = True,
     https_only: bool = False,

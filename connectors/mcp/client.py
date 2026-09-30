@@ -48,6 +48,8 @@ from mcp.client.stdio import stdio_client
 # what keeps this callable, and `test_mcp_client_transport.py` guards both ends.
 from mcp.client.streamable_http import streamablehttp_client
 
+from connectors.mcp.bounded_session import BoundedClientSession
+
 logger = logging.getLogger(__name__)
 
 
@@ -860,7 +862,7 @@ async def _open_session(
                 yield session
             return
         async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
+            async with BoundedClientSession(read, write) as session:
                 await session.initialize()
                 yield session
         return
@@ -877,12 +879,12 @@ async def _open_session(
             # streamablehttp_client yields (read, write, get_session_id) — we
             # ignore the session-id callable for now (no resume support yet).
             async with streamablehttp_client(url, headers=headers or None) as (read, write, _get_session_id):
-                async with ClientSession(read, write) as session:
+                async with BoundedClientSession(read, write) as session:
                     await session.initialize()
                     yield session
         else:  # sse
             async with sse_client(url, headers=headers or None) as (read, write):
-                async with ClientSession(read, write) as session:
+                async with BoundedClientSession(read, write) as session:
                     await session.initialize()
                     yield session
         return

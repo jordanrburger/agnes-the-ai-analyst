@@ -62,6 +62,7 @@ from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
     AnchorNotFound,
     ArtifactError,
+    BaseNotHead,
     BuildFailed,
     DesignSystemInvalid,
     ExternalAccessDenied,
@@ -71,6 +72,7 @@ from src.artifacts.errors import (
     InvalidState,
     NotFound,
     PasswordRequiresPublicLink,
+    QueriesUnavailable,
     QuotaExceeded,
     RetentionFull,
     StorageFailed,
@@ -79,10 +81,12 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
+from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
+    Selector,
     anchor_present,
     parse_selector,
     text_of_html,
@@ -169,6 +173,7 @@ _SETTINGS_FIELDS = frozenset(
         "title",
         "status",
         "reader_menu",
+        "reader_menu_hidden",
         "instance_audience",
         "comments_open",
         "comments_visible",
@@ -179,8 +184,80 @@ _SETTINGS_FIELDS = frozenset(
         "expiry_reminder_days",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        # "Ask Agnes" chat settings (migration 0170, spec §5.2): the
+        # per-artifact opt-in and the optional pinned agent.
+        "chat_enabled",
+        "chat_agent_id",
+        # Suggested questions for the companion chat (migration 0176,
+        # issue #2983): a short list an Editor writes for readers.
+        "chat_suggested_questions",
     }
 )
+
+#: Suggested questions (issue #2983): how many an artifact may carry and how
+#: long each may be, after trimming. Small on purpose — they are rendered
+#: as one-click chips above a composer, not as a FAQ.
+CHAT_QUESTIONS_MAX = 5
+CHAT_QUESTION_MAX_CHARS = 200
+#: Every separator ``str.splitlines`` recognises — a chip is ONE line, and a
+#: separator at either end is still a break the composer would render.
+_LINE_SEPARATORS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def normalize_chat_questions(value: Any) -> list[str] | None:
+    """The stored form of a ``chat_suggested_questions`` write, or ``None``
+    when the write clears the list.
+
+    ``None`` and an empty list both clear. Otherwise the value must be a
+    list of strings; each is trimmed, a blank line is dropped (a textarea
+    with one question per line produces them), a duplicate (compared
+    case-insensitively, first spelling kept) is dropped, and what remains
+    must be at most :data:`CHAT_QUESTIONS_MAX` items of at most
+    :data:`CHAT_QUESTION_MAX_CHARS` characters with no line break — a chip
+    is one line. Anything else is ``422 invalid_chat_questions``. The text
+    is author-controlled and shown to readers: it is stored as text and
+    rendered as text (``textContent``), never as HTML; a chip a reader
+    clicks only prefills the composer — the reader sends it as their own
+    message, with no special treatment by the agent.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple):
+        raise ArtifactError("invalid_chat_questions", 422, "chat_suggested_questions must be a list of strings")
+    seen: set[str] = set()
+    questions: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ArtifactError("invalid_chat_questions", 422, "chat_suggested_questions must be a list of strings")
+        text = item.strip()
+        if not text:
+            continue
+        # One line means one line to ``str.splitlines`` — not only LF/CR but
+        # NEL, VT, FF, U+2028/U+2029 and the C0 separators too — so a chip
+        # can never carry a break the composer would render as two lines.
+        # Checked on the ORIGINAL item: ``strip`` eats a leading or trailing
+        # separator, so ``"Why?\n"`` looked like one line after trimming.
+        if any(ch in _LINE_SEPARATORS for ch in item):
+            raise ArtifactError(
+                "invalid_chat_questions", 422, "a suggested question is one line", hint="one question per item"
+            )
+        if len(text) > CHAT_QUESTION_MAX_CHARS:
+            raise ArtifactError(
+                "invalid_chat_questions",
+                422,
+                f"a suggested question may have at most {CHAT_QUESTION_MAX_CHARS} characters",
+            )
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        questions.append(text)
+    if len(questions) > CHAT_QUESTIONS_MAX:
+        raise ArtifactError(
+            "invalid_chat_questions", 422, f"at most {CHAT_QUESTIONS_MAX} suggested questions per artifact"
+        )
+    return questions or None
+
 
 #: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
 #: ``None`` is "use the instance default" and is not in this range check.
@@ -233,6 +310,30 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
         "versions_url": f"{base}/versions",
         "review_url": f"{base}/review",
     }
+
+
+def comment_url_for(artifact: dict, config: dict, thread_id: str) -> str | None:
+    """The most direct link to one comment thread that actually resolves:
+    the HEAD's review page, focused on the thread (``review.js`` honours the
+    ``#rv-thread-<id>`` fragment once the threads have loaded; every thread
+    is listed there, an older version's badged with its number). Empty for
+    the same reason :func:`reader_urls_for` is.
+
+    Deliberately NOT ``?v=<the thread's version>``: the review page's
+    composer posts to the head whatever version its frame shows, so a link
+    that opened an older version would have readers comment on a version
+    they were not looking at. And the head's page is the one that outlives
+    a deletion — a version the thread names may be deleted later (only open
+    passage comments pin one); a stale ``?v=N`` link is redirected there.
+
+    A write's result carries it so the chat agent can say WHERE the comment
+    landed — "thread pct_…, status open" sent a reader looking on the wrong
+    document (#2983).
+    """
+    base = reader_urls_for(artifact, config).get("url")
+    if not base or not thread_id:
+        return None
+    return f"{base}/review#rv-thread-{thread_id}"
 
 
 def _md5(data: bytes) -> str:
@@ -333,7 +434,8 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # content
     # ------------------------------------------------------------------
-    def _build(self, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
+    @classmethod
+    def _build(cls, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
         """``(document, source bytes, source object name)`` from the input.
 
         Exactly one of ``html`` / ``markdown``. HTML published WITHOUT a
@@ -342,28 +444,134 @@ class ArtifactsService:
         storage of every HTML artifact to hold the same 30 MiB twice —
         :meth:`read_source` serves ``index.html`` for that case instead.
         """
-        if not isinstance(content, dict):
-            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
-        has_html, has_markdown = "html" in content, "markdown" in content
-        if has_html == has_markdown:
-            raise InvalidContent("send exactly one of html or markdown")
+        kind = cls._content_kind(content)
         try:
-            if has_html:
-                html = content["html"]
-                if not isinstance(html, str) or not html.strip():
-                    raise InvalidContent("html must be a non-empty string")
-                document = build_from_html(html, title)
+            if kind == "html":
+                document = build_from_html(content["html"], title)
                 source = content.get("markdown_source")
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
             markdown = content["markdown"]
-            if not isinstance(markdown, str) or not markdown.strip():
-                raise InvalidContent("markdown must be a non-empty string")
             document = build_from_markdown(markdown, title)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
+
+    @staticmethod
+    def _content_kind(content: Any) -> str:
+        """``"html"`` or ``"markdown"`` — the shape rule :meth:`_build` and
+        the dry run share: exactly one of the two, a non-empty string."""
+        if not isinstance(content, dict):
+            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
+        has_html, has_markdown = "html" in content, "markdown" in content
+        if has_html == has_markdown:
+            raise InvalidContent("send exactly one of html or markdown")
+        key = "html" if has_html else "markdown"
+        value = content[key]
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidContent(f"{key} must be a non-empty string")
+        return key
+
+    # ------------------------------------------------------------------
+    # dry runs — the input checks a write applies, with no side effect
+    # ------------------------------------------------------------------
+    # ONE validator, TWO callers: the write path runs these first, and the
+    # chat approval card (``app/chat/approval_preview.py``) runs the same
+    # ones on the effective payload at preview time, so the card refuses
+    # exactly what the write would and the two cannot drift. Only the
+    # checks that need no artifact live here — authority, the version's
+    # existence, the anchor's presence and the quotas are still the write's.
+
+    @classmethod
+    def validate_comment_input(
+        cls, *, body: Any, selector: dict | None, version_number: int | None, title: Any
+    ) -> dict:
+        """The input checks of :meth:`create_comment`: a passage comment's
+        body cap and selector, a document comment's byte cap, NUL rule and
+        title. Raises the ``ArtifactError`` the write would; returns the
+        NORMALISED effective input as the write stores it — ``{"body",
+        "title", "selector"}`` (the title whitespace-collapsed, the selector
+        as its stored dict) — which is what the approval card shows."""
+        if selector is not None:
+            if version_number is None:
+                raise InvalidContent("a passage comment needs the version it quotes")
+            cls._check_body(body, "comment")
+            return {"body": body, "title": None, "selector": cls._parse_selector_or_refuse(selector).to_dict()}
+        return {"body": cls._check_document_body(body), "title": cls._check_comment_title(title), "selector": None}
+
+    @classmethod
+    def validate_reply_input(cls, *, body: Any) -> None:
+        """The input check of :meth:`reply` (the per-thread caps need the thread)."""
+        cls._check_body(body, "reply")
+
+    @classmethod
+    def validate_version_input(
+        cls,
+        *,
+        title: Any,
+        note: Any,
+        summary: Any,
+        keywords: Any,
+        content: Any,
+        queries: Any = None,
+        remote_allowed: bool = False,
+        require_head: bool = False,
+        base_version: int | None = None,
+        latest_version: int | None = None,
+        design_system_ref: Any = None,
+        design_systems: Any = None,
+    ) -> dict:
+        """The input checks of :meth:`submit_version`: title, note, the
+        content's shape, the summary / keyword normalisers, the FULL
+        live-data bundle validation (``validate_manifest`` — structure, SQL
+        rules, remote-table rule against the catalog; ``remote_allowed`` is
+        the artifact's setting), and the ``require_head`` rule against the
+        ``latest_version`` the caller knows (the write re-checks it inside
+        its transaction, where it is authoritative). Raises the
+        ``ArtifactError`` the write would; returns the NORMALISED effective
+        input as the write stores it — ``{"summary", "keywords", "queries":
+        Manifest | None, "built": (document, source bytes, source name)}`` —
+        which is what the approval card shows and what the write then
+        stores. (The design system, ``base_version``'s existence and the
+        inherited bundle are checked against the artifact by the write.)"""
+        cls._check_title(title)
+        cls._check_note(note)
+        cls._check_design_system_ref(design_system_ref, design_systems)
+        if require_head and base_version is not None and latest_version is not None:
+            cls._refuse_stale_base(int(base_version), int(latest_version))
+        return {
+            "summary": normalize_summary(summary),
+            "keywords": normalize_keywords(keywords),
+            "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+            # The document as the write stores it: the built page (its
+            # title cleaned by the builder), the retained source, its name.
+            "built": cls._build(content, title),
+        }
+
+    @staticmethod
+    def _refuse_stale_base(base_version: int, newest: int) -> None:
+        """The ``require_head`` refusal, in ONE place for the dry run and the
+        write's transactional check."""
+        if newest > base_version:
+            raise BaseNotHead(
+                f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
+                hint="re-read the current head, re-apply your change on it and publish against that version",
+                extra={"head_version": newest, "base_version": base_version},
+            )
+
+    def _latest_version_number(self, artifact_id: str) -> int | None:
+        """The newest live or in-flight version number — the pre-transaction
+        view a dry run can check ``require_head`` against."""
+        numbers = [int(v["number"]) for v in self.repo.list_versions(artifact_id, states=("live", "reserved"))]
+        return max(numbers) if numbers else None
+
+    @staticmethod
+    def _parse_selector_or_refuse(selector: Any) -> Selector:
+        try:
+            return parse_selector(selector)
+        except ValueError as exc:
+            raise InvalidContent(str(exc)) from exc
 
     def _write_version(
         self,
@@ -379,9 +587,14 @@ class ArtifactsService:
         summary: str | None = None,
         keywords: list[str] | None = None,
         rename_to: str | None = None,
+        require_head: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``require_head``: after the allocator has serialized this publish
+        against every concurrent one, refuse (rolling transaction A back)
+        if any live or in-flight version newer than ``base_version`` exists.
 
         ``rename_to`` (a live version's explicitly requested title) renames
         the artifact in transaction B, with the head move it belongs to —
@@ -403,6 +616,11 @@ class ArtifactsService:
                 f"built HTML is {len(html_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
                 hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
             )
+        if source_bytes is not None and len(source_bytes) > self.limits["max_html_bytes"]:
+            raise TooLarge(
+                f"source is {len(source_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
+                hint="shorten the markdown source, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+            )
         self._check_retention(artifact_id, state)
 
         actor_key = self._actor_key(actor)
@@ -416,6 +634,13 @@ class ArtifactsService:
                     hint="try again tomorrow, or raise artifacts.limits.max_versions_per_day",
                 )
             number = self.repo.allocate_version_number(conn, artifact_id)
+            if require_head and base_version is not None:
+                # Serialized by the allocator's row lock: a concurrent
+                # publish has either committed (its row is visible, live or
+                # still reserved) or waits behind this transaction.
+                newest = self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
+                if newest is not None:
+                    self._refuse_stale_base(int(base_version), newest)
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
@@ -595,6 +820,7 @@ class ArtifactsService:
         keywords: list[str] | str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
+        reader_menu_hidden: list[str] | str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -604,6 +830,7 @@ class ArtifactsService:
         if password is not None:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
@@ -617,6 +844,7 @@ class ArtifactsService:
             comments_open=bool(comments_open),
             comments_visible=bool(comments_visible),
             reader_menu=bool(reader_menu),
+            reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
@@ -666,9 +894,18 @@ class ArtifactsService:
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
+        require_head: bool = False,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
-        ``manage`` level, an admin). Everyone else contributes a comment."""
+        ``manage`` level, an admin). Everyone else contributes a comment.
+
+        ``require_head`` (opt-in) refuses the publish with ``base_not_head``
+        (409, naming the current head) when ``base_version`` is no longer the
+        latest version — checked inside the write transaction, after the
+        version-number allocation that serializes concurrent publishes, so a
+        publish that lands between the caller's read and this call cannot
+        be overwritten. Off by default: a non-head base is legitimate
+        elsewhere (republishing an older version)."""
         from app.artifacts.access import at_least
 
         artifact = self._require(artifact_id)
@@ -679,13 +916,31 @@ class ArtifactsService:
                 "only an Editor publishes versions of this artifact",
                 hint="send a document comment instead (it may carry your complete suggested text)",
             )
-        self._require_design_system(design_system_ref)
-        self._check_title(title)
-        self._check_note(note)
-        summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        checked = self.validate_version_input(
+            title=title,
+            note=note,
+            summary=summary,
+            keywords=keywords,
+            content=content,
+            queries=queries,
+            remote_allowed=bool(artifact.get("remote_allowed")),
+            require_head=require_head,
+            base_version=base_version,
+            latest_version=self._latest_version_number(artifact_id) if require_head else None,
+            design_system_ref=design_system_ref,
+            # Resolved only when there is a reference to check: the repo is
+            # Postgres-only, and a version without a design system must
+            # publish on a DuckDB-backed instance as it always has.
+            design_systems=self.design_systems if design_system_ref is not None else None,
+        )
+        # ONE read of the base row: the row that passed validation is the row
+        # whose bundle is inherited below. A second lookup could miss a
+        # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
-        built = self._build(content, title)
-        manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
+        built = checked["built"]
+        manifest = checked["queries"]
+        if manifest is None:
+            manifest = self._inherited_queries(base)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -695,13 +950,14 @@ class ArtifactsService:
             actor=actor,
             built=built,
             note=note,
-            base_version=base,
+            base_version=base["number"],
             design_system_ref=design_system_ref,
             state="live",
             queries=manifest,
-            summary=summary,
-            keywords=keywords,
+            summary=checked["summary"],
+            keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
+            require_head=require_head,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -857,6 +1113,8 @@ class ArtifactsService:
                 patch["title"] = str(value).strip()
             elif name == "reader_menu":
                 patch["reader_menu"] = bool(value)
+            elif name == "reader_menu_hidden":
+                patch["reader_menu_hidden"] = normalize_reader_menu_hidden(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, ARTIFACT_AUDIENCES)
             elif name in ("comments_open", "comments_visible"):
@@ -939,16 +1197,54 @@ class ArtifactsService:
                         hint="ask the owner to set it; the agent runs under the owner's identity",
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
+            elif name == "chat_suggested_questions":
+                # Same gate as the other Ask Agnes settings for SETTING a list:
+                # nothing new while the instance switch is off. Clearing is
+                # always allowed — an Editor must be able to take back what
+                # readers would be offered the moment the switch is on again.
+                # Editor level, like the opt-in.
+                questions = normalize_chat_questions(value)
+                if questions:
+                    self._require_chat_switch()
+                patch["chat_suggested_questions"] = questions
+            elif name in ("chat_enabled", "chat_agent_id"):
+                # "Ask Agnes" (spec §5.2). The instance switch gates the
+                # whole feature and is read on every call: while it is off
+                # neither setting moves — not even to "off"/"clear" — so the
+                # stored row stays exactly as it was while the feature is
+                # dark. Editor level is what the settings route requires,
+                # and that is the level both settings take.
+                self._require_chat_switch()
+                if name == "chat_enabled":
+                    patch["chat_enabled"] = bool(value)
+                    continue
+                # The pinned agent lends its INSTRUCTIONS to a companion that
+                # runs as the reader, so the rule is ownership by the person
+                # making this call — not the artifact owner's agents, not one
+                # merely granted to the setter. A restricted principal
+                # (agent / co-session / data-app viewer) is not a person who
+                # owns agents and may neither set nor clear the pin.
+                if self._restricted(actor):
+                    raise ArtifactError(
+                        "chat_agent_not_owned",
+                        403,
+                        "only a signed-in person can choose the artifact's chat agent",
+                        hint="ask an Editor to set it; the agent must be one they own",
+                    )
+                patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
         if "instance_audience" not in patch:
-            return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
-        # A change of reach: same per-artifact lock as sharing and the data
-        # settings, re-reading the row the rule is checked against.
-        with self.repo.reach_lock(artifact_id):
-            artifact = self._require(artifact_id)
-            self._reauthorize(actor, artifact, "manage")
-            self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
-            widened = patch["instance_audience"] != artifact.get("instance_audience")
-            written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=False, actor=actor)
+        else:
+            # A change of reach: same per-artifact lock as sharing and the data
+            # settings, re-reading the row the rule is checked against.
+            with self.repo.reach_lock(artifact_id):
+                artifact = self._require(artifact_id)
+                self._reauthorize(actor, artifact, "manage")
+                self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
+                widened = patch["instance_audience"] != artifact.get("instance_audience")
+                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+        if patch.get("chat_agent_id"):
+            written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
         return self._decorated(written)
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
@@ -975,9 +1271,7 @@ class ArtifactsService:
         """
         from app.artifacts.access import at_least
 
-        fresh = (
-            {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
-        )
+        fresh = {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
         level = self._level(fresh, artifact)
         if at_least(level, required):
             return
@@ -1288,13 +1582,72 @@ class ArtifactsService:
         """
         return sorted(self.repo.share_user_ids(artifact_id))
 
-    def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
+    def _inherited_queries(self, base: dict) -> Manifest | None:
+        """The bundle a version published WITHOUT ``queries`` carries: its
+        base version's (``base`` is the row ``_check_base_version`` already
+        read — never looked up again here), unchanged — re-serialized
+        canonically, so a canonical original stores and hashes identically
+        — or ``None`` when that had none.
+
+        Omitting ``queries`` means "unchanged", not "none" — a text fix must
+        not erase the live data, and an Editor (or an agent folding in a
+        comment) cannot even see the bundle while ``data_mode`` is ``none``,
+        since the manifest hides it then. Removing the queries is explicit:
+        send ``[]``. Not re-validated here: the stored bytes were validated
+        when they were published, and the reader re-checks them against the
+        CURRENT catalog on every use (``live_data.manifest``) — a bundle that
+        turned invalid meanwhile is reported there, and does not block an
+        unrelated edit.
+
+        ``None`` ONLY for a base version whose ``queries_key`` is absent. A
+        key the object store cannot return (or raises on) is
+        ``queries_unavailable`` (503, retryable); a document that does not
+        parse, or parses to NOTHING (``null``, ``[]``, ``{}``, an empty
+        ``queries`` list — a version recorded as carrying queries has a
+        non-empty bundle by construction) is ``invalid_queries`` (422).
+        Both refuse the publish, because a version written without the
+        bundle would have lost it for good — send a bundle with the version
+        to replace it, or ``[]`` to drop the queries on purpose.
+        """
+        from src.artifacts.queries import parse_manifest
+
+        if not base.get("queries_key"):
+            return None
+        number = base["number"]
+        try:
+            text = self._queries_text(base)
+        except Exception as exc:  # the store itself failed — not an absence
+            raise QueriesUnavailable(
+                f"v{number}'s queries.json could not be read from the object store",
+                hint="retry, or send this version's queries bundle",
+            ) from exc
+        if text is None:
+            raise QueriesUnavailable(
+                f"v{number}'s queries.json is missing from the object store",
+                hint="retry, or send this version's queries bundle",
+            )
+        hint = "send this version's queries bundle to replace it, or [] to drop the queries"
+        try:
+            manifest = parse_manifest(json.loads(text))
+        except ValueError as exc:
+            raise ArtifactError(
+                "invalid_queries", 422, f"v{number}'s queries.json could not be read", hint=hint
+            ) from exc
+        if not manifest:
+            raise ArtifactError(
+                "invalid_queries", 422, f"v{number}'s queries.json is recorded but declares no queries", hint=hint
+            )
+        return manifest
+
+    @staticmethod
+    def _validate_queries(queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
-        ``None`` and ``[]`` are different: no manifest at all leaves the
-        version's ``queries_key`` NULL, while an explicit empty list stores an
-        empty manifest — "this version deliberately has no queries", which is
-        how an author removes them.
+        ``None`` and ``[]`` are different: no manifest at all means "as the
+        base version" on a submit (``_inherited_queries``) and "none" on a
+        create, while an explicit empty list is an empty manifest — "this
+        version deliberately has no queries", which is how an author removes
+        them.
         """
         if queries is None:
             return None
@@ -1443,15 +1796,11 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         if not user_id:
             raise InsufficientLevel("commenting needs a signed-in reader")
+        checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
-            if version_number is None:
-                raise InvalidContent("a passage comment needs the version it quotes")
-            self._check_body(body, "comment")
+            assert version_number is not None  # the dry run refused it otherwise
             version = self._require_version(artifact_id, int(version_number), servable=True)
-            try:
-                anchor = parse_selector(selector)
-            except ValueError as exc:
-                raise InvalidContent(str(exc)) from exc
+            anchor = self._parse_selector_or_refuse(selector)
             if not anchor_present(anchor, text_of_html(self.read_html_text(artifact_id, version["number"]))):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
@@ -1460,8 +1809,7 @@ class ArtifactsService:
             stored_selector: dict | None = anchor.to_dict()
             clean_title = None
         else:
-            body = self._check_document_body(body)
-            clean_title = self._check_comment_title(title)
+            body, clean_title = checked["body"], checked["title"]
             version = self._require_version(artifact_id, version_number, servable=True)
             stored_selector = None
         self._charge_comment(artifact_id, actor)
@@ -1551,7 +1899,7 @@ class ArtifactsService:
             raise InsufficientLevel("commenting needs a signed-in reader")
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        self._check_body(body, "reply")
+        self.validate_reply_input(body=body)
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
@@ -1829,6 +2177,11 @@ class ArtifactsService:
         """The five reader-host URLs for one artifact — see
         :func:`reader_urls_for`."""
         return reader_urls_for(artifact, self.config)
+
+    def comment_url(self, artifact: dict, thread_id: str) -> str | None:
+        """The review-page link focused on one thread — see
+        :func:`comment_url_for`."""
+        return comment_url_for(artifact, self.config, thread_id)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)
@@ -2420,18 +2773,68 @@ class ArtifactsService:
     def _public(self, artifact: dict) -> dict:
         """The artifact row without its password hash, plus the two
         expiry-reminder fields computed from it (spec §1 Settings):
-        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``.
+        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``,
+        and the two "Ask Agnes" fields computed from it (spec §5.2):
+        ``chat_available`` and ``chat_agent_name``.
 
         Every method that returns an artifact goes through here: the row
         travels straight into a JSON response on four surfaces, and a hash
         that leaves the process once is a hash an offline cracker has.
         """
+        from app.instance_config import artifact_chat_enabled
+
         row = dict(artifact)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
         row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
+        # "Ask Agnes" is usable on this artifact right now: the instance
+        # switch (read per call, never cached) AND the artifact's own opt-in.
+        # One flag, so a reader-side surface (the reader menu, the detail
+        # page's Ask button) never has to know about the switch.
+        row["chat_enabled"] = bool(row.get("chat_enabled"))
+        row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
+        # The Editor's suggested questions, for EVERY reader (they are what
+        # the reader is offered): always a list, empty when none are set.
+        # Not gated on the artifact's `chat_enabled` opt-in — "Discuss in
+        # Agnes" offers them without it (`profile_subject_summary`) — but
+        # gated on the INSTANCE switch like every chat surface: while it is
+        # off nothing renders chat, so nothing offers questions either (the
+        # stored list is kept, and back the moment the switch is on).
+        questions = row.get("chat_suggested_questions")
+        row["chat_suggested_questions"] = (
+            [q for q in questions if isinstance(q, str)]
+            if isinstance(questions, list) and artifact_chat_enabled()
+            else []
+        )
+        # The pin is a manager-only field: the list route drops it from a
+        # Reader's row BEFORE decorating, and a dropped pin must stay
+        # dropped — never re-added as ``None``, which would read as "unset".
+        if "chat_agent_id" in row:
+            row["chat_agent_id"] = row["chat_agent_id"] or None
+            row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
         return row
+
+    @staticmethod
+    def _chat_agent_name(agent_id: str | None) -> str | None:
+        """The pinned agent's display name, for the managers' settings
+        panel: an Editor who did not pin it cannot look up an agent they do
+        not own, so the name travels with the artifact. ``None`` when
+        nothing is pinned, the agent is gone (soft-deleted, or the pin is
+        stale) or the agents table is unreadable — the read must never fail
+        on a display detail, and the id stays so the pin can still be
+        cleared."""
+        if not agent_id:
+            return None
+        try:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(agent_id)
+        except Exception:  # noqa: BLE001 — display only
+            return None
+        if agent is None or agent.get("deleted_at") is not None:
+            return None
+        return str(agent.get("name") or "") or None
 
     def effective_reminder_days(self, artifact: dict) -> int:
         """The reminder lead time that actually applies (spec §1 Settings):
@@ -2464,6 +2867,80 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_chat_switch() -> None:
+        """``409 artifact_chat_disabled`` unless ``artifacts.chat.enabled`` is
+        on — read here, per call, never cached on the service (spec §5.2:
+        "read on every call")."""
+        from app.instance_config import artifact_chat_enabled
+
+        if not artifact_chat_enabled():
+            raise ArtifactError(
+                "artifact_chat_disabled",
+                409,
+                "Ask Agnes is off for this instance",
+                hint="an admin turns it on with artifacts.chat.enabled in /admin/server-config",
+            )
+
+    def _resolve_chat_agent(self, actor: Any, ref: Any) -> str:
+        """The stored ``agent_id`` for a ``chat_agent_id`` write — an agent
+        the SETTING user owns, by slug or id (spec §5.2: "an agent the
+        setting user owns"). Deliberately not
+        :meth:`_resolve_reminder_agent`: that one keys on the artifact's
+        owner and accepts granted agents, because the reminder later runs
+        AS the owner. ``422 invalid_chat_agent`` when nothing live resolves,
+        ``403 chat_agent_not_owned`` when it resolves to someone else's."""
+        from src.repositories import agents_repo
+
+        user_id = self._user_id(actor)
+        if not isinstance(ref, str) or not ref.strip():
+            raise ArtifactError("invalid_chat_agent", 422, "chat_agent_id needs an agent slug or id")
+        ref = ref.strip()
+        repo = agents_repo()
+        agent = repo.get_by_slug(user_id, ref)
+        if agent is None:
+            agent = repo.get_by_id(ref)
+            if agent is not None and agent.get("deleted_at") is not None:
+                agent = None
+        # The template builder's hidden preview identity (``status='scratch'``)
+        # has its instructions rewritten on every preview, so a pin to it
+        # would silently change meaning: it is not a pinnable agent.
+        if agent is not None and agent.get("status") == "scratch":
+            agent = None
+        if agent is None:
+            raise ArtifactError(
+                "invalid_chat_agent",
+                422,
+                f"no agent '{ref}' among yours",
+                hint="list your agents with `agnes agent list`; name one by its slug or id",
+            )
+        if str(agent.get("owner_user_id") or "") != str(user_id):
+            raise ArtifactError(
+                "chat_agent_not_owned",
+                403,
+                f"agent '{ref}' is not yours",
+                hint="the artifact's chat agent must be one the person setting it owns",
+            )
+        return str(agent["id"])
+
+    def _drop_stale_chat_pin(self, artifact_id: str, agent_id: str, written: dict) -> dict:
+        """Re-check a just-written pin and unpin a deleted agent.
+
+        The pin is resolved, then written in a separate statement, and the
+        agent-delete cascade (``clear_chat_agent``) runs in its own
+        transaction after the soft delete commits. Re-reading the agent AFTER
+        our write closes the window: either the delete committed before this
+        read (we see it and unpin), or it commits after, and its cascade then
+        runs after our write and unpins. No row is left naming a deleted agent.
+        """
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is not None and agent.get("deleted_at") is None:
+            return written
+        self.repo.clear_chat_agent(agent_id)
+        return self._require(artifact_id)
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:
@@ -2507,16 +2984,17 @@ class ArtifactsService:
         except ValueError as exc:
             raise InvalidContent(str(exc)) from exc
 
-    def _check_base_version(self, artifact_id: str, base_version: int | None) -> int:
+    def _check_base_version(self, artifact_id: str, base_version: int | None) -> dict:
         """``base_version`` is required on a submit and must name a real version.
 
         It records what the new version was edited against, which is what
-        a later reader of the history needs to follow the edits.
+        a later reader of the history needs to follow the edits. Returns the
+        version ROW, so the caller inherits its bundle from the same read
+        that validated it (``_inherited_queries``).
         """
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
-        self._require_version(artifact_id, int(base_version), servable=True)
-        return int(base_version)
+        return self._require_version(artifact_id, int(base_version), servable=True)
 
     def _require_design_system(self, ref: str | None) -> None:
         """Validate design-system provenance at submit time, once.
@@ -2526,13 +3004,27 @@ class ArtifactsService:
         than rewriting history or breaking the version that used it.
         """
         if ref is None:
+            return  # no reference: the Postgres-only repository is never touched
+        self._check_design_system_ref(ref, self.design_systems)
+
+    @staticmethod
+    def _check_design_system_ref(ref: Any, design_systems: Any) -> None:
+        """The design-system rule, against the given repository — shared by
+        :meth:`_require_design_system` (the write) and
+        :meth:`validate_version_input` (the approval card's dry run), so a
+        blank or unknown reference is refused in both the same way. ``None``
+        is "no design system"; a repository of ``None`` skips the existence
+        check (a caller with nothing to check against)."""
+        if ref is None:
             return
         if not isinstance(ref, str) or not (match := _DS_REF_RE.match(ref.strip())):
             raise DesignSystemInvalid(f"{ref!r} is not a '<design-system>@<version>' reference")
-        design_system = self.design_systems.get(match.group("ref"))
+        if design_systems is None:
+            return
+        design_system = design_systems.get(match.group("ref"))
         if design_system is None:
             raise DesignSystemInvalid(f"no such design system: {match.group('ref')}")
-        if self.design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
+        if design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
             raise DesignSystemInvalid(f"{ref} has no version {match.group('number')}")
 
     @staticmethod

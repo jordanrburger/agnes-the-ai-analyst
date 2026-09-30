@@ -539,7 +539,10 @@ def test_long_category_gets_its_own_search_field(seeded_app):
     # handler close the menu.
     assert "if (e.key === 'Escape' && input.value)" in js
     # Focus outranks the hover grace period — typing must not lose the popover.
-    assert "if (cat.contains(document.activeElement)) return;" in js
+    # Typing in the field is keyboard focus, so the grace period still spares it;
+    # a mouse-clicked category button no longer does (tests/test_schedules_ui_real_user_fixes.py).
+    assert "if (a && cat.contains(a) && isKeyboardFocus(a)) return;" in js
+    assert "if (el.tagName === 'INPUT' && /^(search|text)$/.test(el.type || 'text')) return true;" in js
 
     css = seeded_app["client"].get("/static/css/filter_toolbar.css").text
     # The field stays reachable while its results scroll.
