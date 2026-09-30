@@ -93844,6 +93844,65 @@
         ]
       }
     },
+    "/connections/{source_id}": {
+      "get": {
+        "description": "One MCP source the caller's agents can reach: its tools and, for a\npersonal connection, whether the caller is signed in. 404 for a source\nthe caller has no visible tool on.",
+        "operationId": "connection_detail_page_connections__source_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connection Detail Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/corporate-memory": {
       "get": {
         "description": "Curated Memory web view \u2014 any authenticated user.\n\nv49 (Task 8.4): the top-level page is a Browse of memory domains\nusing the shared `_stack_card.html` macro; the per-item richness\n(votes, contributors, tags, edit, dismiss) moves to /memory/d/<slug>\n(Task 8.5). The admin review queue lives separately at\n/admin/corporate-memory behind require_admin.\n\nGating matches the underlying ``/api/memory/*`` endpoints, which\nalready run on ``get_current_user`` \u2014 CLI / agent flows that POST a\nknowledge item or read ``/api/memory`` work for any authenticated\nuser, so the web view does too. Admin-only affordances on this page\n(the pending-review banner) stay gated server-side: ``is_admin_view``\nzeroes ``pending_review_count`` for non-admins.",
