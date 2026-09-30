@@ -42,9 +42,9 @@ import logging
 import posixpath
 import re
 import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional
 
 import duckdb
 
@@ -73,7 +73,7 @@ def export_marketplace_tree(
     user: dict,
     dest: Path,
     *,
-    plugins: Optional[list[dict]] = None,
+    plugins: list[dict] | None = None,
 ) -> list[str]:
     """Write the caller's filtered marketplace under ``dest``; return plugin names.
 
@@ -174,7 +174,7 @@ def materialize_plugin_components(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
     *,
-    plugins: Optional[list[dict]] = None,
+    plugins: list[dict] | None = None,
 ) -> tuple[dict[str, Path], dict, dict]:
     """Flatten the caller's plugins into project-scope files.
 
@@ -212,7 +212,7 @@ def materialize_plugin_components(
             if root is None or not root.is_dir():
                 continue
             files.update(_root_files(root))
-            _merge_json_block(root / "hooks" / "hooks.json", "hooks", hooks, plugin)
+            _merge_hooks(root / "hooks" / "hooks.json", hooks, plugin)
             _merge_json_block(
                 root / ".mcp.json",
                 "mcpServers",
@@ -246,7 +246,7 @@ def _root_files(root: Path) -> dict[str, Path]:
     return files
 
 
-def _skill_files(name: str, skill_md: Path, plugin_root: Path, bases: "list[Path]") -> dict[str, Path]:
+def _skill_files(name: str, skill_md: Path, plugin_root: Path, bases: list[Path]) -> dict[str, Path]:
     """``{arcname: source}`` for one skill, placed under its invocation name.
 
     A skill in its own directory travels whole, so its ``references/`` files
@@ -272,7 +272,7 @@ def _skill_files(name: str, skill_md: Path, plugin_root: Path, bases: "list[Path
     return out
 
 
-def _plugin_roots(plugin: dict) -> Iterable[Optional[Path]]:
+def _plugin_roots(plugin: dict) -> Iterable[Path | None]:
     """Every on-disk root of one resolved plugin — see
     ``app.chat.skills_catalog._plugin_dirs`` for why a Store bundle has many."""
     if plugin.get("bundle_dirs"):
@@ -286,7 +286,7 @@ def _merge_json_block(
     into: dict,
     plugin: dict,
     *,
-    reserved: "frozenset[str]" = frozenset(),
+    reserved: frozenset[str] = frozenset(),
 ) -> None:
     """Merge ``path``'s ``key`` object into ``into``, skipping what cannot work.
 
@@ -296,16 +296,7 @@ def _merge_json_block(
     belongs to Agnes (see :data:`RESERVED_MCP_SERVER_NAMES`), and one plugin
     entry losing its name must not cost the plugin its other entries either.
     """
-    if not path.is_file():
-        return
-    try:
-        block = json.loads(path.read_text(encoding="utf-8")).get(key) or {}
-    except (OSError, ValueError):
-        logger.warning("marketplace payload: unreadable %s in %s", path.name, plugin.get("manifest_name"))
-        return
-    if not isinstance(block, dict):
-        return
-    for name, value in block.items():
+    for name, value in _read_json_block(path, key, plugin).items():
         if name in reserved:
             logger.warning(
                 "marketplace payload: dropping %s entry %r from %s — that name is reserved for Agnes",
@@ -323,6 +314,44 @@ def _merge_json_block(
             )
             continue
         into[name] = value
+
+
+def _read_json_block(path: Path, key: str, plugin: dict) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("marketplace payload: unreadable %s in %s", path.name, plugin.get("manifest_name"))
+        return {}
+    block = document.get(key) if isinstance(document, dict) else None
+    return block if isinstance(block, dict) else {}
+
+
+def _merge_hooks(path: Path, into: dict, plugin: dict) -> None:
+    for event, groups in _read_json_block(path, "hooks", plugin).items():
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            runnable = _without_plugin_root_hooks(group, event, plugin)
+            if runnable is not None:
+                into.setdefault(event, []).append(runnable)
+
+
+def _without_plugin_root_hooks(group: object, event: str, plugin: dict) -> dict | None:
+    if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+        return None
+    runnable = [hook for hook in group["hooks"] if "CLAUDE_PLUGIN_ROOT" not in json.dumps(hook)]
+    if len(runnable) < len(group["hooks"]):
+        logger.warning(
+            "marketplace payload: dropping %s entry %r from %s — it needs an installed plugin root",
+            "hooks",
+            event,
+            plugin.get("manifest_name"),
+        )
+    if not runnable:
+        return None
+    return {**group, "hooks": runnable}
 
 
 PLUGIN_ROOT_TOKEN = "${CLAUDE_PLUGIN_ROOT}"

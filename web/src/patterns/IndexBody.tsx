@@ -1,5 +1,5 @@
 import { Table } from '@keboola/design'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -64,6 +64,76 @@ export interface IndexBodyProps<T> {
       `rowActions(row)` in the card's footer, instead of the table. */
   view?: IndexView
   card?: (row: T) => ReactNode
+  onRowActivate?: (row: T) => void
+}
+
+const ROW_ACTIVATE_EXEMPT_SELECTOR = [
+  'a',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'summary',
+  'label',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="radio"]',
+  '[role="tab"]',
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[data-row-actions]',
+  '[data-row-activate-ignore]',
+].join(', ')
+
+const SELECTION_DRAG_THRESHOLD_PX = 4
+
+type PointerOrigin = { x: number; y: number } | null
+
+function isRowActivateExempt(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target.closest(ROW_ACTIVATE_EXEMPT_SELECTOR) !== null
+}
+
+function isModifiedClick(event: ReactMouseEvent<HTMLElement>): boolean {
+  return event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+}
+
+function endedTextSelection(origin: PointerOrigin, event: ReactMouseEvent<HTMLElement>): boolean {
+  if (!origin) return false
+  const moved = Math.hypot(event.clientX - origin.x, event.clientY - origin.y)
+  if (moved <= SELECTION_DRAG_THRESHOLD_PX) return false
+  const selection = typeof window !== 'undefined' ? window.getSelection?.() : null
+  return !!selection && selection.toString().length > 0
+}
+
+function focusPrimaryTarget(rowElement: HTMLElement) {
+  const candidates = rowElement.querySelectorAll<HTMLElement>('a[href], button')
+  const primary = Array.from(candidates).find((el) => !el.closest('[data-row-actions]'))
+  primary?.focus({ preventScroll: true })
+}
+
+function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
+  const pointerOrigin = useRef<PointerOrigin>(null)
+  return (row: T) => {
+    if (!onRowActivate) return {}
+    return {
+      onMouseDown: (event: ReactMouseEvent<HTMLElement>) => {
+        pointerOrigin.current = { x: event.clientX, y: event.clientY }
+      },
+      onClick: (event: ReactMouseEvent<HTMLElement>) => {
+        const origin = pointerOrigin.current
+        pointerOrigin.current = null
+        if (isModifiedClick(event)) return
+        if (isRowActivateExempt(event.target)) return
+        if (endedTextSelection(origin, event)) return
+        focusPrimaryTarget(event.currentTarget)
+        onRowActivate(row)
+      },
+    }
+  }
 }
 
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
@@ -90,7 +160,9 @@ export function IndexBody<T>({
   footer,
   view = 'table',
   card,
+  onRowActivate,
 }: IndexBodyProps<T>) {
+  const rowActivation = useRowActivation(onRowActivate)
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
   }, [view])
@@ -108,11 +180,22 @@ export function IndexBody<T>({
           <div className="index-cards">
             {(rows ?? []).map((row) => (
               <article
-                className={['index-card', rowClassName?.(row)].filter(Boolean).join(' ')}
+                className={[
+                  'index-card',
+                  onRowActivate && 'index-card--activatable',
+                  rowClassName?.(row),
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 key={rowKey(row)}
+                {...rowActivation(row)}
               >
                 <div className="index-card__body">{card(row)}</div>
-                {rowActions && <div className="index-card__actions">{rowActions(row)}</div>}
+                {rowActions && (
+                  <div className="index-card__actions" data-row-actions>
+                    {rowActions(row)}
+                  </div>
+                )}
               </article>
             ))}
           </div>
@@ -166,14 +249,22 @@ export function IndexBody<T>({
           )}
           {state === 'ready' &&
             (rows ?? []).map((row) => (
-              <Table.Row key={rowKey(row)} className={rowClassName?.(row)}>
+              <Table.Row
+                key={rowKey(row)}
+                className={
+                  [onRowActivate && 'index-row--activatable', rowClassName?.(row)]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+                {...rowActivation(row)}
+              >
                 {columns.map((col) => (
                   <Table.Cell key={col.id} className={col.className}>
                     {col.cell(row)}
                   </Table.Cell>
                 ))}
                 {rowActions && (
-                  <Table.Cell className={actionsColumn?.className ?? 'num'}>
+                  <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
                     {rowActions(row)}
                   </Table.Cell>
                 )}
