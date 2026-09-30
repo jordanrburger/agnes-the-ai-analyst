@@ -94,7 +94,7 @@ def e(v) -> str:
 
 
 def bi(cs: str, en: str, tag: str = "span", cls: str = "") -> str:
-    c = f' class="{cls}"' if cls else ""
+    c = " class=" + html.escape(cls, quote=True).join('""') if cls else ""
     return f'<{tag}{c} data-l="cs">{cs}</{tag}><{tag}{c} data-l="en">{en}</{tag}>'
 
 
