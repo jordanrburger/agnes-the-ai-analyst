@@ -2489,6 +2489,72 @@ def test_merged_config_bytes_do_not_depend_on_plugin_order(seeded_app, kai_env):
     assert raw_settings == _workspace_member(seeded_app, ".claude/settings.json")
 
 
+def _write_plugin_hooks(plugin: str, hooks: dict) -> None:
+    from app.utils import get_marketplaces_dir
+
+    hooks_dir = get_marketplaces_dir() / "mkt" / "plugins" / plugin / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    (hooks_dir / "hooks.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+
+
+def _command_group(*commands: str, matcher: str | None = None) -> dict:
+    group: dict = {"hooks": [{"type": "command", "command": command} for command in commands]}
+    if matcher is not None:
+        group["matcher"] = matcher
+    return group
+
+
+def _template_hook_groups(event: str) -> list:
+    from app.chat.skills_catalog import BUNDLED_TEMPLATE_DIR
+
+    settings = json.loads((BUNDLED_TEMPLATE_DIR / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    return settings["hooks"][event]
+
+
+def test_a_plugin_pretooluse_hook_leaves_the_templates_safety_hook_wired(seeded_app, kai_env):
+    template_groups = _template_hook_groups("PreToolUse")
+    assert "pre_tool_use.py" in json.dumps(template_groups)
+    _grant_marketplace_skill(plugin="kbl", skill="keboola-cli")
+    _write_plugin_hooks("kbl", {"PreToolUse": [_command_group("echo plain", matcher="Bash")]})
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["hooks"]["PreToolUse"] == [*template_groups, _command_group("echo plain", matcher="Bash")]
+
+
+def test_two_plugins_hooking_one_event_both_reach_the_settings(seeded_app, kai_env):
+    _grant_marketplace_skill(plugin="kbl", skill="keboola-cli")
+    _grant_marketplace_skill(plugin="aaa-first", skill="other-skill")
+    _write_plugin_hooks("kbl", {"PostToolUse": [_command_group("echo kbl")]})
+    _write_plugin_hooks("aaa-first", {"PostToolUse": [_command_group("echo aaa")]})
+
+    raw = _workspace_member(seeded_app, ".claude/settings.json")
+
+    assert json.loads(raw)["hooks"]["PostToolUse"] == [_command_group("echo aaa"), _command_group("echo kbl")]
+    assert raw == _workspace_member(seeded_app, ".claude/settings.json")
+
+
+def test_a_plugin_root_hook_is_dropped_alone(seeded_app, kai_env):
+    _grant_marketplace_skill(plugin="kbl", skill="keboola-cli")
+    _write_plugin_hooks(
+        "kbl",
+        {
+            "SessionStart": [_command_group('"${CLAUDE_PLUGIN_ROOT}/scripts/x.sh" hook')],
+            "PreToolUse": [
+                _command_group('"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh"', "echo plain >> /tmp/x.txt", matcher="Bash")
+            ],
+        },
+    )
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert "SessionStart" not in settings["hooks"]
+    assert settings["hooks"]["PreToolUse"] == [
+        *_template_hook_groups("PreToolUse"),
+        _command_group("echo plain >> /tmp/x.txt", matcher="Bash"),
+    ]
+
+
 def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
     """A ``__pycache__`` next to the bundled hook is build junk, not workspace
     content: it ships bytecode compiled for the SERVER's interpreter into a
