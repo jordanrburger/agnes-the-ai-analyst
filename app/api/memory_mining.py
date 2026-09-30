@@ -54,6 +54,10 @@ class ConsentBody(BaseModel):
     opt_in: bool
 
 
+class ConsentState(BaseModel):
+    opted_in: bool
+
+
 class MiningRunResult(BaseModel):
     """``run_mining``'s return shape — what the admin moderation queue's
     "Run memory mining" action (``/admin/studio/suggestions``) reports in
@@ -65,12 +69,12 @@ class MiningRunResult(BaseModel):
     authors: int
 
 
-@public_router.get("/consent")
+@public_router.get("/consent", response_model=ConsentState)
 async def get_consent(user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     return {"opted_in": memory_mining_consent_repo().is_opted_in(user["email"])}
 
 
-@public_router.post("/consent")
+@public_router.post("/consent", response_model=ConsentState)
 async def set_consent(body: ConsentBody, user: dict = Depends(get_current_user)) -> Dict[str, Any]:
     memory_mining_consent_repo().set_consent(user["email"], opted_in=body.opt_in)
     return {"opted_in": body.opt_in}

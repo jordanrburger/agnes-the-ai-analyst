@@ -28727,6 +28727,11 @@ export interface components {
             /** Opt In */
             opt_in: boolean;
         };
+        /** ConsentState */
+        ConsentState: {
+            /** Opted In */
+            opted_in: boolean;
+        };
         /**
          * ConsolidateCollectionsBody
          * @description Fold this connection's own per-scope collections into ONE target
@@ -74376,9 +74381,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConsentState"];
                 };
             };
             /** @description Not authenticated */
@@ -74427,9 +74430,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConsentState"];
                 };
             };
             /** @description Not authenticated */
