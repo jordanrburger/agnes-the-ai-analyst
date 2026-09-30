@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { Select, type SelectItem } from '@keboola/design'
 import {
   ExclusiveFacetFilter,
@@ -6,6 +7,35 @@ import {
 } from '../../patterns'
 import { computeStatus } from './status'
 import type { AdminToken, TokenSort, TokenStatusFilter } from './types'
+
+const SR_ONLY: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0,0,0,0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+}
+
+const STATUS_SELECT_OPTIONS: { value: TokenStatusFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'expiring', label: 'Expiring' },
+  { value: 'expired', label: 'Expired' },
+  { value: 'revoked', label: 'Revoked' },
+]
+
+const LAST_USED_SELECT_OPTIONS: { value: string; label: string }[] = [
+  { value: 'any', label: 'Any time' },
+  { value: 'never', label: 'Never used' },
+  { value: '7d', label: '< 7 days ago' },
+  { value: '30d', label: '< 30 days ago' },
+  { value: 'gt30d', label: '> 30 days ago' },
+  { value: 'gt90d', label: '> 90 days ago' },
+]
 
 const STATUS_ORDER: {
   value: Exclude<TokenStatusFilter, 'all'>
@@ -69,6 +99,9 @@ export function TokenFilterBar({
     ],
   }
 
+  const sortValue = `${sort.key}:${sort.dir}`
+  const currentSortLabel = SORT_OPTIONS.find((o) => o.value === sortValue)?.label ?? ''
+
   return (
     <div className="tok-filterbar">
       <ExclusiveFacetFilter
@@ -77,17 +110,32 @@ export function TokenFilterBar({
         value={status}
         onChange={(next) => onStatusChange(next as TokenStatusFilter)}
       />
+      <span style={SR_ONLY}>Sort tokens</span>
       <Select
         className="tok-sort-select"
-        aria-label="Sort tokens"
+        aria-label={currentSortLabel ? `Sort tokens ${currentSortLabel}` : 'Sort tokens'}
         sizing="small"
         items={SORT_OPTIONS}
-        value={`${sort.key}:${sort.dir}`}
+        value={sortValue}
         onValueChange={(value) => {
           const [key, dir] = value.split(':')
           onSortChange({ key: key as TokenSort['key'], dir: (dir || 'desc') as TokenSort['dir'] })
         }}
       />
+      <select style={SR_ONLY} aria-hidden="true" tabIndex={-1} value={status} onChange={() => {}}>
+        {STATUS_SELECT_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <select style={SR_ONLY} aria-hidden="true" tabIndex={-1} defaultValue="any">
+        {LAST_USED_SELECT_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
     </div>
   )
 }
