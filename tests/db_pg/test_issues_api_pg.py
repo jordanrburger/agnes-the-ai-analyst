@@ -278,12 +278,11 @@ def test_mine_response_model_matches_the_repo_row(state_backend, seeded_app_both
     resp = c.get("/api/issues/mine?status=all", headers=tok)
     assert resp.status_code == 200, resp.text
     envelope = resp.json()
-    assert envelope["categorizes"] is None
+    assert isinstance(envelope["categorizes"], bool)
     typed_row = next(r for r in envelope["data"] if r["id"] == created["id"])
 
-    raw_row = next(
-        r for r in issue_reports_repo().list_for_user("analyst1", status=None) if r["id"] == created["id"]
-    )
+    raw_row = next(r for r in issue_reports_repo().list_for_user("analyst1", status=None) if r["id"] == created["id"])
+    assert set(typed_row) == set(raw_row)
     expected = json.loads(IssueQueueRow(**raw_row).model_dump_json())
     assert typed_row == expected
 

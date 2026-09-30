@@ -14446,7 +14446,7 @@
         "type": "object"
       },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` is admin-only \u2014 ``/api/issues/\nmine`` never sets it, which the client reads the same as an unknown\ninstance and falls back to inspecting the loaded rows.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.",
         "properties": {
           "categorizes": {
             "anyOf": [
