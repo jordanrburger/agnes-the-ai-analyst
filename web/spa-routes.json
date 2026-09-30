@@ -72,6 +72,15 @@
       "chrome": "admin",
       "admin": true,
       "stylesheets": ["css/admin_store_submissions.css"]
+    },
+    {
+      "path": "/admin/tokens",
+      "spa": false,
+      "title": "Access tokens",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/admin_tokens.css"]
     }
   ]
 }

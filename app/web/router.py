@@ -12129,6 +12129,11 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/tokens",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/tokens", response_class=HTMLResponse)
 async def admin_tokens_page(
     request: Request,
@@ -12139,6 +12144,13 @@ async def admin_tokens_page(
     Admin-only. No create form here (admins mint their own PATs via /me/profile).
     URL param ?user=<email> pre-fills the owner filter (deep-link from
     /admin/users "Tokens" action).
+
+    A React build exists for this page (``web/src/routes/admin/tokens.tsx``)
+    but its ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja
+    handler is still what answers ``/admin/tokens`` in production; the
+    ``/_legacy`` mirror above is the pre-flip parity target every manifest
+    entry carries (``test_spa_role_parity.py`` forces every entry to
+    ``spa: True`` and diffs it against this same handler).
     """
     ctx = _build_context(request, user=user)
     return templates.TemplateResponse(request, "admin_tokens.html", ctx)
