@@ -37279,6 +37279,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "The image ships no starter design systems."
           }
         },
         "summary": "List Example Design Systems",

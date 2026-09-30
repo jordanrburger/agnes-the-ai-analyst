@@ -41582,6 +41582,13 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The image ships no starter design systems. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     import_example_design_systems_api_admin_design_systems_import_examples_post: {

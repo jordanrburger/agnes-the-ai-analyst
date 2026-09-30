@@ -1127,6 +1127,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/design-systems/examples": (
+        "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
+        "which is idempotent and reports already-installed slugs under skipped"
+    ),
     # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
     # visibility into another of the caller's own chats. This is a picker
     # action bound to the composer's own upload widget — there is no

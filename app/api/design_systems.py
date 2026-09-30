@@ -170,11 +170,12 @@ def _enrich_with_owner_and_guide_url(rows: list[dict]) -> list[dict]:
     from src.repositories import users_repo
 
     cfg = artifacts_config()
-    u_repo = users_repo()
+    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
     for row in rows:
-        owner_row = u_repo.get_by_id(row["owner_user_id"])
-        row["owner_email"] = (owner_row or {}).get("email") or row["owner_user_id"]
-        row["guide_url"] = f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") else None
+        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        row["guide_url"] = (
+            f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
+        )
     return rows
 
 
@@ -376,17 +377,32 @@ class ImportExamplesResponse(BaseModel):
     skipped: list[str] = Field(description="Slugs that already existed and were left untouched.")
 
 
-@admin_router.get("/examples", response_model=DesignSystemExamplesResponse)
+def _examples_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "examples_unavailable",
+            "message": f"no starter design systems found at {EXAMPLE_DESIGN_SYSTEMS_DIR}",
+        },
+    )
+
+
+@admin_router.get(
+    "/examples",
+    response_model=DesignSystemExamplesResponse,
+    responses={503: {"description": "The image ships no starter design systems."}},
+)
 def list_example_design_systems(user: Any = Depends(require_admin)) -> DesignSystemExamplesResponse:
     """The starter design systems shipped with the source tree — a
     read-only listing of what ``POST .../import-examples`` would create, so
     a caller can tell which of them are already installed without importing
     anything."""
     examples = load_example_design_systems()
+    if not examples:
+        raise _examples_unavailable()
     return DesignSystemExamplesResponse(
         data=[
-            DesignSystemExampleOut(slug=e["slug"], name=e["name"], description=e.get("description"))
-            for e in examples
+            DesignSystemExampleOut(slug=e["slug"], name=e["name"], description=e.get("description")) for e in examples
         ]
     )
 
@@ -408,13 +424,7 @@ def import_example_design_systems(
     """
     examples = load_example_design_systems()
     if not examples:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": "examples_unavailable",
-                "message": f"no starter design systems found at {EXAMPLE_DESIGN_SYSTEMS_DIR}",
-            },
-        )
+        raise _examples_unavailable()
 
     uid = human_id(user)
     limits = _limits()

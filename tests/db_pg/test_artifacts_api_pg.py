@@ -576,20 +576,31 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
     assert c.get(f"/api/design-systems/{ds['slug']}", headers=tok).status_code == 404
 
 
-def test_list_design_systems_includes_owner_email_and_guide_url(state_backend, seeded_app_both):
+def test_list_design_systems_includes_owner_email_and_guide_url(state_backend, seeded_app_both, fake_store):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
-    created = c.post("/api/design-systems", json={"slug": "with-guide", "name": "With guide"}, headers=tok)
-    assert created.status_code == 201, created.text
+    for slug in ("with-guide", "unpublished"):
+        created = c.post("/api/design-systems", json={"slug": slug, "name": slug}, headers=tok)
+        assert created.status_code == 201, created.text
+    bundle = {
+        "tokens": {"color": {"$type": "color", "bg": {"$value": "#ffffff"}}},
+        "roles": {},
+        "guidance": "# Guide",
+        "components": [],
+    }
+    published = c.post("/api/design-systems/with-guide/versions", json={"bundle": bundle}, headers=tok)
+    assert published.status_code == 201, published.text
 
     listed = c.get("/api/design-systems", headers=tok)
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert body["reader_host_configured"] is True
-    row = next(r for r in body["data"] if r["slug"] == "with-guide")
-    assert row["owner_email"] == "analyst@test.com"
-    assert row["guide_url"] == "https://hub.agnes.example.com/ds/with-guide"
+    rows = {r["slug"]: r for r in body["data"]}
+    assert rows["with-guide"]["owner_email"] == "analyst@test.com"
+    assert rows["with-guide"]["guide_url"] == "https://hub.agnes.example.com/ds/with-guide"
+    assert rows["unpublished"]["owner_email"] == "analyst@test.com"
+    assert rows["unpublished"]["guide_url"] is None
 
 
 def test_list_design_systems_guide_url_is_null_without_a_reader_host(state_backend, seeded_app_both, monkeypatch):
@@ -691,7 +702,9 @@ def test_api_chat_settings_round_trip_with_the_agent_name_and_manager_only_pin(
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     viewer = _auth(_other_user(state_backend))
     pub = c.post(
-        "/api/artifacts", json={"markdown": "# X", "visibility": "instance", "instance_audience": "everyone"}, headers=tok
+        "/api/artifacts",
+        json={"markdown": "# X", "visibility": "instance", "instance_audience": "everyone"},
+        headers=tok,
     ).json()
     base = f"/api/artifacts/{pub['id']}"
 
@@ -772,7 +785,9 @@ def test_deleting_an_agent_clears_every_artifact_pinned_to_it(state_backend, see
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pinned = c.post("/api/artifacts", json={"markdown": "# A"}, headers=tok).json()
     other = c.post("/api/artifacts", json={"markdown": "# B"}, headers=tok).json()
-    service().update_settings(actor={"id": "analyst1"}, artifact_id=pinned["id"], chat_enabled=True, chat_agent_id="gone")
+    service().update_settings(
+        actor={"id": "analyst1"}, artifact_id=pinned["id"], chat_enabled=True, chat_agent_id="gone"
+    )
     service().update_settings(actor={"id": "analyst1"}, artifact_id=other["id"], chat_agent_id="stays")
 
     r = c.delete("/api/v1/agents/agt_gone", headers=tok)
