@@ -189,22 +189,33 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
 
 
 def _sendable_header_set(raw: str) -> bool:
-    """Whether the SDK exporter the fallback builds could send an
-    ``OTEL_EXPORTER_OTLP_*HEADERS`` value: parsed the way the SDK parses it
-    (which trims whitespace around a value) and checked the way Requests,
-    its HTTP client, checks a header before sending. Asking the two
-    libraries keeps the status from disagreeing with the exporter."""
+    """Whether the SDK exporter the fallback builds would send every header
+    of an ``OTEL_EXPORTER_OTLP_*HEADERS`` value. Parsed the way the SDK
+    parses it (it trims whitespace around a value and silently DROPS a pair
+    it cannot parse, such as a name with a ``/``), then checked the way
+    Requests and ``http.client`` check a header before sending. Asking the
+    libraries themselves keeps the status from disagreeing with the
+    exporter."""
+    import http.client
+
     from opentelemetry.util.re import parse_env_headers
     from requests.exceptions import InvalidHeader  # type: ignore[import-untyped]
     from requests.utils import check_header_validity  # type: ignore[import-untyped]
 
+    pairs = [pair for pair in raw.split(",") if pair.strip()]
+    if not pairs or any(not parse_env_headers(pair, liberal=True) for pair in pairs):
+        return False
     headers = parse_env_headers(raw, liberal=True)
     try:
-        for item in headers.items():
-            check_header_validity(item)
-    except InvalidHeader:
+        for name, value in headers.items():
+            check_header_validity((name, value))
+            if not http.client._is_legal_header_name(name.encode("latin-1")):  # type: ignore[attr-defined]
+                return False
+            if http.client._is_illegal_header_value(value.encode("latin-1")):  # type: ignore[attr-defined]
+                return False
+    except (InvalidHeader, UnicodeEncodeError):
         return False
-    return bool(headers)
+    return True
 
 
 #: The per-signal headers variable the SDK's trace exporter reads before

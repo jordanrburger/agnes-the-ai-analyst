@@ -280,10 +280,12 @@ def test_status_in_the_fallback_names_the_traces_endpoint_and_env_headers(seeded
     assert body["headers_valid"] is True
 
 
-def test_status_in_the_fallback_flags_unsafe_env_headers(seeded_app, monkeypatch):
+@pytest.mark.parametrize("value", ["Authorization=Bearer%0D%0Atest", "X/Key=value", "A=ok,X/Key=value"])
+def test_status_in_the_fallback_flags_unsafe_env_headers(seeded_app, monkeypatch, value):
+    # CR/LF is refused on the wire; a pair the SDK cannot parse it drops.
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
     monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
-    monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=Bearer%0D%0Atest")
+    monkeypatch.setenv(otel.HEADERS_VAR, value)
     body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
     assert body["headers_set"] is True
     assert body["headers_valid"] is False
