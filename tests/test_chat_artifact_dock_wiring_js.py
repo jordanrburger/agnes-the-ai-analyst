@@ -515,3 +515,38 @@ def test_the_version_bound_is_the_servers():
     from app.web.router import ARTIFACT_VERSION_MAX
 
     assert f"const ARTIFACT_VERSION_MAX = {ARTIFACT_VERSION_MAX};" in _chat()
+
+
+def test_a_busy_companion_copy_says_an_answer_is_still_being_written():
+    out = _node(
+        """
+_sessionsCache = [COMPANION]; currentChatId = 'k1';
+_syncArtifactDock(SUBJECT);
+api = async function () { const e = new Error('409 Conflict'); e.status = 409; e.code = ''; e.detail = { error: 'companion_busy' }; throw e; };
+$('chat-subject-legacy').listeners.click[0]();
+await tick(); await tick();
+console.log(JSON.stringify({ toasts, disabled: !!$('chat-subject-legacy').disabled }));
+"""
+    )
+    assert out["toasts"] == [["An answer is still being written. Try again once it has finished.", "error"]]
+    assert out["disabled"] is False
+
+
+def test_a_second_click_while_the_copy_is_in_flight_sends_nothing():
+    out = _node(
+        """
+_sessionsCache = [COMPANION]; currentChatId = 'k1';
+_syncArtifactDock(SUBJECT);
+let release;
+let posts = 0;
+api = function () { posts += 1; return new Promise((r) => { release = r; }); };
+const btn = $('chat-subject-legacy');
+btn.listeners.click[0]();
+const during = !!btn.disabled;
+btn.listeners.click[0]();
+release({ id: 'copy-1', url: '/chat?session=copy-1' });
+await tick(); await tick();
+console.log(JSON.stringify({ posts, during, href: window.location.href || null }));
+"""
+    )
+    assert out == {"posts": 1, "during": True, "href": "/chat?session=copy-1"}

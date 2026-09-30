@@ -1582,9 +1582,18 @@ function _syncLegacyCompanionButton() {
   if (btn) btn.hidden = !_legacyCompanionMeta();
 }
 
+function _errorCode(err) {
+  if (!err) return "";
+  if (err.code) return String(err.code);
+  const d = err.detail;
+  return d && typeof d === "object" && typeof d.error === "string" ? d.error : "";
+}
+
 function _continueLegacyCompanionInNewChat() {
   const meta = _legacyCompanionMeta();
-  if (!meta) return;
+  const btn = $("chat-subject-legacy");
+  if (!meta || (btn && btn.disabled)) return;
+  if (btn) btn.disabled = true;
   api(`/api/chat/sessions/${encodeURIComponent(meta.id)}/open-in-full-chat`, { method: "POST" })
     .then((res) => {
       const url = res && typeof res.url === "string" ? res.url : "";
@@ -1592,8 +1601,9 @@ function _continueLegacyCompanionInNewChat() {
       window.location.href = url;
     })
     .catch((err) => {
+      if (btn) btn.disabled = false;
       if (handleExpiredSession(err)) return;
-      const busy = err && (err.code === "companion_busy" || err.message === "companion_busy");
+      const busy = _errorCode(err) === "companion_busy";
       showToast(
         busy
           ? "An answer is still being written. Try again once it has finished."
