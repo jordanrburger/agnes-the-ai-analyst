@@ -131,7 +131,7 @@ _ADMIN_SURFACE = [
 # entry per router.
 _WRITE_ROUTES_UNDER_ALLOWED_PREFIXES = [
     # admin-only BigQuery+local hybrid join — a deliberately non-analyst
-    # capability, reachable under `/api/query`.
+    # capability (CLAUDE.md "Hybrid Queries"), reachable under `/api/query`.
     "/api/query/hybrid",
     # create-or-replace of a semantic model by slug when the caller is an
     # Admin — the semantic layer's one write surface, under
@@ -178,7 +178,7 @@ def test_admin_prefix_is_not_shadowed_by_the_allowed_bare_name(client):
 
 # v1 REST — what the design spec documents (`/api/query` for SQL,
 # `/api/data/...` for parquet, catalog for discovery) plus the definition
-# lookups the agent rails require before computing a metric. The bundled
+# lookups CLAUDE.md requires before computing a metric. The bundled
 # nodejs-dashboard scaffold calls `/api/catalog/tables` and
 # `/api/catalog/profile/{name}` directly.
 _ALLOWED_V1 = [
@@ -202,7 +202,7 @@ _ALLOWED_V1 = [
 
 # v2 REST — the surface the `agnes` CLI actually calls. The spec sanctions
 # installing the CLI inside an app ("The `agnes` CLI also works if the app's
-# `setup.sh` installs it"), and the discovery protocol (`agnes
+# `setup.sh` installs it"), and CLAUDE.md's discovery protocol (`agnes
 # catalog` / `schema` / `describe` / `snapshot create`) is backed entirely by
 # `/api/v2/*`, not the v1 routes. Omitting these would 401 every CLI-using
 # app — silently, since the container stays healthy and only its data calls

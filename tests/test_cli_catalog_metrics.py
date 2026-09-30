@@ -74,7 +74,7 @@ def test_catalog_show_is_repeatable_and_batches_into_one_call(monkeypatch):
 # `--show` renders the description, so it needs the server's plain-text
 # projection: the column also holds descriptions imported verbatim from an
 # external catalog, which are routinely rich HTML. This is the surface
-# the agent rails send agents to for the canonical business
+# CLAUDE.md's agent rails send agents to for the canonical business
 # definition, so tags here are read as part of the definition.
 # ---------------------------------------------------------------------------
 

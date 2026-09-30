@@ -15,7 +15,7 @@ than a hand-written ``notes`` list, so a change to the note's wording or to
 where it is stamped fails here rather than silently rendering nothing:
 
 - ``agnes catalog --metrics --show <id>`` (``cli/commands/catalog.py``) —
-  where the agent rails send an agent for the canonical
+  where ``CLAUDE.md``'s agent rails send an agent for the canonical
   definition, under "Never invent metric SQL".
 - the flat registry (``app/web/templates/semantic_layer_list.html``, reached
   as ``GET /catalog/semantics`` → 308 → ``?tab=all_metrics``).

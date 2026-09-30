@@ -2,7 +2,8 @@
 
 The OSS repo provides the *surfaces* for extended Data Packages content
 (schema, API, UI) but MUST NOT ship customer-specific content as default
-seed data. Groupon-specific package descriptions, owner names, etc. live
+seed data. Per CLAUDE.md "Vendor-agnostic OSS — no customer-specific
+content" — Groupon-specific package descriptions, owner names, etc. live
 in the private infra repo's admin-import flow, not in this repo's seeds
 or fixtures.
 

@@ -10,7 +10,8 @@ whichever backend is active, and returns a dict with ``client``,
 the fixture itself), not the ``tokens["admin"]``-style guess an earlier draft
 of this test assumed.
 
-Never build the app per test — ``seeded_app_both`` builds it once per test via
+Never build the app per test (CLAUDE.md -> "Writing tests: never build the
+app per test") — ``seeded_app_both`` builds it once per test via
 ``create_app()``, which is the fixture's own cost to pay, not a second one
 stacked on top here.
 """

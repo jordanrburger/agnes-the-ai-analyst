@@ -19,7 +19,7 @@ Design constraints:
 - The script is loaded by file path (it is a CLI, not a package module) — the
   same pattern ``tests/test_api_response_typing_ratchet.py`` uses.
 - Uses the session-shared ``shared_app`` fixture; never builds the app per
-  test.
+  test (CLAUDE.md → "Writing tests: never build the app per test").
 """
 
 from __future__ import annotations
