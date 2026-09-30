@@ -117,6 +117,50 @@ class AgentSchedulesPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def list_for_owner(self, owner_user_id: str) -> List[Dict[str, Any]]:
+        """Every schedule belonging to this owner's LIVE agents, newest first.
+
+        The read behind the activity view, which asks "what do I have
+        scheduled" across a stack rather than one agent at a time. Joined
+        rather than composed from ``list_for_agent`` per agent so the question
+        costs one query instead of one per agent — and so the agent's name
+        arrives with the row, since every caller needs it to say WHOSE
+        schedule this is.
+
+        `is_default` rides along with the name because a caller drawing the
+        agent's MARK needs to know which register it wears — the default agent
+        has no monogram anywhere else in the product, and deriving one would
+        put a confident "DE" (for the word "Default") on screen.
+
+        `agent_status` rides along for the same kind of reason: the sweep
+        refuses to dispatch a schedule whose agent is still a draft
+        (``_dispatch_if_due``), so a listing without it would show a confident
+        "Next run in 2h" for a row that is not going to run.
+
+        Soft-deleted agents are excluded. Their schedules are deleted with the
+        agent (``delete_for_agent`` in the agent-delete cascade), so a row
+        surviving here would be one the sweep already refuses to dispatch
+        (``_dispatch_if_due`` returns early on ``deleted_at``) — listing it
+        would promise a run that cannot happen.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT s.*, a.name AS agent_name, a.slug AS agent_slug, "
+                        "a.is_default AS agent_is_default, a.status AS agent_status "
+                        "FROM agent_schedules s "
+                        "JOIN agents a ON a.id = s.agent_id "
+                        "WHERE a.owner_user_id = :owner_user_id AND a.deleted_at IS NULL "
+                        "ORDER BY s.created_at DESC"
+                    ),
+                    {"owner_user_id": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in rows) if d is not None]
+
     def count_for_agent(self, agent_id: str) -> int:
         with self._engine.connect() as conn:
             value = conn.execute(

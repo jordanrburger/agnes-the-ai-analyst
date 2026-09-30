@@ -159,7 +159,14 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
             "bytes": len(body.body.encode("utf-8")),
         },
     )
-    return _with_mine(thread, human_id(user))
+    # Where it landed, by title and link: an agent confirming "thread pct_…"
+    # sent a reader looking on the wrong document (#2983). Creation only —
+    # a listed thread is unchanged.
+    return {
+        **_with_mine(thread, human_id(user)),
+        "artifact_title": pub.get("title"),
+        "url": svc.comment_url(pub, thread["id"]),
+    }
 
 
 @router.get(
@@ -191,7 +198,14 @@ def reply_to_thread(
     log_safe(
         user_id=human_id(user), action="artifact.comment.reply", resource=pub["id"], params={"thread_id": thread_id}
     )
-    return reply
+    # Where it landed: the head's review page focused on the thread (the
+    # composer there posts to the head, so the link never opens an older
+    # version). The reply already proved the thread visible to this caller.
+    return {
+        **reply,
+        "artifact_title": pub.get("title"),
+        "url": svc.comment_url(pub, thread_id),
+    }
 
 
 @router.patch(

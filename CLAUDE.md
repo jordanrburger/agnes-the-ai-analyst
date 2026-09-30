@@ -19,65 +19,79 @@ agent; the Claude Code hook and skills are conveniences, and the checks below
 run without them. Where a rule can be enforced it lives in code or a test;
 prose covers only what is not enforced yet.
 
-## Hard rules
+## Rules every code change follows
 
 Each line: the rule, why, and what enforces it. "Review" means no check
-exists yet and a reviewer holds the line.
+exists yet and a reviewer holds the line; reviewers, including Devin through
+[`REVIEW.md`](REVIEW.md), treat a violation as blocking. Existing code is not
+precedent: a neighbour that breaks a rule is the thing to migrate, not the
+pattern to copy, and a mistake corrected twice is fixed in structure (a type,
+a guard in CI) before it becomes another rule —
+[`CONTRIBUTING.md`](CONTRIBUTING.md#existing-code-is-not-precedent),
+[paved paths](REVIEW.md#4-paved-paths),
+[fix in structure](CONTRIBUTING.md#a-repeated-mistake-is-fixed-in-structure-not-in-prose).
 
-1. **Changelog.** A user-visible change adds one `changelog.d/<slug>.md`
+1. **On-prem parity.** The same code runs on the managed cloud fleet and on a
+   customer's own infrastructure, so a new dependency on a cloud provider's own
+   service needs explicit approval first and the PR says how on-prem gets the
+   feature — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity).
+2. **No comments in code.** Added or changed lines carry no comments, `TODO`s
+   or commented-out code; the why goes in the PR description — review ·
+   [`CONTRIBUTING.md`](CONTRIBUTING.md#no-comments-in-code).
+3. **Changelog.** A user-visible change adds one `changelog.d/<slug>.md`
    fragment and never edits `CHANGELOG.md`, so parallel PRs do not conflict —
    `tests/test_changelog_integrity.py`, `scripts/verify_syncmap.py` · [`changelog.d/README.md`](changelog.d/README.md).
-2. **App-state is Postgres-only for new work** (Dual-backend discipline, A3).
+4. **App-state is Postgres-only for new work** (Dual-backend discipline, A3).
    A new repository is `src/repositories/<name>_pg.py`, a schema change is an
    Alembic revision, an existing DuckDB↔Postgres pair changes on both sides in
    the same PR, and repositories are reached through their `*_repo()` factory —
    registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md#adding-a-pg-only-feature-post-a3).
-3. **Configuration is changed live.** A new setting is an `instance.yaml` key
+5. **Configuration is changed live.** A new setting is an `instance.yaml` key
    and a new secret a vault row, both read on every call, so an admin changes
    them without a restart; no new environment variable — review ·
    [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret).
-4. **Untrusted input** (HTTP, uploads, `extract.duckdb`, marketplace repos,
+6. **Untrusted input** (HTTP, uploads, `extract.duckdb`, marketplace repos,
    chat messages, URLs) follows the security playbook, because these inputs
    reach SQL, HTML, templates and the filesystem — partly `tests/test_security_audit_20260724.py` ·
    [`security.md`](.claude/skills/agnes-conventions/references/security.md).
-5. **Every route has an explicit authorization policy** — `require_admin`,
+7. **Every route has an explicit authorization policy** — `require_admin`,
    `require_resource_access`, a plain authenticated dependency for
    self-service routes, or a documented exemption — and declares its audit
    posture, so access and audit coverage are decided per route — `tests/test_route_auth_guard.py`,
    `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, `tests/test_audit_read_posture.py` ·
    [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md).
-6. **Coupled surfaces change together** (DuckDB↔Postgres pairs, REST × CLI ×
+8. **Coupled surfaces change together** (DuckDB↔Postgres pairs, REST × CLI ×
    MCP, docs, smoke), per the sync-map, because a half-changed surface ships a
    silent gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
-7. **Nothing customer-specific in shipped files.** Everything `.dockerignore`
+9. **Nothing customer-specific in shipped files.** Everything `.dockerignore`
    keeps reaches every customer, including this file — review by
    `agnes-reviewer-rules` · [`CONTRIBUTING.md`](CONTRIBUTING.md#shipped-content).
-8. **Read and find surfaces** default to scope auto, label the result's
+10. **Read and find surfaces** default to scope auto, label the result's
    origin and take `--scope` as the only override, so every command behaves
    alike — `scripts/verify_syncmap.py`, `tests/test_mcp_tool_parity.py` ·
    [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md).
-9. **Web pages** extend `base_page.html` or `base_ds.html` and use `--ds-*`
+11. **Web pages** extend `base_page.html` or `base_ds.html` and use `--ds-*`
    tokens, so themes keep working — `tests/test_design_system_contract.py` ·
    [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md),
    [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md).
-10. **Artifact data settings and versions** go through `ArtifactsService`,
+12. **Artifact data settings and versions** go through `ArtifactsService`,
     because that is where the approved-author gate lives — `tests/test_artifacts_invariants.py` ·
     [`docs/artifacts.md`](docs/artifacts.md#invariants).
-11. **API tests share one app** through the `shared_app` / `seeded_app`
+13. **API tests share one app** through the `shared_app` / `seeded_app`
     fixtures, because building the app per test costs ~430 ms —
     `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions).
-12. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM
+14. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM
     startup script or the release channels reaches every fleet instance once
     adopted; without access to the fleet repository, stop and ask — review ·
     [`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*.
-13. **Fix or close, don't spawn issues.** Something noticed in passing is
-    fixed now, closed as moot after an audit, or left as a `TODO` in the
-    diff — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#issue-economy).
-14. **Shared local state.** Worktrees of one checkout share `data/`, `.venv`
+15. **Fix or close, don't spawn issues.** Something noticed in passing is
+    fixed now, closed as moot after an audit, or recorded in the PR
+    description — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#issue-economy).
+16. **Shared local state.** Worktrees of one checkout share `data/`, `.venv`
     and the git stash stack, so one session at a time writes DuckDB state
     (`agnes pull`, `agnes push`, migrations) and nobody uses a bare
     `git stash` — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
-15. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
+17. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
 
 ## Where the rules for each area live

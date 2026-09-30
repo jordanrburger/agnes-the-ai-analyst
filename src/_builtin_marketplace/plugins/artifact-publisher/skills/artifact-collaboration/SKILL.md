@@ -76,6 +76,24 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
    head version unless you pass `version`. A point about one sentence can
    be a passage comment instead:
    `artifact_comment(<link>, body, quote="<exact rendered text>", version=N)`.
+   **Write it for the document's readers**, who are not in your chat:
+   - a short title (at most 8 words) that says what the comment is —
+     `Answers to the four open questions` — never where it came from or
+     how it was made;
+   - lead with the conclusion; the reasoning follows;
+   - every number with its unit and its period (`EUR 12 400 in August
+     2026`);
+   - sources in words, with a Markdown link by title when there is one
+     (`from the [Infra cost dashboard](<link>), data as of 28 Sep 2026`) —
+     never a raw artifact id, share id, tool name or query name, and no
+     "Drafted with …" boilerplate or signature: the system records the
+     author.
+
+   The result carries `artifact_title` and `url` (the review page opened
+   on the new thread). Confirm the write to your user with them, in one
+   sentence — `Your comment is on [<title>](<url>) (version N).` — never
+   with a bare thread id: a reader once went looking for "thread pct_…"
+   on the wrong document.
 4. **Do not** post one comment per point, do not try to publish a version
    (you are not an Editor — it is refused), and do not paste the whole
    document back unless your user asked for a rewrite.

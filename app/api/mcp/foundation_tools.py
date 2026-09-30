@@ -804,6 +804,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # Owner-wide schedule listing — triple-surface with
+    # GET /api/v1/agent-schedules + `agnes agent schedule list`.
+    "agent_schedules",
     # External outcomes (autonomous-coding-agents design §G) — triple-surface
     # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
     # `agnes agent run outcome`. The retrospective loop's write.
@@ -1098,6 +1101,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_runs",
         "agent_run_get",
         "agent_attention",
+        "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
@@ -1256,6 +1260,24 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
             payload["markdown_source"] = markdown_source
     if markdown is not None:
         payload["markdown"] = markdown
+    return payload
+
+
+def _artifact_comment_payload(
+    *, body: str, quote: str | None, version: int | None, title: str | None, prefix: str, suffix: str
+) -> dict:
+    """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
+    a passage comment (``selector`` = exact + context); without one the
+    ``prefix``/``suffix`` context has nothing to anchor and is NOT sent.
+    Shared with the approval card (``app/chat/approval_preview.py``), which
+    previews this EFFECTIVE payload rather than the raw arguments."""
+    payload: dict[str, Any] = {"body": body}
+    if quote is not None:
+        payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
+    if version is not None:
+        payload["version"] = version
+    if title is not None:
+        payload["title"] = title
     return payload
 
 
@@ -5980,6 +6002,36 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def agent_schedules() -> dict:
+        """What you have scheduled, across every agent you own.
+
+        Each row says when it next runs and how it went LAST time — and keeps
+        those two facts about "last time" apart, because they are different
+        questions: ``last_dispatch_status`` is whether Agnes managed to queue a
+        job, ``last_run`` is whether the agent actually succeeded. A schedule
+        that queues fine every night and fails every night looks healthy on the
+        first and is not.
+
+        ``next_run_at`` is null when the schedule has no next run: it is
+        paused, or ``agent_is_draft`` is true — a draft agent is not run
+        unattended at all, whatever its schedules' own switches say.
+        ``runs_available`` is false on an instance whose app-state backend
+        cannot record run outcomes, in which case every ``last_run`` is null
+        because nothing was recorded, NOT because nothing ran.
+
+        Mirrors ``GET /api/v1/agent-schedules`` and
+        ``agnes agent schedule list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-schedules",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def agent_attention(limit: int = 20) -> dict:
         """Which of your agents need you, across all of them.
 
@@ -7460,17 +7512,16 @@ def register_foundation_tools(
             suffix:         A few dozen characters immediately after the quote.
 
         Returns the created thread — ``{"id", "kind", "version_number",
-        "status": "open", ...}``. Mirrors ``POST /api/artifacts/{id}/comments``
-        and ``agnes artifact comment``.
+        "status": "open", "artifact_title", "url", ...}``. Confirm it to
+        your user by ``artifact_title`` and ``url`` (the review page opened
+        on this thread) — "Your comment is on [<title>](<url>) (version N)"
+        — never by the bare thread id. Mirrors ``POST
+        /api/artifacts/{id}/comments`` and ``agnes artifact comment``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload: dict[str, Any] = {"body": body}
-        if quote is not None:
-            payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
-        if version is not None:
-            payload["version"] = version
-        if title is not None:
-            payload["title"] = title
+        payload = _artifact_comment_payload(
+            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix
+        )
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",
@@ -8294,6 +8345,7 @@ def register_foundation_tools(
         expiry_reminder_agent_id: str | None = None,
         chat_enabled: bool | None = None,
         chat_agent: str | None = None,
+        chat_suggested_questions: list[str] | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
@@ -8362,6 +8414,18 @@ def register_foundation_tools(
                                    access applies. ``403 chat_agent_not_owned``
                                    for someone else's agent, ``422
                                    invalid_chat_agent`` for none of yours.
+            chat_suggested_questions: Up to 5 short, concrete questions a
+                                   reader would ask about this artifact,
+                                   offered as chips on the Ask Agnes page
+                                   and in a Discuss conversation — a click
+                                   puts the question in the composer for the
+                                   reader to send (one line each, at most
+                                   200 characters). ``[]`` clears them.
+                                   While the instance switch
+                                   ``artifacts.chat.enabled`` is off readers
+                                   are offered none, setting a non-empty
+                                   list is ``409 artifact_chat_disabled``,
+                                   and clearing is still allowed.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
@@ -8415,6 +8479,9 @@ def register_foundation_tools(
         if chat_agent is not None:
             # Same "none" sentinel: an explicit JSON null clears the pin.
             fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
+        if chat_suggested_questions is not None:
+            # A list, possibly empty (which clears); the server validates it.
+            fields["chat_suggested_questions"] = list(chat_suggested_questions)
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
@@ -8631,8 +8698,9 @@ def register_foundation_tools(
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
 
-        Returns the created reply. Mirrors
-        ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
+        Returns the created reply, with ``artifact_title`` and ``url`` (the
+        review page opened on the thread) to confirm it by title and link.
+        Mirrors ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
         artifact_id = await _artifact_id(artifact_id)

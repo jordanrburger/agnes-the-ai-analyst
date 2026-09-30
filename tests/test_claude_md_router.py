@@ -17,7 +17,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROUTER = REPO_ROOT / "CLAUDE.md"
-POINTER_FILES = (ROUTER, REPO_ROOT / "AGENTS.md")
+POINTER_FILES = (ROUTER, REPO_ROOT / "AGENTS.md", REPO_ROOT / "REVIEW.md")
 
 # Room for a few more routing rows; a file past this has started holding
 # content that belongs in the area documents it links to.

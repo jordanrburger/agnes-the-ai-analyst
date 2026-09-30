@@ -302,6 +302,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
+    # Owner-wide schedule listing (agent activity view). `agnes agent schedule
+    # list` with no slug is the CLI half — the command-UX standard's
+    # "default scope = everywhere", rather than a second command.
+    "/api/v1/agent-schedules": ("agent schedule list", "agent_schedules"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),

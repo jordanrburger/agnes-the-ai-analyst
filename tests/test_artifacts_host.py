@@ -250,7 +250,7 @@ def test_status_bar_held_attrs_only_for_signed_in_viewer_mode(reader_client, rea
     assert "data-hold-state" not in anon_body
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "reader-1"})
-    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("reader-1", HOST), domain=HOST)
+    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("reader-1", HOST), domain=HOST)
     signed_body = reader_client.get(f"/p/{SHARE}").text
     assert 'data-hold-state="pending"' in signed_body
     assert "data-hold-message=" in signed_body
@@ -276,7 +276,7 @@ def test_status_bar_hold_lookup_never_schedules_a_review(reader_client, reader_s
         "src.artifacts.code_review.request_review", lambda *a, **k: pytest.fail("a document GET queued a review")
     )
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "reader-1"})
-    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("reader-1", HOST), domain=HOST)
+    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("reader-1", HOST), domain=HOST)
     for path in (f"/p/{SHARE}", f"/p/{SHARE}/v/1"):
         reader_client.get(path)
     assert calls, "the status tail never looked the hold up"

@@ -174,6 +174,20 @@
       return who + ' needs a chat engine, and none is configured on this instance — ' +
         'an admin sets one up. Your work is saved either way.';
     }
+    // Chat switched off, or not granted to this person's groups. The server
+    // answers `chat_disabled` with an operator-facing hint naming a config key
+    // and a file — true, and addressed to someone who is not reading this
+    // pane. /agents already says the same thing in the reader's own terms at
+    // the top of the page (see its `page_notice` pair); this keeps the two
+    // saying it the same way, since Preview is the action a draft card offers.
+    if (/chat_disabled/i.test(k)) {
+      return 'Web chat is switched off on this instance, so nothing can answer here yet — ' +
+        'an admin turns it on. Your work is saved either way.';
+    }
+    if (/chat_access_denied/i.test(both)) {
+      return 'Web chat is granted per group and none of yours has it, so the preview ' +
+        'cannot run. Ask an admin to add you to a group that has chat. Your work is saved.';
+    }
     /* Its `hint` names the user by email and is written for a log
        (app/api/chat.py), so it is never what the reader sees. The counts are
        what they can act on: a restarted or abandoned preview holds a slot
@@ -388,8 +402,11 @@
     }
 
     /* Open (or reuse) a session, then run `then`. A session is reusable only
-       while it is bound to the SAME slug — otherwise the author would be
-       talking to the previous draft under the new one's name. `onFail`, when
+       while its KEY still matches — by default the slug plus the session
+       extras, so a skill preview never talks to the previous draft under
+       the new one's name. A caller that passes `sessionKey` decides instead:
+       the agent builder keys by agent id, so its preview keeps its session
+       across a draft rename and says so with its stale banner. `onFail`, when
        given, receives the error AFTER the pane state has been set from it —
        for a caller that has somewhere else to go (the builder conversation
        falls back to its one-shot transport) rather than a caller that only
@@ -420,11 +437,13 @@
              how a skill preview runs (the skill is added to a normal session
              rather than becoming an agent). Falsy would conflate the two. */
           if (slug === null || slug === undefined) throw new Error('Nothing to preview yet.');
-          /* Reusable only while bound to the SAME slug AND the same draft.
-             A skill is materialized into the session's workspace at spawn, so
-             editing it and reusing the session would answer with the previous
-             version under the new one's name — the failure is silent, which
-             is what makes it worth a key rather than a comment. */
+          /* Reusable only while the key matches. The default key is the slug
+             AND the draft: a skill is materialized into the session's
+             workspace at spawn, so editing it and reusing the session would
+             answer with the previous version under the new one's name — the
+             failure is silent, which is what makes it worth a key rather
+             than a comment. `sessionKey`, when given, replaces it (the agent
+             builder's preview is keyed by agent id). */
           var key = sessionKey ? String(sessionKey()) : slug + '|' + JSON.stringify(sessionExtras() || {});
           if (state.session && state.socket && state.key === key) { handle.done(); then(); return null; }
           /* The socket that opened this session dropped (an app restart, a
@@ -552,7 +571,6 @@
                 if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
-                state.stream = '';
                 if (onAssistant) {
                   /* `reset()` swaps the closure's `state` for a fresh one; a
                      reply still being processed must finish against the
@@ -575,9 +593,18 @@
                     st.msgs.push(withSources({ role: 'assistant', text: raw }, sources));
                   }).then(function () {
                     if (st !== state) return;
+                    /* The stream is cleared HERE, where `processing` ends,
+                       not when the frame lands: the busy row keeps showing
+                       the streamed text while the page post-processes the
+                       reply (spec §2 — streamed text is never hidden to make
+                       room for a label). The final row was pushed in the
+                       step above, and the busy row goes with the phase, so
+                       the reply is drawn once. */
+                    st.stream = '';
                     setPhase(null);
                   });
                 } else {
+                  state.stream = '';
                   state.msgs.push(withSources({ role: 'assistant', text: raw }, frame.sources || null));
                   setPhase(null);
                 }
@@ -618,6 +645,12 @@
                 console.error(label + ': preview engine error', frame);
                 state.err = errorCopy(frame.message, frame.kind, opts.noun, frame);
                 state.errKind = String(frame.kind || '');
+                /* The gate's word that the sender's DAILY limit is spent. The
+                   page's Boundaries readout is a page-load snapshot, so it
+                   may still show headroom: tell it (agents.html redraws). */
+                if (/^daily_budget/i.test(state.errKind)) {
+                  try { window.dispatchEvent(new CustomEvent('agnes:daily-limit-reached')); } catch (e) { /* no DOM events */ }
+                }
                 state.stream = ''; state.phase = null;
                 /* Named for THIS submit and never persisted, or a sender
                    limit (raised before the persist): the question never

@@ -19,4 +19,21 @@ first, then load the one playbook matching your task:
 - `references/audit.md` — audit coverage: posture declaration for any new route/job/tool/bot command, action naming, what is exempt, and the seven places a new `/api/*` route must touch. **Read whenever a change adds or changes a surface a user or admin can reach.**
 - `references/security.md` — handling untrusted input (SQL identifiers, HTML/`innerHTML`, Jinja2 sandboxing, ReDoS, path traversal, secrets on argv/URLs, credential egress, XFF trust, CSRF, infra blast radius). **Read whenever a change touches request/upload/connector/marketplace/message input.**
 
+Three rules apply whatever the playbook — each is blocking in review. They
+are summarised in `CLAUDE.md` → *Rules every code change follows*; the full
+text is in `CONTRIBUTING.md` → *Cloud-agnostic by default — on-prem parity* and
+*No comments in code*, and `docs/CONFIGURATION.md` → *Adding a configuration
+value or secret*:
+
+- **On-prem parity** — no new dependency on a cloud provider's own service
+  without explicit approval, and the PR names the on-prem outcome: the same
+  code path through a portable seam (the default), an on-prem alternative
+  behind the same interface, or deliberately unavailable on-prem with a clean
+  failure.
+- **No comments in code** — added or changed lines carry none; the why goes
+  in the PR description.
+- **Configuration and secrets** — a setting is an `instance.yaml` overlay key
+  editable in `/admin/server-config`, a secret is a vault row; both read on
+  every call, never a new env var.
+
 Each playbook cites `file:line` anchors verified against the current codebase.

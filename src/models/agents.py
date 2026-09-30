@@ -344,4 +344,11 @@ class AgentRun(Base):
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
         Index("ix_agent_runs_owner_status", "owner_user_id", "status"),
+        # The activity surface's two reads (migration 0148): "how did this
+        # schedule go last time" seeks on the equality pair with the ordering
+        # already in the index, and "which conversations did nobody start" is
+        # an IN over session_id. Without them both were sequential scans over
+        # the one table in this feature with no natural ceiling.
+        Index("ix_agent_runs_trigger", "trigger_kind", "trigger_ref", "started_at"),
+        Index("ix_agent_runs_session", "session_id"),
     )

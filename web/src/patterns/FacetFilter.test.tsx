@@ -2,13 +2,14 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
   menuMaxHeight,
   submenuPosition,
   useFacetMenu,
 } from './FacetFilter'
-import type { Facet, FacetSelection } from './facets'
+import type { ExclusiveFacet, Facet, FacetSelection } from './facets'
 
 interface Row {
   shared: string
@@ -266,5 +267,107 @@ describe('submenuPosition', () => {
       viewport,
     )
     expect(pos).toEqual({ left: 1000 - 8 - 232, top: 800 - 8 - 200 })
+  })
+})
+
+describe('ExclusiveFacetFilter', () => {
+  const facet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Status',
+    options: [
+      { value: 'pending', label: 'Pending' },
+      { value: 'approved', label: 'Approved' },
+      { value: 'rejected', label: 'Rejected' },
+    ],
+    defaultValue: 'pending',
+  }
+
+  function Harness({ initial = 'pending' }: { initial?: string }) {
+    const [value, setValue] = useState(initial)
+    return (
+      <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} controls="sug-list" />
+    )
+  }
+
+  it('renders one tab per option, selecting the default on load', () => {
+    render(<Harness />)
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((t) => t.textContent)).toEqual(['Pending', 'Approved', 'Rejected'])
+    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it.each([
+    ['unset', ''],
+    ['stale', 'archived'],
+  ])('falls back to the default option when the value is %s', (_, initial) => {
+    render(<Harness initial={initial} />)
+    const pending = screen.getByRole('tab', { name: 'Pending' })
+    expect(pending).toHaveAttribute('aria-selected', 'true')
+    expect(pending).toHaveAttribute('tabIndex', '0')
+  })
+
+  it('reports the fallback to the parent, so the value matches the shown tab', () => {
+    const onChange = vi.fn()
+    render(<ExclusiveFacetFilter facet={facet} value="archived" onChange={onChange} />)
+    expect(onChange).toHaveBeenCalledWith('pending')
+  })
+
+  it('does not report anything while the value is a valid option', () => {
+    const onChange = vi.fn()
+    render(<ExclusiveFacetFilter facet={facet} value="approved" onChange={onChange} />)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('switches selection on click', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Approved' }))
+    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it('cannot be cleared — clicking the already-selected option leaves it selected', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Pending' }))
+    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByRole('tab').some((t) => t.getAttribute('aria-selected') === 'true')).toBe(
+      true,
+    )
+  })
+
+  it('exposes role=tablist and one aria-controls target shared by every tab', () => {
+    render(<Harness />)
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).toHaveAttribute('aria-controls', 'sug-list')
+    }
+  })
+
+  it('keeps only the selected option in tab order (roving tabIndex)', () => {
+    render(<Harness />)
+    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('tabIndex', '0')
+    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('tabIndex', '-1')
+    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('tabIndex', '-1')
+  })
+
+  it('moves and selects the next option on ArrowRight, wrapping past the end', () => {
+    render(<Harness initial="rejected" />)
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Rejected' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('moves and selects the previous option on ArrowLeft, wrapping before the start', () => {
+    render(<Harness initial="pending" />)
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Pending' }), { key: 'ArrowLeft' })
+    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('Home selects the first option and End selects the last', () => {
+    render(<Harness initial="approved" />)
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Approved' }), { key: 'End' })
+    expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Rejected' }), { key: 'Home' })
+    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
   })
 })

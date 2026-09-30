@@ -341,6 +341,33 @@ def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
     assert out["unknown_deleted"] == 1
 
 
+def test_reconcile_keeps_an_unreferenced_object_whose_age_is_unknown(repos, store, monkeypatch):
+    """A failed HEAD must not delete: the referenced set was read before the
+    listing, so a version reserved meanwhile is unreferenced but live."""
+    store.objects["artifacts/zzz/v9/index.html"] = b"maybe-live"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: None)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+    assert out["unknown_deleted"] == 0
+    assert "artifacts/zzz/v9/index.html" in store.objects
+
+
+def test_object_age_is_unknown_when_head_fails():
+    from src.artifacts.gc import _object_age_seconds
+
+    class _Client:
+        def head_object(self, **kwargs):
+            raise RuntimeError("503 SlowDown")
+
+    class _Store:
+        _client = _Client()
+        bucket = "b"
+
+        def _key(self, key):
+            return key
+
+    assert _object_age_seconds(_Store(), "artifacts/x/v1/index.html") is None
+
+
 def test_data_key_sweepable_spares_only_a_run_still_in_flight():
     from src.artifacts.gc import data_key_sweepable
 
@@ -369,7 +396,8 @@ def test_an_abandoned_future_generation_is_swept_after_the_grace():
     assert data_key_sweepable(f"artifacts/p1/data/g3.{now - 60:x}.cc/q.json", gens, grace_seconds=3600, now=now)
 
 
-def test_reconcile_sweeps_an_abandoned_refresh_but_keeps_a_running_one(repos, store):
+def test_reconcile_sweeps_an_abandoned_refresh_but_keeps_a_running_one(repos, store, monkeypatch):
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     import time
 
     pub = _mk(repos)
@@ -398,7 +426,8 @@ def _head_with_queries_hash(repos, pid, queries_hash):
     return n
 
 
-def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store):
+def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(repos, store, monkeypatch):
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     pub = _mk(repos)
     pid = pub["id"]
     _head_with_queries_hash(repos, pid, "h")
@@ -425,10 +454,11 @@ def test_reconcile_sweeps_superseded_snapshot_objects_and_keeps_current_ones(rep
 
 
 @pytest.mark.parametrize("head_hash", [None, "other"])
-def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_hash):
+def test_reconcile_drops_snapshots_the_head_no_longer_serves(repos, store, head_hash, monkeypatch):
     """A head that removed every query (a refresh can no longer run to prune)
     or publishes a different query set leaves snapshot rows nobody can be
     served; the reconcile pass drops them so their objects are collected."""
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
     pub = _mk(repos)
     pid = pub["id"]
     _head_with_queries_hash(repos, pid, head_hash)

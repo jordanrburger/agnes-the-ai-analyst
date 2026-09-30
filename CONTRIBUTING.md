@@ -88,8 +88,8 @@ tokens.
 ## Issue economy
 
 When you notice something while doing other work, the default is to fix it
-now, close it as moot after an audit, or leave a `TODO` in the diff that
-touches it — not to file a new issue. Before filing a follow-up, verify the
+now, close it as moot after an audit, or record the follow-up in the PR
+description — not to file a new issue. Before filing a follow-up, verify the
 claim on current `main` (issues often cite moved line numbers and deleted call
 sites; if the premise is gone, close the parent) and check whether it is a fix
 of about 30 minutes in one file that belongs in the current PR. Filing is right
@@ -98,6 +98,105 @@ that needs operator coordination, unclear cross-team ownership, or a fix that
 would grow the current PR threefold or more. When you pick up an existing
 issue, reproduce the symptom on current `main` first; if it does not fire,
 close the issue with a comment that documents the audit.
+
+## Cloud-agnostic by default — on-prem parity
+
+Agnes runs on the Keboola-operated GCP fleet **and** on infrastructure a
+customer owns, with no dependency on any Agnes-operator cloud account
+([`docs/on-prem-deployment.md`](docs/on-prem-deployment.md)). Both are the same
+image built from the same code, and a feature must work the same way in both.
+
+**A new dependency on a cloud provider's own service needs explicit approval
+before it is written** — Secret Manager, GCS/S3/Blob through a native SDK,
+Pub/Sub or another managed queue, Cloud Logging/Monitoring, KMS, Vertex AI or
+Bedrock as the only model path, the GCE/EC2 metadata server, a managed
+identity, or any `google.cloud.*`/`boto3`/`azure.*` import outside a data
+connector. Stop and ask; do not design around the question. The approved PR
+says, in its description, which of these holds:
+
+1. **Same code path everywhere (the default and the preferred answer).** The
+   feature uses a portable seam that on-prem already has: app-state in
+   Postgres, settings in the `instance.yaml` overlay, secrets in the vault
+   (see [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret)), object storage through
+   `src/object_store.py` (S3-compatible, which covers GCS interop, SeaweedFS
+   and MinIO — never a native GCS or AWS client), coordination through
+   `app/coordination/`, LLM calls through the provider-agnostic
+   `connectors/llm/` client. Cloud and on-prem differ only in configuration.
+2. **An on-prem alternative behind the same interface.** When no seam fits,
+   add one: an interface with a portable implementation that on-prem runs and
+   the cloud one as a second implementation chosen by configuration. The
+   feature's own code never branches on "are we in the cloud".
+3. **Not available on-prem, deliberately.** The feature is off when its
+   dependency is absent, says so in the UI/API (never an unhandled 500), and
+   `docs/on-prem-deployment.md` names it in *Appendix B — Deliberate
+   omissions*.
+
+Any new outbound network destination also gets a row in that document's
+*Appendix A — What leaves your network*. Not a platform dependency: a data
+source the customer chooses to connect (BigQuery, Snowflake, Databricks,
+Keboola) — its SDK lives in `connectors/<name>/` — and the Terraform module
+under `infra/`, which is the managed-cloud path by definition.
+
+## No comments in code
+
+Code explains itself: clear names, small well-named functions, explicit
+structure. **Added or changed lines carry no comments** — no explanatory
+`#`/`//` lines, no section banners, no `TODO`/`FIXME`, no commented-out code,
+no docstring that restates the signature. What would have gone in a comment —
+the why, the measurement, the rejected alternative, the follow-up — goes in the
+PR description (and the linked issue), where the reviewer reads it.
+
+This applies to every language in the repo — Python, TypeScript, shell, SQL,
+Dockerfiles, workflow YAML, Terraform — and to tests. It overrides "match the
+surrounding style": much existing code is heavily commented, and a new change
+does not continue that. Existing comments are not removed wholesale; a comment
+your change makes wrong is deleted, not rewritten.
+
+Not comments in this sense, and still allowed:
+
+- text the program consumes at runtime — a FastAPI route or model docstring
+  (it becomes the OpenAPI description), an MCP tool docstring (the agent-facing
+  tool description, see `command-ux.md`), a Typer/Click command docstring (the
+  `--help` text);
+- tool directives — `# noqa: <code>`, `# type: ignore[<code>]`,
+  `# pragma: no cover`, `# nosec`, `// eslint-disable-next-line <rule>`,
+  `@ts-expect-error`, a shebang, an SPDX licence header.
+
+## Existing code is not precedent
+
+Agents extend what they see, so one workaround in the codebase becomes the
+pattern the next ten changes copy. Much of the existing code predates the
+rules in this file and in `CLAUDE.md`: heavily commented modules, the
+`os.environ.get(X) or get_value(...)` override pair, `app/support_config.py`
+reading its settings from the environment, the frozen DuckDB app-state
+repositories, `base.html`. A neighbour that breaks a rule is the thing to
+migrate, not the pattern to copy — "the file next to it does the same" is
+never the justification for a new instance. Before extending a pattern, check
+it against the rules here and the paved paths in
+[`REVIEW.md`](REVIEW.md#4-paved-paths); when they disagree, the rule wins.
+Migrating the old code is not part of your change unless it is small and in
+the file you already touch; otherwise record it in the PR description.
+
+## A repeated mistake is fixed in structure, not in prose
+
+When the same kind of mistake is corrected a second time — by a reviewer,
+Devin, CI or a person — the fix is not another paragraph of guidance. In
+order of preference:
+
+1. **Make it impossible.** A type, a single entry point, a module boundary:
+   the `*_repo()` factory, the typed `RequiresPostgresBackend`, the one
+   markdown sanitizer. Code that cannot express the mistake needs no rule.
+2. **Make CI fail on it.** A contract test, a static guard, or a check in
+   `scripts/verify_syncmap.py` over the diff's added lines. When existing code
+   already violates it, a ratchet freezes the existing cases and refuses new
+   ones (`tests/test_repository_registry_pg_first_ratchet.py`,
+   `scripts/list_untyped_api_routes.py`).
+3. **Only then write a rule** — in the right home, in [`REVIEW.md`](REVIEW.md) and in the
+   sync-map below, with `none — review only` in its *CI guard?*
+   column so the missing guard stays visible.
+
+A rule without a guard is debt: it holds only while every agent reads it and
+every reviewer remembers it.
 
 ## Dependencies — `uv.lock` is what ships
 
@@ -394,6 +493,8 @@ mirror is missing.
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
 | API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
+| New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
+| Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the daily `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`) owns the cut, once a day, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |

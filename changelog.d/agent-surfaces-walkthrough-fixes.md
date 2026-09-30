@@ -1,0 +1,6 @@
+### Fixed
+
+- The Activity row menu offered **Resume** on a schedule nobody had paused. It read the row's dimming, and a schedule held back because its agent is a draft is dimmed too — with its own switch still on. The action behind it would have set `enabled: true` on something already enabled: a control that claims to fix the row and changes nothing. Pause/Resume now follow the schedule's own switch.
+- **Edit schedule** in that menu landed on the agent's Identity section, five collapsed sections above the one it named. The link had always asked for `?section=schedules`; nothing read it. The builder now opens that section and brings it into view (respecting `prefers-reduced-motion`).
+- Previewing an agent while web chat is switched off answered `Operator must enable chat.enabled in instance.yaml` — true, and addressed to someone who is not reading that pane. It now says what `/agents` already says at the top of the page, and the per-group access case names who can grant it.
+- On a phone the Activity table pushed **Last run** — the column that answers "did anything break" — off the right edge, because "Agent is a draft" is three times the width of "in 3h". The narrow layout says **Draft**, the register the column already speaks in ("Paused"), with the full explanation still on the title.

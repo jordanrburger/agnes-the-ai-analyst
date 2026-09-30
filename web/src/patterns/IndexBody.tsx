@@ -34,6 +34,8 @@ export interface Column<T> {
 /** The trailing Actions column's own hooks, for the same reasons. */
 export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' | 'col'>
 
+export type IndexView = 'table' | 'cards'
+
 export interface IndexBodyProps<T> {
   columns: Column<T>[]
   rows: T[] | undefined
@@ -48,6 +50,9 @@ export interface IndexBodyProps<T> {
     notFound?: ReactNode
   }
   rowActions?: (row: T) => ReactNode
+  /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
+      token's tint. Added to the pattern's own class, never replacing it. */
+  rowClassName?: (row: T) => string | undefined
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
   /** Page classes added to the table's, e.g. `adp-table`. */
@@ -55,6 +60,10 @@ export interface IndexBodyProps<T> {
   actionsColumn?: ActionsColumn
   /** Rendered inside `.data-table-wrap`, after the table. */
   footer?: ReactNode
+  /** `'cards'` renders each row as `card(row)` in a fluid grid, with
+      `rowActions(row)` in the card's footer, instead of the table. */
+  view?: IndexView
+  card?: (row: T) => ReactNode
 }
 
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
@@ -73,18 +82,45 @@ export function IndexBody<T>({
   state,
   messages,
   rowActions,
+  rowClassName,
   pinnedActions,
   tableClassName = 'data-table',
   tableExtraClassName,
   actionsColumn,
   footer,
+  view = 'table',
+  card,
 }: IndexBodyProps<T>) {
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
-  }, [])
+  }, [view])
   const colSpan = columns.length + (rowActions ? 1 : 0)
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
+  if (view === 'cards' && card) {
+    // `footer` follows the grid exactly as it follows the table: after the
+    // state message or the rows, in every state.
+    return (
+      <>
+        {state !== 'ready' ? (
+          message !== undefined && <StateView state={state} message={message} />
+        ) : (
+          <div className="index-cards">
+            {(rows ?? []).map((row) => (
+              <article
+                className={['index-card', rowClassName?.(row)].filter(Boolean).join(' ')}
+                key={rowKey(row)}
+              >
+                <div className="index-card__body">{card(row)}</div>
+                {rowActions && <div className="index-card__actions">{rowActions(row)}</div>}
+              </article>
+            ))}
+          </div>
+        )}
+        {footer}
+      </>
+    )
+  }
   const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]
   const classes = [
     tableClassName,
@@ -130,7 +166,7 @@ export function IndexBody<T>({
           )}
           {state === 'ready' &&
             (rows ?? []).map((row) => (
-              <Table.Row key={rowKey(row)}>
+              <Table.Row key={rowKey(row)} className={rowClassName?.(row)}>
                 {columns.map((col) => (
                   <Table.Cell key={col.id} className={col.className}>
                     {col.cell(row)}

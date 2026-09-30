@@ -85,6 +85,15 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
+reply or publish a version for you, it first asks for your approval;
+nothing lands until you allow it. When it uses its built-in artifact tools,
+the card names the document and shows the text it is about to post; when it
+runs the `agnes artifact` command instead, you approve that command as
+shown. The result carries a link to the comment or version:
+in a conversation opened from the artifact, {{ brand }} answers with it; in
+any other chat you find it in the tool's result in the conversation.
+
 On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
@@ -132,6 +141,9 @@ ways they can run:
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
   author, and each version is security-checked before its data is shown.
+  The queries that run are always the current version's, so an older
+  version shows per-reader data only while the current version's author is
+  approved and its check has passed too.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
@@ -221,6 +233,27 @@ menu next to the message box has **Artifact**: pick a document you can
 read (or paste its link) and it goes with your next message, as a chip. See
 [Chats, files and sharing](/documentation/chats#attaching-files).
 
+## Suggested questions
+
+When readers open an artifact in a chat, an Editor can give them a head
+start: up to **five suggested questions** — short, concrete questions a
+reader would ask about this document. Readers see them as **one-click
+chips** on the artifact's **Ask {{ brand }}** page and in a
+**Discuss in {{ brand }}** conversation, while the conversation is still
+empty. Clicking a chip **fills the question into the message box** — nothing
+is sent until the reader presses Send, so they can edit it first. The chips
+disappear once the conversation has its first message. With no questions
+set, nothing changes for readers.
+
+To set them, open the artifact from [Artifacts](/artifacts) and use the
+**Suggested questions** field in its **Ask {{ brand }}** section — one
+question per line. Each question is one line of at most **200 characters**;
+blank lines and duplicates are dropped. Editors and the owner can change the
+list at any time; it is not tied to a version. If your admins have turned the
+artifact chat off for the whole instance, readers are offered no questions
+anywhere and new ones cannot be set until it is on again; the list you wrote
+is kept, and you can still clear it.
+
 ## Best practices
 
 - **Summarise at the top.** Lead with the answer, then the detail. Many
@@ -252,6 +285,9 @@ agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
 agnes artifact settings <id> --status final
+agnes artifact settings <id> --chat-question "What changed since last quarter?" \
+    --chat-question "Which region drove the growth?"   # replaces the list, up to 5
+agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
 ```
 

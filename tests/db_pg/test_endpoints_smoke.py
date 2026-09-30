@@ -4437,6 +4437,11 @@ KNOWN_UNTESTED = {
     # covered by tests/test_web_library_files_folders.py (DuckDB) and, for the
     # repository layer, tests/db_pg/test_corpus_files_contract.py.
     "GET /library/{slug}/f/{file_id}",
+    # The file page's graph card (TEAG-237) — behaviourally covered on
+    # Postgres by tests/db_pg/test_library_file_graph_card_pg.py (placeholder,
+    # collection reader, file-share-only viewer, 404, extraction states, the
+    # empty body for an uploaded file and for the graph switched off).
+    "GET /library/{slug}/f/{file_id}/facts",
     "POST /api/collections/{collection_id}/files/{file_id}/move",
     # Library: agent registry (v103) + owner-initiated sharing — covered by
     # tests/test_web_library_sharing.py (DuckDB) and, for the repository layer,
@@ -5207,8 +5212,13 @@ class TestAgentRunsSmoke:
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
-        from src.repositories import agent_runs_repo
+        from src.repositories import agent_runs_repo, agent_schedules_repo
 
+        # The run belongs to a schedule that EXISTS: the owner-level attention
+        # set counts only runs the Schedules page can show a row for, and a
+        # deleted schedule's failures stop asking (there is nothing left to
+        # pause, edit or open).
+        agent_schedules_repo().create(id="sch_1", agent_id=agent_id, name="smoke", schedule="daily 06:00", prompt="p")
         agent_runs_repo().open_run(
             id="run_smoke_1",
             agent_id=agent_id,
@@ -5293,6 +5303,45 @@ class TestAgentRunsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "run_has_no_session"
+
+
+class TestAgentActivitySmoke:
+    """The agent activity surface: the owner-wide schedule listing and the page
+    that renders it.
+
+    Run OUTCOMES are Postgres-only, so the DuckDB leg of `seeded_app_both`
+    exercises the degraded path on purpose — the listing must still answer 200
+    there, with `runs_available` false, because the schedules are real on both
+    backends and only their outcomes are not.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/v1/agent-schedules",
+        "GET /agents/schedules",
+    }
+
+    def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert isinstance(body.get("data"), list)
+        # The flag a client uses to tell "nothing has run" from "we cannot see
+        # what ran" — absent, those two render identically.
+        assert "runs_available" in body
+
+    def test_schedule_listing_refuses_an_unauthenticated_caller(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules")
+        assert r.status_code in (401, 403)
+
+    def test_the_activity_page_renders(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/agents/schedules",
+            cookies={"access_token": seeded_app_both["analyst_token"]},
+            follow_redirects=False,
+        )
+        # 200 with agent profiles on, 302 home when the instance has them off —
+        # both are the contract; a 500 is not.
+        assert r.status_code in (200, 302), r.text
 
 
 class TestAgentPromptBindingSmoke:

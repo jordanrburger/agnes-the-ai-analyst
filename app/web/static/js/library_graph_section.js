@@ -1,4 +1,5 @@
-// Fetches the collection detail page's Facts section after paint.
+// Fetches the collection detail page's Facts section after paint — and, on a
+// file's detail page, its "Knowledge graph" card (TEAG-237).
 //
 // The section used to render inline, which put `collection_graph_summary`
 // (4.9s of a 6.2s render on a 292k-file / 805k-fact collection) between the
@@ -33,7 +34,13 @@
           box.remove();
           return;
         }
-        box.innerHTML = html;
+        // Swap the placeholder for the fragment rather than filling it: the
+        // detail pages' panel styles select `.detail-main > .detail-section`,
+        // so a section left nested inside this wrapper rendered unboxed while
+        // every card around it had a panel.
+        var tpl = document.createElement("template");
+        tpl.innerHTML = html;
+        box.replaceWith(tpl.content);
         // Only now is #facts-section in the DOM, so a link that arrived
         // pointing at it (the Files pager carries `facts_page`, and the
         // section's own pager anchors there) could not scroll to it during

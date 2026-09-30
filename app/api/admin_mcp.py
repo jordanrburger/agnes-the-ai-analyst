@@ -499,11 +499,45 @@ def _url_policy_report(row: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+class UrlPolicyVerdict(BaseModel):
+    """``_url_policy_report``'s shape — ``None`` for a ``stdio`` source."""
+
+    verdict: str
+    reasons: list[str] = []
+
+
+class MCPSourceSummary(BaseModel):
+    """``_serialize_source``'s shape, exactly — used as the list/update
+    ``response_model``. Every field but ``id`` carries a default so the rare
+    ``update_mcp_source`` fallback (``{"id": source_id}``, when the row
+    vanished between the write and the re-read) still validates."""
+
+    id: str
+    name: str | None = None
+    transport: str | None = None
+    command: str | None = None
+    args: list[str] = []
+    env: dict[str, str] = {}
+    url: str | None = None
+    auth_method: str | None = None
+    auth_secret_env: str | None = None
+    enabled: bool = True
+    scope: str = "shared"
+    connect_hint: str | None = None
+    has_vault_secret: bool = False
+    vault_secret_updated_at: str | None = None
+    url_policy_verdict: UrlPolicyVerdict | None = None
+    tool_count: int = 0
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
 def _serialize_source(
     row: dict[str, Any],
     *,
     has_vault_secret: bool = False,
     vault_secret_updated_at: str | None = None,
+    tool_count: int = 0,
 ) -> dict[str, Any]:
     """Project a ``mcp_sources`` row to the API shape (timestamps as ISO).
 
@@ -512,7 +546,11 @@ def _serialize_source(
     back into the API). ``vault_secret_updated_at`` is that same secret's
     last-rotated timestamp (ISO-8601, or ``None`` when unset/not computed by
     the caller) — distinct from ``updated_at`` below, which is the SOURCE
-    row's own last-edit time, not the secret's.
+    row's own last-edit time, not the secret's. ``tool_count`` is the number
+    of ``tool_registry`` rows (materialize + passthrough) registered against
+    this source; every caller passes it explicitly (default 0 is only for a
+    caller that genuinely has none to count) — the legacy admin list page
+    reads ``s.tool_count`` and, before this field existed, always rendered 0.
     """
     return {
         "id": row.get("id"),
@@ -530,6 +568,7 @@ def _serialize_source(
         "has_vault_secret": has_vault_secret,
         "vault_secret_updated_at": vault_secret_updated_at,
         "url_policy_verdict": _url_policy_report(row),
+        "tool_count": tool_count,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
@@ -876,7 +915,7 @@ async def create_mcp_source(
     return {"id": source_id}
 
 
-@router.get("/mcp-sources")
+@router.get("/mcp-sources", response_model=list[MCPSourceSummary])
 async def list_mcp_sources(
     enabled_only: bool = False,
     user: dict = Depends(require_admin),
@@ -885,7 +924,15 @@ async def list_mcp_sources(
     repo = mcp_sources_repo()
     rows = repo.list_all(enabled_only=enabled_only)
     secrets = shared_secrets_repo()
-    return [_serialize_source(r, has_vault_secret=secrets.has(r["id"])) for r in rows]
+    # One query across every tool, grouped in Python — not one `list_for_source`
+    # call per row, which would turn a list endpoint into an N+1.
+    tool_counts: dict[str, int] = {}
+    for t in tool_registry_repo().list_all():
+        tool_counts[t["source_id"]] = tool_counts.get(t["source_id"], 0) + 1
+    return [
+        _serialize_source(r, has_vault_secret=secrets.has(r["id"]), tool_count=tool_counts.get(r["id"], 0))
+        for r in rows
+    ]
 
 
 @router.get("/mcp-sources/{source_id}")
@@ -910,6 +957,7 @@ async def get_mcp_source(
         src,
         has_vault_secret=secrets.has(source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
+        tool_count=len(tools),
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
@@ -943,7 +991,7 @@ async def get_mcp_source(
     return out
 
 
-@router.put("/mcp-sources/{source_id}")
+@router.put("/mcp-sources/{source_id}", response_model=MCPSourceSummary)
 async def update_mcp_source(
     source_id: str,
     payload: UpdateMCPSourceRequest,
@@ -1172,7 +1220,13 @@ async def update_mcp_source(
         params_before={"before": before},
     )
     return (
-        _serialize_source(fresh, has_vault_secret=shared_secrets_repo().has(source_id)) if fresh else {"id": source_id}
+        _serialize_source(
+            fresh,
+            has_vault_secret=shared_secrets_repo().has(source_id),
+            tool_count=len(tool_registry_repo().list_for_source(source_id)),
+        )
+        if fresh
+        else {"id": source_id}
     )
 
 
