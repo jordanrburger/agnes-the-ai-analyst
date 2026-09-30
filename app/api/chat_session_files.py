@@ -716,24 +716,25 @@ def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
             return []
     except OSError:
         return []
-    entries: list[dict] = []
-    for name in sorted(visible_upload_names(email, chat_id)):
+    stats: list[tuple[str, os.stat_result]] = []
+    for name in visible_upload_names(email, chat_id):
         target = _pooled_upload(pool, name)
         if target is None:
             continue
         try:
-            st = target.stat()
+            stats.append((name, target.stat()))
         except OSError:
             continue
-        entries.append(
-            {
-                "path": f"{UPLOADS_DIRNAME}/{name}",
-                "name": name,
-                "size_bytes": st.st_size,
-                "modified_at": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
-            }
-        )
-    return entries
+    stats.sort(key=lambda item: (item[1].st_mtime, item[0]))
+    return [
+        {
+            "path": f"{UPLOADS_DIRNAME}/{name}",
+            "name": name,
+            "size_bytes": st.st_size,
+            "modified_at": datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(),
+        }
+        for name, st in stats
+    ]
 
 
 def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
@@ -1026,7 +1027,7 @@ async def list_session_files(
     """
     user, session = _owned_session_and_row_or_404(request, chat_id, user)
     cfg = _chat_config(request)
-    stored = _harvested_entries(chat_id) + await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
+    stored = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id) + _harvested_entries(chat_id)
     if _files_source(cfg) == "engine":
         if not getattr(session, "sandbox_id", None):
             # Still validate the engine URL: a provider misconfiguration

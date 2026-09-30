@@ -271,6 +271,22 @@ def test_list_shows_this_chats_uploads_from_the_pool(
     assert "uploads/other.csv" not in _listed(client)
 
 
+def test_list_cap_keeps_the_newest_uploads(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.api.chat_session_files as mod
+
+    pool = _pooled_uploads(session_dir, **{"a-new.pdf": b"today", "z-old.pdf": b"last month"})
+    os.utime(pool / "z-old.pdf", (1_000_000_000, 1_000_000_000))
+    _visible_uploads(monkeypatch, "a-new.pdf", "z-old.pdf")
+    monkeypatch.setattr(mod, "_MAX_LIST_FILES", 1)
+
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 200
+    assert [f["path"] for f in resp.json()["files"]] == ["uploads/a-new.pdf"]
+    assert resp.json()["truncated"] is True
+
+
 def test_list_shows_an_upload_the_session_dir_never_received(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
