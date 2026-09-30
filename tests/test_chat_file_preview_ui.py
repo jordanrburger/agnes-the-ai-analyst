@@ -475,9 +475,7 @@ def test_the_page_owns_the_deck_panes_grid_track() -> None:
         "const classes = new Set();\n"
         "const shell = { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };\n"
         "const document = { querySelector: (s) => (s === '.cloud-chat-shell' ? shell : null) };\n"
-        "let previewPaneEl = null;\n"
-        + fn
-        + "const seen = [];\n"
+        "let previewPaneEl = null;\n" + fn + "const seen = [];\n"
         "_syncDeckPaneTrack(true); seen.push(classes.has('has-preview-pane'));\n"
         "_syncDeckPaneTrack(false); seen.push(classes.has('has-preview-pane'));\n"
         "_syncDeckPaneTrack(true); previewPaneEl = {}; _syncDeckPaneTrack(false);\n"
@@ -525,9 +523,7 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
         "function isDeliverable(f) { return f.path.startsWith('outputs/'); }\n"
         "const attached = [];\n"
         "function attachFileChips(b, chatId, files) {"
-        " attached.push([bubbles.indexOf(b), files.map((f) => f.path)]); }\n"
-        + fn
-        + "\nrestoreFileChips('c1', ["
+        " attached.push([bubbles.indexOf(b), files.map((f) => f.path)]); }\n" + fn + "\nrestoreFileChips('c1', ["
         "{path: 'outputs/q3.pptx', name: 'q3.pptx'},"
         "{path: 'outputs/notes.md', name: 'notes.md'},"
         "{path: 'outputs/never-named.csv', name: 'never-named.csv'},"
@@ -542,6 +538,39 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
     assert json.loads(out.stdout) == [
         [1, ["outputs/q3.pptx", "outputs/notes.md"]],
         [2, ["outputs/q3.pptx"]],
+    ]
+
+
+def test_history_replay_attaches_file_chips_via_the_shared_helper() -> None:
+    """A message the server says produced files (`m.files`, from the turn_id
+    grouping in `GET /messages`) gets its chip drawn on reload the same way
+    a live turn-end does — through the same `attachFileChips` the live path
+    calls, exposed for `renderMessage` as `window.__agnesAttachFileChipsToBubble`."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert 'if (typeof window !== "undefined") window.__agnesAttachFileChipsToBubble = attachFileChips;' in js
+
+    start = js.index('if (m.role === "assistant" && Array.isArray(m.files)')
+    block = js[start : js.index("\n\n", start)]
+    assert "window.__agnesAttachFileChipsToBubble(tailBubble, currentChatId, m.files)" in block
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        "const calls = [];\n"
+        "const window = { __agnesAttachFileChipsToBubble: (b, c, f) => calls.push([b, c, f]) };\n"
+        "const tailBubble = 'BUBBLE';\n"
+        "const currentChatId = 'c1';\n"
+        "function run(m) {\n" + block + "\n}\n"
+        "run({ role: 'assistant', files: [{path: 'outputs/report.docx', name: 'report.docx', size_bytes: 1}] });\n"
+        "run({ role: 'assistant', files: [] });\n"
+        "run({ role: 'user', files: [{path: 'outputs/x', name: 'x', size_bytes: 1}] });\n"
+        "console.log(JSON.stringify(calls));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [
+        ["BUBBLE", "c1", [{"path": "outputs/report.docx", "name": "report.docx", "size_bytes": 1}]],
     ]
 
 
