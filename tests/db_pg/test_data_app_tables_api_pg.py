@@ -104,6 +104,10 @@ class _FakeRunner:
         self.stop_calls.append((slug, mode))
         return {"container": "stopped", "ready": False}
 
+    def status(self, slug):
+        # `deploy_data_app` waits for readiness (#2816) before reporting running.
+        return {"container": "running", "ready": True}
+
 
 @pytest.fixture
 def fake_runner(monkeypatch):

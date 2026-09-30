@@ -1265,6 +1265,9 @@ class TestOpLeaseSerialization:
                     with lock:
                         inside["current"] -= 1
 
+            def status(self, slug):
+                return {"container": "running", "ready": True}
+
         monkeypatch.setattr(data_apps_api, "_runner", lambda: _BlockingRunner())
 
         results = []
