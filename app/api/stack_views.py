@@ -14,9 +14,11 @@ Section 9.2 of the design spec.
 from __future__ import annotations
 
 import logging
+from typing import List, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import can_access, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -31,6 +33,25 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["stack-views"])
+
+
+class MemoryDomainItemSummary(BaseModel):
+    id: str
+    title: Optional[str] = None
+    content: Optional[str] = None
+    status: Optional[str] = None
+    is_required: bool
+    category: Optional[str] = None
+
+
+class MemoryDomainDetailResponse(BaseModel):
+    id: str
+    slug: str
+    name: Optional[str] = None
+    description: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    items: List[MemoryDomainItemSummary]
 
 
 def _emit_view(
@@ -192,7 +213,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     }
 
 
-@router.get("/api/memory/domains/{slug}")
+@router.get("/api/memory/domains/{slug}", response_model=MemoryDomainDetailResponse)
 async def view_memory_domain(
     slug: str,
     source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),

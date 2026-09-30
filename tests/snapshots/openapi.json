@@ -11647,6 +11647,24 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DismissResponse": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "dismissed"
+        ],
+        "title": "DismissResponse",
+        "type": "object"
+      },
       "DisplayNameRequest": {
         "properties": {
           "name": {
@@ -16674,6 +16692,199 @@
           "action"
         ],
         "title": "MemoryActionRequest",
+        "type": "object"
+      },
+      "MemoryDomainDetailResponse": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryDomainItemSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "items"
+        ],
+        "title": "MemoryDomainDetailResponse",
+        "type": "object"
+      },
+      "MemoryDomainItemSummary": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_required": {
+            "title": "Is Required",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "is_required"
+        ],
+        "title": "MemoryDomainItemSummary",
+        "type": "object"
+      },
+      "MemoryStatsResponse": {
+        "properties": {
+          "by_audience": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Audience",
+            "type": "object"
+          },
+          "by_domain": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Domain",
+            "type": "object"
+          },
+          "by_source_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Source Type",
+            "type": "object"
+          },
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "by_tag": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Tag",
+            "type": "object"
+          },
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_status",
+          "categories",
+          "by_domain",
+          "by_source_type",
+          "by_tag",
+          "by_audience"
+        ],
+        "title": "MemoryStatsResponse",
         "type": "object"
       },
       "MetricCreate": {
@@ -23047,6 +23258,98 @@
         "title": "SsoSecretBody",
         "type": "object"
       },
+      "StackItem": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "materialized": {
+            "title": "Materialized",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "requirement",
+          "in_stack",
+          "materialized"
+        ],
+        "title": "StackItem",
+        "type": "object"
+      },
+      "StackItemsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StackItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StackItemsResponse",
+        "type": "object"
+      },
       "StatsRebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -23778,6 +24081,19 @@
         "title": "SubscribeRequest",
         "type": "object"
       },
+      "SubscribeResponse": {
+        "properties": {
+          "subscribed": {
+            "title": "Subscribed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subscribed"
+        ],
+        "title": "SubscribeResponse",
+        "type": "object"
+      },
       "SubscriptionTeardownResult": {
         "description": "Why this DELETE answers ``200`` with a body rather than the house\n``204``: teardown is PARTIAL by nature. One subscription's delete can\nfail (Graph 5xx, a revoked permission) while the rest succeed, and its\nrecord is deliberately KEPT so a later call retries \u2014 an admin has to be\nable to see which one, and a bodyless 204 cannot say. Declared as a\nresponse model and allowlisted in\n``tests/test_api_design_rules.py::_DELETE_200_WITH_BODY_ALLOWLIST``,\nwhich is exactly the escape hatch that rule documents.",
         "properties": {
@@ -23882,6 +24198,19 @@
           "name"
         ],
         "title": "SuggestRequest",
+        "type": "object"
+      },
+      "SuggestionCreatedResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SuggestionCreatedResponse",
         "type": "object"
       },
       "SummariesModelInfo": {
@@ -27252,6 +27581,24 @@
           "visibility"
         ],
         "title": "VisibilityUpdate",
+        "type": "object"
+      },
+      "VoteCountsResponse": {
+        "properties": {
+          "downvotes": {
+            "title": "Downvotes",
+            "type": "integer"
+          },
+          "upvotes": {
+            "title": "Upvotes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "upvotes",
+          "downvotes"
+        ],
+        "title": "VoteCountsResponse",
         "type": "object"
       },
       "VoteRequest": {
@@ -78455,7 +78802,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionCreatedResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -80120,7 +80469,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDomainDetailResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -80408,7 +80759,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -80711,7 +81064,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DismissResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -80919,7 +81274,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/VoteCountsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -82949,7 +83306,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StackItemsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -83185,7 +83544,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StackItemsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -83249,7 +83610,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SubscribeResponse"
+                }
               }
             },
             "description": "Successful Response"
