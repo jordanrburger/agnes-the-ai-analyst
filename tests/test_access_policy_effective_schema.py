@@ -291,6 +291,32 @@ class TestSchemaEndpointWiring:
         assert "national_id" not in by_name
         assert "Government identifier" not in r.text
 
+    @pytest.mark.parametrize(("table_id", "column"), [("invoices", "cost_center"), ("products", "sku")])
+    def test_saved_description_edit_reaches_a_warmed_schema_cache(self, policied_invoices, table_id, column):
+        c = policied_invoices["client"]
+        admin = _auth(policied_invoices["admin_token"])
+        finance = _auth(policied_invoices["finance_token"])
+
+        def save(description: str) -> None:
+            r = c.post(
+                f"/api/admin/metadata/{table_id}",
+                json={"columns": [{"column_name": column, "description": description}]},
+                headers=admin,
+            )
+            assert r.status_code == 200, r.text
+
+        def description_seen_by_finance() -> str:
+            r = c.get(f"/api/v2/schema/{table_id}", headers=finance)
+            assert r.status_code == 200, r.text
+            return {col["name"]: col for col in r.json()["columns"]}[column]["description"]
+
+        save("Old label")
+        assert description_seen_by_finance() == "Old label"
+
+        save("New label")
+
+        assert description_seen_by_finance() == "New label"
+
     def test_admin_sees_the_raw_unfiltered_schema(self, policied_invoices):
         c = policied_invoices["client"]
         r = c.get("/api/v2/schema/invoices", headers=_auth(policied_invoices["admin_token"]))

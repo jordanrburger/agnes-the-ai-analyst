@@ -9,6 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.api.v2_catalog import invalidate_for_table
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 
@@ -60,6 +61,7 @@ async def save_table_metadata(
             description=item.description,
             confidence=item.confidence,
         )
+    invalidate_for_table(table_id)
     return {"status": "ok", "count": len(body.columns)}
 
 
