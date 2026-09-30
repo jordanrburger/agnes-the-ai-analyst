@@ -248,6 +248,14 @@ def test_hook_registered_in_loadable_shape():
             assert h.get("command")
 
 
+def test_settings_schema_is_one_the_embedded_engine_cli_accepts():
+    data = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    assert data["$schema"] == "https://json.schemastore.org/claude-code-settings.json", (
+        "Claude Code 2.1.159 (the CLI the embedded turn engine bundles) drops the WHOLE settings file "
+        "on any other $schema value, so no hook in it ever registers"
+    )
+
+
 def test_hook_command_paths_exist_in_bundled_workspace():
     """Every registered command must resolve to a file shipped in the bundled
     workspace template ($CLAUDE_PROJECT_DIR = the workspace root)."""

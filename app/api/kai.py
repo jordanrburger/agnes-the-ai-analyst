@@ -75,7 +75,7 @@ import time
 import uuid
 from base64 import urlsafe_b64encode
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -95,6 +95,9 @@ from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+
+if TYPE_CHECKING:
+    from app.chat.marketplace_payload import PluginRoots
 
 logger = logging.getLogger(__name__)
 
@@ -1623,6 +1626,53 @@ def _marketplace_components(
         return empty
 
 
+def _marketplace_plugin_roots(conn: Any, owner: dict[str, Any] | None) -> PluginRoots | None:
+    if owner is None:
+        return None
+    try:
+        from app.chat.config import load_chat_config
+        from app.chat.marketplace_payload import materialize_plugin_roots
+        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+        from app.secrets import _state_dir
+
+        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
+            return None
+        return materialize_plugin_roots(conn, owner)
+    except Exception:
+        logger.warning("kai workspace: plugin roots unavailable, shipping flattened components only", exc_info=True)
+        return None
+
+
+def _plugin_root_members(
+    plugin_roots: PluginRoots,
+    overlay: dict[str, Path],
+    paths: dict[str, Path],
+    synthesized: dict[str, bytes],
+) -> dict[str, bytes]:
+    rendered = {
+        arcname: payload
+        for arcname, payload in plugin_roots.rendered.items()
+        if arcname in overlay and paths.get(arcname) == overlay[arcname]
+    }
+    return {
+        arcname: payload
+        for arcname, payload in {**plugin_roots.members, **rendered}.items()
+        if arcname not in synthesized
+    }
+
+
+def _workspace_member_bytes(paths: dict[str, Path], synthesized: dict[str, bytes]) -> int:
+    total = sum(len(payload) for payload in synthesized.values())
+    for arcname, path in paths.items():
+        if arcname in synthesized or _is_workspace_junk(arcname):
+            continue
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[str, Any]) -> bytes | None:
     """The template's JSON file with ``additions`` merged under ``key``.
 
@@ -1840,7 +1890,9 @@ def _build_workspace_archive(
 
     # Resolved for the session's effective identity: a narrowing agent gets
     # the intersection-filtered set, not its caller's whole stack.
-    overlay, hooks, mcp_servers = _marketplace_components(conn, _marketplace_identity(session, owner))
+    marketplace_identity = _marketplace_identity(session, owner)
+    overlay, hooks, mcp_servers = _marketplace_components(conn, marketplace_identity)
+    plugin_roots = _marketplace_plugin_roots(conn, marketplace_identity)
     if profile_members:
         # A profiled session drops the workspace's BUNDLED skills — they are
         # written for a chat user and out-shout the persona — exactly as
@@ -1915,6 +1967,20 @@ def _build_workspace_archive(
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    executable_members: frozenset[str] = frozenset()
+    if plugin_roots is not None and plugin_roots.members:
+        from app.chat.marketplace_payload import plugin_path_hooks
+
+        root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
+        budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
+        if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
+            logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")
+        else:
+            synthesized.update(root_members)
+            executable_members = plugin_roots.executables
+            for event, groups in plugin_path_hooks(plugin_roots.executable_dirs).items():
+                existing = settings_additions.get(event)
+                settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
     for arcname, key, additions in (
         (_MCP_ARCNAME, "mcpServers", mcp_servers),
         (_SETTINGS_ARCNAME, "hooks", settings_additions),
@@ -1949,14 +2015,7 @@ def _build_workspace_archive(
     # bound, so they are the ones that yield; a base tree that alone exceeds
     # the ceiling is an operator problem and is raised as one, here, rather
     # than as an opaque engine-side failure per turn.
-    base_bytes = sum(len(payload) for payload in synthesized.values())
-    for arcname, path in paths.items():
-        if arcname in synthesized or _is_workspace_junk(arcname):
-            continue
-        try:
-            base_bytes += path.stat().st_size
-        except OSError:
-            continue
+    base_bytes = _workspace_member_bytes(paths, synthesized)
     if base_bytes > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
     upload_entries = sandbox_uploads.selected_archive_uploads(
@@ -1995,7 +2054,7 @@ def _build_workspace_archive(
                 payload = synthesized[arcname]
                 info = tarfile.TarInfo(name=arcname)
                 info.size = len(payload)
-                info.mode = 0o644
+                info.mode = 0o755 if arcname in executable_members else 0o644
                 body: Any = io.BytesIO(payload)
             else:
                 path = paths[arcname]

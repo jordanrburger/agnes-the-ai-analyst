@@ -39,7 +39,10 @@ from __future__ import annotations
 
 import json
 import logging
+import posixpath
+import re
 import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -200,32 +203,15 @@ def materialize_plugin_components(
     if plugins is None:
         plugins = _resolved_plugins(conn, user)
 
-    from src.marketplace_filter import escapes_base, is_unserved_path
-
     files: dict[str, Path] = {}
     hooks: dict = {}
     mcp_servers: dict = {}
-
-    from app.chat.skills_catalog import plugin_skill_entries
 
     for plugin in plugins:
         for root in _plugin_roots(plugin):
             if root is None or not root.is_dir():
                 continue
-            bases = [root.resolve()]
-            for kind, dest_dir in _COMPONENT_DIRS.items():
-                src = root / kind
-                if not src.is_dir():
-                    continue
-                for path in sorted(src.rglob("*")):
-                    if not path.is_file() or path.is_symlink():
-                        continue
-                    rel = path.relative_to(src)
-                    if is_unserved_path(rel.parts) or escapes_base(path, bases):
-                        continue
-                    files[f"{dest_dir}/{rel.as_posix()}"] = path
-            for name, _description, skill_md in plugin_skill_entries(root):
-                files.update(_skill_files(name, skill_md, root, bases))
+            files.update(_root_files(root))
             _merge_json_block(root / "hooks" / "hooks.json", "hooks", hooks, plugin)
             _merge_json_block(
                 root / ".mcp.json",
@@ -236,6 +222,28 @@ def materialize_plugin_components(
             )
 
     return files, hooks, mcp_servers
+
+
+def _root_files(root: Path) -> dict[str, Path]:
+    from app.chat.skills_catalog import plugin_skill_entries
+    from src.marketplace_filter import escapes_base, is_unserved_path
+
+    files: dict[str, Path] = {}
+    bases = [root.resolve()]
+    for kind, dest_dir in _COMPONENT_DIRS.items():
+        src = root / kind
+        if not src.is_dir():
+            continue
+        for path in sorted(src.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            rel = path.relative_to(src)
+            if is_unserved_path(rel.parts) or escapes_base(path, bases):
+                continue
+            files[f"{dest_dir}/{rel.as_posix()}"] = path
+    for name, _description, skill_md in plugin_skill_entries(root):
+        files.update(_skill_files(name, skill_md, root, bases))
+    return files
 
 
 def _skill_files(name: str, skill_md: Path, plugin_root: Path, bases: "list[Path]") -> dict[str, Path]:
@@ -315,3 +323,121 @@ def _merge_json_block(
             )
             continue
         into[name] = value
+
+
+PLUGIN_ROOT_TOKEN = "${CLAUDE_PLUGIN_ROOT}"
+
+_PLUGIN_ROOT_NOTE = (
+    "\n\nPlugin root: `{root}` (relative to the workspace root). "
+    "Paths this skill names outside its own directory resolve against it.\n"
+)
+
+_SHELL_SAFE_PATH = re.compile(r"[A-Za-z0-9._/-]+")
+
+_PLUGIN_ROOT_DEPTH = len(MARKETPLACE_TREE_SUBDIR.split("/")) + 2
+
+
+@dataclass(frozen=True)
+class PluginRoots:
+    members: dict[str, bytes] = field(default_factory=dict)
+    executables: frozenset[str] = frozenset()
+    rendered: dict[str, bytes] = field(default_factory=dict)
+    executable_dirs: tuple[str, ...] = ()
+
+
+def plugin_root_path(plugin: dict) -> str:
+    return f"{MARKETPLACE_TREE_SUBDIR}/plugins/{plugin['prefixed_name']}"
+
+
+def materialize_plugin_roots(
+    conn: duckdb.DuckDBPyConnection,
+    user: dict,
+    *,
+    plugins: list[dict] | None = None,
+) -> PluginRoots:
+    from app.marketplace_server.packager import _collect_members, _etag_for_plugins
+
+    if plugins is None:
+        plugins = _resolved_plugins(conn, user)
+    if not plugins:
+        return PluginRoots()
+
+    members: dict[str, bytes] = {}
+    executables: set[str] = set()
+    for arcname, payload, executable in _collect_members(plugins, _etag_for_plugins(plugins)):
+        name = f"{MARKETPLACE_TREE_SUBDIR}/{arcname}"
+        if not _is_contained_arcname(name):
+            logger.warning("marketplace payload: refusing out-of-tree member %r", arcname)
+            continue
+        members[name] = payload
+        if executable:
+            executables.add(name)
+
+    shipped_roots = {"/".join(name.split("/")[:_PLUGIN_ROOT_DEPTH]) for name in members}
+    winners: dict[str, tuple[Path, str]] = {}
+    executable_dirs: list[str] = []
+    for plugin in plugins:
+        root_path = plugin_root_path(plugin)
+        if root_path not in shipped_roots:
+            continue
+        bin_dir = f"{root_path}/bin"
+        if any(name.startswith(f"{bin_dir}/") for name in members):
+            executable_dirs.append(bin_dir)
+        for root in _plugin_roots(plugin):
+            if root is None or not root.is_dir():
+                continue
+            for arcname, source in _root_files(root).items():
+                winners[arcname] = (source, root_path)
+
+    rendered: dict[str, bytes] = {}
+    for arcname, (source, root_path) in winners.items():
+        payload = _rendered_markdown(arcname, source, root_path)
+        if payload is not None:
+            rendered[arcname] = payload
+
+    return PluginRoots(
+        members=members,
+        executables=frozenset(executables),
+        rendered=rendered,
+        executable_dirs=tuple(executable_dirs),
+    )
+
+
+def plugin_path_hooks(executable_dirs: Iterable[str]) -> dict:
+    targets = [f'"$CLAUDE_PROJECT_DIR/{path}"' for path in executable_dirs if _SHELL_SAFE_PATH.fullmatch(path)]
+    if not targets:
+        return {}
+    command = (
+        '[ -n "$CLAUDE_ENV_FILE" ] && '
+        f'printf \'export PATH="$PATH:%s"\\n\' {" ".join(targets)} >> "$CLAUDE_ENV_FILE"; true'
+    )
+    return {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}
+
+
+def _is_contained_arcname(name: str) -> bool:
+    return posixpath.normpath(name) == name and not name.startswith("/") and ".." not in name.split("/")
+
+
+def _is_skill_prompt(arcname: str) -> bool:
+    return arcname.startswith(f"{_SKILLS_DEST}/") and arcname.endswith("/SKILL.md") and arcname.count("/") == 3
+
+
+def _is_prompt_markdown(arcname: str) -> bool:
+    if _is_skill_prompt(arcname):
+        return True
+    return arcname.endswith(".md") and any(arcname.startswith(f"{dest}/") for dest in _COMPONENT_DIRS.values())
+
+
+def _rendered_markdown(arcname: str, source: Path, root_path: str) -> bytes | None:
+    if not _is_prompt_markdown(arcname):
+        return None
+    try:
+        text = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    resolved = text.replace(PLUGIN_ROOT_TOKEN, root_path)
+    if _is_skill_prompt(arcname):
+        resolved = resolved.rstrip("\n") + _PLUGIN_ROOT_NOTE.format(root=root_path)
+    if resolved == text:
+        return None
+    return resolved.encode("utf-8")

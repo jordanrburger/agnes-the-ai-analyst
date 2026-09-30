@@ -353,6 +353,34 @@ and its MCP servers are added to `enabledMcpjsonServers` — without that
 allow-list entry the CLI never spawns a project-scope server, and nobody can
 approve one interactively in a headless sandbox.
 
+The flattened shape also carries each plugin's **whole tree** under
+`.claude/agnes-marketplace/plugins/<slug>-<plugin>/` — the same location and the
+same bytes the `docker` shape installs from — so what a plugin keeps outside its
+component directories (an executable in `bin/`, a helper in `scripts/`) exists in
+that sandbox too. Three things make those files reachable the way they are for
+an installed plugin:
+
+- `${CLAUDE_PLUGIN_ROOT}` in a flattened skill, slash command or agent is
+  rewritten to the tree's path, relative to the workspace root (the engine picks
+  the absolute location, so Agnes cannot know it when it packs the archive);
+- every flattened `SKILL.md` ends with a line naming its plugin root, for the
+  skill that says `python3 scripts/x.py` and relies on the reader knowing where
+  the plugin lives;
+- a `SessionStart` hook appends each plugin's `bin/` directory to the session
+  `PATH` through `CLAUDE_ENV_FILE`, which is what Claude Code does itself for an
+  installed plugin.
+
+If the trees would push the archive past the engine's size ceiling they are left
+out whole and the flattened components ship alone, with a warning in the log.
+Hooks and MCP servers that reference `${CLAUDE_PLUGIN_ROOT}` are still dropped.
+
+That hook, like every other hook and the `enabledMcpjsonServers` allow-list,
+lives in the workspace's `.claude/settings.json`, which the engine's CLI loads
+only when its `$schema` is one it recognises — Claude Code
+2.1.159 ignores the entire file otherwise, silently. The bundled template names
+`https://json.schemastore.org/claude-code-settings.json`; an operator's own
+template must do the same (or carry no `$schema` at all).
+
 Delivery is gated by `chat.bootstrap_marketplace` (the
 `chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
 removes marketplace entries from the slash menu — the menu never offers what
@@ -1370,7 +1398,7 @@ agent loop and the sandbox live.
 | Pause | bookkeeping (engine keeps transcript + sandbox) | `docker pause`; lost on daemon restart/reboot |
 | Egress control | the engine's own sandbox policy | `docker_egress_mode: open / none / allowlist` |
 | Host prerequisites | engine sidecar + `KAI_HOST_JWT_SECRET` | Docker daemon + apps-runner sidecar + operator-built image |
-| Marketplace delivery | flattened project components | real Claude Code plugins |
+| Marketplace delivery | flattened project components plus each plugin's tree | real Claude Code plugins |
 | Chat uploads (paperclip / paste) | workspace tarball on every fresh agent process + the turn's own file parts for anything pasted mid-conversation (1 MiB/turn) | symlinked at the live workspace dir — there the moment it lands, any size |
 | Session files ("Files" button) | proxied from the engine's sandbox file browser (degrades honestly on an engine without the routes) | host session dir |
 | Multi-gateway | single-gateway only | single-gateway only |
