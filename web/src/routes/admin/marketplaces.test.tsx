@@ -228,4 +228,71 @@ describe('MarketplacesPage', () => {
     )
     expect(post).toBeTruthy()
   })
+  it('sends an empty branch when the admin clears it, so the PATCH removes it', async () => {
+    mount({
+      'GET /api/marketplaces': () => json([{ ...MP, branch: 'main' }]),
+      'PATCH /api/marketplaces/acme': () => json(MP),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Edit' }))
+    const branch = screen.getByLabelText('Branch')
+    expect(branch).toHaveValue('main')
+    await userEvent.clear(branch)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Marketplace updated')
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/marketplaces/acme')
+    expect(patch?.body).toMatchObject({ branch: '', ref: '' })
+  })
+
+  it('shows the next scheduled run under the Edit schedule field', async () => {
+    mount()
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Sync schedule')).toHaveValue('Daily at 03:00 UTC')
+    expect(screen.getByText(/^Next run .+ Never synced yet\./)).toBeInTheDocument()
+  })
+
+  it('shows the plugin source and a safe homepage link in details', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () =>
+        json([
+          { ...PLUGIN, source_type: 'github', homepage: 'https://example.com/docs' },
+          { ...PLUGIN, name: 'sneaky', homepage: 'javascript:alert(1)' },
+        ]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(
+      within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Details' }),
+    )
+    await screen.findByText('my-plugin')
+    expect(screen.getByText('github')).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: /homepage/ })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', 'https://example.com/docs')
+    expect(links[0]).toHaveAttribute('target', '_blank')
+    expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('drops a pending plugin toggle when the details sheet closes', async () => {
+    const BETA = { ...MP, id: 'beta', name: 'Beta Marketplace' }
+    mount({
+      'GET /api/marketplaces': () => json([MP, BETA]),
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/marketplaces/beta/plugins': () => json([PLUGIN]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(
+      within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Details' }),
+    )
+    await screen.findByText('my-plugin')
+    await userEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).toHaveClass('is-open')
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.click(
+      within(rowOf('Beta Marketplace')).getByRole('button', { name: 'Details' }),
+    )
+    await screen.findByText('my-plugin')
+    expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).not.toHaveClass('is-open')
+    expect(calls.some((c) => c.method === 'POST' && c.path.includes('/plugins/'))).toBe(false)
+  })
 })

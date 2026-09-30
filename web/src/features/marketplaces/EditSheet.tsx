@@ -60,8 +60,8 @@ export function EditSheetBody({
     const payload: UpdateMarketplaceRequest = {
       name: trimmedName,
       url: trimmedUrl,
-      branch: branch.trim() || null,
-      ref: ref.trim() || null,
+      branch: branch.trim(),
+      ref: ref.trim(),
       description,
       curator_name: trimmedCuratorName,
       curator_email: trimmedCuratorEmail,
@@ -176,9 +176,14 @@ export function EditSheetBody({
         <FormGroup.TextInput
           id="edit-sync-schedule"
           disabled
-          value={facts.syncable ? `${facts.cadence} — ${facts.status}` : facts.cadence}
+          value={facts.cadence}
           onValueChange={() => {}}
         />
+        <FormGroup.Help>
+          {facts.syncable
+            ? `Next run ${facts.next}. ${facts.status} Instance-wide — not editable per marketplace yet.`
+            : 'Bundled content ships with Agnes and is re-seeded on boot; there is no git remote to pull from, so nothing is scheduled.'}
+        </FormGroup.Help>
       </FormGroup>
 
       <Button type="button" variant="primary" disabled={submitting} onClick={handleSubmit}>

@@ -1,7 +1,17 @@
 import { ToggleGroup } from '@keboola/design'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
+
+function safeHomepage(href: string | null | undefined): string | null {
+  if (!href) return null
+  try {
+    const url = new URL(href)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+  } catch {
+    return null
+  }
+}
 
 const REACH_HELP_TEXT =
   'Whether this plugin exists on this instance. Off: hidden everywhere, even from groups granted it on Access. Available: it can be granted, and the groups granted it get it. Off is also set by the nightly sync when the marketplace marks a plugin deprecated. Who gets an available plugin is decided on Access.'
@@ -25,14 +35,22 @@ function PluginItem({
   onRequestToggle: (plugin: Plugin) => void
 }) {
   const reach = plugin.admin_disabled ? 'off' : 'available'
-  const meta: string[] = []
+  const meta: ReactNode[] = []
   if (plugin.author_name) meta.push(`by ${plugin.author_name}`)
   if (plugin.category) meta.push(`category: ${plugin.category}`)
+  const homepage = safeHomepage(plugin.homepage)
+  if (homepage)
+    meta.push(
+      <a href={homepage} target="_blank" rel="noopener noreferrer">
+        homepage ↗
+      </a>,
+    )
 
   return (
     <div className="plugin-item">
       <div className="plugin-item-head">
         <span className="plugin-name">{plugin.name}</span>
+        {plugin.source_type && <span className="plugin-source">{plugin.source_type}</span>}
         {plugin.version && <span className="plugin-version">{plugin.version}</span>}
         {plugin.admin_disabled && (
           <span
@@ -93,7 +111,16 @@ function PluginItem({
         </span>
       </div>
       {plugin.description && <div className="plugin-desc">{plugin.description}</div>}
-      {meta.length > 0 && <div className="plugin-meta">{meta.join(' · ')}</div>}
+      {meta.length > 0 && (
+        <div className="plugin-meta">
+          {meta.map((item, i) => (
+            <span key={i}>
+              {i > 0 && ' · '}
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -123,7 +150,9 @@ export function DetailsSheetBody({
   }
   return (
     <div className="marketplace-details">
-      <p className="sub">{facts.syncable ? `${facts.cadence}. ${facts.status}` : facts.cadence}</p>
+      <p className="sub">
+        {facts.syncable ? `${facts.cadence} (next: ${facts.next}). ${facts.status}` : facts.cadence}
+      </p>
       {!plugins || plugins.length === 0 ? (
         <div className="empty">No plugins discovered on the last sync.</div>
       ) : (

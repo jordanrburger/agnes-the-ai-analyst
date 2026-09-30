@@ -41,6 +41,11 @@ interface SyncResultState {
   text: string
 }
 
+interface PluginToggleState {
+  marketplaceId: string
+  plugin: Plugin
+}
+
 export const Route = createFileRoute('/admin/marketplaces')({
   component: MarketplacesRoute,
 })
@@ -58,7 +63,7 @@ function MarketplacesRoute() {
   const [deleting, setDeleting] = useState<Marketplace | null>(null)
   const [purge, setPurge] = useState(true)
   const [syncResult, setSyncResult] = useState<SyncResultState | null>(null)
-  const [pluginToggle, setPluginToggle] = useState<Plugin | null>(null)
+  const [pluginToggle, setPluginToggle] = useState<PluginToggleState | null>(null)
   const [revokeGrants, setRevokeGrants] = useState(false)
   const [writing, setWriting] = useState<readonly string[]>([])
   const [reachBusyPlugin, setReachBusyPlugin] = useState<string | null>(null)
@@ -145,13 +150,13 @@ function MarketplacesRoute() {
   })
 
   const toggleReach = useMutation({
-    onMutate: (p: Plugin) => setReachBusyPlugin(p.name),
+    onMutate: ({ plugin }: PluginToggleState) => setReachBusyPlugin(plugin.name),
     onSettled: () => setReachBusyPlugin(null),
-    mutationFn: (p: Plugin) =>
-      p.admin_disabled
-        ? client.enable(detailsFor!.id, p.name)
-        : client.disable(detailsFor!.id, p.name, revokeGrants),
-    onSuccess: (result, p: Plugin) => {
+    mutationFn: ({ marketplaceId, plugin }: PluginToggleState) =>
+      plugin.admin_disabled
+        ? client.enable(marketplaceId, plugin.name)
+        : client.disable(marketplaceId, plugin.name, revokeGrants),
+    onSuccess: (result, { marketplaceId, plugin: p }: PluginToggleState) => {
       const revoked = result.revoked_grants || 0
       const message = p.admin_disabled
         ? `Enabled ${p.name}`
@@ -161,7 +166,7 @@ function MarketplacesRoute() {
       toast(message, 'success')
       setPluginToggle(null)
       setRevokeGrants(false)
-      if (detailsFor) queryClient.invalidateQueries({ queryKey: pluginsQueryKey(detailsFor.id) })
+      queryClient.invalidateQueries({ queryKey: pluginsQueryKey(marketplaceId) })
       return invalidate()
     },
     onError: (e: ApiError) => toast('Update failed: ' + e.message, 'error'),
@@ -261,7 +266,12 @@ function MarketplacesRoute() {
 
       <SidePanel
         open={detailsFor !== null}
-        onOpenChange={(open) => !open && setDetailsFor(null)}
+        onOpenChange={(open) => {
+          if (open) return
+          setDetailsFor(null)
+          setPluginToggle(null)
+          setRevokeGrants(false)
+        }}
         title="Marketplace details"
         subtitle={detailsFor?.name || detailsFor?.id}
       >
@@ -272,24 +282,24 @@ function MarketplacesRoute() {
             loading={plugins.isPending}
             error={plugins.isError ? (plugins.error as Error).message : null}
             reachBusyPlugin={reachBusyPlugin}
-            onRequestToggle={(p) => setPluginToggle(p)}
+            onRequestToggle={(p) => setPluginToggle({ marketplaceId: detailsFor.id, plugin: p })}
           />
         )}
 
         <ConfirmAction
           open={pluginToggle !== null}
-          title={pluginToggle?.admin_disabled ? 'Enable plugin?' : 'Disable plugin?'}
+          title={pluginToggle?.plugin.admin_disabled ? 'Enable plugin?' : 'Disable plugin?'}
           body={
             pluginToggle && (
               <PluginToggleConfirmBody
-                plugin={pluginToggle}
+                plugin={pluginToggle.plugin}
                 revokeGrants={revokeGrants}
                 onRevokeGrantsChange={setRevokeGrants}
               />
             )
           }
-          confirmLabel={pluginToggle?.admin_disabled ? 'Enable plugin' : 'Disable plugin'}
-          tone={pluginToggle?.admin_disabled ? 'primary' : 'danger'}
+          confirmLabel={pluginToggle?.plugin.admin_disabled ? 'Enable plugin' : 'Disable plugin'}
+          tone={pluginToggle?.plugin.admin_disabled ? 'primary' : 'danger'}
           busy={toggleReach.isPending}
           onCancel={() => {
             setPluginToggle(null)
