@@ -1,6 +1,7 @@
 """The SHIPPED user guide (``app/user_docs/artifacts.md``, served at
-``/documentation``) describes the companion page's Pick and Region
-selections (Ask Agnes phase 3) in the same terms the page uses — the four
+``/documentation``) describes the ONE artifact conversation in the chat that
+Ask Agnes and Discuss in Agnes both open (#2983), and the docked pane's
+Pick and Region selections in the same terms the pane uses — the four
 Select modes, what a chip shows, that a chart pick carries the chart's
 series/label/value and bound data while the numbers come from the server,
 that nothing is staged without the reader's own click or drag — and
@@ -81,3 +82,43 @@ def test_the_ask_section_uses_the_brand_placeholder_only():
     section = _ask_section()
     prose = section.replace("Agnes.bind(", "")  # the JS identifier is not prose
     assert "Agnes" not in prose
+
+
+CHATS = GUIDE.parent / "chats.md"
+
+
+def test_the_guide_describes_one_conversation_in_the_chat():
+    flat = _flat(_ask_section())
+    assert "Each artifact has **one conversation** per reader in [New chat](/chat)" in flat
+    assert "document docked beside the conversation" in flat
+    assert "your latest conversation about this artifact, or a new one" in flat
+    # Discuss lands in the same conversation when Ask is on; unbound otherwise.
+    assert "lands in the same conversation whenever Ask {{ brand }} is turned on" in flat
+    assert "where it is not, it opens a regular chat with the artifact already in hand" in flat
+
+
+def test_the_guide_states_the_conversation_rules():
+    flat = _flat(_ask_section())
+    assert "**Every write asks.**" in flat and "no *Allow for session* here" in flat
+    assert "the conversation is **closed**" in flat and "**Start a new conversation**" in flat
+    assert "the pinned agent changes" in flat
+    assert "**New conversation** next to the *Discussing:* line" in flat
+    assert "**Show beside chat**" in flat and "any artifact you can read" in flat
+
+
+def test_the_separate_companion_page_is_only_mentioned_as_legacy():
+    section = _ask_section()
+    flat = _flat(section)
+    # "Open in full chat" survives only in the paragraph about older conversations.
+    legacy = flat[flat.index("**Older Ask {{ brand }} conversations.**") :]
+    assert flat.count("Open in full chat") == legacy.count("Open in full chat") == 1
+    assert "the document on one side, a conversation about it on the other" not in flat
+    assert "The page brings back your latest conversation" not in flat
+
+
+def test_the_chats_guide_points_at_the_one_conversation():
+    flat = _flat(CHATS.read_text(encoding="utf-8"))
+    bullet = flat[flat.index("- **Discussing an artifact.**") : flat.index("- **Choosing an agent.**")]
+    assert "open its one conversation here, with the document docked beside it" in bullet
+    assert "**Show beside chat**" in bullet and "**New conversation**" in bullet
+    assert "Every write in it asks for your approval" in bullet

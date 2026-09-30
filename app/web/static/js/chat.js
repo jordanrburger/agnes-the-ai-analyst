@@ -1592,9 +1592,30 @@ function _showBesideChat(item) {
   _artifactDock.show(target);
 }
 
+/** "New conversation" beside the "Discussing" line: shown only in a bound
+ *  conversation (the one Ask Agnes and Discuss in Agnes adopt), where it
+ *  starts a NEW bound conversation about the same artifact — the old one is
+ *  kept as it is and stays in the history. */
+function _syncNewArtifactConversationButton(subject) {
+  const btn = $("chat-subject-new");
+  if (!btn) return;
+  btn.hidden = !(subject && subject.kind === "artifact" && _boundDiscussMeta() && window.ArtifactDock
+    && window.ArtifactDock.targetFrom(subject));
+}
+
+function _startNewBoundArtifactConversation() {
+  const meta = _boundDiscussMeta();
+  const target = meta && meta.subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(meta.subject) : null;
+  if (!target) return;
+  Promise.resolve(newChat(null, target.ref, { ask: true })).catch((err) => {
+    if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
+  });
+}
+
 /** Called with the subject every time the "Discussing" line is synced — a
  *  conversation opened, created, reset or refreshed. */
 function _syncArtifactDock(subject) {
+  _syncNewArtifactConversationButton(subject);
   if (!_artifactDock) return;
   const bound = _artifactDockAvailable() && subject && subject.kind === "artifact";
   if (!bound) {
@@ -1665,27 +1686,60 @@ function _renderArtifactChatClosed(reason) {
   });
 }
 
-/** `/chat?artifact=<ref>&ask=1`: continue the reader's newest bound
+/** `/chat?artifact=<ref>&ask=1` — where Ask Agnes, and "Discuss in Agnes" on
+ *  an askable artifact, land: continue the reader's newest bound
  *  conversation about the artifact, or start one. A row the server flags
  *  `refused` (its binding no longer holds — every turn would be refused) is
- *  not adopted. Resolves the session id and whether it was created. */
-async function _adoptOrCreateBoundArtifactChat(ref) {
+ *  not adopted. `fresh` skips the adoption (a fold request pre-fills a NEW
+ *  conversation: a started one is never pre-filled over). `version` (the
+ *  `&v=N` Ask Agnes carried from an older version) is docked once the
+ *  conversation is open; the conversation itself follows the head. On a
+ *  backend that cannot bind a conversation (`501`, the frozen DuckDB app
+ *  state) the reader still gets the unbound Discuss conversation. Resolves
+ *  the session id and whether it was created. */
+async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = null } = {}) {
   let rows = [];
-  try {
-    rows = await api(`/api/chat/sessions?profile=artifact-discuss&subject=${encodeURIComponent(ref)}`);
-  } catch (err) {
-    if (err && err.status === 401) throw err;
-    rows = [];
+  if (!fresh) {
+    try {
+      rows = await api(`/api/chat/sessions?profile=artifact-discuss&subject=${encodeURIComponent(ref)}`);
+    } catch (err) {
+      if (err && err.status === 401) throw err;
+      rows = [];
+    }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
+  let result;
   if (row && !row.artifact_chat.refused) {
     if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
     // Opened the way a rail click opens it: the address bar then names it.
     await openSession(row.id);
-    return { sessionId: row.id, created: false };
+    result = { sessionId: row.id, created: false };
+  } else {
+    let sessionId;
+    try {
+      sessionId = await newChat(null, ref, { ask: true });
+    } catch (err) {
+      if (!err || err.status !== 501) throw err;
+      return { sessionId: await newChat(null, ref), created: true };
+    }
+    result = { sessionId, created: true };
   }
-  const sessionId = await newChat(null, ref, { ask: true });
-  return { sessionId, created: true };
+  _dockRequestedVersion(version);
+  return result;
+}
+
+/** Dock the open bound conversation's artifact at `version` (a positive
+ *  integer from `&v=N`); anything else leaves the dock on the subject. */
+function _dockRequestedVersion(version) {
+  if (!Number.isInteger(version) || version < 1) return;
+  const meta = _boundDiscussMeta();
+  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
+  _showBesideChat(Object.assign({}, meta.subject, { version }));
+}
+
+{
+  const newBtn = $("chat-subject-new");
+  if (newBtn) newBtn.addEventListener("click", _startNewBoundArtifactConversation);
 }
 
 if (_artifactDock) {
@@ -4163,6 +4217,22 @@ function _takeArtifactAskFromUrl() {
     return ask === "1";
   } catch (_) {
     return false;
+  }
+}
+
+/** `&v=<n>` next to `?artifact=…&ask=1` — the version Ask Agnes was opened
+ *  from, docked beside the conversation (which itself follows the head).
+ *  A positive integer or null; consumed and stripped like `?artifact=`. */
+function _takeArtifactVersionFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const raw = url.searchParams.get("v");
+    if (raw === null) return null;
+    url.searchParams.delete("v");
+    window.history.replaceState({}, "", url.toString());
+    return /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : null;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -15738,14 +15808,18 @@ if (_recoveredDraftAttachments.length) {
   // comment: the same session, a different pre-filled (never sent) request.
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
+  const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
-      // `/chat?artifact=<ref>&ask=1` (#2983) — continue the reader's newest
-      // bound conversation about the artifact, or start one; only a NEW one
-      // is offered a first question. Plain `?artifact=` is the branch below.
+      // `/chat?artifact=<ref>&ask=1` (#2983) — Ask Agnes, and "Discuss in
+      // Agnes" on an askable artifact (the server adds `ask=1`): continue
+      // the reader's newest bound conversation about the artifact, or start
+      // one; only a NEW one is offered a first question, and a fold request
+      // always gets a new one. Plain `?artifact=` (not askable, or the
+      // DuckDB app-state backend) is the branch below.
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
-      _adoptOrCreateBoundArtifactChat(_artifactId)
+      _adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })
         .then(({ sessionId, created }) => {
           if (created && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
         })

@@ -1636,10 +1636,7 @@
             <button type="button" class="app-user-menu-trigger rail-user" id="userMenuTrigger"
                     aria-label="Account — {{ session.user.name or session.user.email }}{% if session.user.is_admin and 'member' not in dev_preview_on %}, admin{% endif %}"
                     aria-haspopup="menu" aria-expanded="false" aria-controls="userMenuPanel">
-                {# `avatar_initials_only`: a page whose own CSP is `img-src 'self'
-                   data:` (the artifact companion page) would show the OAuth
-                   picture as a broken image; it asks for the initials instead. #}
-                {% if session.user.picture and not avatar_initials_only %}
+                {% if session.user.picture %}
                 <img src="{{ session.user.picture }}" alt="" class="app-avatar-img">
                 {% else %}
                 <span class="app-avatar" aria-hidden="true">{{ (session.user.name or session.user.email)[:2] | upper }}</span>

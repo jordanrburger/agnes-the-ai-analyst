@@ -12,9 +12,9 @@
  * "Technical details" disclosure: the arguments are the truth of what will
  * run; this is a reading aid derived from them plus server-resolved labels.
  *
- * Two consumers, one renderer: /chat (`renderApprovalRequest` in chat.js)
- * and the artifact companion (`approvalCard` in artifact_ask.js), so the
- * same write reads the same way wherever it is asked.
+ * Its consumer is /chat (`renderApprovalRequest` in chat.js) — every
+ * conversation, an artifact conversation included, so the same write reads
+ * the same way wherever it is asked.
  *
  * Safety. Every string from the preview reaches the DOM as a TEXT node —
  * `textContent`, never `innerHTML` — with exactly one exception: the comment

@@ -373,53 +373,6 @@ def _concurrency_cap_http(exc: ConcurrencyCapHit) -> HTTPException:
     )
 
 
-def _companion_binding_for_create(body: CreateSessionBody, user: dict):
-    """What a companion session (``profile=artifact-companion``) may be
-    created with, and the binding it is created with — or the refusal.
-
-    - ``agent_slug`` is refused (400): the session runs as the reader's own
-      DEFAULT agent by construction; the artifact's pin reaches it as
-      instructions only, through the profile, never through ``agent_id``.
-    - Only the interactive web surface (400, B4): a companion's writes are
-      meant to reach a human's approval card, and the unattended-approval
-      path exists for exactly the surfaces refused here.
-    - The context is required (400) and is only ``{artifact_id, version}``
-      (400 ``profile_context_invalid`` for anything else, including a
-      client-sent ``agent_id`` — B8). The rest is derived server-side by
-      ``app.chat.artifact_companion.resolve_for_creation``: ``latest``
-      resolved once, the pin read from the same artifact snapshot, then the
-      ONE validator (404 unreadable → 409 chat off / version unpublished /
-      pin gone). Off the event loop: synchronous artifact + agent reads.
-    """
-    from app.chat.artifact_companion import CompanionRefused, resolve_for_creation
-
-    if body.agent_slug:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "companion_agent_slug_unsupported", "hint": "a companion runs as your default agent"},
-        )
-    if body.surface != Surface.WEB.value:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "companion_surface_unsupported", "hint": body.surface},
-        )
-    if body.profile_context is None:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "profile_context_required", "hint": ARTIFACT_COMPANION_SLUG},
-        )
-    try:
-        return resolve_for_creation(body.profile_context, user)
-    except ValidationError as exc:
-        first = exc.errors()[0] if exc.errors() else {}
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
-        ) from exc
-    except CompanionRefused as refused:
-        raise refused.http() from refused
-
-
 def _artifact_chat_binding_for_create(body: CreateSessionBody, user: dict):
     """What an artifact-bound Discuss conversation (``profile=artifact-
     discuss`` with ``profile_context: {artifact_id, ask: true}``) is created
@@ -482,16 +435,28 @@ async def create_session(
             status_code=400,
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
+    if body.profile == ARTIFACT_COMPANION_SLUG:
+        # Retired (#2983): Ask Agnes is the artifact's conversation in the
+        # chat — `artifact-discuss` with `{artifact_id, ask: true}`. No new
+        # companion session is created; the rows that already exist keep
+        # working under their own gates (and open-in-full-chat). Refused
+        # before anything about the artifact is read, so the answer says
+        # nothing about it.
+        raise HTTPException(
+            status_code=410,
+            detail={
+                "kind": "profile_retired",
+                "hint": "use profile artifact-discuss with profile_context {artifact_id, ask: true}",
+            },
+        )
     context_text: str | None = None
-    companion = None
+    bound = None
     from app.chat.artifact_chat import is_bound_discuss_request
 
-    if body.profile == ARTIFACT_COMPANION_SLUG:
-        companion = await asyncio.to_thread(_companion_binding_for_create, body, user)
-    elif body.profile == ARTIFACT_DISCUSS_SLUG and is_bound_discuss_request(body.profile_context):
+    if body.profile == ARTIFACT_DISCUSS_SLUG and is_bound_discuss_request(body.profile_context):
         # The opt-in (`ask: true`): bound to the artifact's chat settings,
         # stored as the row's binding, never as rendered text.
-        companion = await asyncio.to_thread(_artifact_chat_binding_for_create, body, user)
+        bound = await asyncio.to_thread(_artifact_chat_binding_for_create, body, user)
     elif body.profile_context is not None:
         if body.profile is None or not profile_takes_context(body.profile):
             raise HTTPException(
@@ -520,11 +485,11 @@ async def create_session(
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
-            # The companion's durable binding (0171) — distinct from the
+            # The artifact binding (0171) — distinct from the
             # rendered text above, which is spawn-time only. On the frozen
             # DuckDB app-state backend the facade refuses it with the typed
             # RequiresPostgresBackend (→ 501), so no half-bound row exists.
-            profile_context_json=companion.binding.as_dict() if companion is not None else None,
+            profile_context_json=bound.binding.as_dict() if bound is not None else None,
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
@@ -550,16 +515,14 @@ async def create_session(
         body.profile,
         profile_subject_id(body.profile or "", body.profile_context),
         user,
-        # The companion's line shows the PINNED version, not the head (a
-        # bound Discuss conversation binds none and shows the head).
-        version=companion.binding.version if companion is not None else None,
+        # A bound conversation binds no version: its line shows the head.
     )
     # From the request, not the row: the frozen DuckDB backend drops the
     # `profile` marker, and whether the conversation is bound is decided
     # here, by what was just stored.
     from app.chat.artifact_chat import is_artifact_profile
 
-    artifact_chat = {"bound": companion is not None} if is_artifact_profile(body.profile) else None
+    artifact_chat = {"bound": bound is not None} if is_artifact_profile(body.profile) else None
     return {
         "id": s.id,
         "surface": s.surface.value,

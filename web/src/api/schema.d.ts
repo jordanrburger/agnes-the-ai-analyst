@@ -22946,20 +22946,25 @@ export interface paths {
         };
         /**
          * Artifact Ask Page
-         * @description `/artifacts/{ref}/ask` — the "Ask Agnes" companion page (design
-         *     spec 2026-09-27 §5.7): the artifact framed on the left, a companion chat
-         *     grounded in it docked on the right.
+         * @description `/artifacts/{ref}/ask` — the "Ask Agnes" entry point (#2983).
+         *
+         *     Ask Agnes is the artifact's conversation in the chat, with the document
+         *     docked beside it: an askable artifact answers with a redirect to
+         *     ``/chat?artifact=<ref>&ask=1`` (carrying ``&v=N``), which continues the
+         *     reader's newest conversation about it or starts one. On the frozen
+         *     DuckDB app-state backend, which cannot bind a conversation, it goes to
+         *     the unbound Discuss conversation (``/chat?artifact=<ref>``) instead.
          *
          *     ``ref`` is the artifact's internal id or its share id, resolved and
          *     gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
          *     ``agent_read_level``): a grant, or — by the CURRENT share id only — a
-         *     public link a signed-in person may open on the reader host, so a rotated
-         *     link cuts the companion off with the link. Unreadable is the ordinary
-         *     404 page, never a 403 (the existence non-leak every artifact surface
-         *     keeps). Readable but not askable — the instance switch off, the artifact
-         *     not opted in, or a caller who may not start a chat (a restricted
-         *     principal, a user without the chat grant) — renders a plain refusal
-         *     with the way back, never the chat.
+         *     public link a signed-in person may open on the reader host. Unreadable,
+         *     or a ``v`` that names no published version, is the ordinary 404 page,
+         *     never a 403 and never a redirect (the existence non-leak every artifact
+         *     surface keeps). Readable but not askable — the instance switch off, the
+         *     artifact not opted in, or a caller who may not start a chat (a
+         *     restricted principal, a user without the chat grant) — renders a plain
+         *     refusal with the way back.
          */
         get: operations["artifact_ask_page_artifacts__artifact_id__ask_get"];
         put?: never;

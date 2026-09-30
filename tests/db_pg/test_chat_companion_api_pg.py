@@ -1,8 +1,12 @@
-"""``POST /api/chat/sessions`` with ``profile=artifact-companion`` on the
-Postgres backend — the 201 path: the server-owned binding lands on the row
-(``latest`` resolved once, the pin derived from the same snapshot), the
-response's subject line carries the PINNED version, ``agent_id`` stays the
-reader's default agent (never the pin), and the audit row names the profile.
+"""Artifact conversations on the Postgres backend (#2983).
+
+LEGACY ``artifact-companion`` rows: no new one is created any more (``POST``
+answers a typed 410), but the rows that exist keep working — listed in the
+rail, found by the companion finder by version, copied by
+open-in-full-chat, refused by their own per-turn gate. They are seeded here
+the way the retired route stored them (the validator's server-owned binding,
+the reader's default agent). And the BOUND ``artifact-discuss`` conversation
+that replaced them: its 201 path, the finder by id and share id, the rail.
 
 Built like ``tests/db_pg/test_chat_pg.py::test_session_responses_carry_agent_
 id_on_postgres``: real router, PG-backed repository, no-op provider.
@@ -94,60 +98,59 @@ def api(engine, monkeypatch):
     return {"client": TestClient(app), "repo": repo, "state": state}
 
 
+class _Seeded:
+    """The part of the retired ``POST`` answer these tests read."""
+
+    status_code = 201
+
+    def __init__(self, session_id: str) -> None:
+        self._id = session_id
+        self.text = session_id
+
+    def json(self) -> dict:
+        return {"id": self._id}
+
+
 def _post(api, context):
-    return api["client"].post(
-        "/api/chat/sessions", json={"surface": "web", "profile": "artifact-companion", "profile_context": context}
+    """Seed a LEGACY companion row as the retired create route stored it:
+    the binding the one validator derives (``latest`` resolved once, the pin
+    from the same snapshot), the current reader's default agent."""
+    from app.auth.dependencies import get_current_user
+    from app.chat.artifact_companion import resolve_for_creation
+    from app.chat.types import Surface
+
+    user = api["client"].app.dependency_overrides[get_current_user]()
+    resolution = resolve_for_creation(context, user)
+    row = api["repo"].create_session(
+        user_email=user["email"],
+        surface=Surface.WEB,
+        agent_id=api["state"]["default_agent"],
+        profile="artifact-companion",
+        profile_subject_id=str(context["artifact_id"]),
+        profile_context=resolution.binding.as_dict(),
     )
+    return _Seeded(row.id)
 
 
-def test_a_companion_session_stores_the_server_owned_binding(api):
+def test_a_new_companion_session_is_refused_on_postgres_too(api):
+    resp = api["client"].post(
+        "/api/chat/sessions",
+        json={"surface": "web", "profile": "artifact-companion", "profile_context": {"artifact_id": "shr_cur"}},
+    )
+    assert resp.status_code == 410, resp.text
+    assert resp.json()["detail"]["kind"] == "profile_retired"
+    assert api["repo"].list_sessions(READER["email"], include_profiled=True) == []
+
+
+def test_a_legacy_companion_session_is_listed_in_the_rail(api):
+    """No companion page is left to find it again: the rail is the way back."""
     resp = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-
-    row = api["repo"].get_session(body["id"])
-    assert row.profile == "artifact-companion"
-    assert row.profile_subject_id == "shr_cur"
-    assert row.profile_context == {
-        "artifact_id": "shr_cur",
-        "version": 3,
-        "agent_id": PIN_ID,
-        "pin_fingerprint": PIN_FP,
-    }
-    # The reader's own default agent, never the pin (B1).
-    assert body["agent_id"] == "reader-default-agent" == row.agent_id
-    # The subject line shows the PINNED version, not the head.
-    assert body["subject"]["kind"] == "artifact" and body["subject"]["version"] == 3
-    created = [a for a in api["state"]["audits"] if a["action"] == "chat.session.create"]
-    assert created and created[0]["params"] == {"surface": "web", "profile": "artifact-companion"}
-
-
-def test_an_explicit_version_is_stored_as_given_and_shown(api):
-    resp = _post(api, {"artifact_id": "art1", "version": 2})
-    assert resp.status_code == 201, resp.text
-    row = api["repo"].get_session(resp.json()["id"])
-    assert row.profile_context == {"artifact_id": "art1", "version": 2, "agent_id": PIN_ID, "pin_fingerprint": PIN_FP}
-    assert resp.json()["subject"]["version"] == 2
-
-
-def test_an_unpinned_artifact_stores_an_explicit_null(api):
-    api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
-    resp = _post(api, {"artifact_id": "shr_cur", "version": 1})
-    assert resp.status_code == 201, resp.text
-    assert api["repo"].get_session(resp.json()["id"]).profile_context == {
-        "artifact_id": "shr_cur",
-        "version": 1,
-        "agent_id": None,
-        "pin_fingerprint": None,
-    }
-
-
-def test_a_companion_session_is_absent_from_the_rail(api):
-    resp = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
-    assert resp.status_code == 201, resp.text
     listed = api["client"].get("/api/chat/sessions")
     assert listed.status_code == 200, listed.text
-    assert resp.json()["id"] not in {s["id"] for s in listed.json()}
+    row = next(r for r in listed.json() if r["id"] == resp.json()["id"])
+    # Still said to be about the artifact, pinned to its version.
+    assert row["artifact_chat"]["bound"] is True
+    assert row["profile_context"] == {"version": 3}
 
 
 def test_two_readers_keep_their_own_companion_sessions(api):
@@ -251,9 +254,9 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
         "agent_id": PIN_ID,
     }
     assert [m.content for m in api["repo"].list_messages(companion_id)] == [c for _, c in rows]
-    # The new session is in the rail (a discuss session is), the companion is not.
+    # Both are in the rail: the copy and the legacy companion it came from.
     listed = {s["id"] for s in api["client"].get("/api/chat/sessions").json()}
-    assert new_id in listed and companion_id not in listed
+    assert new_id in listed and companion_id in listed
     audits = [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
     assert len(audits) == 1
     assert audits[0]["resource"] == f"session:{new_id}"
@@ -722,8 +725,7 @@ def test_a_bound_row_the_gate_would_refuse_says_why(api):
 
 
 def test_a_bound_discuss_session_stays_in_the_rail(api):
-    """Unlike a companion, a bound Discuss conversation is an ordinary chat
-    in the rail — the rail exclusion stays the companion's alone."""
+    """A bound Discuss conversation is an ordinary chat in the rail."""
     resp = _post_bound(api)
     assert resp.status_code == 201, resp.text
     rows = api["client"].get("/api/chat/sessions").json()

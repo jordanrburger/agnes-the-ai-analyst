@@ -208,15 +208,9 @@ class ChatSessionPgRepository:
             # nowhere else and stays in the rail (Devin Review, #2736).
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
-            # A companion conversation belongs to the artifact page it was
-            # opened from, never to the rail (spec 2026-09-27 §5.4 / the
-            # PR B addendum, B10) — its own predicate, independent of
-            # RESUMABLE_PROFILES, so the rail cannot become a second
-            # companion surface if that set ever changes.
-            from app.chat.profiles import ARTIFACT_COMPANION_SLUG
-
-            sql += " AND (profile IS NULL OR profile <> :companion)"
-            params["companion"] = ARTIFACT_COMPANION_SLUG
+            # A legacy `artifact-companion` conversation (#2983 retired the
+            # companion page that used to find it again) is listed like any
+            # other chat: the rail is the only way back to it.
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:

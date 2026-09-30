@@ -1,6 +1,6 @@
 /* Suggested questions — the one-click chips an artifact's Editor writes for
- * readers (issue #2983), shared by the Ask Agnes page (js/artifact_ask.js)
- * and the web chat's Discuss conversation (js/chat.js).
+ * readers (issue #2983), shown in the web chat's conversation about the
+ * artifact (js/chat.js).
  *
  *   window.suggestedQuestionChips.render(container, questions, onPick) -> n
  *   window.suggestedQuestionChips.clear(container)
