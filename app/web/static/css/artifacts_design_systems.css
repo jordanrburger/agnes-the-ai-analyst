@@ -1,0 +1,38 @@
+.pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+.pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+.pub-toolbar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.dsg-starter {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 14px 16px; margin-bottom: 20px;
+  background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line);
+  border-radius: var(--radius-lg);
+}
+.dsg-starter__copy { min-width: 0; }
+.dsg-starter__copy h2 { margin: 0 0 3px; font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.dsg-starter__copy p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
+
+.dsg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.dsg-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 16px; background: var(--ds-surface);
+  border: 1px solid var(--ds-border); border-radius: var(--radius-xl);
+  transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+}
+.dsg-card:hover { border-color: color-mix(in srgb, var(--ds-primary) 35%, var(--ds-border)); box-shadow: var(--ds-shadow-sm); }
+.dsg-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.dsg-card__name { margin: 0; font-size: 15px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+.dsg-card__slug { display: inline-block; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); }
+.dsg-card__desc { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ds-text-secondary); }
+.dsg-card__badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.dsg-card__foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-top: auto; padding-top: 10px; border-top: 1px solid var(--ds-border);
+  font-size: 12px; color: var(--ds-text-muted);
+}
+.dsg-card__owner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
+
+.pub-dialog .modal-card { width: min(480px, 94vw); }
+.pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
+.pub-dialog .ds-drawer__field { margin-bottom: 14px; }
+@media (prefers-reduced-motion: reduce) { .dsg-card { transition: none; } }

@@ -81,6 +81,15 @@
       "admin": true,
       "section_tabs": true,
       "stylesheets": ["css/admin_tokens.css"]
+    },
+    {
+      "path": "/artifacts/design-systems",
+      "spa": false,
+      "title": "Design systems",
+      "chrome": "app",
+      "guard": "artifacts",
+      "admin": false,
+      "stylesheets": ["css/artifacts_design_systems.css"]
     }
   ]
 }

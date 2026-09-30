@@ -53,6 +53,7 @@ from app.instance_config import (
 )
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import (
+    _artifacts_enabled,
     _build_context,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
@@ -83,6 +84,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "artifacts": _artifacts_enabled,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 

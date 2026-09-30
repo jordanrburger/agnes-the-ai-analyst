@@ -510,6 +510,12 @@ def _issue_reporting_available() -> bool:
     return bool(switch_value("issue_reports")) and pg
 
 
+def _artifacts_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return bool(artifacts_config().get("enabled"))
+
+
 def _support_tracker_categorizes() -> bool:
     """Whether a report's Category column can ever fill on this instance.
 
@@ -15555,6 +15561,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/design-systems",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/design-systems` — the versioned token/component
