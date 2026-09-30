@@ -104,6 +104,18 @@ dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
 
+### Mentioning people and linking to a comment
+
+Type `@` in a comment or reply on the review page and pick a name to
+**mention** that person. They get an email and a notice in {{ brand }} with a
+link to your comment. You can only mention people who can read that comment:
+if comments are visible to everyone who can open the artifact, that is
+everyone with access; otherwise only Editors and the person who started the
+thread. To bring in someone else, share the artifact with them first.
+
+Every comment and every reply has **Copy link**. The link opens the review
+page on that comment; it does not give anyone access they do not already have.
+
 ### Letting {{ brand }} fold a comment in
 
 An Editor sees **Incorporate into a new version** on every open comment of

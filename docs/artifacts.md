@@ -1407,6 +1407,43 @@ Commenters and Editors; visible to everyone in every case). The built-in
 loop, and the reader host's `/context` (`comments` and `roles` sections) and
 `/llms.txt` describe it to any assistant holding only the link.
 
+### Mentions and comment links
+
+A **mention** names a person in a comment or reply so they hear about it.
+`mentions` (user ids or emails; the browser sends ids) is accepted by
+`POST /api/artifacts/{id}/comments`, `POST .../comments/{thread_id}/replies`,
+the reader host's equivalents, the MCP tools `artifact_comment` and
+`artifact_comment_reply`, and `agnes artifact comment --mention <email>`. The
+body keeps a readable `@Name`; the structured list is what counts, and is
+returned as `mentions: [{user_id, name}]` on threads and replies.
+
+**One rule decides who can be mentioned**
+(`src/artifacts/mentions.py::user_can_read_thread`): an active person who could
+open that thread themselves — the artifact visible to them and, unless
+`comments_visible` is on, an Editor or the thread's author. A new thread is
+judged as if written by its author. The same function filters the `@`
+autocomplete, validates the write (`422 mention_not_allowed` naming the person,
+nothing written) and re-checks at delivery. The sender is never notified of
+their own mention, and there is no "share first" flow. The autocomplete is
+`GET /api/artifacts/{id}/comments/mentionable?q=&thread=` (reader host:
+`GET /p/{share_id}/comments/mentionable`), web UI only.
+
+**Delivery.** The mention rows (`artifact_comment_mentions`, migration `0181`)
+are written in the same transaction as the comment, then one
+`artifact-mention-deliver` job per mention is enqueued under the idempotency
+key `artifact-mention:<id>`. The job drops the mention (settled with
+`last_error = no_access`) if the recipient can no longer read the thread or
+the comment is gone; otherwise it sends an email (sender, artifact title, a
+160-character excerpt, the deep link — SMTP unconfigured is skipped, not a
+failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
+failed email raises and the job retries (5 attempts, 60 s apart); a settled
+row is never sent again. No Slack or Telegram.
+
+**Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
+on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
+reply. Both open the head's review page. Every thread and reply has **Copy
+link**; the created thread and reply carry `url`. A link grants no access.
+
 ## Versions and review
 
 - `POST /api/artifacts` creates the artifact and version 1.

@@ -352,6 +352,29 @@ class ArtifactCommentReply(Base):
     __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
 
 
+class ArtifactCommentMention(Base):
+    __tablename__ = "artifact_comment_mentions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_comment_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    target_id: Mapped[str] = mapped_column(String, nullable=False)
+    mentioned_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    mentioned_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("target_id", "mentioned_user_id", name="uq_artifact_comment_mentions_target_user"),
+        Index("ix_artifact_comment_mentions_thread", "thread_id"),
+    )
+
+
 class ArtifactCounter(Base):
     """Quota counters (§16), one row per (scope, key, time bucket).
 

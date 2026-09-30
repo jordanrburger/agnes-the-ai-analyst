@@ -340,6 +340,21 @@ class TestArtifactCommentsTools:
             "version": 2,
         }
 
+    def test_comment_and_reply_send_mentions(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "pct_3"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_comment("pub1", "hi @Bob", mentions=["bob@example.com"]))
+            assert mock_post.call_args[1]["json"] == {"body": "hi @Bob", "mentions": ["bob@example.com"]}
+            _run(mod.artifact_comment_reply("pub1", "pct_3", "ok @Bob", mentions=["bob@example.com"]))
+            assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/comments/pct_3/replies")
+            assert mock_post.call_args[1]["json"] == {"body": "ok @Bob", "mentions": ["bob@example.com"]}
+            _run(mod.artifact_comment_reply("pub1", "pct_3", "no mention"))
+            assert mock_post.call_args[1]["json"] == {"body": "no mention"}
+
     def test_open_thread_defaults_prefix_suffix_empty(self):
         mod = _import_mod()
 

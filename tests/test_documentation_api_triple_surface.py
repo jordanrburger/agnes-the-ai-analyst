@@ -1161,6 +1161,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/artifacts/{artifact_id}/comments/mentionable": (
+        "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
+        "callers pass the person's email in `mentions` and the server resolves it"
+    ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,

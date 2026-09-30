@@ -1269,7 +1269,14 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
 
 
 def _artifact_comment_payload(
-    *, body: str, quote: str | None, version: int | None, title: str | None, prefix: str, suffix: str
+    *,
+    body: str,
+    quote: str | None,
+    version: int | None,
+    title: str | None,
+    prefix: str,
+    suffix: str,
+    mentions: list[str] | None = None,
 ) -> dict:
     """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
     a passage comment (``selector`` = exact + context); without one the
@@ -1283,6 +1290,8 @@ def _artifact_comment_payload(
         payload["version"] = version
     if title is not None:
         payload["title"] = title
+    if mentions:
+        payload["mentions"] = mentions
     return payload
 
 
@@ -7489,6 +7498,7 @@ def register_foundation_tools(
         title: str | None = None,
         prefix: str = "",
         suffix: str = "",
+        mentions: list[str] | None = None,
     ) -> dict:
         """Comment on an artifact — ONE document comment, or a comment on one quoted passage.
 
@@ -7517,6 +7527,11 @@ def register_foundation_tools(
                              (max 200 characters).
             prefix:         A few dozen characters immediately before the quote.
             suffix:         A few dozen characters immediately after the quote.
+            mentions:       Emails (or user ids) of people to notify. Each
+                             must be able to read the new thread, else the
+                             call fails with ``mention_not_allowed`` naming
+                             them; you are never notified of your own.
+                             Write ``@Name`` in the body too.
 
         Returns the created thread — ``{"id", "kind", "version_number",
         "status": "open", "artifact_title", "url", ...}``. Confirm it to
@@ -7527,7 +7542,7 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         payload = _artifact_comment_payload(
-            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix
+            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix, mentions=mentions
         )
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -8694,7 +8709,9 @@ def register_foundation_tools(
         return await _artifact_call("put", f"/api/artifacts/{_path_segment(artifact_id)}/head", json=body)
 
     @tool(read_only=False, title="Add Artifact Comment Reply")
-    async def artifact_comment_reply(artifact_id: str, thread_id: str, body: str) -> dict:
+    async def artifact_comment_reply(
+        artifact_id: str, thread_id: str, body: str, mentions: list[str] | None = None
+    ) -> dict:
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
@@ -8704,9 +8721,12 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
+            mentions:       Emails (or user ids) of people to notify; each
+                             must be able to read this thread, else the call
+                             fails with ``mention_not_allowed`` naming them.
 
         Returns the created reply, with ``artifact_title`` and ``url`` (the
-        review page opened on the thread) to confirm it by title and link.
+        review page opened on the reply) to confirm it by title and link.
         Mirrors ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
@@ -8714,7 +8734,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}/replies",
-            json={"body": body},
+            json={"body": body, **({"mentions": mentions} if mentions else {})},
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Comment Status")
