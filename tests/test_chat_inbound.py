@@ -955,21 +955,28 @@ class TestCrossGatewayRouting:
 
         async def _run():
             _as_gateway(monkeypatch, "gw-a")
-            chat1, _h1 = await _spawn_owned_session(mgr_a)
-            await mgr_a.send_user_message(chat1, "keep me running")
-            chat2, _h2 = await _spawn_owned_session(mgr_a)
-            await mgr_a.send_user_message(chat2, "keep me running too")
-            # A third, already-turned session that has since gone idle —
-            # cap-exempt, and exactly the state a forwarded resume must
-            # still be checked against. Published explicitly (mirroring what
-            # a real turn's close does via _publish_status) so the
-            # cross-replica status snapshot genuinely says "idle" rather
-            # than leaving the last-published "running" from its own turn.
+            # chat3 first, and turned idle again, BEFORE chat1/chat2 exist:
+            # cap=2 counts a just-created, never-turned session too (the
+            # existing "never turned always counts" rule), so creating all
+            # three at once would hit the cap on the create itself, before
+            # this test ever gets to the forwarded resume it means to check.
             chat3, _h3 = await _spawn_owned_session(mgr_a)
             await mgr_a.send_user_message(chat3, "one turn, then idle")
             live3 = mgr_a._live[chat3]
             live3.turn_in_flight = False
+            # Published explicitly (mirroring what a real turn's close does
+            # via _publish_status) so the cross-replica status snapshot
+            # genuinely says "idle" rather than leaving the last-published
+            # "running" from its own turn.
             publish_session_status("u@x", build_status(live3, outcome="completed"))
+
+            chat1, _h1 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat1, "keep me running")
+            chat2, _h2 = await _spawn_owned_session(mgr_a)
+            await mgr_a.send_user_message(chat2, "keep me running too")
+            # Both cap slots (2) are now held by chat1/chat2; chat3 is idle
+            # and cap-exempt — exactly the state a forwarded resume must
+            # still be checked against.
             assert mgr_a.active_count_for_user("u@x") == 2
 
             _as_gateway(monkeypatch, "gw-b")
