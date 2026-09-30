@@ -1371,3 +1371,154 @@ def test_get_db_state_applier_tick_none_when_missing(seeded_app, monkeypatch):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["applier_last_tick_age_s"] is None
+
+
+def test_get_db_state_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    """A representative GET /state row round-trips through DbStateResponse
+    with the exact same keys and values the untyped handler used to return."""
+    from app.api.db_state import DbStateResponse
+
+    data_dir = seeded_app["env"]["data_dir"]
+    monkeypatch.setattr(
+        "src.db_state_machine._OVERLAY_PATH",
+        data_dir / "state" / "instance.yaml",
+    )
+
+    old_dict = {
+        "backend": "duckdb",
+        "url_redacted": None,
+        "allowed_transitions": ["side_car", "cloud", "duckdb_quack"],
+        "current_job_id": None,
+        "applier_last_tick_age_s": None,
+    }
+    typed = DbStateResponse.model_validate(old_dict)
+    assert typed.model_dump(exclude_unset=True) == old_dict
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.get(
+        "/api/admin/db/state",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == old_dict
+
+
+def test_post_migrate_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    from app.api.db_state import MigrateResponse
+
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "test-pw")
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.post(
+        "/api/admin/db/migrate",
+        json={"target": "side_car"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    old_dict = {"job_id": body["job_id"], "status": "pending"}
+    typed = MigrateResponse.model_validate(old_dict)
+    assert typed.model_dump() == old_dict
+    assert body == old_dict
+
+
+def test_get_job_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    """A representative job row (schema_version 1, terminal success)
+    round-trips through DbJobStatus unchanged."""
+    from app.api.db_state import DbJobStatus
+
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+
+    old_dict = {
+        "schema_version": 1, "job_id": "abc", "status": "success",
+        "source_backend": "duckdb", "target_backend": "side_car",
+        "started_at": "2026-05-27T16:00:00+00:00",
+        "completed_at": "2026-05-27T16:02:00+00:00",
+        "current_step": "flip_backend", "progress_pct": 100,
+        "summary": {"tables_migrated": 28, "rows_total": 1234},
+        "error": None,
+    }
+    typed = DbJobStatus.model_validate(old_dict)
+    assert typed.model_dump(exclude_unset=True) == old_dict
+
+    jobs_dir = data_dir / "state" / "db-jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    (jobs_dir / "abc.json").write_text(json.dumps(old_dict))
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.get(
+        "/api/admin/db/job/abc",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == old_dict
+
+
+def test_get_job_redacts_pinned_ip_url_fields(seeded_app, monkeypatch):
+    """A pending job's *_pinned_ip fields carry the same live credentials
+    as target_url/source_url and must be redacted the same way — closing
+    the gap where GET /job exposed them verbatim during the queued window
+    before the migrator's write_initial() drops them from the file."""
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+
+    jobs_dir = data_dir / "state" / "db-jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_id = "job-pinned-ip-redact"
+    (jobs_dir / f"{job_id}.json").write_text(json.dumps({
+        "job_id": job_id,
+        "status": "pending",
+        "source_backend": "duckdb",
+        "target_backend": "cloud",
+        "target_url": "postgresql+psycopg://agnes:supersecret@cloud.example.com:5432/agnes",
+        "target_url_pinned_ip": "postgresql+psycopg://agnes:supersecret@8.8.8.8:5432/agnes",
+        "queued_at": "2026-05-27T16:00:00+00:00",
+    }))
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.get(
+        f"/api/admin/db/job/{job_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "supersecret" not in body["target_url_pinned_ip"]
+    assert "8.8.8.8" in body["target_url_pinned_ip"]
+
+
+def test_post_cancel_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    from app.api.db_state import CancelResponse
+
+    data_dir = seeded_app["env"]["data_dir"]
+    _patch_state_paths(monkeypatch, data_dir)
+
+    jobs_dir = data_dir / "state" / "db-jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_id = "job-cancel-pin"
+    (jobs_dir / f"{job_id}.json").write_text(json.dumps({
+        "schema_version": 1, "job_id": job_id, "status": "running",
+        "source_backend": "duckdb", "target_backend": "side_car",
+        "started_at": "2026-05-27T16:00:00+00:00", "completed_at": None,
+        "current_step": "data_copy", "progress_pct": 50,
+        "summary": None, "error": None,
+    }))
+
+    old_dict = {"cancelled": True}
+    typed = CancelResponse.model_validate(old_dict)
+    assert typed.model_dump() == old_dict
+
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    resp = client.post(
+        f"/api/admin/db/cancel/{job_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == old_dict

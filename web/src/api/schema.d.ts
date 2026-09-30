@@ -28356,6 +28356,14 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * CancelResponse
+         * @description ``POST /cancel/{job_id}``.
+         */
+        CancelResponse: {
+            /** Cancelled */
+            cancelled: boolean;
+        };
         /** CatalogTableItem */
         CatalogTableItem: {
             /** Description */
@@ -29565,6 +29573,72 @@ export interface components {
         DatasourceSecretBody: {
             /** Value */
             value: string;
+        };
+        /**
+         * DbJobStatus
+         * @description ``GET /job/{job_id}`` — the migration job file on disk, URL fields
+         *     redacted. Optional fields reflect the job's lifecycle stage: a pending
+         *     job carries ``queued_at`` + the ``*_pinned_ip`` fields, a running/
+         *     terminal job (written by the migrator, schema_version 1) carries
+         *     ``started_at``/``summary``/``error``/``table_progress`` instead.
+         *     ``summary`` and ``error`` are genuinely open-ended (the migrator's own
+         *     per-run diagnostics), so they stay ``dict[str, Any]``.
+         */
+        DbJobStatus: {
+            /** Completed At */
+            completed_at?: string | null;
+            /** Current Step */
+            current_step?: string | null;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Job Id */
+            job_id: string;
+            /** Progress Pct */
+            progress_pct?: number | null;
+            /** Queued At */
+            queued_at?: string | null;
+            /** Schema Version */
+            schema_version?: number | null;
+            /** Source Backend */
+            source_backend?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Source Url Pinned Ip */
+            source_url_pinned_ip?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: {
+                [key: string]: unknown;
+            } | null;
+            table_progress?: components["schemas"]["TableProgress"] | null;
+            /** Target Backend */
+            target_backend?: string | null;
+            /** Target Url */
+            target_url?: string | null;
+            /** Target Url Pinned Ip */
+            target_url_pinned_ip?: string | null;
+        };
+        /**
+         * DbStateResponse
+         * @description ``GET /state`` — current backend, allowed transitions, any active
+         *     migration job, and host applier liveness.
+         */
+        DbStateResponse: {
+            /** Allowed Transitions */
+            allowed_transitions: string[];
+            /** Applier Last Tick Age S */
+            applier_last_tick_age_s?: number | null;
+            /** Backend */
+            backend: string;
+            /** Current Job Id */
+            current_job_id?: string | null;
+            /** Url Redacted */
+            url_redacted?: string | null;
         };
         /**
          * DeckPreviewResponse
@@ -31933,6 +32007,16 @@ export interface components {
             cloud_url?: string | null;
             /** Target */
             target: string;
+        };
+        /**
+         * MigrateResponse
+         * @description ``POST /migrate`` — the queued job's id, immediately after write.
+         */
+        MigrateResponse: {
+            /** Job Id */
+            job_id: string;
+            /** Status */
+            status: string;
         };
         /**
          * MiningRunResult
@@ -34710,6 +34794,15 @@ export interface components {
             reason: string;
             /** Rows Visible */
             rows_visible?: number | null;
+        };
+        /** TableProgress */
+        TableProgress: {
+            /** Current Table */
+            current_table: string;
+            /** Tables Done */
+            tables_done: number;
+            /** Tables Total */
+            tables_total: number;
         };
         /** TableQueryRequest */
         TableQueryRequest: {
@@ -41380,9 +41473,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CancelResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -41429,9 +41520,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DbJobStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -41480,9 +41569,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MigrateResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -41527,9 +41614,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DbStateResponse"];
                 };
             };
             /** @description Not authenticated */
