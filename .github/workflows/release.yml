@@ -24,19 +24,27 @@ permissions:
   # rollback-on-smoke-fail job-level permissions below.
   issues: write
 
-# GitHub used to fire BOTH a `create` and a `push` event for a brand-new
-# branch's first commit — without concurrency control both runs would claim
-# distinct CalVer version tags (dev-YYYY.MM.N and dev-YYYY.MM.N+1) and race
-# to push overlapping floating tags (:dev, :dev-<slug>, :dev-<prefix>-latest).
-# That pairing is gone now (see the `decide` job below, which replaces the
-# `create:` trigger + `paths-ignore` combination outright), so this group's
-# remaining job is narrower: deduplicating rapid successive pushes to the
-# SAME branch (e.g. two force-pushes seconds apart), where the older run is
-# genuinely superseded and should be cancelled rather than racing the newer
-# one for CalVer tags.
+# Feature branches: GitHub used to fire BOTH a `create` and a `push` event for
+# a brand-new branch's first commit — without concurrency control both runs
+# would claim distinct CalVer version tags (dev-YYYY.MM.N and dev-YYYY.MM.N+1)
+# and race to push overlapping floating tags (:dev, :dev-<slug>,
+# :dev-<prefix>-latest). That pairing is gone now (see the `decide` job below),
+# so the per-ref group's remaining job is narrower: deduplicating rapid
+# successive pushes to the SAME branch (e.g. two force-pushes seconds apart),
+# where the older run is genuinely superseded and is cancelled rather than
+# racing the newer one for CalVer tags.
+#
+# `main` is different (#2735): every push gets its OWN group (keyed on the
+# commit SHA), so a later merge never cancels an earlier run. An older main
+# run is NOT superseded — by the time a newer merge arrives, `build-and-push`
+# has usually already published `:stable`/`:rapid`, and cancelling the run then
+# kills `smoke-test` while `rollback-on-smoke-fail` evaluates as skipped, so an
+# image reaches every rapid-channel instance without the only automatic gate
+# finishing. The CalVer race the group used to guard is handled by the
+# tag-claim retry loop in the `meta` step, so runs on main may overlap safely.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Cheap gate that replaces the removed `paths-ignore` push filter. GitHub's

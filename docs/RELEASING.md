@@ -757,6 +757,12 @@ that job fails, the `rollback-on-smoke-fail` job calls the reusable
 to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
 
+Each push to `main` runs in its own concurrency group (`release-<sha>`,
+`cancel-in-progress: false`), so a later merge never cancels an earlier run's
+`smoke-test`: a cancelled smoke-test skips `rollback-on-smoke-fail`, which would
+let a published image reach rapid-channel instances without the gate finishing
+(#2735). Feature branches keep one group per ref and cancel superseded runs.
+
 ### `rollback.yml` — reusable + manual rollback
 
 Two entry points:
@@ -795,8 +801,7 @@ Notes:
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
-  cancellation policy) so a subsequent push to `main` won't kill a
-  rollback mid-flight.
+  cancellation policy) so a rollback is never killed mid-flight.
 
 ### `promote-daily.yml` — the daily delivery channel
 
