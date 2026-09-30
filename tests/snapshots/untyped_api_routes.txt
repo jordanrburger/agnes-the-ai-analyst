@@ -517,9 +517,6 @@ PUT /api/admin/sso/config
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
 PUT /api/chat/journey
-PUT /api/chat/sessions/{chat_id}/archived
-PUT /api/chat/sessions/{chat_id}/pin
-PUT /api/chat/sessions/{chat_id}/title
 PUT /api/data-apps/{slug}/secrets
 PUT /api/data-apps/{slug}/tables/{table}
 PUT /api/graph/corrections/{subject_kind}/{subject_id}

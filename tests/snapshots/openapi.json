@@ -21877,6 +21877,25 @@
         "title": "ServingProcess",
         "type": "object"
       },
+      "SessionArchivedResponse": {
+        "description": "``PUT /api/chat/sessions/{chat_id}/archived``: the session's new\nlifecycle state \u2014 the Chats page's Archive/Restore action.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "archived"
+        ],
+        "title": "SessionArchivedResponse",
+        "type": "object"
+      },
       "SessionFileEntry": {
         "properties": {
           "modified_at": {
@@ -22063,6 +22082,44 @@
           "truncated"
         ],
         "title": "SessionFilesResponse",
+        "type": "object"
+      },
+      "SessionPinnedResponse": {
+        "description": "``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "pinned"
+        ],
+        "title": "SessionPinnedResponse",
+        "type": "object"
+      },
+      "SessionRenamedResponse": {
+        "description": "``PUT /api/chat/sessions/{chat_id}/title``: the session's new title.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "SessionRenamedResponse",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -65199,7 +65256,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionArchivedResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66453,7 +66512,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPinnedResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66652,7 +66713,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRenamedResponse"
+                }
               }
             },
             "description": "Successful Response"

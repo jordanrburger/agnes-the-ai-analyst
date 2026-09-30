@@ -33810,6 +33810,17 @@ export interface components {
             /** Supervised */
             supervised: boolean;
         };
+        /**
+         * SessionArchivedResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/archived``: the session's new
+         *     lifecycle state — the Chats page's Archive/Restore action.
+         */
+        SessionArchivedResponse: {
+            /** Archived */
+            archived: boolean;
+            /** Id */
+            id: string;
+        };
         /** SessionFileEntry */
         SessionFileEntry: {
             /** Modified At */
@@ -33879,6 +33890,26 @@ export interface components {
             supported: boolean;
             /** Truncated */
             truncated: boolean;
+        };
+        /**
+         * SessionPinnedResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state.
+         */
+        SessionPinnedResponse: {
+            /** Id */
+            id: string;
+            /** Pinned */
+            pinned: boolean;
+        };
+        /**
+         * SessionRenamedResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/title``: the session's new title.
+         */
+        SessionRenamedResponse: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -60754,7 +60785,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionArchivedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -61555,7 +61586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionPinnedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -61700,7 +61731,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionRenamedResponse"];
                 };
             };
             /** @description Not authenticated */
