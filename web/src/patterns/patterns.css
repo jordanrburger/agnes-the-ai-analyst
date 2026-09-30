@@ -297,6 +297,10 @@
   color: var(--ds-text-muted);
 }
 
+.fbar-exclusive-cards__opt[data-state='on'] .fbar-exclusive-cards__label {
+  color: var(--ds-text-secondary);
+}
+
 /* The plain header is `display: block`, so an `actions` slot stacks under the
    subtitle and inherits no gap from the `.page-header` flex rule. */
 .page-header--plain .page-header__actions {
