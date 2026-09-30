@@ -1102,7 +1102,65 @@ def _load_own_run(agent: dict[str, Any], run_id: str) -> dict[str, Any]:
     return row
 
 
-@router.get("/agents/{slug}/runs")
+class RunFixOut(BaseModel):
+    """The next step for a failed or waiting run — see `src.agent_runs.fix_for`."""
+
+    kind: Literal["section", "retry", "admin", "conversation", "agent"]
+    label: str
+    href: str | None = None
+
+
+class RunUsageOut(BaseModel):
+    input: int | None = None
+    output: int | None = None
+    cache_read: int | None = None
+    cache_creation: int | None = None
+
+
+class AgentRunOut(BaseModel):
+    """Public shape of one run — mirrors :func:`_serialize_run`."""
+
+    id: str
+    agent_id: str
+    trigger_kind: str
+    trigger_ref: str | None = None
+    triggered_by_user_id: str | None = None
+    status: str
+    needs_attention: bool
+    asks_owner: bool = False
+    attention_reason: str | None = None
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    usage: RunUsageOut
+    cost_usd: float | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    acknowledged_at: str | None = None
+    cleared_by: Literal["person", "later_success"] | None = None
+    fix: RunFixOut | None = None
+
+
+class AgentRunListOut(BaseModel):
+    """Body of `GET /api/v1/agents/{slug}/runs` — one page of this agent's runs."""
+
+    data: list[AgentRunOut]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class AgentRunDetailOut(AgentRunOut):
+    """Body of `GET /api/v1/agents/{slug}/runs/{run_id}` — adds the prompt the
+    run was given and its recorded external outcome, neither shown on the list."""
+
+    prompt: str | None = None
+    outcome: dict[str, Any] | None = None
+
+
+@router.get("/agents/{slug}/runs", response_model=AgentRunListOut)
 async def list_agent_runs(
     slug: str,
     status: str | None = None,
@@ -1163,7 +1221,7 @@ async def list_agent_runs(
     }
 
 
-@router.get("/agents/{slug}/runs/{run_id}")
+@router.get("/agents/{slug}/runs/{run_id}", response_model=AgentRunDetailOut)
 async def get_agent_run(
     slug: str,
     run_id: str,
@@ -1179,7 +1237,7 @@ async def get_agent_run(
     return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
-@router.post("/agents/{slug}/runs/{run_id}/acknowledge")
+@router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
 async def acknowledge_agent_run(
     slug: str,
     run_id: str,
@@ -1227,14 +1285,6 @@ class ConnectionIssueOut(BaseModel):
     auth_kind: str | None = None
     kind: str  # expired | not_connected
     href: str
-
-
-class RunFixOut(BaseModel):
-    """The next step for a failed or waiting run — see `src.agent_runs.fix_for`."""
-
-    kind: Literal["section", "retry", "admin", "conversation", "agent"]
-    label: str
-    href: str | None = None
 
 
 class AttentionSummaryOut(BaseModel):
@@ -1362,40 +1412,6 @@ class RunOutcomeRequest(BaseModel):
         if not lowered.startswith(("https://", "http://")):
             raise ValueError("url must be an http(s) URL")
         return value.strip()
-
-
-class RunUsageOut(BaseModel):
-    input: int | None = None
-    output: int | None = None
-    cache_read: int | None = None
-    cache_creation: int | None = None
-
-
-class AgentRunOut(BaseModel):
-    """Public shape of one run — mirrors :func:`_serialize_run`."""
-
-    id: str
-    agent_id: str
-    trigger_kind: str
-    trigger_ref: str | None = None
-    triggered_by_user_id: str | None = None
-    status: str
-    needs_attention: bool
-    asks_owner: bool = False
-    attention_reason: str | None = None
-    summary: str | None = None
-    session_id: str | None = None
-    job_id: str | None = None
-    error_code: str | None = None
-    error_message: str | None = None
-    usage: RunUsageOut
-    cost_usd: float | None = None
-    started_at: str | None = None
-    finished_at: str | None = None
-    duration_ms: int | None = None
-    acknowledged_at: str | None = None
-    cleared_by: Literal["person", "later_success"] | None = None
-    fix: RunFixOut | None = None
 
 
 class RunOutcomeResponse(AgentRunOut):

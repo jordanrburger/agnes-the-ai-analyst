@@ -233,8 +233,6 @@ GET /api/v1/agent-runs/attention
 GET /api/v1/agents
 GET /api/v1/agents/{agent_id}
 GET /api/v1/agents/{agent_id}/memories
-GET /api/v1/agents/{slug}/runs
-GET /api/v1/agents/{slug}/runs/{run_id}
 GET /api/v1/agents/{slug}/schedules
 GET /api/v1/agents/{slug}/usage
 GET /api/v1/agents/{slug}/webhooks
@@ -258,7 +256,6 @@ PATCH /api/data-apps/{slug}
 PATCH /api/me/display-name
 PATCH /api/memory/admin/{item_id}
 PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
-PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
 POST /api/admin/agents/{agent_id}/revoke-tokens
 POST /api/admin/analytics/migrate
 POST /api/admin/bigquery/test-connection
@@ -488,7 +485,6 @@ POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens
 POST /api/v1/agents/{slug}/delegate
 POST /api/v1/agents/{slug}/responses
-POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge
 POST /api/v1/agents/{slug}/schedules
 POST /api/v1/agents/{slug}/sessions
 POST /api/v1/agents/{slug}/webhooks
