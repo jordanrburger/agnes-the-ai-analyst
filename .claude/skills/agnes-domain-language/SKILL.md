@@ -97,6 +97,6 @@ Format: [references/adr-format.md](references/adr-format.md).
 ## Shipping note
 
 `GLOSSARY.md` is a root-level file, so it ships in the Docker image to every
-customer instance. The rule in `CLAUDE.md` → *Customer-specific content stays
-out of what ships* applies: no customer names, instances or brands, even in
+customer instance. The rule in `CONTRIBUTING.md` →
+[Shipped content](../../../CONTRIBUTING.md#shipped-content) applies: no customer names, instances or brands, even in
 examples. Use placeholders such as Acme or Contoso.
