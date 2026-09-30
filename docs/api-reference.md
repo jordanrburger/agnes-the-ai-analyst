@@ -3650,8 +3650,10 @@ read-only; the editor refuses a `retry_interval` that is not a multiple of 60,
 since the scheduler runs on whole minutes). `AGNES_SUPPORT_INTAKE_SECRET` and
 `AGNES_SUPPORT_PUSH_SECRET` resolve from the environment, then the vault (`/api/admin/support-secrets`
 below), and never from `instance.yaml`. All five are read per call, so a
-change needs no restart, with one exception: the scheduler registers the
-`support-sync` retry row, and its cadence, when it starts.
+change needs no restart. The scheduler re-derives its rows every minute, so
+the `support-sync` retry row appears, changes cadence or goes away within about
+a minute of the change (it is dropped only after two consecutive checks find it
+unconfigured, so a brief vault or database error does not unregister it).
 
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
