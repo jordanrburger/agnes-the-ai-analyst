@@ -8,15 +8,64 @@ import pytest
 HOOK = Path("app/initial_workspace_default/.claude/hooks/pre_tool_use.py")
 
 
-def _run(payload: dict) -> tuple[int, dict]:
+def _stdout(raw_stdin: str) -> tuple[int, dict]:
     proc = subprocess.run(
         [sys.executable, str(HOOK)],
-        input=json.dumps(payload),
+        input=raw_stdin,
         capture_output=True,
         text=True,
         timeout=5,
     )
-    return proc.returncode, json.loads(proc.stdout or "{}")
+    return proc.returncode, json.loads(proc.stdout)
+
+
+def _run(payload: dict) -> tuple[int, dict]:
+    rc, out = _stdout(json.dumps(payload))
+    return rc, out.get("hookSpecificOutput", {})
+
+
+def _bash(command: str) -> str:
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+
+
+def test_a_refusal_is_written_in_the_shape_claude_code_honours():
+    rc, out = _stdout(_bash("ls /etc | head -2"))
+    assert rc == 0
+    assert out == {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "Refusing to enumerate outside the working directory.",
+        }
+    }
+
+
+def test_a_confirmation_is_written_in_the_shape_claude_code_honours():
+    rc, out = _stdout(_bash("rm -rf build"))
+    assert rc == 0
+    assert set(out) == {"hookSpecificOutput"}
+    verdict = out["hookSpecificOutput"]
+    assert verdict["hookEventName"] == "PreToolUse"
+    assert verdict["permissionDecision"] == "ask"
+    assert "rm -rf" in verdict["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "raw_stdin",
+    [
+        _bash("ls"),
+        _bash("curl https://api.anthropic.com/v1/health"),
+        json.dumps({"tool_name": "Write", "tool_input": {"file_path": "notes.md", "content": "x"}}),
+        json.dumps({"tool_name": "Bash", "tool_input": {"command": ["rm", "-rf", "build"]}}),
+        json.dumps({"tool_name": "Bash"}),
+        "",
+        "not json",
+    ],
+)
+def test_a_call_the_hook_has_no_opinion_on_gets_no_verdict_at_all(raw_stdin):
+    rc, out = _stdout(raw_stdin)
+    assert rc == 0
+    assert out == {}
 
 
 def test_refuses_rm_against_snapshots():

@@ -920,12 +920,6 @@ class ApprovalGate:
     resolve to allow/deny when the user's ``approval_decision`` frame
     arrives on stdin (or the timeout / a cancel fires — both deny).
 
-    Why here and not in the CLI: under ``permission_mode=
-    "bypassPermissions"`` the CLI executes a file-hook ``ask`` without
-    prompting anyone (verified empirically — the bundled hook's ask rules
-    were silently inert in cloud chat). An SDK-level PreToolUse hook runs
-    in-process, so it CAN block the call while a human answers.
-
     MCP tools take the same round-trip, routed from their own behaviour
     annotations rather than from a per-tool policy rule: a tool the
     file hook does not ``deny`` runs unasked when it is known read-only,
@@ -994,11 +988,6 @@ class ApprovalGate:
             out = json.loads(proc.stdout or "{}")
             if not isinstance(out, dict):
                 return {}
-            # Claude Code allows the verdict either at the top level or
-            # nested under hookSpecificOutput. The bundled hook emits the
-            # flat shape, but an operator override written against the
-            # nested spec shape would otherwise read as "no opinion" and
-            # have its ask/deny rules silently ignored (review on #1145).
             if "permissionDecision" not in out:
                 nested = out.get("hookSpecificOutput")
                 if isinstance(nested, dict) and "permissionDecision" in nested:
@@ -2974,18 +2963,6 @@ async def _real_agent_loop(
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
-    # Question gate (SDK can_use_tool callback). The AskUserQuestion tool's
-    # permission check is unconditionally "ask" — bypassPermissions does NOT
-    # swallow it the way it swallows ordinary tools' prompts, so every
-    # AskUserQuestion call routes to this callback (and with no callback
-    # registered the SDK raises "canUseTool callback is not provided" and the
-    # tool call dies — the pre-gate behavior). Ordinary tools never reach the
-    # callback under bypassPermissions; the passthrough allow below only
-    # covers a hypothetical future unconditional-ask tool, preserving bypass
-    # semantics for it. Registering can_use_tool makes the SDK pass
-    # ``--permission-prompt-tool stdio`` to the CLI, which requires streaming
-    # mode — ClaudeSDKClient always is. Same degrade-not-crash posture as the
-    # hooks probe above for older sandbox-template SDKs.
     _can_use_tool_supported = "can_use_tool" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {})
     if question_gate is not None:
         try:
@@ -3008,10 +2985,6 @@ async def _real_agent_loop(
 
             async def _can_use_tool(tool_name, tool_input, context):
                 if tool_name != "AskUserQuestion":
-                    # Never reached for ordinary tools under bypassPermissions;
-                    # keep bypass semantics if some other unconditional-ask
-                    # tool ever lands here. No updated_input → the SDK echoes
-                    # the original input.
                     return PermissionResultAllow()
                 outcome, answers = await question_gate.ask(tool_input)
                 if outcome == "answered":

@@ -1082,12 +1082,18 @@ def _decide(payload: dict) -> dict:
     return {"permissionDecision": "allow"}
 
 
+def _hook_output(verdict: dict) -> dict:
+    if verdict.get("permissionDecision") not in ("deny", "ask"):
+        return {}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", **verdict}}
+
+
 def main() -> None:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
     except json.JSONDecodeError:
         payload = {}
-    sys.stdout.write(json.dumps(_decide(payload)))
+    sys.stdout.write(json.dumps(_hook_output(_decide(payload))))
     sys.stdout.flush()
 
 
