@@ -141,9 +141,16 @@ def _data_package_exists(package_id: str) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _table_exists(table_id: str) -> bool:
+    from src.repositories import table_registry_repo
+
+    return table_registry_repo().get(table_id) is not None
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
 }
 
 
