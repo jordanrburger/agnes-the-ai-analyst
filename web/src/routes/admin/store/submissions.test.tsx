@@ -1,0 +1,208 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../../api/client'
+import type { Bootstrap } from '../../../bootstrap'
+import { createAppRouter } from '../../../router'
+
+// Rendered at its real route so the recomposed page — hooks plus one
+// <IndexPage> — is exercised exactly as production mounts it (see
+// admin/store/lint.test.tsx for the same pattern). The bootstrap below
+// declares `spa: true` for THIS TEST ONLY, so the router has a screen to
+// render; web/spa-routes.json itself keeps the path `spa: false` in
+// production, since the detail page (/admin/store/submissions/{id}) that a
+// row links to stays Jinja-only.
+const PILOT = '/admin/store/submissions'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+const calls: { method: string; path: string; query: URLSearchParams }[] = []
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  handlers.clear()
+  calls.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    calls.push({ method: req.method, path: url.pathname, query: url.searchParams })
+    const handler = handlers.get(`${req.method} ${url.pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
+    return handler(req)
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const ITEM_ONE = {
+  id: 'sub1',
+  entity_id: 'e1',
+  submitter_id: 'u1',
+  submitter_email: 'ada@example.com',
+  type: 'skill',
+  name: 'weekly-report',
+  version: 'deadbeefcafef00d1234',
+  status: 'pending_llm',
+  inline_checks: null,
+  llm_findings: null,
+  reviewed_by_model: null,
+  override_by: null,
+  override_reason: null,
+  file_size: 2048,
+  bundle_sha256: null,
+  bundle_purged_at: null,
+  created_at: '2026-09-29T10:00:00Z',
+  updated_at: '2026-09-29T10:00:00Z',
+  entity_visibility_status: 'public',
+  entity_version_history: [],
+  entity_version_no: 3,
+  version_no: 3,
+}
+const ITEM_TWO = {
+  ...ITEM_ONE,
+  id: 'sub2',
+  submitter_id: 'u2',
+  submitter_email: 'bob@example.com',
+  name: 'monthly-report__archived__1700000000',
+  status: 'approved',
+  version_no: 1,
+  entity_version_no: 3,
+}
+
+function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
+  handlers.set('GET /api/admin/store/submissions', () =>
+    json({ items: [ITEM_ONE, ITEM_TWO], total: 2, limit: 100, skip: 0 }),
+  )
+  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: PILOT,
+    routes: [{ path: PILOT, spa: true }],
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('StoreSubmissionsPage', () => {
+  it('renders one row per submission with name, status and version', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    const table = screen.getByRole('table')
+    expect(screen.getByText('monthly-report')).toBeInTheDocument() // archive suffix stripped
+    expect(within(table).getByText('In review')).toBeInTheDocument()
+    // "Approved" also labels the status facet's own tab — scope to the table
+    // to check the row, not the filter bar.
+    expect(within(table).getByText('Approved')).toBeInTheDocument()
+    expect(within(table).getByText('v3')).toBeInTheDocument()
+    expect(within(table).getByText('v1')).toBeInTheDocument()
+  })
+
+  it('links to the (Jinja-only) detail page by id', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    expect(screen.getByRole('link', { name: 'weekly-report' })).toHaveAttribute(
+      'href',
+      '/admin/store/submissions/sub1',
+    )
+  })
+
+  it('links out to Store lint', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    expect(screen.getByRole('link', { name: 'Store lint' })).toHaveAttribute(
+      'href',
+      '/admin/store/lint',
+    )
+  })
+
+  it('filters by status via the facet and resets to page 1', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    await userEvent.click(screen.getByRole('tab', { name: 'Approved' }))
+    await waitFor(() => expect(calls.some((c) => c.query.get('status') === 'approved')).toBe(true))
+    const last = calls.at(-1)
+    expect(last?.query.get('skip')).toBe('0')
+  })
+
+  it('filters by name substring', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    await userEvent.type(screen.getByLabelText('Name contains'), 'weekly')
+    await waitFor(() => expect(calls.some((c) => c.query.get('name') === 'weekly')).toBe(true))
+  })
+
+  it('sorts by a newly-clicked column, defaulting to asc (unlike "When")', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    await userEvent.click(screen.getByRole('button', { name: 'Status' }))
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.query.get('sort') === 'status' && c.query.get('order') === 'asc'),
+      ).toBe(true),
+    )
+  })
+
+  it('flips order when the already-active "When" column (the default sort) is clicked', async () => {
+    mount()
+    await screen.findByText('weekly-report')
+    // Default filters sort by created_at desc, so "When" starts active.
+    await userEvent.click(screen.getByRole('button', { name: /^When/ }))
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.query.get('sort') === 'created_at' && c.query.get('order') === 'asc'),
+      ).toBe(true),
+    )
+  })
+
+  it('shows a submitter chip when opened with ?submitter=... and clears it', async () => {
+    const { container } = mount({}, `${PILOT}?submitter=u1`)
+    await screen.findByText('weekly-report')
+    const chip = container.querySelector('.subs-filter-chip')
+    expect(chip).not.toBeNull()
+    expect(within(chip as HTMLElement).getByText('ada@example.com')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '✕ clear' }))
+    await waitFor(() => expect(calls.some((c) => c.query.get('submitter') === null)).toBe(true))
+  })
+
+  it('paginates with Prev/Next and reports "Showing X-Y of Z"', async () => {
+    mount({
+      'GET /api/admin/store/submissions': (req) => {
+        const skip = Number(new URL(req.url).searchParams.get('skip') ?? '0')
+        return json({ items: skip === 0 ? [ITEM_ONE, ITEM_TWO] : [], total: 2, limit: 1, skip })
+      },
+    })
+    await screen.findByText('weekly-report')
+    expect(screen.getByText(/Showing 1–2 of 2/)).toBeInTheDocument()
+  })
+
+  it('shows the empty state when nothing matches', async () => {
+    mount({
+      'GET /api/admin/store/submissions': () => json({ items: [], total: 0, limit: 100, skip: 0 }),
+    })
+    await screen.findByText('No submissions match the current filter.')
+  })
+
+  it('reports a load failure', async () => {
+    mount({
+      'GET /api/admin/store/submissions': () => json({ detail: 'boom' }, 500),
+    })
+    await screen.findByText('Failed to load: boom')
+  })
+})

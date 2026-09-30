@@ -1566,6 +1566,14 @@ export interface paths {
          *     actions (override, retry, delete) hit the JSON admin endpoints under
          *     ``/api/admin/store/submissions``.
          *
+         *     A React build exists for the list view
+         *     (``web/src/routes/admin/store/submissions.tsx``) but its
+         *     ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+         *     is still what answers ``/admin/store/submissions`` in production; the
+         *     ``/_legacy`` mirror above is the pre-flip parity target every other route
+         *     in the manifest already carries (``test_spa_role_parity.py`` forces every
+         *     manifest entry to ``spa: True`` and diffs it against this same handler).
+         *
          *     Filters AND together; URL is bookmarkable. Pagination via ``skip`` /
          *     ``limit`` (default 50, clamped to [1, 200] for the UI page-size
          *     selector).
@@ -33890,6 +33898,87 @@ export interface components {
             visibility_status?: string | null;
         };
         /**
+         * StoreSubmissionAdminItem
+         * @description One ``store_submissions`` row as ``list_for_admin`` returns it today —
+         *     the raw columns plus the entity-lifecycle fields it LEFT JOINs in and the
+         *     ``version_no`` it derives. Typed for the SPA migration of
+         *     ``/admin/store/submissions`` (built at ``spa: false``); no behavior
+         *     change — the route still returns a plain dict, this only describes it
+         *     for OpenAPI/``pnpm gen:api``.
+         */
+        StoreSubmissionAdminItem: {
+            /** Bundle Purged At */
+            bundle_purged_at?: string | null;
+            /** Bundle Sha256 */
+            bundle_sha256?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Entity Id */
+            entity_id?: string | null;
+            /**
+             * Entity Version History
+             * @default []
+             */
+            entity_version_history: {
+                [key: string]: unknown;
+            }[];
+            /** Entity Version No */
+            entity_version_no?: number | null;
+            /** Entity Visibility Status */
+            entity_visibility_status?: string | null;
+            /** File Size */
+            file_size?: number | null;
+            /** Id */
+            id: string;
+            /** Inline Checks */
+            inline_checks?: {
+                [key: string]: unknown;
+            } | null;
+            /** Llm Findings */
+            llm_findings?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Override By */
+            override_by?: string | null;
+            /** Override Reason */
+            override_reason?: string | null;
+            /** Reviewed By Model */
+            reviewed_by_model?: string | null;
+            /** Status */
+            status: string;
+            /** Submitter Email */
+            submitter_email?: string | null;
+            /** Submitter Id */
+            submitter_id: string;
+            /** Type */
+            type: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version?: string | null;
+            /** Version No */
+            version_no?: number | null;
+        };
+        /** StoreSubmissionsListResponse */
+        StoreSubmissionsListResponse: {
+            /** Items */
+            items: components["schemas"]["StoreSubmissionAdminItem"][];
+            /** Limit */
+            limit: number;
+            /** Skip */
+            skip: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * StoredExecutionProfile
          * @description What the owner saved (``agent_execution_profiles``).
          */
@@ -54432,7 +54521,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionsListResponse"];
                 };
             };
             /** @description Not authenticated */

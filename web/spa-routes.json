@@ -64,6 +64,14 @@
       "chrome": "admin",
       "admin": true,
       "stylesheets": ["css/admin_store_lint.css"]
+    },
+    {
+      "path": "/admin/store/submissions",
+      "spa": false,
+      "title": "Submissions",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_submissions.css"]
     }
   ]
 }

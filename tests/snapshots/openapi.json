@@ -22530,6 +22530,249 @@
         "title": "StoreInstallEntry",
         "type": "object"
       },
+      "StoreSubmissionAdminItem": {
+        "description": "One ``store_submissions`` row as ``list_for_admin`` returns it today \u2014\nthe raw columns plus the entity-lifecycle fields it LEFT JOINs in and the\n``version_no`` it derives. Typed for the SPA migration of\n``/admin/store/submissions`` (built at ``spa: false``); no behavior\nchange \u2014 the route still returns a plain dict, this only describes it\nfor OpenAPI/``pnpm gen:api``.",
+        "properties": {
+          "bundle_purged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Purged At"
+          },
+          "bundle_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Sha256"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_version_history": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Entity Version History",
+            "type": "array"
+          },
+          "entity_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Version No"
+          },
+          "entity_visibility_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Visibility Status"
+          },
+          "file_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inline_checks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Checks"
+          },
+          "llm_findings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Findings"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "override_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override By"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "reviewed_by_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By Model"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitter_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitter Email"
+          },
+          "submitter_id": {
+            "title": "Submitter Id",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "id",
+          "submitter_id",
+          "type",
+          "name",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StoreSubmissionAdminItem",
+        "type": "object"
+      },
+      "StoreSubmissionsListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmissionAdminItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "skip": {
+            "title": "Skip",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "skip"
+        ],
+        "title": "StoreSubmissionsListResponse",
+        "type": "object"
+      },
       "StoredExecutionProfile": {
         "description": "What the owner saved (``agent_execution_profiles``).",
         "properties": {
@@ -30317,7 +30560,7 @@
     },
     "/admin/store/submissions": {
       "get": {
-        "description": "Triage page for flea-market guardrail submissions.\n\nLists every submission row newest-first with the inline-check verdicts,\nLLM findings, and override action buttons. Server-side render keeps the\npage accessible without JS for the read-only inspect path; mutating\nactions (override, retry, delete) hit the JSON admin endpoints under\n``/api/admin/store/submissions``.\n\nFilters AND together; URL is bookmarkable. Pagination via ``skip`` /\n``limit`` (default 50, clamped to [1, 200] for the UI page-size\nselector).",
+        "description": "Triage page for flea-market guardrail submissions.\n\nLists every submission row newest-first with the inline-check verdicts,\nLLM findings, and override action buttons. Server-side render keeps the\npage accessible without JS for the read-only inspect path; mutating\nactions (override, retry, delete) hit the JSON admin endpoints under\n``/api/admin/store/submissions``.\n\nA React build exists for the list view\n(``web/src/routes/admin/store/submissions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers ``/admin/store/submissions`` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (``test_spa_role_parity.py`` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\n\nFilters AND together; URL is bookmarkable. Pagination via ``skip`` /\n``limit`` (default 50, clamped to [1, 200] for the UI page-size\nselector).",
         "operationId": "admin_store_submissions_page_admin_store_submissions_get",
         "parameters": [
           {
@@ -55745,7 +55988,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionsListResponse"
+                }
               }
             },
             "description": "Successful Response"

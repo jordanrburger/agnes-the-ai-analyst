@@ -11619,6 +11619,11 @@ def _pending_agent_share_requests_for_admin() -> list:
     return out
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/submissions", response_class=HTMLResponse)
 async def admin_store_submissions_page(
     request: Request,
@@ -11641,6 +11646,14 @@ async def admin_store_submissions_page(
     page accessible without JS for the read-only inspect path; mutating
     actions (override, retry, delete) hit the JSON admin endpoints under
     ``/api/admin/store/submissions``.
+
+    A React build exists for the list view
+    (``web/src/routes/admin/store/submissions.tsx``) but its
+    ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+    is still what answers ``/admin/store/submissions`` in production; the
+    ``/_legacy`` mirror above is the pre-flip parity target every other route
+    in the manifest already carries (``test_spa_role_parity.py`` forces every
+    manifest entry to ``spa: True`` and diffs it against this same handler).
 
     Filters AND together; URL is bookmarkable. Pagination via ``skip`` /
     ``limit`` (default 50, clamped to [1, 200] for the UI page-size

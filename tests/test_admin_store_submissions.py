@@ -4313,3 +4313,68 @@ class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
         ).read_text(encoding="utf-8")
         assert "Override (in quarantine banner)" not in template
         assert "admin review queue" in template
+
+
+class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
+    """The SPA migration of /admin/store/submissions (list page) adds a
+    pydantic ``response_model`` to ``GET /api/admin/store/submissions`` so
+    ``pnpm gen:api`` can generate a typed client — no behavior change. This
+    seeds one row with every optional field populated (inline_checks,
+    llm_findings, file_size, bundle_sha256, an entity JOIN with a real
+    version_history) and asserts the endpoint's real JSON validates against
+    the new model with the actual values intact, not just that some shape
+    happens to parse."""
+
+    def test_full_row_validates_against_the_typed_response_model(self, web_client):
+        from app.api.admin import StoreSubmissionsListResponse
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        u1, _ = _create_user(web_client, "carol@x.com")
+        conn = get_system_db()
+        entities = StoreEntitiesRepository(conn)
+        entity = entities.create(
+            id="ent-full-1",
+            owner_user_id=u1,
+            owner_username="carol",
+            type="skill",
+            name="full-thing",
+            description="d",
+            category=None,
+            version="deadbeef",
+            file_size=123,
+            visibility_status="pending",
+        )
+        subs = StoreSubmissionsRepository(conn)
+        sub_id = subs.create(
+            submitter_id=u1,
+            submitter_email="carol@x.com",
+            type="skill",
+            name="full-thing",
+            version="deadbeef",
+            status="blocked_llm",
+            entity_id=entity["id"],
+            inline_checks={"manifest_ok": True},
+            llm_findings={"verdict": "blocked", "reason": "spam"},
+            file_size=123,
+            bundle_sha256="abc123",
+        )
+        entities.update_history_submission_id(entity["id"], 1, sub_id)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/api/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        body = r.json()
+
+        # The point of this test: the typed model describes today's real
+        # payload, values and all — not merely a shape that happens to parse.
+        parsed = StoreSubmissionsListResponse.model_validate(body)
+        item = next(i for i in parsed.items if i.id == sub_id)
+        assert item.inline_checks == {"manifest_ok": True}
+        assert item.llm_findings == {"verdict": "blocked", "reason": "spam"}
+        assert item.file_size == 123
+        assert item.bundle_sha256 == "abc123"
+        assert item.submitter_email == "carol@x.com"
+        assert item.entity_visibility_status == "pending"
+        assert item.version_no == 1
