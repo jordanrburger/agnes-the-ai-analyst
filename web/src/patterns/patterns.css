@@ -15,6 +15,19 @@
   margin: 14px 0;
 }
 
+/* Below the legacy `.fbar` breakpoint (filter_toolbar.css, 760px) the row
+   wraps: search takes a full line, filters and actions flow beneath it. */
+@media (max-width: 760px) {
+  .index-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .index-toolbar__search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
 /* Passed as `@keboola/design`'s SearchInput's own `className` prop
    (IndexPage.tsx), landing on its root wrapper. The wrapper has no intrinsic
    width, so without this it collapses to content inside `.index-toolbar`'s
@@ -180,31 +193,55 @@
   flex: 0 0 auto;
 }
 
-/* ExclusiveFacetFilter — a persistent tablist, not a menu, so it needs its
-   own small vocabulary rather than `filter_toolbar.css`'s pill/menu chrome
-   (built for a popover). Mirrors the legacy `.sug-tab` pill shape closely
-   enough that the pilot page (`/admin/studio/suggestions`, currently
-   `spa: false`) reads the same once flipped. */
+/* ExclusiveFacetFilter — the legacy segmented control (`.fbar-seg` in
+   filter_toolbar.css, the issue queue's status tabs), restated here because
+   that stylesheet is loaded per page and this pattern must not depend on it.
+   On a narrow screen the options wrap inside the track: a sideways-scrolling
+   track hides the trailing options, and its nowrap min-content width pushed
+   the whole toolbar past a phone's viewport. */
 .fbar-exclusive {
-  display: flex;
-  gap: 8px;
+  flex: 0 1 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
+  border: 1px solid var(--ds-border);
+  border-radius: 10px;
 }
 
 .fbar-exclusive__opt {
-  padding: 4px 14px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-pill);
-  background: var(--ds-surface);
-  color: var(--ds-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  font: inherit;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.fbar-exclusive__opt:hover {
+  color: var(--ds-text-primary);
 }
 
 .fbar-exclusive__opt.is-active {
-  background: var(--ds-primary);
-  color: #fff;
-  border-color: var(--ds-primary);
+  background: var(--ds-surface);
+  color: var(--ds-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-text-primary) 14%, transparent);
+}
+
+.fbar-exclusive__opt:focus-visible {
+  outline: 2px solid var(--ds-primary);
+  outline-offset: 1px;
 }
 
 /* The plain header is `display: block`, so an `actions` slot stacks under the
