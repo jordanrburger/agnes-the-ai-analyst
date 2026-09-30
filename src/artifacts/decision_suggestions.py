@@ -1,14 +1,3 @@
-"""Draft decisions for one version, from the server-side model.
-
-For version N the model reads the diff to the previous live version, the
-version's note and the comment threads that were addressed in N (or dismissed
-on N) and proposes candidate decisions. Nothing is stored: the answer is a
-list of drafts an Editor may save through the ordinary create route, each
-citing the comment threads it came from. Only an Editor may ask, and the
-provider, timeout and unavailable handling are the ones
-:func:`src.artifacts.summaries.suggest_summary` uses.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -72,12 +61,20 @@ def _previous_live(svc: Any, artifact_id: str, number: int) -> int | None:
 
 
 def _relevant_threads(svc: Any, artifact_id: str, number: int) -> list[dict]:
-    chosen = [
-        t
-        for t in svc.comments.list_threads(artifact_id)
-        if t.get("addressed_in_version") == number
-        or (t.get("status") == "dismissed" and t.get("version_number") == number)
+    later = [
+        v["reserved_at"]
+        for v in svc.repo.list_versions(artifact_id)
+        if v["number"] > number and v.get("reserved_at") is not None
     ]
+    next_published = min(later) if later else None
+    chosen = []
+    for thread in svc.comments.list_threads(artifact_id):
+        if thread.get("addressed_in_version") == number:
+            chosen.append(thread)
+        elif thread.get("status") == "dismissed" and thread.get("version_number") == number:
+            dismissed_at = thread.get("status_at")
+            if next_published is None or (dismissed_at is not None and dismissed_at < next_published):
+                chosen.append(thread)
     return chosen[:MAX_THREADS]
 
 

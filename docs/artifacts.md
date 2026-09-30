@@ -1588,7 +1588,7 @@ cannot be edited, cited or superseded; a decision is its own record:
   no account), `decided_at`, an optional `version_number`, the
   `source_thread_ids` of the comments it came from and an optional
   `supersedes_id`. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
-  (migration `0181`, Postgres-only, `ON DELETE CASCADE` from the artifact).
+  (migration `0180`, Postgres-only, `ON DELETE CASCADE` from the artifact).
 - Every reader of the artifact lists and reads decisions; only an Editor
   (`manage` level: owner, Editor, admin) creates, edits, supersedes or deletes
   one. Decisions are metadata, not content: they can be written while the

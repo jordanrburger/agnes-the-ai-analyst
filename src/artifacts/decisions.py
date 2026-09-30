@@ -1,28 +1,10 @@
-"""Artifact decisions — the paper trail of what was decided.
-
-A decision is an artifact-scoped record: a title, a statement and its
-rationale (Markdown), an outcome (``accepted`` / ``rejected`` / ``deferred``),
-who decided and when, optionally the version it belongs to, the comment
-threads it came from and the earlier decision it replaces.
-
-Rules, all enforced here so REST, MCP, the CLI and the page agree:
-
-- every reader of the artifact sees decisions; only an Editor (``manage``
-  level: owner, Editor, admin) creates, edits, supersedes or deletes one;
-- a decision is metadata, not content: it can be written while the artifact
-  is ``final`` and is refused only in the bin;
-- a source thread is shown only to a viewer who may see that thread. The
-  decision text stays visible; an unseen source becomes an "unavailable"
-  marker that does not reveal whether the thread exists;
-- "superseded" is derived from ``supersedes_id`` and never stored.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from typing import Any
 
-from src.artifacts.errors import InsufficientLevel, InvalidContent, NotFound, QuotaExceeded
+from src.artifacts.errors import InsufficientLevel, InvalidContent, InvalidState, NotFound, QuotaExceeded
+from src.repositories.artifact_decisions_pg import SupersedeConflict
 
 DECISION_OUTCOMES = ("accepted", "rejected", "deferred")
 MAX_DECISIONS_PER_ARTIFACT = 500
@@ -68,6 +50,13 @@ def _decided_at(value: Any) -> datetime:
     else:
         raise InvalidContent("decided_at must be an ISO 8601 date or timestamp")
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _already_superseded(replaced_by: str | None = None) -> InvalidState:
+    return InvalidState(
+        "that decision is already superseded",
+        hint=f"it was replaced by {replaced_by}" if replaced_by else "reload and try again",
+    )
 
 
 class Decisions:
@@ -128,11 +117,14 @@ class Decisions:
             "source_thread_ids": self._decision_source_ids(artifact_id, source_thread_ids),
             "supersedes_id": self._decision_supersedes(artifact_id, None, supersedes_id),
         }
-        created = self.repo.create(
-            artifact_id,
-            recorded_by=self.svc._user_id(actor, required=False),
-            **fields,
-        )
+        try:
+            created = self.repo.create(
+                artifact_id,
+                recorded_by=self.svc._user_id(actor, required=False),
+                **fields,
+            )
+        except SupersedeConflict as exc:
+            raise _already_superseded() from exc
         return self._public_decision(
             artifact, created, self._decision_threads(actor, artifact, [created]), self._decision_names([created])
         )
@@ -149,6 +141,11 @@ class Decisions:
             fields["rationale"] = _text("rationale", given["rationale"], limit=MAX_DECISION_TEXT_CHARS)
         if "outcome" in given:
             fields["outcome"] = _outcome(given["outcome"])
+            if fields["outcome"] != "accepted" and current.get("superseded_by_id"):
+                raise InvalidState(
+                    "a superseded decision must stay accepted",
+                    hint=f"delete or edit {current['superseded_by_id']} first",
+                )
         if "decided_by_user_id" in given or "decided_by_name" in given:
             by_user, by_name = self._decided_by(
                 given.get("decided_by_user_id", current.get("decided_by_user_id")),
@@ -165,7 +162,10 @@ class Decisions:
             fields["source_thread_ids"] = self._decision_source_ids(artifact_id, given["source_thread_ids"])
         if "supersedes_id" in given:
             fields["supersedes_id"] = self._decision_supersedes(artifact_id, decision_id, given["supersedes_id"])
-        updated = self.repo.update(artifact_id, decision_id, **fields)
+        try:
+            updated = self.repo.update(artifact_id, decision_id, **fields)
+        except SupersedeConflict as exc:
+            raise _already_superseded() from exc
         if updated is None:
             raise NotFound("no such decision")
         return self._public_decision(
@@ -247,7 +247,7 @@ class Decisions:
             raise InvalidContent("only an accepted decision can be superseded")
         replaced_by = target.get("superseded_by_id")
         if replaced_by and replaced_by != own_id:
-            raise InvalidContent("that decision is already superseded", hint=f"it was replaced by {replaced_by}")
+            raise _already_superseded(replaced_by)
         seen: set[str] = set()
         cursor: dict | None = target
         while cursor is not None and cursor["id"] not in seen:

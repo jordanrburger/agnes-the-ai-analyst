@@ -1,16 +1,3 @@
-"""Artifact decisions — POSTGRES-ONLY repository (A3 ratchet).
-
-PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
-no DuckDB sibling; registered ``PG``-only in
-:data:`src.repositories._REGISTRY`. Schema: migration
-``0180_artifact_decisions``, model ``src.models.artifacts.ArtifactDecision``.
-
-Permission, redaction and validation belong to the service
-(``src/artifacts/decisions.py``); this layer stores and reads rows.
-``superseded_by_id`` is derived on every read from the row that names a
-decision in its ``supersedes_id``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,6 +6,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 from src.artifacts.ids import prefixed
 
@@ -42,6 +30,10 @@ _UPDATABLE = frozenset(
         "supersedes_id",
     }
 )
+
+
+class SupersedeConflict(Exception):
+    pass
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -79,34 +71,44 @@ class ArtifactDecisionsPgRepository:
         recorded_by: str | None,
     ) -> dict[str, Any]:
         decision_id = prefixed("adc")
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
-                    "decided_by_user_id, decided_by_name, decided_at, version_number, source_thread_ids, "
-                    "supersedes_id, recorded_by) VALUES (:id, :artifact_id, :title, :statement, :rationale, "
-                    ":outcome, :decided_by_user_id, :decided_by_name, :decided_at, :version_number, "
-                    "CAST(:source_thread_ids AS jsonb), :supersedes_id, :recorded_by)"
-                ),
-                {
-                    "id": decision_id,
-                    "artifact_id": artifact_id,
-                    "title": title,
-                    "statement": statement,
-                    "rationale": rationale,
-                    "outcome": outcome,
-                    "decided_by_user_id": decided_by_user_id,
-                    "decided_by_name": decided_by_name,
-                    "decided_at": decided_at,
-                    "version_number": version_number,
-                    "source_thread_ids": json.dumps(source_thread_ids),
-                    "supersedes_id": supersedes_id,
-                    "recorded_by": recorded_by,
-                },
-            )
+        params = {
+            "id": decision_id,
+            "artifact_id": artifact_id,
+            "title": title,
+            "statement": statement,
+            "rationale": rationale,
+            "outcome": outcome,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_by_name": decided_by_name,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": json.dumps(source_thread_ids),
+            "supersedes_id": supersedes_id,
+            "recorded_by": recorded_by,
+        }
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
+                        "decided_by_user_id, decided_by_name, decided_at, version_number, source_thread_ids, "
+                        "supersedes_id, recorded_by) VALUES (:id, :artifact_id, :title, :statement, :rationale, "
+                        ":outcome, :decided_by_user_id, :decided_by_name, :decided_at, :version_number, "
+                        "CAST(:source_thread_ids AS jsonb), :supersedes_id, :recorded_by)"
+                    ),
+                    params,
+                )
+        except IntegrityError as exc:
+            raise self._conflict(exc) from exc
         created = self.get(artifact_id, decision_id)
         assert created is not None
         return created
+
+    @staticmethod
+    def _conflict(exc: IntegrityError) -> Exception:
+        if "uq_artifact_decisions_supersedes" in str(exc.orig):
+            return SupersedeConflict()
+        return exc
 
     def get(self, artifact_id: str, decision_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -157,14 +159,17 @@ class ArtifactDecisionsPgRepository:
             else:
                 assignments.append(f"{key} = :{key}")
                 params[key] = value
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    f"UPDATE artifact_decisions SET {', '.join(assignments)}, updated_at = current_timestamp "
-                    "WHERE id = :id AND artifact_id = :artifact_id"
-                ),
-                params,
-            )
+        try:
+            with self._engine.begin() as conn:
+                result = conn.execute(
+                    sa.text(
+                        f"UPDATE artifact_decisions SET {', '.join(assignments)}, updated_at = current_timestamp "
+                        "WHERE id = :id AND artifact_id = :artifact_id"
+                    ),
+                    params,
+                )
+        except IntegrityError as exc:
+            raise self._conflict(exc) from exc
         if result.rowcount == 0:
             return None
         return self.get(artifact_id, decision_id)

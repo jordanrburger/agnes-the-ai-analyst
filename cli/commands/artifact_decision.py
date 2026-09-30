@@ -1,13 +1,3 @@
-"""`agnes artifact decision …` — the decisions recorded on an artifact.
-
-A thin 1:1 wrapper over ``app/api/artifact_decisions.py``. Everyone who can read
-the artifact lists decisions; Editors add, update (including superseding an
-older decision), delete and ask the server-side model for drafts. ``suggest``
-only prints drafts: record the ones you accept with ``add``.
-
-Registered onto ``artifact_app`` at the bottom of ``cli/commands/artifact.py``.
-"""
-
 from __future__ import annotations
 
 import json

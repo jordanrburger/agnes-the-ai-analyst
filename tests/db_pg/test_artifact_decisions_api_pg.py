@@ -1,10 +1,3 @@
-"""Artifact decisions over the main-origin REST API — real Postgres, real gating.
-
-The service rules are pinned in ``tests/db_pg/test_artifact_decisions_pg.py``;
-this covers what the routes add: the read gate, the typed errors, the audit
-rows, the draft-only suggestion endpoint and the typed 501 on DuckDB.
-"""
-
 from __future__ import annotations
 
 import pytest

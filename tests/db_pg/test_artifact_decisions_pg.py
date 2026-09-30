@@ -1,8 +1,6 @@
-"""Artifact decisions — who may write, what a reader sees, supersession,
-private-source redaction and purge, against real Postgres and the real service.
-"""
-
 from __future__ import annotations
+
+from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
@@ -164,7 +162,7 @@ def test_superseding_marks_the_old_one_and_deleting_the_new_one_frees_it(svc):
     assert listed[old["id"]]["superseded"] is True and listed[old["id"]]["superseded_by_id"] == new["id"]
     assert listed[new["id"]]["superseded"] is False and listed[new["id"]]["supersedes_id"] == old["id"]
 
-    with pytest.raises(InvalidContent):
+    with pytest.raises(InvalidState):
         _add(svc, pub, title="Third", supersedes_id=old["id"])
     with pytest.raises(InvalidContent):
         svc.decisions.update_decision(
@@ -248,3 +246,68 @@ def test_purging_the_artifact_drops_its_decisions(svc, pg_engine):
             sa.text("SELECT count(*) FROM artifact_decisions WHERE artifact_id = :id"), {"id": pub["id"]}
         ).scalar_one()
     assert left == 0
+
+
+def test_a_superseded_decision_must_stay_accepted(svc):
+    pub = _artifact(svc)
+    old = _add(svc, pub, title="Economy")
+    new = _add(svc, pub, title="Business", supersedes_id=old["id"])
+    with pytest.raises(InvalidState):
+        svc.decisions.update_decision(actor=_editor(), artifact_id=pub["id"], decision_id=old["id"], outcome="rejected")
+    svc.decisions.delete_decision(actor=_editor(), artifact_id=pub["id"], decision_id=new["id"])
+    freed = svc.decisions.update_decision(
+        actor=_editor(), artifact_id=pub["id"], decision_id=old["id"], outcome="rejected"
+    )
+    assert freed["outcome"] == "rejected"
+
+
+def test_the_database_refuses_two_successors_of_one_decision(svc):
+    from src.repositories.artifact_decisions_pg import SupersedeConflict
+
+    pub = _artifact(svc)
+    old = _add(svc, pub, title="Economy")
+    fields = {
+        "title": "Business",
+        "statement": "",
+        "rationale": "",
+        "outcome": "accepted",
+        "decided_by_user_id": None,
+        "decided_by_name": None,
+        "decided_at": datetime.now(UTC),
+        "version_number": None,
+        "source_thread_ids": [],
+        "supersedes_id": old["id"],
+        "recorded_by": OWNER,
+    }
+    svc.decisions.repo.create(pub["id"], **fields)
+    with pytest.raises(SupersedeConflict):
+        svc.decisions.repo.create(pub["id"], **fields)
+
+
+def _publish(svc, pub, text, base):
+    return svc.submit_version(
+        actor=_editor("owner"),
+        artifact_id=pub["id"],
+        content={"markdown": text},
+        base_version=base,
+        note=None,
+        title=None,
+        design_system_ref=None,
+    )
+
+
+def test_deleting_a_version_clears_it_from_the_decisions_that_cite_it(svc):
+    pub = _artifact(svc)
+    _publish(svc, pub, "# v2", 1)
+    _publish(svc, pub, "# v3", 2)
+    cited = _add(svc, pub, version_number=2)
+    other = _add(svc, pub, title="Other", version_number=3)
+    svc.delete_live_version(actor=_editor("owner"), artifact_id=pub["id"], number=2)
+    assert (
+        svc.decisions.get_decision(actor=_editor(), artifact_id=pub["id"], decision_id=cited["id"])["version_number"]
+        is None
+    )
+    assert (
+        svc.decisions.get_decision(actor=_editor(), artifact_id=pub["id"], decision_id=other["id"])["version_number"]
+        == 3
+    )

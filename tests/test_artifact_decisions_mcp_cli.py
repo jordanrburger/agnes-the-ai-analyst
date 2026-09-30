@@ -1,8 +1,3 @@
-"""MCP tools and CLI commands for artifact decisions — each reaches its REST route.
-
-Server behaviour is covered by ``tests/db_pg/test_artifact_decisions_api_pg.py``.
-"""
-
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch

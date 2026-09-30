@@ -93,6 +93,8 @@
   var suggestVersion = document.getElementById("pd-decision-suggest-version");
   var editing = null;
   var initialDate = "";
+  var presetSources = [];
+  var shownSources = [];
 
   function showErr(message) {
     errBox.textContent = message || "";
@@ -133,6 +135,7 @@
   async function fillSources(selected) {
     fields.sources.replaceChildren();
     fields.sourcesField.hidden = true;
+    shownSources = [];
     var res = await api("GET", base + "/comments");
     if (!res.ok) return;
     var body = await res.json();
@@ -143,6 +146,7 @@
       var box = document.createElement("input");
       box.type = "checkbox";
       box.value = thread.id;
+      shownSources.push(thread.id);
       box.checked = selected.indexOf(thread.id) !== -1;
       label.appendChild(box);
       label.appendChild(el("span", null, commentLabel(thread)));
@@ -152,9 +156,13 @@
   }
 
   function checkedSources() {
-    return Array.prototype.map.call(fields.sources.querySelectorAll("input:checked"), function (box) {
+    var checked = Array.prototype.map.call(fields.sources.querySelectorAll("input:checked"), function (box) {
       return box.value;
     });
+    var kept = presetSources.filter(function (id) {
+      return shownSources.indexOf(id) === -1;
+    });
+    return checked.concat(kept);
   }
 
   function openForm(decision) {
@@ -171,7 +179,8 @@
     fields.statement.value = values.statement || "";
     fields.rationale.value = values.rationale || "";
     fillSupersedes(editing, values.supersedes_id || "");
-    fillSources(values.source_thread_ids || []);
+    presetSources = (values.source_thread_ids || []).slice();
+    fillSources(presetSources);
     form.hidden = false;
     fields.title.focus();
   }
@@ -267,7 +276,7 @@
     }
   });
 
-  function renderDraft(draft) {
+  function renderDraft(draft, version) {
     var item = el("li", "pd-decision pd-decision-draft");
     var head = el("div", "pd-decision__summary");
     head.appendChild(el("span", "pd-decision__title", draft.title));
@@ -285,7 +294,7 @@
     var use = el("button", "btn btn-primary btn-sm", "Use this draft");
     use.type = "button";
     use.addEventListener("click", function () {
-      openForm(draft);
+      openForm(Object.assign({}, draft, { version_number: version }));
       item.remove();
       draftsBox.hidden = !draftsList.children.length;
       form.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -318,7 +327,7 @@
         var body = await res.json();
         draftsList.replaceChildren();
         (body.drafts || []).forEach(function (draft) {
-          draftsList.appendChild(renderDraft(draft));
+          draftsList.appendChild(renderDraft(draft, body.version));
         });
         if (!(body.drafts || []).length) {
           showErr("The model found no decision to propose for v" + number + ".");

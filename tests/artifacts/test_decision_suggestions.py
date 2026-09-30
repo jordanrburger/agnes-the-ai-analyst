@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from src.artifacts.decision_suggestions import MAX_DRAFTS, build_prompt, clamp_drafts
+from datetime import UTC, datetime
+
+from src.artifacts.decision_suggestions import MAX_DRAFTS, _relevant_threads, build_prompt, clamp_drafts
 
 
 def _draft(**over):
@@ -47,3 +49,50 @@ def test_the_prompt_carries_thread_ids_and_fences_the_material():
     prompt = build_prompt("Policy", 2, note="Changed", diff="+Business", document="", threads=[thread])
     assert "[thread pct_1]" in prompt and "<diff>" in prompt and "<resolved_comments>" in prompt
     assert "<document>" not in prompt
+
+
+class _Repo:
+    def __init__(self, versions):
+        self._versions = versions
+
+    def list_versions(self, artifact_id):
+        return self._versions
+
+
+class _Comments:
+    def __init__(self, threads):
+        self._threads = threads
+
+    def list_threads(self, artifact_id):
+        return self._threads
+
+
+class _Svc:
+    def __init__(self, versions, threads):
+        self.repo = _Repo(versions)
+        self.comments = _Comments(threads)
+
+
+def _at(day):
+    return datetime(2026, 9, day, tzinfo=UTC)
+
+
+def _dismissed(tid, version, day):
+    return {"id": tid, "status": "dismissed", "version_number": version, "status_at": _at(day)}
+
+
+def test_a_dismissal_counts_for_a_version_only_if_made_before_the_next_one_was_published():
+    versions = [{"number": 1, "reserved_at": _at(1)}, {"number": 2, "reserved_at": _at(10)}]
+    threads = [
+        _dismissed("early", 1, 5),
+        _dismissed("late", 1, 15),
+        {"id": "addr", "status": "addressed", "version_number": 1, "addressed_in_version": 1, "status_at": _at(20)},
+    ]
+    chosen = _relevant_threads(_Svc(versions, threads), "a", 1)
+    assert [t["id"] for t in chosen] == ["early", "addr"]
+
+
+def test_every_dismissal_on_the_newest_version_counts():
+    versions = [{"number": 1, "reserved_at": _at(1)}]
+    chosen = _relevant_threads(_Svc(versions, [_dismissed("any", 1, 30)]), "a", 1)
+    assert [t["id"] for t in chosen] == ["any"]

@@ -652,7 +652,12 @@ class ArtifactDecision(Base):
     __table_args__ = (
         CheckConstraint("outcome IN ('accepted', 'rejected', 'deferred')", name="ck_artifact_decisions_outcome"),
         Index("ix_artifact_decisions_artifact", "artifact_id", "decided_at"),
-        Index("ix_artifact_decisions_supersedes", "supersedes_id"),
+        Index(
+            "uq_artifact_decisions_supersedes",
+            "supersedes_id",
+            unique=True,
+            postgresql_where=text("supersedes_id IS NOT NULL"),
+        ),
     )
 
 

@@ -13,4 +13,4 @@
   CLI `agnes artifact decision list|add|update|delete|suggest`, MCP
   `artifact_decisions`, `artifact_decision_add`, `artifact_decision_update`,
   `artifact_decision_delete` and `artifact_decision_suggest`. Always on, no
-  switch. Postgres-only (migration `0181`).
+  switch. Postgres-only (migration `0180`).

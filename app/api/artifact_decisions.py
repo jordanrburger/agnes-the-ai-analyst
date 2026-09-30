@@ -1,22 +1,3 @@
-"""Artifact decisions — main-origin REST API.
-
-A decision is the artifact-scoped record of what was decided (see
-``src/artifacts/decisions.py``). Every reader of the artifact lists and reads
-them; only an Editor (``manage`` level) creates, edits, supersedes or deletes
-one, and they stay writable while the artifact is ``final``.
-
-``require_artifact_level("read")`` is the coarse gate (404 for an artifact the
-caller cannot see); the service decides the rest, so a reader who tries to
-write gets ``403 insufficient_level`` with a hint. A comment thread cited as a
-source is shown only to a viewer who may see that thread.
-
-``POST .../versions/{number}/decision-suggestions`` asks the server-side model
-for candidate decisions and stores nothing.
-
-Postgres-only (A3): ``_service()`` resolves the PG-only repositories first, so
-a DuckDB-backed instance answers the typed ``501``.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -215,7 +196,7 @@ def suggest_decisions(number: int, ctx: Any = Depends(_require_read), svc: Any =
     try:
         svc.decisions.require_editor(actor, pub["id"])
         _check_suggest_rate(str(actor["id"]), config["summaries_suggest_per_minute"])
-        return draft(
+        result = draft(
             svc,
             actor=actor,
             artifact_id=pub["id"],
@@ -226,6 +207,13 @@ def suggest_decisions(number: int, ctx: Any = Depends(_require_read), svc: Any =
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.decision.suggest",
+        resource=pub["id"],
+        params={"version": number, "drafts": len(result["drafts"])},
+    )
+    return result
 
 
 __all__ = ["router"]
