@@ -135,7 +135,7 @@ describe('StoreSubmissionsPage', () => {
   it('filters by status via the facet and resets to page 1', async () => {
     mount()
     await screen.findByText('weekly-report')
-    await userEvent.click(screen.getByRole('tab', { name: 'Approved' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
     await waitFor(() => expect(calls.some((c) => c.query.get('status') === 'approved')).toBe(true))
     const last = calls.at(-1)
     expect(last?.query.get('skip')).toBe('0')

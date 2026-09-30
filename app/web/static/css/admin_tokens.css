@@ -500,29 +500,30 @@
    a full line and the counts a full row of it, with sorting beneath. */
 @media (max-width: 760px) {
   .tok-filterbar,
-  .tok-filterbar .tokens-counts {
+  .tok-filterbar .fbar-exclusive-cards {
     flex-basis: 100%;
   }
 }
-.tok-filterbar .tokens-counts {
+.tok-filterbar .fbar-exclusive-cards {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  width: auto;
   margin: 0;
   min-width: 0;
 }
-.tok-filterbar .tokens-counts .count-chip {
+.tok-filterbar .fbar-exclusive-cards__opt {
   padding: 5px 10px;
   gap: 6px;
   white-space: nowrap;
 }
-.tok-filterbar .tokens-counts .count-chip .count-text {
+.tok-filterbar .fbar-exclusive-cards__text {
   flex-direction: row;
   align-items: baseline;
   gap: 5px;
 }
-.tok-filterbar .tokens-counts .count-chip .count-value { font-size: 14px; }
-.tok-filterbar .tokens-counts .count-chip .count-label { margin-top: 0; }
+.tok-filterbar .fbar-exclusive-cards__value { font-size: 14px; }
+.tok-filterbar .fbar-exclusive-cards__label { margin-top: 0; }
 
 /* The sort control is the design-system Select, which styles itself; this
    only keeps its trigger from shrinking to its current label's width. */
