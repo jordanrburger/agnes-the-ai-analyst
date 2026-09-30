@@ -203,6 +203,102 @@
         "title": "AdminActionRequest",
         "type": "object"
       },
+      "AdminChatSession": {
+        "properties": {
+          "crash_count": {
+            "title": "Crash Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_activity": {
+            "title": "Last Activity",
+            "type": "string"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "user_email": {
+            "title": "User Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_email",
+          "state",
+          "pid",
+          "started_at",
+          "last_activity",
+          "crash_count"
+        ],
+        "title": "AdminChatSession",
+        "type": "object"
+      },
+      "AdminChatSessionList": {
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/AdminChatSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "const": "chat_disabled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "title": "AdminChatSessionList",
+        "type": "object"
+      },
+      "AdminChatTailTicket": {
+        "properties": {
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "ws_url"
+        ],
+        "title": "AdminChatTailTicket",
+        "type": "object"
+      },
       "AdminDisableResponse": {
         "description": "Return shape of the enable/disable plugin endpoints.",
         "properties": {
@@ -29074,7 +29170,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChatSessionList"
+                }
               }
             },
             "description": "Successful Response"
@@ -29398,9 +29496,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Tail Ticket Admin Chat  Chat Id  Tail Ticket Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AdminChatTailTicket"
                 }
               }
             },
