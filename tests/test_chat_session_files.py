@@ -271,6 +271,19 @@ def test_list_shows_this_chats_uploads_from_the_pool(
     assert "uploads/other.csv" not in _listed(client)
 
 
+def test_list_shows_the_newest_upload_first(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = _pooled_uploads(session_dir, **{"a-new.pdf": b"today", "z-old.pdf": b"last month"})
+    os.utime(pool / "z-old.pdf", (1_000_000_000, 1_000_000_000))
+    _visible_uploads(monkeypatch, "a-new.pdf", "z-old.pdf")
+
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 200
+    uploads = [f["path"] for f in resp.json()["files"] if f["path"].startswith("uploads/")]
+    assert uploads == ["uploads/a-new.pdf", "uploads/z-old.pdf"]
+
+
 def test_list_cap_keeps_the_newest_uploads(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

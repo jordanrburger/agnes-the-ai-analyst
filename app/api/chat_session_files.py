@@ -967,6 +967,9 @@ def _merge_harvested(live: SessionFilesResponse, harvested: list[dict]) -> Sessi
     room = max(0, _MAX_LIST_FILES - sum(f.path.startswith(_OUTPUTS_PREFIX) for f in live.files))
     dropped = len(extra) > room
     extra = extra[len(extra) - room :] if dropped else extra
+    extra = [f for f in extra if f.path.startswith(_OUTPUTS_PREFIX)] + [
+        f for f in reversed(extra) if not f.path.startswith(_OUTPUTS_PREFIX)
+    ]
     merged = list(live.files) + extra
     merged.sort(key=lambda f: not f.path.startswith(_OUTPUTS_PREFIX))
     truncated = live.truncated or dropped or len(merged) > _MAX_LIST_FILES
