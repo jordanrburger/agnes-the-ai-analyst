@@ -6,7 +6,6 @@ import json
 import os
 import pathlib
 import random
-import shutil
 import subprocess
 import sys
 
@@ -273,26 +272,6 @@ def test_pack_invariants_hold_on_seeded_random_inputs():
             assert packed
 
 
-def test_post_tool_use_adds_the_mirror_notice_for_a_mirrored_file(tmp_path):
-    root = _quality_root(tmp_path)
-    shutil.copy(REPO_ROOT / "scripts" / "frontend_mirror_notice.py", tmp_path / "scripts")
-    (tmp_path / "web").mkdir()
-    mirror = {
-        "path": "/admin/a",
-        "legacy": "/_legacy/admin/a",
-        "flipped": "2026-09-30",
-        "jinja": ["a.py"],
-        "react": ["web/src/routes/admin/a.tsx"],
-        "shared": [],
-    }
-    (tmp_path / "web" / "mirrors.json").write_text(json.dumps({"mirrors": [mirror]}))
-    payload = {"cwd": root, "tool_input": {"command": "*** Update File: a.py\n*** Update File: b.py"}}
-    code, message = codex_hook.post_tool_use(payload, root, _fixed(0))
-    assert code == 0
-    assert message.startswith("`a.py` is the Jinja head of `/admin/a`")
-    assert "b.py" not in message
-
-
 def test_post_tool_use_skips_missing_quality_script(tmp_path):
     root = _quality_root(tmp_path, executable=False)
     runner, calls = _stub({"a.py": 2})
@@ -488,3 +467,27 @@ def test_runs_under_old_system_python(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_post_tool_use_adds_the_frontend_mirror_notice():
+    mirrors = json.loads((REPO_ROOT / "web" / "mirrors.json").read_text())["mirrors"]
+    jinja = mirrors[0]["heads"]["jinja"]
+    payload = {"cwd": str(REPO_ROOT), "tool_input": {"command": f"*** Update File: {jinja}"}}
+    code, message = codex_hook.post_tool_use(payload, str(REPO_ROOT), _fixed(0))
+    assert code == 0
+    assert "frontend-mirror:" in message
+    assert mirrors[0]["legacy_route"] in message
+
+
+def test_post_tool_use_adds_the_mirror_notice_without_a_quality_script(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "frontend_mirror_notice.py").write_text(
+        "def notices_for(path):\n    return ['frontend-mirror: ' + path]\n"
+    )
+    (tmp_path / "page.html").write_text("x")
+    root = _root(tmp_path)
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: page.html"}}
+    assert codex_hook.post_tool_use(payload, root, _fixed(1)) == (
+        0,
+        f"frontend-mirror: {os.path.join(root, 'page.html')}",
+    )

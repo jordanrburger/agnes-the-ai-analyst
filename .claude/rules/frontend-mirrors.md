@@ -1,27 +1,35 @@
 ---
-paths: ["web/src/**", "app/web/templates/**", "app/web/static/**", "web/spa-routes.json", "web/mirrors.json"]
+paths: ["web/**", "app/web/**"]
 ---
 
-# Frontend mirrors
+# Frontend: some pages currently have two heads
 
-A page flipped to `"spa": true` has two heads: the React route and its Jinja
-twin at `/_legacy<path>`, kept until the twin is retired. `web/mirrors.json`
-is the one list of those pairs — which files form each head, and which files
-both heads load. Look a page up there; this rule never lists pages.
+While the React migration runs, a migrated page exists twice — a React page and
+the Jinja twin it came from, at `/_legacy<path>` — and the two share page CSS,
+legacy JS modules and the `:root` token namespace. Changing one head without
+the other is the characteristic defect of this migration.
 
-- **A change to a mirrored page changes both heads in the same change.** A
-  new record field, action or label lands in the template and in the React
-  feature together; the structural-parity gate fails the pair otherwise.
-  Compare the pair before pushing:
-  `pnpm --dir web gates:structure -g '<path> has'`.
-- **A file under `shared` is loaded by both heads.** An edit to it changes the
-  React page and its `/_legacy` twin at once — check both.
-- **A flip adds its entry** (`path`, `legacy`, `flipped`, `jinja`, `react`,
-  `shared`, every route stylesheet under `shared` with a note), and retiring a
-  Jinja twin removes it. `tests/test_frontend_mirrors.py` fails a flipped
-  route with no entry, an entry for a page that is not flipped, or a named
-  file that no longer exists.
+**Which pages, and which files:** `web/mirrors.json`. Do not keep a copy of
+that list here — the registry changes with every flip and this file must not
+grow with it. It lists page-level shared files only; a change to an asset every
+page inherits (design-system tokens, `base_ds.html`, the SPA shell, global JS)
+gets no notice and is verified by running the gates on every page.
 
-After an edit to a registered file, the post-edit hook
-(`scripts/frontend_mirror_notice.py`) names the other head and the compare
-command.
+**You do not have to remember the list.** Editing a file that belongs to a
+mirrored page hands you a `frontend-mirror:` notice naming the twin
+(`scripts/frontend_mirror_notice.py`, a `PostToolUse` hook). When it fires:
+change both heads, or state in the PR body why one side is deliberately
+different.
+
+**Building something new rather than migrating?**
+
+- A brand-new page is React with `"spa": true, "legacy": false` — no Jinja
+  twin, no mirror entry.
+- A feature on a page that has not been migrated stays in Jinja; it does not
+  pull that page's migration forward. If the feature really needs the React
+  head, flip the page in its own PR first, then build on top.
+- Add no new global file under `app/web/static/css/` or `app/web/static/js/`,
+  and type every new endpoint (`response_model`) from its first commit.
+
+Full rules: `docs/frontend-spa.md` → *Building a new feature while the
+migration is running*.

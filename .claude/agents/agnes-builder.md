@@ -55,7 +55,7 @@ PR descriptions and CHANGELOG stay English.
    in docs, PRs and commits.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues.
-8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`.
+8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page with a `web/spa-routes.json` entry is React instead: compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (`web/mirrors.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
 9. **On-prem parity.** The same code runs on the managed cloud fleet and on a
    customer's own infrastructure. Do not add a dependency on a cloud
    provider's own service (Secret Manager, a native GCS/S3/Blob client, a

@@ -11,7 +11,7 @@ first, then load the one playbook matching your task:
 
 - `references/connector.md` — new data-source connector (the `extract.duckdb` contract)
 - `references/endpoint-rbac.md` — new REST endpoint + the correct RBAC gate
-- `references/web-page.md` — new HTML dashboard page (design-system page shell)
+- `references/web-page.md` — new HTML dashboard page (design-system page shell), or a React SPA page (archetypes, mirrors, `legacy: false`)
 - `references/design-system.md` — visual standard for ANY UI work: `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
 - `references/repo-parity.md` — new repository / method with DuckDB↔Postgres parity
 - `references/migration.md` — schema migration on both the DuckDB and Alembic ladders

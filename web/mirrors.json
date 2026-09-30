@@ -1,96 +1,123 @@
 {
+  "$comment": "Pages that currently have TWO heads: a React page and the Jinja twin it was migrated from. One entry per flipped page, added by the PR that flips it and deleted by the PR that deletes the Jinja template, so the file is also the migration's burn-down list. scripts/frontend_mirror_notice.py reads it on every edit; tests/test_frontend_mirrors.py keeps it in step with web/spa-routes.json. A React page that never had a Jinja head does not belong here: its spa-routes.json entry says \"legacy\": false instead.",
   "mirrors": [
     {
-      "path": "/admin/data-packages/{package_id}",
-      "legacy": "/_legacy/admin/data-packages/{package_id}",
-      "flipped": "2026-09-25",
-      "jinja": ["app/web/templates/admin_package_detail.html"],
-      "react": [
-        "web/src/routes/admin/data-packages/$package_id.tsx",
-        "web/src/features/data-package-detail"
-      ],
-      "shared": [
-        {
-          "path": "app/web/static/css/section_card.css",
-          "note": "Section card styles; other Jinja pages load it too."
-        },
-        {
-          "path": "app/web/static/css/admin_package_detail.css",
-          "note": "Page CSS both heads load."
-        }
-      ]
-    },
-    {
-      "path": "/admin/data-packages",
-      "legacy": "/_legacy/admin/data-packages",
-      "flipped": "2026-09-29",
-      "jinja": [
-        "app/web/templates/admin_data_packages.html",
-        "app/web/static/js/filter_toolbar.js"
-      ],
-      "react": [
-        "web/src/routes/admin/data-packages/index.tsx",
-        "web/src/features/data-packages-index"
-      ],
-      "shared": [
-        {
-          "path": "app/web/static/css/filter_toolbar.css",
-          "note": "Filter bar and card grid; other Jinja pages load it too."
-        },
-        {
-          "path": "app/web/static/css/catalog_card.css",
-          "note": "Package card styles; the catalog pages load it too."
-        },
-        {
-          "path": "app/web/static/css/admin_data_packages.css",
-          "note": "Page CSS both heads load."
-        }
-      ]
-    },
-    {
-      "path": "/admin/mcp-sources",
-      "legacy": "/_legacy/admin/mcp-sources",
-      "flipped": "2026-09-29",
-      "jinja": ["app/web/templates/admin_mcp_sources.html"],
-      "react": ["web/src/routes/admin/mcp-sources.tsx", "web/src/features/mcp-sources"],
-      "shared": [
-        {
-          "path": "app/web/static/css/icon_btn.css",
-          "note": "Row icon buttons; other Jinja pages load it too."
-        },
-        {
-          "path": "app/web/static/css/admin_mcp_sources.css",
-          "note": "Page CSS both heads load."
-        }
-      ]
-    },
-    {
-      "path": "/admin/knowledge-digests",
-      "legacy": "/_legacy/admin/knowledge-digests",
+      "route": "/admin/knowledge-digests",
+      "legacy_route": "/_legacy/admin/knowledge-digests",
       "flipped": "2026-09-30",
-      "jinja": ["app/web/templates/admin_knowledge_digests.html"],
-      "react": ["web/src/routes/admin/knowledge-digests.tsx", "web/src/features/knowledge-digests"],
+      "heads": {
+        "jinja": "app/web/templates/admin_knowledge_digests.html",
+        "react": [
+          "web/src/routes/admin/knowledge-digests.tsx",
+          "web/src/features/knowledge-digests/"
+        ]
+      },
       "shared": [
         {
           "path": "app/web/static/css/icon_btn.css",
-          "note": "Row icon buttons; other Jinja pages load it too."
+          "note": "row-action button styling; both heads must emit the same wrapper markup or the buttons stack instead of sitting inline"
         },
         {
           "path": "app/web/static/css/knowledge_digests.css",
-          "note": "Page CSS both heads load."
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        },
+        {
+          "path": "app/web/static/js/table_scroll_cue.js",
+          "note": "binds .data-table-wrap at DOMContentLoaded, before React renders one; IndexBody calls window.AgnesTableScrollCue.scan() on mount, and a table that renders outside IndexBody loses the pinned-column shadow"
         }
       ]
     },
     {
-      "path": "/admin/store/lint",
-      "legacy": "/_legacy/admin/store/lint",
+      "route": "/admin/data-packages/{package_id}",
+      "legacy_route": "/_legacy/admin/data-packages/{package_id}",
+      "flipped": "2026-09-25",
+      "heads": {
+        "jinja": "app/web/templates/admin_package_detail.html",
+        "react": [
+          "web/src/routes/admin/data-packages/$package_id.tsx",
+          "web/src/features/data-package-detail/"
+        ]
+      },
+      "shared": [
+        {
+          "path": "app/web/static/css/section_card.css",
+          "note": "section card chrome both heads render into; a class renamed on one head drops the card frame on that head only"
+        },
+        {
+          "path": "app/web/static/css/admin_package_detail.css",
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        }
+      ]
+    },
+    {
+      "route": "/admin/data-packages",
+      "legacy_route": "/_legacy/admin/data-packages",
+      "flipped": "2026-09-29",
+      "heads": {
+        "jinja": "app/web/templates/admin_data_packages.html",
+        "react": [
+          "web/src/routes/admin/data-packages/index.tsx",
+          "web/src/features/data-packages-index/"
+        ]
+      },
+      "shared": [
+        {
+          "path": "app/web/static/css/filter_toolbar.css",
+          "note": "the .fbar filter toolbar; the React FacetFilter emits the legacy class names so this one stylesheet styles both heads"
+        },
+        {
+          "path": "app/web/static/css/catalog_card.css",
+          "note": "the card grid of the cards view; both heads render the same card markup against it"
+        },
+        {
+          "path": "app/web/static/css/admin_data_packages.css",
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        },
+        {
+          "path": "app/web/static/js/table_scroll_cue.js",
+          "note": "binds .data-table-wrap at DOMContentLoaded, before React renders one; IndexBody calls window.AgnesTableScrollCue.scan() on mount, and a table that renders outside IndexBody loses the pinned-column shadow"
+        }
+      ]
+    },
+    {
+      "route": "/admin/mcp-sources",
+      "legacy_route": "/_legacy/admin/mcp-sources",
+      "flipped": "2026-09-29",
+      "heads": {
+        "jinja": "app/web/templates/admin_mcp_sources.html",
+        "react": ["web/src/routes/admin/mcp-sources.tsx", "web/src/features/mcp-sources/"]
+      },
+      "shared": [
+        {
+          "path": "app/web/static/css/icon_btn.css",
+          "note": "row-action button styling; both heads must emit the same wrapper markup or the buttons stack instead of sitting inline"
+        },
+        {
+          "path": "app/web/static/css/admin_mcp_sources.css",
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        },
+        {
+          "path": "app/web/static/js/table_scroll_cue.js",
+          "note": "binds .data-table-wrap at DOMContentLoaded, before React renders one; IndexBody calls window.AgnesTableScrollCue.scan() on mount, and a table that renders outside IndexBody loses the pinned-column shadow"
+        }
+      ]
+    },
+    {
+      "route": "/admin/store/lint",
+      "legacy_route": "/_legacy/admin/store/lint",
       "flipped": "2026-09-30",
-      "jinja": ["app/web/templates/admin_store_lint.html", "app/web/static/js/admin_store_lint.js"],
-      "react": ["web/src/routes/admin/store/lint.tsx", "web/src/features/store-lint"],
+      "heads": {
+        "jinja": "app/web/templates/admin_store_lint.html",
+        "react": ["web/src/routes/admin/store/lint.tsx", "web/src/features/store-lint/"]
+      },
       "shared": [
         {
           "path": "app/web/static/css/admin_store_lint.css",
-          "note": "Page CSS both heads load."
+          "note": "the page stylesheet both heads link; a selector that stops matching one head's markup silently restyles only the other"
+        },
+        {
+          "path": "app/web/static/js/table_scroll_cue.js",
+          "note": "binds .data-table-wrap at DOMContentLoaded, before React renders one; IndexBody calls window.AgnesTableScrollCue.scan() on mount, and a table that renders outside IndexBody loses the pinned-column shadow"
         }
       ]
     }
