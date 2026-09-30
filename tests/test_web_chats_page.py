@@ -1519,11 +1519,6 @@ class TestArchiveRestoreDelete:
 
 
 class TestMutationResponsesAreTyped:
-    """The three per-session mutation routes this page's row menu calls
-    (`PUT .../pin`, `PUT .../title`, `PUT .../archived`) used to answer a bare,
-    untyped dict — this pins each one's `response_model` to the exact wire
-    shape those routes have always returned, by validating a representative
-    response through the model and diffing the dump against that shape."""
 
     def test_pin_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
         from app.api.chat import SessionPinnedResponse
