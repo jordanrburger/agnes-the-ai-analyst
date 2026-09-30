@@ -1772,6 +1772,7 @@ READ_POSTURE: dict[str, str] = {
     # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
     # above, which carry their own posture.
     "GET /admin/issues": "exempt:ui_support",
+    "GET /_legacy/admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /_legacy/admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
@@ -1798,6 +1799,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
@@ -1807,6 +1809,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",
+    "GET /_legacy/admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
     "GET /admin/users": "exempt:ui_support",
     "GET /admin/users/{user_id}": "exempt:ui_support",
