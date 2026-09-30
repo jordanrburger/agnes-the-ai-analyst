@@ -139,6 +139,98 @@ describe('IndexPage — primary action', () => {
   })
 })
 
+describe('IndexPage — filter slot', () => {
+  it('renders the filter in the toolbar ahead of the trailing group', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        filter={<span>status facet</span>}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    const filter = screen.getByText('status facet')
+    const end = screen.getByRole('button', { name: 'New row' }).closest('.index-toolbar__end')
+    expect(filter.closest('.index-toolbar')).not.toBeNull()
+    expect(end).not.toBeNull()
+    expect(end).not.toContainElement(filter)
+  })
+})
+
+describe('IndexPage — view switch', () => {
+  const cardProps = () => ({
+    ...baseProps({ isPending: false, isError: false, data: ROWS }),
+    cards: { card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'rows-test' },
+  })
+
+  it('offers no switch when the page declares no card', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
+    expect(screen.queryByRole('group', { name: 'View' })).toBeNull()
+  })
+
+  it('starts on the table and switches to one card per row', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(<IndexPage {...cardProps()} />)
+    expect(screen.getByRole('radio', { name: 'Table view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('alpha card').closest('article')).toHaveClass('index-card')
+    expect(screen.getByText('beta card')).toBeInTheDocument()
+    expect(window.localStorage.getItem('agnes.indexView:rows-test')).toBe('cards')
+  })
+
+  it('renders row actions inside each card', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, rowActions: (r: Row) => <button>Open {r.name}</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    const card = screen.getByText('alpha card').closest('article') as HTMLElement
+    expect(within(card).getByRole('button', { name: 'Open alpha' })).toBeInTheDocument()
+  })
+
+  it('keeps the body footer below the cards', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, footer: <button>Next page</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeInTheDocument()
+  })
+
+  it('restores the remembered view on the next mount', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
+    render(<IndexPage {...cardProps()} />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+    window.localStorage.clear()
+  })
+
+  it('shows the state message instead of cards while loading', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
+    render(<IndexPage {...cardProps()} query={{ isPending: true, isError: false }} />)
+    expect(screen.getByText('Loading rows…')).toBeInTheDocument()
+    expect(screen.queryByText('alpha card')).toBeNull()
+    window.localStorage.clear()
+  })
+})
+
 describe('PageHeader', () => {
   it('renders back as a link above the title', () => {
     render(<PageHeader title="Rows" back={{ href: '/admin', label: 'Back to admin' }} />)

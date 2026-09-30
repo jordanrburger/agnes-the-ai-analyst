@@ -76,8 +76,18 @@ entry is still `spa: false` and React ships unflipped.
 
 `IndexPage` has two modes, chosen by its props (a discriminated union):
 
-- **Single list** — `query`, `search?`, `primaryAction?`, `body`. One table
-  under the page header; the pilot `/admin/knowledge-digests` is the example.
+- **Single list** — `query`, `search?`, `filter?`, `primaryAction?`,
+  `cards?`, `body`. One table under the page header; the pilot
+  `/admin/knowledge-digests` is the example. The toolbar reads search, then
+  `filter` (e.g. an `ExclusiveFacetFilter`), then a right-aligned group
+  holding the view switch and the primary action — the legacy toolbars'
+  `space-between` layout. `cards` (`{ card: (row) => ReactNode,
+  storageKey? }`) adds a table/cards icon toggle (the design system's
+  `ToggleGroup`): in cards mode each row becomes a card in a fluid grid (`auto-fill`, 360px minimum track) with
+  `body.rowActions` in its footer, and the loading/empty/failed states render
+  as a plain message. The choice is kept per viewer in `localStorage` under
+  `agnes.indexView:<storageKey>` when a key is given. `/admin/studio/
+  suggestions` is the example.
 - **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
   `query`/`body`. Use it when one index inventories **more than one kind of
   row** (packages and memory domains on one page). Elements rather than an
@@ -109,9 +119,21 @@ closing the menu. The menu's height is clamped to the room below its button, so
 Clear/Done stay on screen, and the Filter button takes `is-active` while any
 facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
 
-`Facet` models the legacy toolbar's basic multi-select only. Its exclusive,
-default-selection, search-spanning and toggle modes are not there yet; the
-first page that needs one adds it to `web/src/patterns/` as a pattern change.
+`Facet` models the legacy toolbar's basic multi-select only. Its
+search-spanning and toggle modes are not there yet; the first page that needs
+one adds it to `web/src/patterns/` as a pattern change.
+
+An **exclusive** facet — single-choice, always one value selected, no way to
+clear it, modeled on the ARIA APG automatic-activation Tabs pattern rather
+than the multi-select menu above — is `ExclusiveFacet`/`ExclusiveFacetFilter`
+in `web/src/patterns/facets.ts` / `FacetFilter.tsx`. It renders a `tablist` of
+status tabs (roving `tabIndex`, arrow-key + Home/End navigation), takes an
+optional `controls` prop to point a shared `aria-controls` at a single
+tabpanel-like target and is safe to omit when the page has nothing single to
+point at (e.g. an `IndexBody` table, which exposes no `id` to attach to). Its
+pilot, `/admin/studio/suggestions`, is built and tested as
+`web/src/routes/admin/studio/suggestions.tsx` but ships `spa: false`: the
+legacy Jinja page keeps serving that path until a follow-up flips it.
 
 When search or facets match nothing, the body's `messages.nothingFound` fills
 a row inside the table by default. Pass `nothingFound` instead to keep the

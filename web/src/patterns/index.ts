@@ -5,17 +5,32 @@ export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage'] as const
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
 export {
+  ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
   useFacetMenu,
+  type ExclusiveFacetFilterProps,
   type FacetChipsProps,
   type FacetFilterProps,
   type FacetMenu,
 } from './FacetFilter'
-export { countText, type Facet, type FacetSelection } from './facets'
-export { IndexBody, type ActionsColumn, type Column, type IndexBodyProps } from './IndexBody'
+export {
+  countText,
+  type ExclusiveFacet,
+  type ExclusiveFacetOption,
+  type Facet,
+  type FacetSelection,
+} from './facets'
+export {
+  IndexBody,
+  type ActionsColumn,
+  type Column,
+  type IndexBodyProps,
+  type IndexView,
+} from './IndexBody'
 export {
   IndexPage,
+  type IndexCards,
   type IndexPageProps,
   type IndexPageSections,
   type IndexPageSingle,

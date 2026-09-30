@@ -6120,6 +6120,104 @@
         "title": "AuditEventsUploadRequest",
         "type": "object"
       },
+      "AuthoringSuggestion": {
+        "description": "``AuthoringSuggestionsRepository._row_to_dict``'s shape, exactly \u2014 the\n``response_model`` for the admin moderation queue's list endpoint, which\nis what the React pilot (``/admin/studio/suggestions``) renders rows\nfrom. ``payload`` stays ``Dict[str, Any]`` because it is a domain-defined\ncreate body (data-package / mcp / marketplace / corporate-memory), never\na fixed shape \u2014 the moderation UI renders it as opaque JSON either way.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Resource Id"
+          },
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "payload",
+          "status"
+        ],
+        "title": "AuthoringSuggestion",
+        "type": "object"
+      },
       "BannerResponse": {
         "properties": {
           "content": {
@@ -16198,6 +16296,38 @@
         "title": "MigrateRequest",
         "type": "object"
       },
+      "MiningRunResult": {
+        "description": "``run_mining``'s return shape \u2014 what the admin moderation queue's\n\"Run memory mining\" action (``/admin/studio/suggestions``) reports in\nits toast: how many candidates were created vs. skipped, and why.",
+        "properties": {
+          "authors": {
+            "title": "Authors",
+            "type": "integer"
+          },
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "skipped_existing": {
+            "title": "Skipped Existing",
+            "type": "integer"
+          },
+          "skipped_pii": {
+            "title": "Skipped Pii",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "skipped_pii",
+          "skipped_existing",
+          "authors"
+        ],
+        "title": "MiningRunResult",
+        "type": "object"
+      },
       "MoveFileBody": {
         "properties": {
           "target_collection_id": {
@@ -19388,6 +19518,36 @@
           }
         },
         "title": "ResolveRequest",
+        "type": "object"
+      },
+      "ResolveResult": {
+        "description": "``approve_suggestion``/``_resolve``'s shared return shape.",
+        "properties": {
+          "created_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Resource Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ResolveResult",
         "type": "object"
       },
       "RestartAck": {
@@ -30142,7 +30302,7 @@
     },
     "/admin/studio/suggestions": {
       "get": {
-        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher.",
+        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher. A React build exists for this\npage (``web/src/routes/admin/studio/suggestions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers `/admin/studio/suggestions` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"studio\"]`, `app/web/spa.py`) rather than `RedirectResponse`'s\n307 default, so the two twins' status codes agree.",
         "operationId": "studio_suggestions_admin_admin_studio_suggestions_get",
         "parameters": [
           {
@@ -33202,7 +33362,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuthoringSuggestion"
+                  },
+                  "title": "Response List Suggestions Api Admin Authoring Suggestions Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -33274,7 +33440,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -33346,7 +33514,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -40383,9 +40553,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Mining Api Admin Memory Mining Run Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MiningRunResult"
                 }
               }
             },

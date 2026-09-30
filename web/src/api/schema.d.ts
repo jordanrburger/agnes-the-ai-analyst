@@ -1628,7 +1628,16 @@ export interface paths {
          * @description Admin moderation queue for authoring-studio suggestions.
          *
          *     Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-         *     path wins over the dynamic domain matcher.
+         *     path wins over the dynamic domain matcher. A React build exists for this
+         *     page (``web/src/routes/admin/studio/suggestions.tsx``) but its
+         *     ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+         *     is still what answers `/admin/studio/suggestions` in production; the
+         *     ``/_legacy`` mirror above is the pre-flip parity target every other route
+         *     in the manifest already carries (`test_spa_role_parity.py` forces every
+         *     manifest entry to ``spa: True`` and diffs it against this same handler).
+         *     Redirect is an explicit 302, matching the SPA shell's own guard
+         *     (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
+         *     307 default, so the two twins' status codes agree.
          */
         get: operations["studio_suggestions_admin_admin_studio_suggestions_get"];
         put?: never;
@@ -27466,6 +27475,39 @@ export interface components {
             /** Events */
             events: components["schemas"]["AuditEventIn"][];
         };
+        /**
+         * AuthoringSuggestion
+         * @description ``AuthoringSuggestionsRepository._row_to_dict``'s shape, exactly — the
+         *     ``response_model`` for the admin moderation queue's list endpoint, which
+         *     is what the React pilot (``/admin/studio/suggestions``) renders rows
+         *     from. ``payload`` stays ``Dict[str, Any]`` because it is a domain-defined
+         *     create body (data-package / mcp / marketplace / corporate-memory), never
+         *     a fixed shape — the moderation UI renders it as opaque JSON either way.
+         */
+        AuthoringSuggestion: {
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Created Resource Id */
+            created_resource_id?: string | null;
+            /** Domain */
+            domain: string;
+            /** Id */
+            id: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Status */
+            status: string;
+        };
         /** BannerResponse */
         BannerResponse: {
             /** Content */
@@ -31399,6 +31441,22 @@ export interface components {
             /** Target */
             target: string;
         };
+        /**
+         * MiningRunResult
+         * @description ``run_mining``'s return shape — what the admin moderation queue's
+         *     "Run memory mining" action (``/admin/studio/suggestions``) reports in
+         *     its toast: how many candidates were created vs. skipped, and why.
+         */
+        MiningRunResult: {
+            /** Authors */
+            authors: number;
+            /** Created */
+            created: string[];
+            /** Skipped Existing */
+            skipped_existing: number;
+            /** Skipped Pii */
+            skipped_pii: number;
+        };
         /** MoveFileBody */
         MoveFileBody: {
             /** Target Collection Id */
@@ -32700,6 +32758,18 @@ export interface components {
             note?: string | null;
             /** Slug */
             slug?: string | null;
+        };
+        /**
+         * ResolveResult
+         * @description ``approve_suggestion``/``_resolve``'s shared return shape.
+         */
+        ResolveResult: {
+            /** Created Resource Id */
+            created_resource_id?: string | null;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
         };
         /** RestartAck */
         RestartAck: {
@@ -39052,7 +39122,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AuthoringSuggestion"][];
                 };
             };
             /** @description Not authenticated */
@@ -39103,7 +39173,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResolveResult"];
                 };
             };
             /** @description Not authenticated */
@@ -39154,7 +39224,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResolveResult"];
                 };
             };
             /** @description Not authenticated */
@@ -44237,9 +44307,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MiningRunResult"];
                 };
             };
             /** @description Not authenticated */

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
+import {
+  appliedCount,
+  chipValues,
+  facetOptions,
+  type ExclusiveFacet,
+  type Facet,
+  type FacetSelection,
+} from './facets'
 
 export interface FacetMenu {
   open: boolean
@@ -427,6 +434,120 @@ export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChip
       <button type="button" className="fbar-chips__clear" onClick={() => onChange({})}>
         Clear all
       </button>
+    </div>
+  )
+}
+
+export interface ExclusiveFacetFilterProps {
+  facet: ExclusiveFacet
+  value: string
+  onChange: (next: string) => void
+  /** The single element this control's options describe — `aria-controls`
+      on every option, as the legacy `.sug-tab` toolbar's `aria-controls`
+      names one shared `#sug-list` for all three tabs
+      (`admin_studio_suggestions.html`). Omit it for a facet with nothing
+      single to point at. */
+  controls?: string
+}
+
+/**
+ * A single-choice facet, exactly one option selected at all times — the
+ * "exclusive, default-selected" mode `facets.ts`'s header comment calls
+ * out as not yet modelled. Its semantics are derived from the legacy
+ * moderation queue's own status toolbar (`app/web/templates/
+ * admin_studio_suggestions.html` + `studio_suggestions.js`), which is
+ * three `role="tab"` buttons in one `role="tablist"`, `aria-selected`
+ * toggled on click, no clear affordance at all (there is no "no status"
+ * view) and one default (`pending`) selected on load. That is a valid,
+ * if less common, ARIA Tabs shape — several tabs sharing ONE `tabpanel`
+ * whose content swaps rather than one tabpanel per tab — so this
+ * component keeps the tablist/tab roles and adds what the legacy
+ * `<button>`s left to the browser's default tab order: roving
+ * `tabIndex` (only the selected option is tabbable) and arrow-key
+ * navigation (Left/Up and Right/Down move and select the neighbour,
+ * Home/End jump to the first/last option), per the WAI-ARIA APG's
+ * automatic-activation Tabs pattern. There is deliberately no menu, no
+ * popover and no chip: every option is always visible, so "cannot be
+ * cleared to none" holds by construction — there is nothing that removes
+ * an option's selected state, only another option's click or keypress
+ * that replaces it.
+ */
+export function ExclusiveFacetFilter({
+  facet,
+  value,
+  onChange,
+  controls,
+}: ExclusiveFacetFilterProps) {
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
+  // An unset or stale `value` (a restored choice whose option is gone) still
+  // shows one selected, tabbable option: the facet's default, else the first.
+  // The fallback is reported back through `onChange`, so a parent that loads
+  // rows by `value` loads the option the tab shows, not the stale one.
+  const has = (v: string) => facet.options.some((o) => o.value === v)
+  const current = has(value)
+    ? value
+    : has(facet.defaultValue)
+      ? facet.defaultValue
+      : facet.options[0]?.value
+  useEffect(() => {
+    if (current !== undefined && current !== value) onChange(current)
+  }, [current, value, onChange])
+
+  const selectAt = (index: number) => {
+    const n = facet.options.length
+    const i = ((index % n) + n) % n
+    const option = facet.options[i]
+    if (!option) return
+    onChange(option.value)
+    optionRefs.current[i]?.focus()
+  }
+
+  return (
+    <div className="fbar-exclusive" role="tablist" aria-label={facet.label}>
+      {facet.options.map((o, i) => {
+        const selected = o.value === current
+        return (
+          <button
+            key={o.value}
+            ref={(el) => {
+              optionRefs.current[i] = el
+            }}
+            type="button"
+            role="tab"
+            className={selected ? 'fbar-exclusive__opt is-active' : 'fbar-exclusive__opt'}
+            aria-selected={selected}
+            aria-controls={controls}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(o.value)}
+            onKeyDown={(e) => {
+              switch (e.key) {
+                case 'ArrowRight':
+                case 'ArrowDown':
+                  e.preventDefault()
+                  selectAt(i + 1)
+                  break
+                case 'ArrowLeft':
+                case 'ArrowUp':
+                  e.preventDefault()
+                  selectAt(i - 1)
+                  break
+                case 'Home':
+                  e.preventDefault()
+                  selectAt(0)
+                  break
+                case 'End':
+                  e.preventDefault()
+                  selectAt(facet.options.length - 1)
+                  break
+                default:
+                  break
+              }
+            }}
+          >
+            {o.label}
+          </button>
+        )
+      })}
     </div>
   )
 }
