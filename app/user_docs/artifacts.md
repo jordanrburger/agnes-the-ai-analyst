@@ -140,6 +140,31 @@ When the document is agreed, set its lifecycle to **Final**: readers see a
 Final badge and new comments are no longer accepted. **Draft** is for work
 in progress.
 
+## Decisions
+
+Comments say what people think; **decisions** record what was decided. Open
+the **Decisions** card on the artifact's page to see them, newest first: each
+has an outcome (accepted, rejected or deferred), who decided and when, the
+version it belongs to and, when an Editor linked them, the comments it came
+from. Expand a row for the full statement and rationale. Everyone who can
+open the artifact sees decisions.
+
+An Editor records them with **Record a decision**, edits or deletes them in
+the expanded row, and can do so even after the artifact is Final, because a
+decision is a record beside the document and never changes it. To replace an
+earlier accepted decision, record the new one and pick the old one under
+*Replaces*: the old one stays on the page, marked **superseded**.
+
+A decision can cite the comments it came from. If you cannot see one of those
+comments (comments are private to their authors on some artifacts), the
+decision itself is still readable and that source shows as unavailable.
+
+**Suggest from a version** asks {{ brand }} to draft decisions from what
+changed in a version, its note and the comments resolved in it. The drafts are
+only suggestions: nothing is saved until an Editor chooses **Use this draft**,
+adjusts it and saves. The button is greyed out when the instance has no
+server-side model configured.
+
 ## Live data
 
 An artifact can include named queries that run against the data in
@@ -243,13 +268,20 @@ can read there instead. The pane has its own **Select** control:
 - **What a chip shows** is exactly what will go with your question: the
   text (an excerpt, with **Show all** when it is long), the chart's series
   and value when you picked one, and the name of each data query the
-  element is bound to. A chart pick carries the chart's series, label and
-  value and its bound data — not a picture of the chart. The numbers
+  element is bound to, plus a thumbnail of each chart picture that goes
+  with it. The numbers
   {{ brand }} answers from are the live data the page shows — always the
   artifact's current version's data, read on the server. When you are
   looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
   version from the document text.
+- **Chart pictures.** When you pick a chart drawn on a canvas (Chart.js,
+  ECharts), or drag a box over up to three of them, a picture of each chart
+  goes with your question, so {{ brand }} can see the chart as well as its
+  numbers. A chart drawn as SVG sends its text and bound data only; its
+  chip says the image is unavailable. A chart that cannot be copied (blank,
+  or drawn from another site's images) is sent without a picture the same
+  way. Your administrator can lower how many pictures a selection sends.
 - A question {{ brand }} refuses because of its selection (the version is
   gone, or you can no longer read that artifact) stays in the conversation
   marked **Not sent**, with the reason. **Restore** puts the question back
@@ -324,6 +356,9 @@ agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
+agnes artifact decision list <id>
+agnes artifact decision add <id> "Economy under 6 hours" --outcome accepted --decided-by CEO
+agnes artifact decision suggest <id> --version 4   # drafts only, saves nothing
 agnes artifact settings <id> --status final
 agnes artifact settings <id> --chat-question "What changed since last quarter?" \
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5

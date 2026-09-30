@@ -2129,6 +2129,21 @@ CATALOG: dict[str, AuditEvent] = {
         "A version's author or an artifact manager asked the server-side model for a summary "
         "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
     ),
+    "artifact.decision.create": AuditEvent(
+        "artifact.decision.create", "mutation", "An Editor recorded a decision on an artifact."
+    ),
+    "artifact.decision.update": AuditEvent(
+        "artifact.decision.update", "mutation", "An Editor edited or superseded a decision recorded on an artifact."
+    ),
+    "artifact.decision.delete": AuditEvent(
+        "artifact.decision.delete", "mutation", "An Editor deleted a decision recorded on an artifact."
+    ),
+    "artifact.decision.suggest": AuditEvent(
+        "artifact.decision.suggest",
+        "mutation",
+        "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
+        "the model call itself is in the llm_calls ledger).",
+    ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
         "system",

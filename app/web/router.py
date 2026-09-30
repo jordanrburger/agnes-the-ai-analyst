@@ -15924,12 +15924,24 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         except Exception:  # noqa: BLE001 — advisory line, never the page itself
             author_slides = None
 
+    decisions_listing = svc.decisions.list_decisions(
+        actor={"id": human_id(user), "level": level}, artifact_id=pub["id"]
+    )
+    decisions_can_write = bool(decisions_listing["may_manage"]) and pub.get("status") != "trashed"
+    decisions_card = {
+        "data": decisions_listing["data"],
+        "can_write": decisions_can_write,
+        "suggest_available": decisions_can_write and _summary_ai_available(),
+        "live_versions": sorted((v["number"] for v in versions if v.get("state") == "live"), reverse=True),
+    }
+
     return templates.TemplateResponse(
         request,
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
             "pub": decorated,
+            "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
             "chat_questions_limits": _chat_questions_limits(),

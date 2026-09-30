@@ -455,6 +455,15 @@ class ArtifactsService:
             self._watches = artifact_watches_repo()
         return self._watches
 
+    @property
+    def decisions(self) -> Any:
+        if getattr(self, "_decisions", None) is None:
+            from src.artifacts.decisions import Decisions
+            from src.repositories import artifact_decisions_repo
+
+            self._decisions = Decisions(self, artifact_decisions_repo())
+        return self._decisions
+
     # ------------------------------------------------------------------
     # content
     # ------------------------------------------------------------------

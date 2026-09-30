@@ -269,3 +269,66 @@ const T = {{ ref: 'shr_q3', version: 3, title: 'Q3', url: 'https://reader.exampl
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert got == {"failed": False, "restored": False, "afterReopen": True}
+
+
+def _chat_function(name: str) -> str:
+    js = (ROOT / "app" / "web" / "static" / "js" / "chat.js").read_text()
+    start = js.index(f"function {name}(")
+    depth = 0
+    for i in range(js.index("{", start), len(js)):
+        if js[i] == "{":
+            depth += 1
+        elif js[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[start : i + 1]
+    raise AssertionError(name)
+
+
+def test_a_persisted_pending_selection_never_carries_image_bytes():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    png = "data:image/png;base64," + "A" * 4000
+    script = (
+        _chat_function("_withoutImageData")
+        + "\n"
+        + _chat_function("_persistableSelection")
+        + "\nconst png = "
+        + json.dumps(png)
+        + r""";
+const pick = { staged: { kind: 'pick', text: '', image: png, keys: [] },
+  wire: { kind: 'pick', text: '', image: png, keys: [], target: { artifact: 'shrA', version: 2 } } };
+const region = { staged: { kind: 'region', text: 'x', images: [png, png], image_errors: ['blank', 'tainted'] },
+  wire: { kind: 'region', text: 'x', images: [png, png], image_errors: ['blank', 'tainted'], target: { artifact: 'shrA', version: 2 } } };
+const text = { staged: { kind: 'text', exact: 'grew' }, wire: { exact: 'grew', target: { artifact: 'shrA', version: 2 } } };
+const out = [pick, region, text].map(_persistableSelection);
+console.log(JSON.stringify({ out, size: JSON.stringify(out).length, original: pick.wire.image === png }));
+"""
+    )
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    pick, region, text = out["out"]
+    assert pick["wire"] == {
+        "kind": "pick",
+        "text": "",
+        "keys": [],
+        "image_error": "failed",
+        "target": {"artifact": "shrA", "version": 2},
+    }
+    assert pick["staged"]["image_error"] == "failed" and "image" not in pick["staged"]
+    assert region["wire"]["image_errors"] == ["blank", "tainted", "failed"] and "images" not in region["wire"]
+    assert text == {
+        "staged": {"kind": "text", "exact": "grew"},
+        "wire": {"exact": "grew", "target": {"artifact": "shrA", "version": 2}},
+    }
+    assert "base64" not in json.dumps(out["out"]) and out["original"] is True
+
+
+def test_pending_submits_persist_the_selection_without_image_bytes():
+    js = (ROOT / "app" / "web" / "static" / "js" / "chat.js").read_text()
+    body = _chat_function("_persistPendingSubmits")
+    assert "selection: _persistableSelection(p.selection)" in body
+    assert "selection: p.selection }" not in body
+    assert js.count("function _persistableSelection(") == 1

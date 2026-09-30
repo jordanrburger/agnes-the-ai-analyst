@@ -11,4 +11,4 @@
   payloads now return `mentions`, and a created reply its own `url`. Delivery is a durable
   worker job (`artifact-mention-deliver`) that re-checks access when it runs and
   never sends the same mention twice. Always on; nothing to enable. Migration
-  `0180_artifact_comment_mentions` (Postgres-only).
+  `0181_artifact_comment_mentions` (Postgres-only).
