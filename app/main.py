@@ -724,6 +724,7 @@ from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
+from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
@@ -3388,6 +3389,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)

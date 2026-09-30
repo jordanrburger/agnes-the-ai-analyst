@@ -8,7 +8,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import api_delete, api_get, api_put, get_client
+from cli.client import api_delete, api_get, api_post, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
 
@@ -54,13 +54,9 @@ def _handle_llm_error(resp, context: str) -> None:
 def export(
     format: str = typer.Option("csv", "--format", help="csv|json|parquet"),
     since: Optional[str] = typer.Option(
-        None, "--since",
-        help="ISO date or datetime, e.g. '2026-01-01' or '2026-05-01T00:00:00Z'."
+        None, "--since", help="ISO date or datetime, e.g. '2026-01-01' or '2026-05-01T00:00:00Z'."
     ),
-    until: Optional[str] = typer.Option(
-        None, "--until",
-        help="ISO date or datetime (exclusive upper bound)."
-    ),
+    until: Optional[str] = typer.Option(None, "--until", help="ISO date or datetime (exclusive upper bound)."),
     user: Optional[str] = typer.Option(None, "--user"),
     source: Optional[str] = typer.Option(None, "--source"),
     out: Optional[Path] = typer.Option(None, "--out", help="Write to file; else stdout."),
@@ -138,6 +134,7 @@ def summary(
 
     if json_out:
         import json
+
         typer.echo(json.dumps(qt, indent=2))
         return
 
@@ -153,10 +150,7 @@ def summary(
         typer.echo("  (no query activity in this window)")
         return
     typer.echo("")
-    typer.echo(
-        f"  {'table':<52} {'queries':>8} {'failed':>7} {'remote':>7} "
-        f"{'local':>6} {'scan_bytes':>14}"
-    )
+    typer.echo(f"  {'table':<52} {'queries':>8} {'failed':>7} {'remote':>7} {'local':>6} {'scan_bytes':>14}")
     for t in tables:
         # A `*` marks an id that is not in the table registry: it was parsed
         # out of query SQL and may not name a real table. The column is wide
@@ -625,14 +619,14 @@ def prune(
     data = resp.json()
     if json_out:
         import json
+
         typer.echo(json.dumps(data, indent=2))
         return
     if data.get("status") == "skipped":
         typer.echo(f"Skipped: {data.get('reason')}")
     else:
         typer.echo(
-            f"Pruned {data['deleted']} events older than {data['retention_days']} days; "
-            f"{data['remaining']} remain."
+            f"Pruned {data['deleted']} events older than {data['retention_days']} days; {data['remaining']} remain."
         )
         if data.get("capped"):
             typer.echo(
@@ -679,3 +673,57 @@ def otlp_headers(
     else:
         typer.echo("[err] action must be one of set|clear|status", err=True)
         raise typer.Exit(2)
+
+
+@app.command("otlp-test")
+def otlp_test(
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Send one synthetic span to the OTLP trace collector now, with the vault
+    headers — `POST /api/admin/observability/otlp-test`. Exits 1 when the
+    collector did not accept it."""
+    resp = api_post("/api/admin/observability/otlp-test")
+    _handle_error(resp, "otlp-test")
+    data = resp.json()
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2))
+    elif data.get("ok"):
+        typer.echo(
+            f"OK: {data.get('endpoint_host')} accepted the test span (HTTP {data.get('status_code')}, {data.get('duration_ms')} ms)"
+        )
+    else:
+        typer.echo(f"FAILED: {data.get('error')}", err=True)
+    if not data.get("ok"):
+        raise typer.Exit(1)
+
+
+@app.command("otlp-status")
+def otlp_status(
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Where OTLP trace export goes and the effective content-export policy
+    (read-only; it changes in instance.yaml) — `GET /api/admin/observability/otlp-status`."""
+    resp = api_get("/api/admin/observability/otlp-status")
+    _handle_error(resp, "otlp-status")
+    data = resp.json()
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(
+        f"source={data.get('source')} endpoint_host={data.get('endpoint_host')} "
+        f"endpoint_refused={data.get('endpoint_refused')} headers_set={data.get('headers_set')} "
+        f"headers_valid={data.get('headers_valid')}"
+    )
+    ce = data.get("content_export") or {}
+    typer.echo(
+        f"content_export: mode={ce.get('mode')} requested_mode={ce.get('requested_mode')} "
+        f"placement={ce.get('placement') or '-'} approved_by={ce.get('approved_by') or '-'} "
+        f"approved_at={ce.get('approved_at') or '-'} basis_recorded={ce.get('basis_recorded')} "
+        f"workloads={','.join(ce.get('workloads') or []) or 'all'}"
+    )
+    for warning in ce.get("warnings") or []:
+        typer.echo(f"warning: {warning}")

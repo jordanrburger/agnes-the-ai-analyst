@@ -821,6 +821,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # Owner-wide schedule listing — triple-surface with
+    # GET /api/v1/agent-schedules + `agnes agent schedule list`.
+    "agent_schedules",
     # External outcomes (autonomous-coding-agents design §G) — triple-surface
     # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
     # `agnes agent run outcome`. The retrospective loop's write.
@@ -1117,6 +1120,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_runs",
         "agent_run_get",
         "agent_attention",
+        "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
         "agent_job_files",
@@ -3072,12 +3076,14 @@ def register_foundation_tools(
 
         The detail fields depend on the row's ``kind`` (a plugin's version
         and inner skills/agents, a data package's tables and sync state, a
-        hosted app's state and URL, and so on) — use ``library_list`` first
-        to find the ``kind``/``item_id`` pair.
+        hosted app's state and URL, a connection's tools and sign-in state,
+        and so on) — use ``library_list`` first to find the
+        ``kind``/``item_id`` pair.
 
         Args:
             kind:    The row's ``kind`` from ``library_list`` (e.g.
-                     ``data_package``, ``plugin``, ``skill``, ``recipe``).
+                     ``data_package``, ``plugin``, ``skill``, ``recipe``,
+                     ``mcp_source`` for a connection to an external system).
             item_id: The row's ``id`` from ``library_list``.
 
         Returns ``{"row", "detail", "access"}`` — the same body
@@ -6123,6 +6129,36 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}/outcome",
                 json=body,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_schedules() -> dict:
+        """What you have scheduled, across every agent you own.
+
+        Each row says when it next runs and how it went LAST time — and keeps
+        those two facts about "last time" apart, because they are different
+        questions: ``last_dispatch_status`` is whether Agnes managed to queue a
+        job, ``last_run`` is whether the agent actually succeeded. A schedule
+        that queues fine every night and fails every night looks healthy on the
+        first and is not.
+
+        ``next_run_at`` is null when the schedule has no next run: it is
+        paused, or ``agent_is_draft`` is true — a draft agent is not run
+        unattended at all, whatever its schedules' own switches say.
+        ``runs_available`` is false on an instance whose app-state backend
+        cannot record run outcomes, in which case every ``last_run`` is null
+        because nothing was recorded, NOT because nothing ran.
+
+        Mirrors ``GET /api/v1/agent-schedules`` and
+        ``agnes agent schedule list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-schedules",
                 headers=headers_fn(),
                 timeout=30,
             )

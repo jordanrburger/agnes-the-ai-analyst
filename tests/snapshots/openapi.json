@@ -6058,6 +6058,127 @@
         "title": "AttachUploadResponse",
         "type": "object"
       },
+      "AttentionAcknowledgeOut": {
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acknowledged",
+          "count"
+        ],
+        "title": "AttentionAcknowledgeOut",
+        "type": "object"
+      },
+      "AttentionAcknowledgeRequest": {
+        "description": "Body of `POST /api/v1/agent-runs/attention/acknowledge`.",
+        "properties": {
+          "schedule_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          }
+        },
+        "title": "AttentionAcknowledgeRequest",
+        "type": "object"
+      },
+      "AttentionSummaryOut": {
+        "description": "One schedule's line in the Needs-you panel \u2014 see\n`app.services.agent_activity._attention_summary`.",
+        "properties": {
+          "all_failed": {
+            "default": false,
+            "title": "All Failed",
+            "type": "boolean"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "AttentionSummaryOut",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -6118,6 +6239,104 @@
           "events"
         ],
         "title": "AuditEventsUploadRequest",
+        "type": "object"
+      },
+      "AuthoringSuggestion": {
+        "description": "``AuthoringSuggestionsRepository._row_to_dict``'s shape, exactly \u2014 the\n``response_model`` for the admin moderation queue's list endpoint, which\nis what the React pilot (``/admin/studio/suggestions``) renders rows\nfrom. ``payload`` stays ``Dict[str, Any]`` because it is a domain-defined\ncreate body (data-package / mcp / marketplace / corporate-memory), never\na fixed shape \u2014 the moderation UI renders it as opaque JSON either way.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Resource Id"
+          },
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "domain",
+          "payload",
+          "status"
+        ],
+        "title": "AuthoringSuggestion",
         "type": "object"
       },
       "BannerResponse": {
@@ -8181,6 +8400,46 @@
         "title": "ConfirmScopeBody",
         "type": "object"
       },
+      "ConnectionIssueOut": {
+        "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
+        "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "href"
+        ],
+        "title": "ConnectionIssueOut",
+        "type": "object"
+      },
       "ConnectorMeta": {
         "description": "One connector tile's metadata as it appears in the manifest API\nresponse. Field names match the seed's frontmatter shape so the\ncontract documented in ``docs/seed-repo-contract.md`` lines up with\nthe JSON callers see.",
         "properties": {
@@ -8347,6 +8606,19 @@
         "title": "ConsentBody",
         "type": "object"
       },
+      "ConsentState": {
+        "properties": {
+          "opted_in": {
+            "title": "Opted In",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opted_in"
+        ],
+        "title": "ConsentState",
+        "type": "object"
+      },
       "ConsolidateCollectionsBody": {
         "description": "Fold this connection's own per-scope collections into ONE target\n(see :func:`consolidate_collections`). Exactly one of\n``target_collection_id`` (an existing, live collection \u2014 any live\ncollection, not necessarily one of this connection's own) or ``target``\n(mint a new one, by name) must be given. ``dry_run`` defaults to\n``True`` \u2014 a caller must explicitly opt into the real, data-moving\nmerge.\n\n``include_split_siblings`` (default ``False``) widens the fold from\nTHIS connection alone to its whole site-split family (see\n:func:`connectors.sharepoint.site_split` \u2014 the ``config.split`` lineage\n:func:`apply_split` records on every part it creates): every OTHER\nSharePoint connection sharing the same\n``config.split.parent_connection_id`` as this one, PLUS that parent\nconnection itself (whether it is the one this call was made on, or\nstill exists as a separate row holding scopes of its own) \u2014 so a site\nsplit into N parts is folded into one target in ONE call instead of N\nrepeats with the same target.",
         "properties": {
@@ -8398,6 +8670,60 @@
           "name"
         ],
         "title": "ConsolidateTargetSpec",
+        "type": "object"
+      },
+      "ContentExportSummary": {
+        "properties": {
+          "approved_at": {
+            "title": "Approved At",
+            "type": "string"
+          },
+          "approved_by": {
+            "title": "Approved By",
+            "type": "string"
+          },
+          "basis_recorded": {
+            "title": "Basis Recorded",
+            "type": "boolean"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "placement": {
+            "title": "Placement",
+            "type": "string"
+          },
+          "requested_mode": {
+            "title": "Requested Mode",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "workloads": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Workloads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "requested_mode",
+          "placement",
+          "approved_by",
+          "approved_at",
+          "basis_recorded",
+          "workloads",
+          "warnings"
+        ],
+        "title": "ContentExportSummary",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -14119,6 +14445,323 @@
         "title": "IssueCreate",
         "type": "object"
       },
+      "IssueQueueEnvelope": {
+        "description": "One page of the admin issue queue.",
+        "properties": {
+          "categorizes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categorizes"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssueQueueRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueQueueTruncated"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "IssueQueueEnvelope",
+        "type": "object"
+      },
+      "IssueQueueRow": {
+        "description": "One report in the admin issue queue.",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "external_attempts": {
+            "title": "External Attempts",
+            "type": "integer"
+          },
+          "external_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Category"
+          },
+          "external_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Error"
+          },
+          "external_filed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Filed At"
+          },
+          "external_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Key"
+          },
+          "external_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "removed_attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Attachment Ids"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "screenshot_expected": {
+            "title": "Screenshot Expected",
+            "type": "boolean"
+          },
+          "screenshot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Path"
+          },
+          "source_surface": {
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "webhook_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Delivered At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "kind",
+          "status",
+          "created_by",
+          "source_surface",
+          "created_at",
+          "updated_at",
+          "last_activity_at",
+          "next_attempt_at",
+          "external_attempts",
+          "screenshot_expected",
+          "comment_count"
+        ],
+        "title": "IssueQueueRow",
+        "type": "object"
+      },
+      "IssueQueueTruncated": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit",
+          "total"
+        ],
+        "title": "IssueQueueTruncated",
+        "type": "object"
+      },
       "IssueResolve": {
         "properties": {
           "resolution_note": {
@@ -14222,6 +14865,89 @@
           "suggested"
         ],
         "title": "IwtFilesResponse",
+        "type": "object"
+      },
+      "JiraSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "JiraSecretBody",
+        "type": "object"
+      },
+      "JiraSecretStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value",
+          "usable"
+        ],
+        "title": "JiraSecretStatus",
+        "type": "object"
+      },
+      "JiraSecretsStatus": {
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/JiraSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/JiraSettingStatus"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets",
+          "settings"
+        ],
+        "title": "JiraSecretsStatus",
+        "type": "object"
+      },
+      "JiraSettingStatus": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "JiraSettingStatus",
         "type": "object"
       },
       "JourneyUpdateBody": {
@@ -14813,6 +15539,76 @@
         "title": "LintAuditBody",
         "type": "object"
       },
+      "LintAuditResult": {
+        "description": "``POST /lint-audit``'s three possible shapes, unioned: the self-guard\nskip (``skipped`` + ``last_run``), the normal completed run, and the\nfailed-to-list-skills branch (adds ``error``, counts all zero).",
+        "properties": {
+          "entities_linted": {
+            "default": 0,
+            "title": "Entities Linted",
+            "type": "integer"
+          },
+          "entities_skipped": {
+            "default": 0,
+            "title": "Entities Skipped",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LintRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "skipped": {
+            "default": false,
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
+          }
+        },
+        "title": "LintAuditResult",
+        "type": "object"
+      },
       "LintDismissBody": {
         "description": "Body for ``POST /lint-dismiss``.",
         "properties": {
@@ -14830,6 +15626,173 @@
           "rule_id"
         ],
         "title": "LintDismissBody",
+        "type": "object"
+      },
+      "LintDismissResult": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "title": "LintDismissResult",
+        "type": "object"
+      },
+      "LintFinding": {
+        "description": "One ``store_lint_findings`` row, enriched with the entity's name and\ntype so a caller (the React admin page, ``agnes admin store lint-findings``,\nthe MCP tool) never has to look the entity up separately \u2014 the legacy\nJinja route (``app/web/router.py::store_lint_admin_page``) already did\nthis join server-side before rendering, this just moves it into the API\nresponse instead of leaving it Jinja-only.",
+        "properties": {
+          "content_hash": {
+            "default": "",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "doc_url": {
+            "default": "",
+            "title": "Doc Url",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Evidence",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "entity_id",
+          "entity_name",
+          "entity_type",
+          "rule_id",
+          "severity",
+          "message"
+        ],
+        "title": "LintFinding",
+        "type": "object"
+      },
+      "LintFindingsResponse": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/LintFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LintRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "findings"
+        ],
+        "title": "LintFindingsResponse",
+        "type": "object"
+      },
+      "LintRun": {
+        "properties": {
+          "entities_linted": {
+            "default": 0,
+            "title": "Entities Linted",
+            "type": "integer"
+          },
+          "entities_skipped": {
+            "default": 0,
+            "title": "Entities Skipped",
+            "type": "integer"
+          },
+          "findings_count": {
+            "default": 0,
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger",
+          "started_at"
+        ],
+        "title": "LintRun",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -15961,6 +16924,38 @@
         "title": "MigrateRequest",
         "type": "object"
       },
+      "MiningRunResult": {
+        "description": "``run_mining``'s return shape \u2014 what the admin moderation queue's\n\"Run memory mining\" action (``/admin/studio/suggestions``) reports in\nits toast: how many candidates were created vs. skipped, and why.",
+        "properties": {
+          "authors": {
+            "title": "Authors",
+            "type": "integer"
+          },
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "skipped_existing": {
+            "title": "Skipped Existing",
+            "type": "integer"
+          },
+          "skipped_pii": {
+            "title": "Skipped Pii",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "skipped_pii",
+          "skipped_existing",
+          "authors"
+        ],
+        "title": "MiningRunResult",
+        "type": "object"
+      },
       "MoveFileBody": {
         "properties": {
           "target_collection_id": {
@@ -16408,6 +17403,57 @@
         "title": "OpenInFullChatResponse",
         "type": "object"
       },
+      "OtlpExportStatus": {
+        "properties": {
+          "content_export": {
+            "$ref": "#/components/schemas/ContentExportSummary"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "endpoint_refused": {
+            "title": "Endpoint Refused",
+            "type": "boolean"
+          },
+          "headers_set": {
+            "title": "Headers Set",
+            "type": "boolean"
+          },
+          "headers_valid": {
+            "title": "Headers Valid",
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "source",
+          "endpoint_host",
+          "endpoint_refused",
+          "headers_set",
+          "headers_valid",
+          "content_export"
+        ],
+        "title": "OtlpExportStatus",
+        "type": "object"
+      },
       "OtlpHeadersBody": {
         "properties": {
           "value": {
@@ -16432,6 +17478,60 @@
           "has_value"
         ],
         "title": "OtlpHeadersStatus",
+        "type": "object"
+      },
+      "OtlpTestResult": {
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "ok",
+          "status_code",
+          "error",
+          "duration_ms",
+          "endpoint_host"
+        ],
+        "title": "OtlpTestResult",
         "type": "object"
       },
       "OverviewDelivery": {
@@ -16785,6 +17885,40 @@
           "entity_count"
         ],
         "title": "OwnerOption",
+        "type": "object"
+      },
+      "OwnerSchedulesOut": {
+        "properties": {
+          "attention_total": {
+            "title": "Attention Total",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleRowOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "lapsed_connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionIssueOut"
+            },
+            "title": "Lapsed Connections",
+            "type": "array"
+          },
+          "runs_available": {
+            "title": "Runs Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "runs_available",
+          "attention_total",
+          "lapsed_connections"
+        ],
+        "title": "OwnerSchedulesOut",
         "type": "object"
       },
       "PackageDraft": {
@@ -18050,6 +19184,17 @@
             ],
             "title": "Env"
           },
+          "secret_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Value"
+          },
           "transport": {
             "title": "Transport",
             "type": "string"
@@ -19153,6 +20298,36 @@
         "title": "ResolveRequest",
         "type": "object"
       },
+      "ResolveResult": {
+        "description": "``approve_suggestion``/``_resolve``'s shared return shape.",
+        "properties": {
+          "created_resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Resource Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "ResolveResult",
+        "type": "object"
+      },
       "RestartAck": {
         "properties": {
           "acknowledged_at": {
@@ -19389,6 +20564,68 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RunFixOut": {
+        "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "kind": {
+            "enum": [
+              "section",
+              "retry",
+              "admin",
+              "conversation",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "RunFixOut",
+        "type": "object"
+      },
+      "RunNowOut": {
+        "description": "Body of `POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs`.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "RunNowOut",
+        "type": "object"
+      },
       "RunOutcomeRequest": {
         "description": "Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.",
         "properties": {
@@ -19461,6 +20698,11 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "asks_owner": {
+            "default": false,
+            "title": "Asks Owner",
+            "type": "boolean"
+          },
           "attention_reason": {
             "anyOf": [
               {
@@ -19471,6 +20713,21 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "cleared_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "later_success"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared By"
           },
           "cost_usd": {
             "anyOf": [
@@ -19530,6 +20787,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "title": "Id",
@@ -19796,6 +21063,349 @@
           "library_url"
         ],
         "title": "SaveArtefactResponse",
+        "type": "object"
+      },
+      "ScheduleRowOut": {
+        "description": "One row of the owner-wide schedule listing \u2014 the assembly\n`app.services.agent_activity.owner_schedules` produces, typed for clients.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_initials": {
+            "title": "Agent Initials",
+            "type": "string"
+          },
+          "agent_is_draft": {
+            "title": "Agent Is Draft",
+            "type": "boolean"
+          },
+          "agent_kind": {
+            "title": "Agent Kind",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "attention_count": {
+            "title": "Attention Count",
+            "type": "integer"
+          },
+          "attention_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attention Run Ids",
+            "type": "array"
+          },
+          "attention_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connection_issues": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionIssueOut"
+            },
+            "title": "Connection Issues",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_dispatch_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Dispatch Status"
+          },
+          "last_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Job Id"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          },
+          "run_count": {
+            "default": 0,
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "schedule",
+          "enabled",
+          "agent_id",
+          "agent_kind",
+          "agent_initials",
+          "agent_is_draft",
+          "attention_count",
+          "attention_run_ids",
+          "connection_issues"
+        ],
+        "title": "ScheduleRowOut",
+        "type": "object"
+      },
+      "ScheduleRunOut": {
+        "description": "A schedule's newest run, narrowed to what a listing shows \u2014 the same\nwhitelist `app.services.agent_activity._RUN_FIELDS` applies.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "asks_owner": {
+            "default": false,
+            "title": "Asks Owner",
+            "type": "boolean"
+          },
+          "attention_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reason"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "needs_attention": {
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "needs_attention"
+        ],
+        "title": "ScheduleRunOut",
         "type": "object"
       },
       "ScopeCollectionRef": {
@@ -21825,6 +23435,249 @@
           "install_count"
         ],
         "title": "StoreInstallEntry",
+        "type": "object"
+      },
+      "StoreSubmissionAdminItem": {
+        "description": "One store submission with its entity lifecycle fields.",
+        "properties": {
+          "bundle_purged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Purged At"
+          },
+          "bundle_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Sha256"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "entity_version_history": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Entity Version History",
+            "type": "array"
+          },
+          "entity_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Version No"
+          },
+          "entity_visibility_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Visibility Status"
+          },
+          "file_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inline_checks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Checks"
+          },
+          "llm_findings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Findings"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "override_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override By"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "reviewed_by_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By Model"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitter_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitter Email"
+          },
+          "submitter_id": {
+            "title": "Submitter Id",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "id",
+          "submitter_id",
+          "type",
+          "name",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "StoreSubmissionAdminItem",
+        "type": "object"
+      },
+      "StoreSubmissionsListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmissionAdminItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "skip": {
+            "title": "Skip",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "skip"
+        ],
+        "title": "StoreSubmissionsListResponse",
         "type": "object"
       },
       "StoredExecutionProfile": {
@@ -29905,7 +31758,7 @@
     },
     "/admin/studio/suggestions": {
       "get": {
-        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher.",
+        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher. A React build exists for this\npage (``web/src/routes/admin/studio/suggestions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers `/admin/studio/suggestions` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"studio\"]`, `app/web/spa.py`) rather than `RedirectResponse`'s\n307 default, so the two twins' status codes agree.",
         "operationId": "studio_suggestions_admin_admin_studio_suggestions_get",
         "parameters": [
           {
@@ -30531,6 +32384,56 @@
           }
         },
         "summary": "Agents Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/agents/schedules": {
+      "get": {
+        "description": "Schedules \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_schedules.js`), which\nis the only part that is worth a round trip.",
+        "operationId": "agents_activity_page_agents_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agents Activity Page",
         "tags": [
           "web"
         ]
@@ -32965,7 +34868,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuthoringSuggestion"
+                  },
+                  "title": "Response List Suggestions Api Admin Authoring Suggestions Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -33037,7 +34946,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -33109,7 +35020,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -37051,7 +38964,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                }
               }
             },
             "description": "Successful Response"
@@ -37222,6 +39137,183 @@
         "summary": "Unlink External",
         "tags": [
           "issues"
+        ]
+      }
+    },
+    "/api/admin/jira-secrets": {
+      "get": {
+        "operationId": "list_jira_secrets_api_admin_jira_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Jira Secrets",
+        "tags": [
+          "admin-jira-secrets"
+        ]
+      }
+    },
+    "/api/admin/jira-secrets/{name}": {
+      "delete": {
+        "operationId": "delete_jira_secret_api_admin_jira_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Jira Secret",
+        "tags": [
+          "admin-jira-secrets"
+        ]
+      },
+      "put": {
+        "operationId": "set_jira_secret_api_admin_jira_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JiraSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Jira Secret",
+        "tags": [
+          "admin-jira-secrets"
         ]
       }
     },
@@ -37849,7 +39941,7 @@
     },
     "/api/admin/mcp-sources/preview-introspect": {
       "post": {
-        "description": "Dial a connection the admin has typed and list its tools. Writes nothing.\n\nThe builder needs to show what a server exposes BEFORE the admin presses\nSave \u2014 you cannot sensibly choose which tools to grant, or name the source,\nwithout seeing them. The alternative was registering a disabled row first\nand introspecting that, which puts a source in the list that the admin\nnever agreed to create.\n\nSame shape as ``POST /entities/preview``: the values that would be saved\ngo in, a verdict comes back, and the temp state is gone before the response\nis. It builds a row-shaped dict and runs the SAME guard and the SAME\nintrospection the registered path does \u2014 a probe dials with a credential\nattached, so it takes the configuration-time url check whether or not a row\nexists yet.\n\nThe secret is NOT in this payload and never should be: ``auth_secret_env``\nnames an environment variable, and the credential resolves out of the vault\nexactly as it does for a registered source. A connection whose secret is not\nstored yet fails here with the reason, which is the truthful answer \u2014 store\nit, then check.\n\nAudited like its registered sibling above, and for the same reason rather\nthan for symmetry: writing nothing is what would make this endpoint the\nexception. It dials a network endpoint with a credential attached, or \u2014 on\n``stdio`` \u2014 launches a subprocess with a command the caller supplied. That\nis the same authority the registered path has, held by the same principal,\nbut the registered path always leaves a row behind and this one leaves\nnothing, so the audit entry is the only trace that it happened.",
+        "description": "Dial a connection the admin has typed and list its tools. Writes nothing.\n\nThe builder needs to show what a server exposes BEFORE the admin presses\nSave \u2014 you cannot sensibly choose which tools to grant, or name the source,\nwithout seeing them. The alternative was registering a disabled row first\nand introspecting that, which puts a source in the list that the admin\nnever agreed to create.\n\nSame shape as ``POST /entities/preview``: the values that would be saved\ngo in, a verdict comes back, and the temp state is gone before the response\nis. It builds a row-shaped dict and runs the SAME guard and the SAME\nintrospection the registered path does \u2014 a probe dials with a credential\nattached, so it takes the configuration-time url check whether or not a row\nexists yet.\n\nThe optional ``secret_value`` is the credential the admin typed and has not\nsaved yet (Save is what stores it, and Save requires this check to pass).\nIt rides in the JSON body, is attached to the one dial and then dropped \u2014\nnever persisted, logged, audited or echoed. Without it the credential\nresolves from the env var ``auth_secret_env`` names; a stored vault secret\nis never borrowed.\n\nAudited like its registered sibling above, and for the same reason rather\nthan for symmetry: writing nothing is what would make this endpoint the\nexception. It dials a network endpoint with a credential attached, or \u2014 on\n``stdio`` \u2014 launches a subprocess with a command the caller supplied. That\nis the same authority the registered path has, held by the same principal,\nbut the registered path always leaves a row behind and this one leaves\nnothing, so the audit entry is the only trace that it happened.",
         "operationId": "preview_introspect_mcp_source_api_admin_mcp_sources_preview_introspect_post",
         "parameters": [
           {
@@ -40146,9 +42238,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Mining Api Admin Memory Mining Run Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MiningRunResult"
                 }
               }
             },
@@ -41643,6 +43733,118 @@
           }
         },
         "summary": "Set Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      }
+    },
+    "/api/admin/observability/otlp-status": {
+      "get": {
+        "description": "Where trace export goes (by host) and the effective content-export\npolicy, read-only: the policy is a recorded consent decision and changes\nonly in ``instance.yaml``.",
+        "operationId": "get_otlp_status_api_admin_observability_otlp_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Otlp Status",
+        "tags": [
+          "admin-observability"
+        ]
+      }
+    },
+    "/api/admin/observability/otlp-test": {
+      "post": {
+        "description": "Send ONE synthetic span (``agnes.otlp.connection_test``) to the\ninstance's collector with the vault headers, through the same SSRF-safe\nclient as the exporter, and report how it was taken. ``200`` whatever the\ncollector said \u2014 the result is the answer, never an API error. Only the\ninstance's own configuration is tested; the deprecated environment\nfallback is named, not sent to. 20 per hour per client (``429``).",
+        "operationId": "send_otlp_test_api_admin_observability_otlp_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Otlp Test",
         "tags": [
           "admin-observability"
         ]
@@ -44778,7 +46980,7 @@
     },
     "/api/admin/run-jira-sla-poll": {
       "post": {
-        "description": "Refresh SLA + status fields for open Jira tickets.\n\nWebhooks update tickets on activity. Tickets that sit idle for hours\ndon't fire webhooks; their ``elapsed_millis`` ages out, and SLA\nbreaches go undetected. This job polls every open ticket with SLA\ndata and re-fetches the live values from the Jira API. Self-heals\nstale ``status`` / ``resolution`` fields on the same pass \u2014 tickets\nclosed during a webhook outage get corrected.\n\nCadence: every 45 min by default (SCHEDULER_JIRA_SLA_POLL_INTERVAL) \u2014\nlong enough that a serial pass over every open ticket finishes before\nthe next one is due; see the DEFAULTS comment in services/scheduler.\nSkipped gracefully when JIRA_SLA_* env vars aren't set.",
+        "description": "Refresh SLA + status fields for open Jira tickets.\n\nWebhooks update tickets on activity. Tickets that sit idle for hours\ndon't fire webhooks; their ``elapsed_millis`` ages out, and SLA\nbreaches go undetected. This job polls every open ticket with SLA\ndata and re-fetches the live values from the Jira API. Self-heals\nstale ``status`` / ``resolution`` fields on the same pass \u2014 tickets\nclosed during a webhook outage get corrected.\n\nCadence: every 45 min by default (SCHEDULER_JIRA_SLA_POLL_INTERVAL) \u2014\nlong enough that a serial pass over every open ticket finishes before\nthe next one is due; see the DEFAULTS comment in services/scheduler.\nSkipped gracefully when Jira is not configured.",
         "operationId": "run_jira_sla_poll_api_admin_run_jira_sla_poll_post",
         "parameters": [
           {
@@ -54713,9 +56915,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Lint Audit Api Admin Store Lint Audit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintAuditResult"
                 }
               }
             },
@@ -54781,9 +56981,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Dismiss Lint Finding Api Admin Store Lint Dismiss Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintDismissResult"
                 }
               }
             },
@@ -54849,9 +57047,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Lint Findings Api Admin Store Lint Findings Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/LintFindingsResponse"
                 }
               }
             },
@@ -55038,7 +57234,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionsListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -83214,9 +85412,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Consent Api Studio Memory Mining Consent Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConsentState"
                 }
               }
             },
@@ -83279,9 +85475,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Set Consent Api Studio Memory Mining Consent Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConsentState"
                 }
               }
             },
@@ -85273,6 +87467,135 @@
         ]
       }
     },
+    "/api/v1/agent-runs/attention/acknowledge": {
+      "post": {
+        "description": "Dismiss every run asking you, or one schedule's, in one request.\n\nThe same set `GET /agent-runs/attention` lists (the repo reuses its\npredicate verbatim), so it can only clear what the badge is counting.\nA `schedule_id` that is not yours clears nothing and says so\n(`acknowledged: 0`), rather than a 404 that would confirm it exists.\nAcknowledging never changes a run's status. `count` is the badge's\nnumber afterwards \u2014 the same field the sibling GET returns.\n\nAn interactive session only \u2014 no PAT of any kind, and deliberately no CLI\nor MCP surface (`_AGENT_RUN_ACK_REASON` in\ntests/test_documentation_api_triple_surface.py). Dismissing is a reader's\n\"I have seen this\"; a tool an agent can call would let it silence the\nnotices that exist to reach its owner, all of them in one call.",
+        "operationId": "acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AttentionAcknowledgeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionAcknowledgeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Agent Run Attention",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-schedules": {
+      "get": {
+        "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
+        "operationId": "list_owner_schedules_api_v1_agent_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerSchedulesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Owner Schedules",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agents": {
       "get": {
         "description": "The caller's own agents plus any shared into a group they belong to\n(Task C1.1 \u2014 same reach as the /agents builder's `list_agents`, via the\nsame `ResourceType.AGENT` grant).\n\n``runnable=true`` (C2.3) additionally filters to rows\n`agents_repo().get_runnable_by_slug` would actually resolve for this\ncaller \u2014 the same owned-or-granted check the runtime routes\n(`/api/v1/agents/{slug}/...`) enforce, so this list can never claim an\nagent is runnable that the runtime would then 404. Today that check\nhappens to accept every row this endpoint already returns, but it goes\nthrough the real resolver rather than re-deriving \"owned or granted\" a\nsecond time, so the two cannot drift apart later (e.g. a per-agent\nruntime precondition added down the line).",
@@ -86661,7 +88984,7 @@
     },
     "/api/v1/agents/{slug}/runs": {
       "get": {
-        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
+        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
         "operationId": "list_agent_runs_api_v1_agents__slug__runs_get",
         "parameters": [
           {
@@ -86703,6 +89026,22 @@
                 }
               ],
               "title": "Trigger Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trigger_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trigger Ref"
             }
           },
           {
@@ -87292,6 +89631,80 @@
           }
         },
         "summary": "Update Schedule",
+        "tags": [
+          "agent-schedules"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": {
+      "post": {
+        "description": "Run this schedule once, now \u2014 the way to test one without waiting for\nits next tick (scheduled-agents UX plan, Task 8).\n\nThe same job the sweep would send (`_enqueue_schedule_job`: the\nschedule's own prompt and `response_format`), with three differences,\neach on purpose:\n\n- it never touches the cadence: no claim, no `last_run_at` /\n  `last_status` write, so the next scheduled run happens when it would\n  have anyway (D4);\n- it runs a DISABLED schedule, and one on a DRAFT agent (D3): a person is\n  testing it while they watch, and the draft rule exists to stop runs\n  nobody watches;\n- the run records who started it (`triggered_by_user_id`), which keeps a\n  failure out of the owner's attention badge \u2014 the person who clicked is\n  looking at the result (D5).\n\n`409 run_in_progress` while this schedule's newest run is still queued or\nrunning. Owner only (404 for anyone else's agent, like every schedule\nroute), interactive session only. Postgres app-state only: without\n`agent_runs` there is no run to record or to show, so the DuckDB backend\nanswers the typed `501`.",
+        "operationId": "run_schedule_now_api_v1_agents__slug__schedules__schedule_id__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Schedule Now",
         "tags": [
           "agent-schedules"
         ]
@@ -90160,7 +92573,7 @@
     },
     "/artifacts/{artifact_id}/ask": {
       "get": {
-        "description": "`/artifacts/{ref}/ask` \u2014 the \"Ask Agnes\" companion page (design\nspec 2026-09-27 \u00a75.7): the artifact framed on the left, a companion chat\ngrounded in it docked on the right.\n\n``ref`` is the artifact's internal id or its share id, resolved and\ngated exactly as \"Discuss in Agnes\" is (``resolve_agent_artifact`` +\n``agent_read_level``): a grant, or \u2014 by the CURRENT share id only \u2014 a\npublic link a signed-in person may open on the reader host, so a rotated\nlink cuts the companion off with the link. Unreadable is the ordinary\n404 page, never a 403 (the existence non-leak every artifact surface\nkeeps). Readable but not askable \u2014 the instance switch off, the artifact\nnot opted in, or a caller who may not start a chat (a restricted\nprincipal, a user without the chat grant) \u2014 renders a plain refusal\nwith the way back, never the chat.",
+        "description": "`/artifacts/{ref}/ask` \u2014 the \"Ask Agnes\" entry point (#2983).\n\nAsk Agnes is the artifact's conversation in the chat, with the document\ndocked beside it: an askable artifact answers with a redirect to\n``/chat?artifact=<ref>&ask=1`` (carrying ``&v=N``), which continues the\nreader's newest conversation about it or starts one. On the frozen\nDuckDB app-state backend, which cannot bind a conversation, it goes to\nthe unbound Discuss conversation (``/chat?artifact=<ref>``) instead.\n\n``ref`` is the artifact's internal id or its share id, resolved and\ngated exactly as \"Discuss in Agnes\" is (``resolve_agent_artifact`` +\n``agent_read_level``): a grant, or \u2014 by the CURRENT share id only \u2014 a\npublic link a signed-in person may open on the reader host. Unreadable,\nor a ``v`` that names no published version, is the ordinary 404 page,\nnever a 403 and never a redirect (the existence non-leak every artifact\nsurface keeps). Readable but not askable \u2014 the instance switch off, the\nartifact not opted in, or a caller who may not start a chat (a\nrestricted principal, a user without the chat grant) \u2014 renders a plain\nrefusal with the way back.",
         "operationId": "artifact_ask_page_artifacts__artifact_id__ask_get",
         "parameters": [
           {
@@ -92409,6 +94822,65 @@
         ]
       }
     },
+    "/connections/{source_id}": {
+      "get": {
+        "description": "One MCP source the caller's agents can reach: its tools and, for a\npersonal connection, whether the caller is signed in. 404 for a source\nthe caller has no visible tool on.",
+        "operationId": "connection_detail_page_connections__source_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connection Detail Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/corporate-memory": {
       "get": {
         "description": "Curated Memory web view \u2014 any authenticated user.\n\nv49 (Task 8.4): the top-level page is a Browse of memory domains\nusing the shared `_stack_card.html` macro; the per-item richness\n(votes, contributors, tags, edit, dismiss) moves to /memory/d/<slug>\n(Task 8.5). The admin review queue lives separately at\n/admin/corporate-memory behind require_admin.\n\nGating matches the underlying ``/api/memory/*`` endpoints, which\nalready run on ``get_current_user`` \u2014 CLI / agent flows that POST a\nknowledge item or read ``/api/memory`` work for any authenticated\nuser, so the web view does too. Admin-only affordances on this page\n(the pending-review banner) stay gated server-side: ``is_admin_view``\nzeroes ``pending_review_count`` for non-admins.",
@@ -93291,6 +95763,74 @@
           }
         },
         "summary": "Library File Detail",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/library/{slug}/f/{file_id}/facts": {
+      "get": {
+        "description": "The file page's \"Knowledge graph\" card (what the graph learned from\nthis file), fetched after paint (TEAG-237). The file-scoped twin of\n`library_graph_section`, with the same contract: an EMPTY body when the\ngraph is off, the backend is DuckDB, the read fails, or there is nothing\nto say about this file (an uploaded file the graph never looks at), so\nthe client removes the placeholder and no empty shell is left behind.\n\nSame gate as the page (`_resolve_library_file`). A caller who reached the\nfile through its own share rather than its collection is told so to the\nrepository, which then reads this file's evidence (and only this file's)\nfor them \u2014 the decision recorded on TEAG-237.\n\nPlain `def`: blocking DB work, no awaits \u2014 it belongs in the thread pool\n(`tests/test_event_loop_offload_guard.py`).",
+        "operationId": "library_file_graph_section_library__slug__f__file_id__facts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library File Graph Section",
         "tags": [
           "web"
         ]

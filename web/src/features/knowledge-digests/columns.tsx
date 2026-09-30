@@ -26,7 +26,8 @@ export const DIGEST_COLUMNS: Column<DigestPreview>[] = [
   { id: 'slug', header: 'Slug', cell: (d) => <span className="kd-slug">{d.slug}</span> },
   {
     id: 'sources',
-    header: <span title="Number of source collections feeding this digest">Sources</span>,
+    header: 'Sources',
+    headTitle: 'Number of source collections feeding this digest',
     cell: (d) =>
       d.source_corpus_ids.length > 0 ? (
         <span className="kd-sources-count">{d.source_corpus_ids.length}</span>

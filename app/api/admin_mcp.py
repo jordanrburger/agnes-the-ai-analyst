@@ -32,13 +32,15 @@ the four connector helpers (introspect/classify/test/materialize).
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+import re
 import uuid
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
@@ -333,6 +335,13 @@ class UpdateToolRequest(BaseModel):
     rate_limit_pm: int | None = None
     schedule: str | None = None
     enabled: bool | None = None
+
+    @field_validator("source_id")
+    @classmethod
+    def _check_source_id(cls, v: str | None) -> str:
+        if v is None or not v.strip():
+            raise ValueError("source_id must be a non-empty string when provided")
+        return v
 
     @field_validator("mode")
     @classmethod
@@ -1769,6 +1778,19 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 
 
+_AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
+
+
+def _redact_secret(text: str, secret: str | None) -> str:
+    text = _AUTH_HEADER_VALUE.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
+    if not secret:
+        return text
+    forms = {secret, base64.b64encode(secret.encode()).decode()}
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "[redacted]")
+    return text
+
+
 class PreviewIntrospectRequest(BaseModel):
     """A connection the admin has typed but not yet registered."""
 
@@ -1779,6 +1801,7 @@ class PreviewIntrospectRequest(BaseModel):
     env: dict[str, str] | None = None
     auth_method: str | None = None
     auth_secret_env: str | None = None
+    secret_value: str | None = Field(default=None, repr=False)
 
     @field_validator("transport")
     @classmethod
@@ -1812,11 +1835,12 @@ async def preview_introspect_mcp_source(
     attached, so it takes the configuration-time url check whether or not a row
     exists yet.
 
-    The secret is NOT in this payload and never should be: ``auth_secret_env``
-    names an environment variable, and the credential resolves out of the vault
-    exactly as it does for a registered source. A connection whose secret is not
-    stored yet fails here with the reason, which is the truthful answer — store
-    it, then check.
+    The optional ``secret_value`` is the credential the admin typed and has not
+    saved yet (Save is what stores it, and Save requires this check to pass).
+    It rides in the JSON body, is attached to the one dial and then dropped —
+    never persisted, logged, audited or echoed. Without it the credential
+    resolves from the env var ``auth_secret_env`` names; a stored vault secret
+    is never borrowed.
 
     Audited like its registered sibling above, and for the same reason rather
     than for symmetry: writing nothing is what would make this endpoint the
@@ -1842,6 +1866,8 @@ async def preview_introspect_mcp_source(
         "scope": "shared",
         "enabled": True,
     }
+    if payload.secret_value:
+        row["_preview_secret"] = payload.secret_value
     await _check_source_url_or_400(row)
     # Audited BEFORE the dial, unlike the registered sibling, which records the
     # tool count it got back. A probe that hangs or crashes the upstream is
@@ -1863,8 +1889,9 @@ async def preview_introspect_mcp_source(
     try:
         tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
     except Exception as exc:
-        logger.warning("preview introspect failed: %s", _exc_summary(exc))
-        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
+        summary = _redact_secret(_exc_summary(exc), payload.secret_value)
+        logger.warning("preview introspect failed: %s", summary)
+        raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
     return {"tools": tools}
 
 

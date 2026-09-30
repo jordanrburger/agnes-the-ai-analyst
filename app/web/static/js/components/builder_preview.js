@@ -174,6 +174,20 @@
       return who + ' needs a chat engine, and none is configured on this instance — ' +
         'an admin sets one up. Your work is saved either way.';
     }
+    // Chat switched off, or not granted to this person's groups. The server
+    // answers `chat_disabled` with an operator-facing hint naming a config key
+    // and a file — true, and addressed to someone who is not reading this
+    // pane. /agents already says the same thing in the reader's own terms at
+    // the top of the page (see its `page_notice` pair); this keeps the two
+    // saying it the same way, since Preview is the action a draft card offers.
+    if (/chat_disabled/i.test(k)) {
+      return 'Web chat is switched off on this instance, so nothing can answer here yet — ' +
+        'an admin turns it on. Your work is saved either way.';
+    }
+    if (/chat_access_denied/i.test(both)) {
+      return 'Web chat is granted per group and none of yours has it, so the preview ' +
+        'cannot run. Ask an admin to add you to a group that has chat. Your work is saved.';
+    }
     /* Its `hint` names the user by email and is written for a log
        (app/api/chat.py), so it is never what the reader sees. The counts are
        what they can act on: a restarted or abandoned preview holds a slot
@@ -631,6 +645,12 @@
                 console.error(label + ': preview engine error', frame);
                 state.err = errorCopy(frame.message, frame.kind, opts.noun, frame);
                 state.errKind = String(frame.kind || '');
+                /* The gate's word that the sender's DAILY limit is spent. The
+                   page's Boundaries readout is a page-load snapshot, so it
+                   may still show headroom: tell it (agents.html redraws). */
+                if (/^daily_budget/i.test(state.errKind)) {
+                  try { window.dispatchEvent(new CustomEvent('agnes:daily-limit-reached')); } catch (e) { /* no DOM events */ }
+                }
                 state.stream = ''; state.phase = null;
                 /* Named for THIS submit and never persisted, or a sender
                    limit (raised before the persist): the question never

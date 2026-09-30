@@ -562,6 +562,39 @@
     </div>
   </section>
 
+  <section class="cfg-section" id="jira-secrets-section">
+    <header>
+      <div>
+        <h3>Jira secrets</h3>
+        <div class="section-help">
+          The Jira connector's API token and webhook secret, stored encrypted
+          in the server vault and never returned by any endpoint. A value saved
+          here wins over the legacy <code>JIRA_API_TOKEN</code> /
+          <code>JIRA_WEBHOOK_SECRET</code> environment variables, which are only
+          read while the vault holds nothing. Read on every request, so a save
+          takes effect at once. Storing a secret requires
+          <code>AGNES_VAULT_KEY</code> on the server.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="jira-secrets-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="jira-api-token">api_token</label>
+        <input type="password" id="jira-api-token" data-secret="api_token"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="jira-webhook-secret">webhook_secret</label>
+        <input type="password" id="jira-webhook-secret" data-secret="webhook_secret"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="jira-secrets-save-btn">Save secrets</button>
+    </div>
+  </section>
+
   <!-- Workspace usage-telemetry auth headers — bespoke panel (vault-backed,
        never instance.yaml). The `artifacts.usage_telemetry.*` config fields
        (enabled/endpoint/scope/include_identity/events) render generically
@@ -600,6 +633,47 @@
       <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-clear-btn">Clear headers</button>
       <button type="button" class="btn btn-secondary" id="usage-telemetry-test-btn">Send test</button>
       <span id="usage-telemetry-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
+    </div>
+  </section>
+
+  <!-- Trace export (OTLP) — bespoke panel (TEAG-176). The collector itself is
+       `observability.otlp.endpoint`, rendered generically from the
+       observability section; this panel holds what cannot live there: the
+       write-only `otlp/headers` vault row (GET/PUT/DELETE
+       /api/admin/observability/otlp-headers), "Send test" (POST .../otlp-test)
+       and the export posture incl. the content-export policy, which is shown,
+       never edited (GET .../otlp-status). -->
+  <section class="cfg-section" id="otlp-export-section">
+    <header>
+      <div>
+        <h3>Trace export — auth headers, test &amp; content policy</h3>
+        <div class="section-help">
+          The trace collector's auth headers, stored encrypted in the server
+          vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
+          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank if
+          the collector needs none. The collector URL is
+          <code>otlp.endpoint</code> in the Observability section. "Send test"
+          sends one synthetic span (<code>agnes.otlp.connection_test</code>) to
+          it now. What a span may carry is the content-export policy below; it
+          changes only in <code>instance.yaml</code>
+          (<code>observability.content_export</code>).
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="otlp-export-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="otlp-headers">Auth headers</label>
+        <input type="password" id="otlp-headers" placeholder="Authorization=Bearer tok,X-Team=data"
+               autocomplete="off">
+      </div>
+      <div id="otlp-content-policy" class="cfg-loading">Loading content policy…</div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="otlp-headers-save-btn">Save headers</button>
+      <button type="button" class="btn btn-secondary" id="otlp-headers-clear-btn">Clear headers</button>
+      <button type="button" class="btn btn-secondary" id="otlp-test-btn">Send test</button>
+      <span id="otlp-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
     </div>
   </section>
 
@@ -931,6 +1005,10 @@ const SECTION_META = {
     title: "Support mirror",
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
   },
+  jira: {
+    title: "Jira",
+    help: "The Jira connector's non-secret settings. The API token and the webhook secret are set in the Jira secrets card below, never here. Each field shows the value in force: while it is empty here, the legacy JIRA_* environment variable is used, and saving the section writes the shown values to instance.yaml. Read on every call, so a save needs no restart.",
+  },
   artifacts: {
     title: "Artifacts: security check, expiry reminders & usage telemetry",
     help: "code_review.model: the model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. expiry_reminders: the default lead time before a Final artifact's expiry and whether an admin enforces it for every artifact. usage_telemetry: workspace usage telemetry sent to one OTLP/HTTP collector for the whole workspace — the auth headers and \"Send test\" are in the bespoke card below. Only these leaves are editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
@@ -949,7 +1027,7 @@ const SECTION_META = {
   },
   observability: {
     title: "Trace export (OTLP)",
-    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret set with `agnes admin telemetry otlp-headers set` (PUT /api/admin/observability/otlp-headers), never here. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
+    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
   },
   retention: {
     title: "Retention",
@@ -1550,16 +1628,19 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"], bespoke: [
+    { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
+  ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support", "artifacts"], bespoke: [
+  { label: "Services",     sections: ["chat", "support", "jira", "artifacts"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
+    { id: "jira-secrets-section", title: "Jira secrets" },
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
@@ -1791,7 +1872,23 @@ function renderAll(data) {
     // may not be a valid CSS selector (e.g. #:foo or #test[bar).
     try {
       const target = document.querySelector(window.location.hash);
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        // Again once the page has settled: the sections above keep growing as
+        // their own status checks land, and the first scroll stopped short on
+        // an unrelated section. Not once the reader has scrolled themselves.
+        let moved = false;
+        const mark = () => { moved = true; };
+        ["wheel", "touchmove", "keydown"].forEach(ev => window.addEventListener(ev, mark, { once: true, passive: true }));
+        const follow = () => { if (!moved) target.scrollIntoView({ block: "start" }); };
+        if (window.ResizeObserver) {
+          const ro = new ResizeObserver(follow);
+          ro.observe(document.body);
+          setTimeout(() => ro.disconnect(), 3000);
+        } else {
+          [700, 1800].forEach(ms => setTimeout(follow, ms));
+        }
+      }
     } catch (_) { /* invalid hash — ignore */ }
   }
 
@@ -2440,6 +2537,8 @@ async function postPatch(section, patch, confirmDanger) {
     showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();
+    // The collector status card reads the live exporter target, not the form.
+    if (section === "observability") otlpStatusLoad();
   } catch (e) {
     showBanner(`Save failed: ${e.message}`, "error");
   }
@@ -2881,6 +2980,105 @@ async function supportSecretsSave(btn) {
 document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
 supportSecretsLoad();
 
+const JIRA_SECRETS_API = "/api/admin/jira-secrets";
+const JIRA_SECRET_INPUTS = ["jira-api-token", "jira-webhook-secret"];
+
+function jiraSourceBadge(row) {
+  if (row.source === "vault" && row.usable === false) {
+    return '<span style="color: var(--ds-accent-warn-ink);">vault - unreadable with the current AGNES_VAULT_KEY, treated as unset</span>';
+  }
+  if (row.source === "vault") return '<span style="color: var(--ds-accent-success-ink);">✓ vault</span>';
+  if (row.source === "config") return '<span style="color: var(--ds-accent-success-ink);">✓ instance.yaml</span>';
+  if (row.source === "env") return '<span style="color: var(--ds-accent-warn-ink);">legacy environment variable</span>';
+  return '<span style="color: var(--ds-text-muted);">unset</span>';
+}
+
+async function jiraSecretsLoad() {
+  const el = document.getElementById("jira-secrets-status");
+  if (!el) return;
+  try {
+    const r = await fetch(JIRA_SECRETS_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    const secretRows = (s.secrets || []).map((row) => {
+      const clear = row.source === "vault"
+        ? ` <button type="button" class="btn btn-secondary btn-sm" data-jira-clear="${escHtml(row.name)}" style="margin-left: 6px;">Clear</button>`
+        : "";
+      return `<li style="padding: 2px 0;"><code>${escHtml(row.name)}</code>: ${jiraSourceBadge(row)}${clear}</li>`;
+    });
+    const settingRows = (s.settings || []).map((row) =>
+      `<li style="padding: 2px 0;"><code>jira.${escHtml(row.name)}</code>: ${jiraSourceBadge(row)}</li>`
+    );
+    el.className = "";
+    el.innerHTML = '<ul style="list-style: none; padding: 0; margin: 0;">' + secretRows.concat(settingRows).join("") + '</ul>';
+    el.querySelectorAll("[data-jira-clear]").forEach((btn) =>
+      btn.addEventListener("click", (e) => jiraSecretClear(e.currentTarget))
+    );
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load Jira secrets: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function jiraSecretClear(btn) {
+  const name = btn.dataset.jiraClear;
+  btn.disabled = true;
+  try {
+    const r = await fetch(JIRA_SECRETS_API + "/" + encodeURIComponent(name), {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Cleared " + name + ".", "success");
+  } catch (e) {
+    showBanner("Failed to clear " + name + ": " + e.message, "error");
+  } finally {
+    jiraSecretsLoad();
+  }
+}
+
+async function jiraSecretsSave(btn) {
+  const entered = JIRA_SECRET_INPUTS
+    .map((id) => document.getElementById(id))
+    .filter((inp) => inp && inp.value.trim())
+    .map((inp) => ({ inp, name: inp.dataset.secret, value: inp.value.trim() }));
+  if (entered.length === 0) {
+    showBanner("No secret entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  const saved = [];
+  try {
+    for (const { inp, name, value } of entered) {
+      const r = await fetch(JIRA_SECRETS_API + "/" + encodeURIComponent(name), {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+      if (r.status === 409) {
+        showBanner("AGNES_VAULT_KEY is not configured on the server, so Jira secrets cannot be stored.", "error");
+        return;
+      }
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
+      }
+      inp.value = "";
+      saved.push(name);
+    }
+    showBanner("Saved " + saved.join(", ") + ".", "success");
+  } catch (e) {
+    showBanner("Failed to save Jira secrets: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    jiraSecretsLoad();
+  }
+}
+
+document.getElementById("jira-secrets-save-btn").addEventListener("click", (e) => jiraSecretsSave(e.currentTarget));
+jiraSecretsLoad();
+
 // ── Restart processes (spec 2026-09-29) ───────────────────────────────
 const PROC_API = "/api/admin/processes";
 const PROC_LABEL = { scheduler: "scheduler", worker: "worker", api: "API", gateway: "gateway" };
@@ -3198,6 +3396,141 @@ document.getElementById("usage-telemetry-headers-clear-btn").addEventListener("c
 document.getElementById("usage-telemetry-test-btn").addEventListener("click", (e) => usageTelemetryTest(e.currentTarget));
 usageTelemetryHeadersLoad();
 usageTelemetryStatusLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Trace export (OTLP) — the `otlp/headers` vault row, "Send test" and the
+// export posture (TEAG-176). The content-export policy is display-only:
+// consent to export content is recorded in instance.yaml, never here.
+// ════════════════════════════════════════════════════════════════════════
+
+const OTLP_API = "/api/admin/observability";
+
+async function otlpStatusLoad() {
+  const el = document.getElementById("otlp-export-status");
+  const policyEl = document.getElementById("otlp-content-policy");
+  if (!el) return;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-status", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    const source = {
+      instance: '<span class="badge badge--success">instance</span>',
+      environment: '<span class="badge badge--warn">environment (deprecated)</span>',
+    }[s.source] || '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
+    const headers = !s.headers_set
+      ? "unset"
+      : s.headers_valid
+        ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
+        : s.source === "environment"
+          ? '<span style="color: var(--ds-accent-danger-ink);">set, but not a sendable header set</span>'
+          : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
+    const headersNote = s.source === "environment"
+      ? ' <span style="color: var(--ds-text-muted);">(from <code>OTEL_EXPORTER_OTLP_*HEADERS</code>; the headers stored here apply once the endpoint is set in the instance)</span>'
+      : "";
+    el.className = "";
+    el.innerHTML =
+      "<strong>Collector:</strong> " + source
+      + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
+      + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
+      + " · headers: " + headers + headersNote;
+    const p = s.content_export || {};
+    const mode = p.mode === p.requested_mode
+      ? "<code>" + escHtml(p.mode || "off") + "</code>"
+      : "<code>" + escHtml(p.mode || "off") + "</code> (requested <code>" + escHtml(p.requested_mode || "") + "</code>)";
+    const approval = p.approved_by
+      ? " · approved by " + escHtml(p.approved_by) + (p.approved_at ? " on " + escHtml(p.approved_at) : "")
+      : "";
+    const warnings = (p.warnings || [])
+      .map((w) => '<div><span class="badge badge--warn">warning</span> ' + escHtml(w) + "</div>")
+      .join("");
+    policyEl.className = "";
+    policyEl.innerHTML =
+      "<strong>Content export:</strong> " + mode
+      + (p.placement ? " · placement: <code>" + escHtml(p.placement) + "</code>" : "")
+      + approval
+      + " · basis: " + (p.basis_recorded ? "recorded" : "none")
+      + (p.workloads && p.workloads.length ? " · workloads: " + escHtml(p.workloads.join(", ")) : "")
+      + ' <span style="color: var(--ds-text-muted);">— read-only here; change it in <code>instance.yaml</code> (<code>observability.content_export</code>)</span>'
+      + warnings;
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load trace export status: ' + escHtml(e.message) + "</span>";
+    if (policyEl) { policyEl.className = ""; policyEl.textContent = ""; }
+  }
+}
+
+async function otlpHeadersSave(btn) {
+  const inp = document.getElementById("otlp-headers");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No headers entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-headers", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store trace export headers.", "error");
+      return;
+    }
+    if (r.status === 422) {
+      showBanner("Those headers are not a valid key=value list of safe HTTP headers.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";  // don't let the secret linger in the DOM
+    showBanner("Trace export headers saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save trace export headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    otlpStatusLoad();
+  }
+}
+
+async function otlpHeadersClear(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(OTLP_API + "/otlp-headers", { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Trace export headers cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear trace export headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    otlpStatusLoad();
+  }
+}
+
+async function otlpTest(btn) {
+  const out = document.getElementById("otlp-test-result");
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = "Sending…";
+  try {
+    const r = await fetch(OTLP_API + "/otlp-test", { method: "POST", credentials: "include" });
+    if (r.status === 429) throw new Error("hourly test limit reached — try again later");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    out.innerHTML = s.ok
+      ? '<span class="badge badge--success">ok</span> ' + escHtml(s.endpoint_host || "") + " HTTP " + s.status_code + " (" + s.duration_ms + "ms)"
+      : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
+  } catch (e) {
+    out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("otlp-headers-save-btn").addEventListener("click", (e) => otlpHeadersSave(e.currentTarget));
+document.getElementById("otlp-headers-clear-btn").addEventListener("click", (e) => otlpHeadersClear(e.currentTarget));
+document.getElementById("otlp-test-btn").addEventListener("click", (e) => otlpTest(e.currentTarget));
+otlpStatusLoad();
 
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +

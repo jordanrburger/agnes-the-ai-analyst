@@ -49,6 +49,8 @@ Once something is in your stack, it follows you:
   Type `/` in the chat composer to see the skills and commands your chat
   has — the built-in ones plus, where your instance delivers them to chat,
   the ones in your stack — and pick one directly.
+  A plugin arrives there whole: a helper script or command-line tool it
+  ships beside its skills is available to the chat agent too.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date
@@ -57,6 +59,23 @@ Once something is in your stack, it follows you:
   it without restarting.
 - **Your agents.** An agent uses only the plugins and skills you enable under
   **Capabilities** at [Agents](/agents).
+
+## Connections to other systems
+
+The [Library](/library) also lists the **connections** your agents can use:
+other systems your admins have linked to {{ brand }}, such as a ticket
+tracker or a document store. Each connection brings a set of tools, and
+opening its row shows them and marks the ones that can change data in that
+system. A tool marked **Writes not allowed** is one your agents cannot call
+until an admin allows writes for one of your groups.
+
+You do not add or remove connections yourself. An admin decides which ones
+your groups get, so if one you expected is missing, ask your admin.
+
+Some connections run on a sign-in shared by your whole workspace. Others run
+on your own: the row says **Sign in needed** until you sign in at
+[My connections](/me/connections), and your agents cannot use that
+connection before you do.
 
 ## Building your own
 

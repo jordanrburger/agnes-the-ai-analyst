@@ -186,12 +186,36 @@ itself; a hand-drawn SVG needs the key on each bar's group.
 
 ## Asking {{ brand }} about an artifact
 
-There are two ways to bring an artifact into a conversation.
+Each artifact has **one conversation** per reader in [New chat](/chat), with
+the document shown beside it.
 
-**Ask {{ brand }} beside the document.** Where an Editor has turned it on
-(the artifact's *Ask {{ brand }}* panel), the artifact's page at
-[Artifacts](/artifacts) and the document menu offer **Ask {{ brand }}**: the
-document on one side, a conversation about it on the other. On that page:
+**Ask {{ brand }}.** Where an Editor has turned it on (the artifact's
+*Ask {{ brand }}* panel), the artifact's page at [Artifacts](/artifacts) and
+the document menu offer **Ask {{ brand }}**. It opens the chat with the
+document docked beside the conversation and picks up where you left off:
+your latest conversation about this artifact, or a new one if you have none.
+**Discuss in {{ brand }}** (and *Incorporate into a new version* on a
+comment) lands in the same conversation whenever Ask {{ brand }} is turned
+on for the artifact; where it is not, it opens a regular chat with the
+artifact already in hand, as before. The conversation also appears in your
+chat history like any other.
+
+- **Every write asks.** {{ brand }} can comment, reply or publish a new
+  version from this conversation, but each write waits for your
+  **approval** first — there is no *Allow for session* here.
+- **The Editor's settings follow the conversation.** If an agent is pinned
+  to the artifact, {{ brand }} answers with that agent's instructions. When
+  the artifact's chat is turned off, or the pinned agent changes, the
+  conversation is **closed**: it says why, and **Start a new conversation**
+  opens a fresh one under the new settings.
+- **New conversation** next to the *Discussing:* line starts over about the
+  same artifact; the old conversation is kept as it is in your history.
+
+**The document beside the chat.** The docked pane shows the document at its
+current version (or the version you were reading when you chose Ask
+{{ brand }}). **Show beside chat** — on an artifact in the conversation's
+artifact strip, or on an artifact chip you attached — puts any artifact you
+can read there instead. The pane has its own **Select** control:
 
 - **Select** starts at **Text**: highlight a passage in the document and it
   is staged as a chip for your next question. You can see and remove the
@@ -207,26 +231,37 @@ document on one side, a conversation about it on the other. On that page:
 - **What a chip shows** is exactly what will go with your question: the
   text (an excerpt, with **Show all** when it is long), the chart's series
   and value when you picked one, and the name of each data query the
-  element is bound to. A chart pick carries the chart's series, label and
-  value and its bound data — not a picture of the chart. The numbers
+  element is bound to, plus a thumbnail of each chart picture that goes
+  with it. The numbers
   {{ brand }} answers from are the live data the page shows — always the
   artifact's current version's data, read on the server. When you are
   looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
   version from the document text.
-- The page brings back your latest conversation for the version you are
-  viewing. **New conversation** starts a fresh one; the old one is kept as
-  it is, and is the one you find again until the new one has a message.
-- **Open in full chat** copies the conversation into a regular chat at
-  [New chat](/chat) — with the full set of tools and files — and opens it.
-  The conversation beside the document stays where it was.
-- A question {{ brand }} refuses before sending it (a sending limit, a
-  passage it could not verify) comes back into the message box with its
-  chip, and the page says which limit it was.
+- **Chart pictures.** When you pick a chart drawn on a canvas (Chart.js,
+  ECharts), or drag a box over up to three of them, a picture of each chart
+  goes with your question, so {{ brand }} can see the chart as well as its
+  numbers. A chart drawn as SVG sends its text and bound data only; its
+  chip says the image is unavailable. A chart that cannot be copied (blank,
+  or drawn from another site's images) is sent without a picture the same
+  way. Your administrator can lower how many pictures a selection sends.
+- A question {{ brand }} refuses because of its selection (the version is
+  gone, or you can no longer read that artifact) stays in the conversation
+  marked **Not sent**, with the reason. **Restore** puts the question back
+  in the message box and the chip back on the document, once the pane shows
+  the same version with nothing else staged. **Discard** drops it.
+- On a narrow window the pane covers the conversation; close it to read the
+  answer and bring it back with **Show beside chat**.
 
-Where it is not turned on, the document menu offers **Open in {{ brand }}
-chat** instead, which opens a regular chat with the artifact already in
-hand.
+Where Ask {{ brand }} is not turned on, the document menu offers **Open in
+{{ brand }} chat** instead, which opens a regular chat with the artifact
+already in hand.
+
+**Older Ask {{ brand }} conversations.** Conversations started on the
+separate Ask {{ brand }} page that earlier versions had are in your chat
+history and can be continued there under the rules they started with;
+**Continue in a new chat** beside its *Discussing:* line copies one into a
+regular chat with the full set of tools.
 
 **Attach it to any chat.** In a conversation you are already in, the **+**
 menu next to the message box has **Artifact**: pick a document you can
@@ -238,9 +273,9 @@ read (or paste its link) and it goes with your next message, as a chip. See
 When readers open an artifact in a chat, an Editor can give them a head
 start: up to **five suggested questions** — short, concrete questions a
 reader would ask about this document. Readers see them as **one-click
-chips** on the artifact's **Ask {{ brand }}** page and in a
-**Discuss in {{ brand }}** conversation, while the conversation is still
-empty. Clicking a chip **fills the question into the message box** — nothing
+chips** in the artifact's conversation in the chat — opened with
+**Ask {{ brand }}** or **Discuss in {{ brand }}** — while the conversation is
+still empty. Clicking a chip **fills the question into the message box** — nothing
 is sent until the reader presses Send, so they can edit it first. The chips
 disappear once the conversation has its first message. With no questions
 set, nothing changes for readers.

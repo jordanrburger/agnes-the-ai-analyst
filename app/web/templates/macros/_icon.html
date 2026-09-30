@@ -64,6 +64,9 @@
 {%- elif name == 'arrow-up-right' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M7 17 17 7M8.5 7H17v8.5"/></svg>
 {#- Stacked planes — the "your Stack" sense: several things gathered into one
     reachable set. Reads at 15px, unlike `package`'s 3-D box. -#}
+{#- Time and cadence — a schedule's slot on the agent card, and anything
+    else that says "on a timer" rather than "when asked". -#}
+{%- elif name == 'clock' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
 {%- elif name == 'layers' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="m12 3 8.5 4.5L12 12 3.5 7.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/></svg>
 {%- endif -%}
 {% endmacro %}

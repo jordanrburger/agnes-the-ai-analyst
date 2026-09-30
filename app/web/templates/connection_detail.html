@@ -1,0 +1,93 @@
+{% extends "base_ds.html" %}
+
+{% block title %}{{ source.name }} — Connection — {{ config.INSTANCE_NAME or 'AI Harness' }}{% endblock %}
+
+{% block body_attrs %}class="detail-page"{% endblock %}
+
+{% block head_extra %}
+{% import "macros/_detail.html" as detail with context %}
+{{ detail.styles() }}
+<style>
+  .conn-signin { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .conn-signin__text { margin: 0; font-size: 14px; color: var(--ds-text-secondary); flex: 1 1 260px; }
+  .conn-note { margin: 12px 0 0; font-size: 13px; color: var(--ds-text-secondary); }
+</style>
+{% endblock %}
+
+{% block content %}
+{% import "macros/_detail.html" as detail with context %}
+
+{% set _back = detail_back('mcp_source', '/library', 'Library') %}
+{% set _personal = source.scope == 'per_user' %}
+{% set _count = source.tools | selectattr('allowed') | list | length %}
+{% set _writes = source.tools | selectattr('mutating') | selectattr('allowed') | list | length %}
+{% set _blocked = source.tools | rejectattr('allowed') | list | length %}
+{% set _meta = [{'icon': 'puzzle', 'text': (_count | string) ~ ' tool' ~ ('' if _count == 1 else 's')}] %}
+{% set _ = _meta.append({'icon': 'key', 'text': 'You sign in yourself' if _personal else 'Shared connection'}) %}
+
+{% call detail.hero(
+     kind='plugin', glyph='connection', name=source.name,
+     type_label='Connection',
+     description=('An external system your agents can use. It runs on your own sign-in.' if _personal
+                  else 'An external system your agents can use. Your workspace is signed in for everyone.'),
+     meta=_meta,
+     back_href=_back.href, back_label=_back.label) %}
+{% endcall %}
+
+{{ detail.cols_open() }}
+
+{% if _personal %}
+{{ detail.section_open('Your sign-in', icon='key') }}
+  <div class="conn-signin">
+    {% if source.state == 'connected' %}
+      {{ detail.status('Connected', 'ok') }}
+      <p class="conn-signin__text">Your agents use this connection as you.</p>
+      {{ ds.button('Manage your sign-in', variant='secondary', href='/me/connections') }}
+    {% elif source.state == 'expired' %}
+      {{ detail.status('Sign-in expired', 'warn') }}
+      <p class="conn-signin__text">Your agents cannot use this connection until you sign in again.</p>
+      {{ ds.button('Sign in again', variant='primary', href='/me/connections') }}
+    {% else %}
+      {{ detail.status('Sign in needed', 'warn') }}
+      <p class="conn-signin__text">Your agents cannot use this connection until you sign in.</p>
+      {{ ds.button('Sign in', variant='primary', href='/me/connections') }}
+    {% endif %}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{{ detail.section_open('Tools', icon='puzzle') }}
+  {% set _tools = [] %}
+  {% for tool in source.tools %}
+    {% set _ = _tools.append({
+         'name': tool.name,
+         'desc': tool.description,
+         'glyph': 'connection',
+         'meta': (detail.status('Writes not allowed', 'danger') if not tool.allowed
+                  else detail.status('Can change data', 'warn') if tool.mutating
+                  else detail.status('Read-only')) | trim,
+       }) %}
+  {% endfor %}
+  {{ detail.objects(_tools, kind='plugin') }}
+  {% if _blocked %}
+  <p class="conn-note">Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has not allowed writes for any of your groups.</p>
+  {% endif %}
+{{ detail.section_close() }}
+
+{{ detail.aside_open() }}
+{% if detail.redesign %}
+{{ detail.side_open('') }}
+  {{ detail.side_rows([
+       {'key': 'Sign-in', 'val': 'Your own' if _personal else 'Shared by your workspace'},
+       {'key': 'Tools', 'val': _count | string},
+       {'key': 'Can change data', 'val': (_writes | string) if _writes else 'None'},
+       {'key': 'Writes not allowed', 'val': (_blocked | string) if _blocked else ''},
+     ]) }}
+{{ detail.side_close() }}
+{{ detail.side_open('Access', icon='key') }}
+  <p class="conn-note">An admin decides which connections your groups get. Your agents can use this one already.</p>
+{{ detail.side_close() }}
+{% endif %}
+{{ detail.cols_close() }}
+</div>
+{% endblock %}

@@ -137,6 +137,8 @@ class TestOtlpHeadersSmoke:
         "GET /api/admin/observability/otlp-headers",
         "PUT /api/admin/observability/otlp-headers",
         "DELETE /api/admin/observability/otlp-headers",
+        "POST /api/admin/observability/otlp-test",
+        "GET /api/admin/observability/otlp-status",
     }
     _PATH = "/api/admin/observability/otlp-headers"
 
@@ -158,6 +160,15 @@ class TestOtlpHeadersSmoke:
             assert c.get(self._PATH, headers=h).json() == {"has_value": False}
         finally:
             _reset_ephemeral_key_for_tests()
+
+    def test_status_and_test_without_a_collector(self, seeded_app_both, monkeypatch):
+        for var in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+            monkeypatch.delenv(var, raising=False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/admin/observability/otlp-status", headers=h)
+        assert r.status_code == 200 and r.json()["source"] is None
+        r = c.post("/api/admin/observability/otlp-test", headers=h)
+        assert r.status_code == 200 and r.json()["ok"] is False
 
 
 class TestArtifactsUsageTelemetrySmoke:
@@ -215,6 +226,39 @@ class TestArtifactsUsageTelemetrySmoke:
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         assert c.get(f"{self._BASE}/headers", headers=h).status_code == 403
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
+
+
+class TestJiraSecretsSmoke:
+    """The Jira connector's vault-backed secrets. Status + shape on both
+    backends: ``system_secrets`` is a frozen pre-A3 pair."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/jira-secrets",
+        "PUT /api/admin/jira-secrets/{name}",
+        "DELETE /api/admin/jira-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/jira-secrets/api_token"
+            assert c.put(path, json={"value": "jira-token-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/jira-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["api_token"]["source"] == "vault"
+            assert {row["name"] for row in r.json()["settings"]} >= {"domain", "email"}
+            assert "jira-token-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
 
 
 class TestKeboolaLoginProjectsSmoke:
@@ -2447,6 +2491,57 @@ class TestLibrarySmoke:
 # ---------------------------------------------------------------------------
 
 
+class TestLibraryConnectionsSmoke:
+    COVERED_ROUTES = {
+        "GET /connections/{source_id}",
+    }
+
+    def test_a_connection_is_listed_shown_and_has_a_page_on_both_backends(self, seeded_app_both):
+        from src.repositories import mcp_sources_repo, tool_registry_repo
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        mcp_sources_repo().upsert(
+            id="src_smoke_tracker",
+            name="Smoke Tracker",
+            transport="http",
+            url="https://tracker.example/mcp",
+            scope="per_user",
+        )
+        tool_registry_repo().upsert(
+            tool_id="src_smoke_tracker.create_task",
+            source_id="src_smoke_tracker",
+            original_name="create_task",
+            exposed_name="smoke_create_task",
+            mode=PASSTHROUGH,
+            description="Create a task.",
+            mutating=True,
+        )
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+
+        listing = client.get("/api/library", params={"section": "mcp_source"}, headers=headers)
+        assert listing.status_code == 200, listing.text
+        rows = [row for tab in listing.json()["tabs"] for sec in tab["sections"] for row in sec["rows"]]
+        assert [(row["kind"], row["id"]) for row in rows] == [("mcp_source", "src_smoke_tracker")]
+        assert rows[0]["connection"] == {
+            "scope": "per_user",
+            "state": "sign_in_needed",
+            "connect_path": "/me/connections",
+        }
+
+        shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["detail"]["tools"] == [
+            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True}
+        ]
+
+        page = client.get("/connections/src_smoke_tracker", headers=headers)
+        assert page.status_code == 200, page.text
+        assert "smoke_create_task" in page.text
+
+        missing = client.get("/connections/no-such-source", headers=headers)
+        assert missing.status_code == 404
+
+
 class TestCLISmoke:
     COVERED_ROUTES: set = set()  # CLI hits the same routes as web tests above
 
@@ -4437,6 +4532,11 @@ KNOWN_UNTESTED = {
     # covered by tests/test_web_library_files_folders.py (DuckDB) and, for the
     # repository layer, tests/db_pg/test_corpus_files_contract.py.
     "GET /library/{slug}/f/{file_id}",
+    # The file page's graph card (TEAG-237) — behaviourally covered on
+    # Postgres by tests/db_pg/test_library_file_graph_card_pg.py (placeholder,
+    # collection reader, file-share-only viewer, 404, extraction states, the
+    # empty body for an uploaded file and for the graph switched off).
+    "GET /library/{slug}/f/{file_id}/facts",
     "POST /api/collections/{collection_id}/files/{file_id}/move",
     # Library: agent registry (v103) + owner-initiated sharing — covered by
     # tests/test_web_library_sharing.py (DuckDB) and, for the repository layer,
@@ -4611,6 +4711,11 @@ KNOWN_UNTESTED = {
     "POST /api/v1/agents/{slug}/schedules",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}",
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}",
+    # Run now (scheduled-agents UX plan, Task 8) — the 202, the untouched
+    # cadence, the 409 while in flight, the draft agent, another owner's 404
+    # and the DuckDB typed 501 are covered against both backends by
+    # tests/db_pg/test_agent_schedule_run_now.py.
+    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs",
     "POST /api/v1/agents/run-due",
     # Inbound agent triggers (0150, PG-only) — owner CRUD + the public signed
     # fire route. Auth matrix, validation, signatures, dedupe, rate limit and
@@ -5153,6 +5258,7 @@ class TestAgentRunsSmoke:
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
         "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
+        "POST /api/v1/agent-runs/attention/acknowledge",
     }
 
     @staticmethod
@@ -5213,8 +5319,13 @@ class TestAgentRunsSmoke:
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
-        from src.repositories import agent_runs_repo
+        from src.repositories import agent_runs_repo, agent_schedules_repo
 
+        # The run belongs to a schedule that EXISTS: the owner-level attention
+        # set counts only runs the Schedules page can show a row for, and a
+        # deleted schedule's failures stop asking (there is nothing left to
+        # pause, edit or open).
+        agent_schedules_repo().create(id="sch_1", agent_id=agent_id, name="smoke", schedule="daily 06:00", prompt="p")
         agent_runs_repo().open_run(
             id="run_smoke_1",
             agent_id=agent_id,
@@ -5253,6 +5364,36 @@ class TestAgentRunsSmoke:
 
         after = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
         assert after.json()["count"] == 0
+
+    def test_dismiss_all_clears_every_schedule_in_one_request(self, seeded_app_both):
+        env = seeded_app_both
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agent-runs/attention/acknowledge", headers=self._headers(env))
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        agent_id = self._seed_agent(env)
+        from src.repositories import agent_runs_repo, agent_schedules_repo
+
+        for sid in ("sch_a", "sch_b"):
+            agent_schedules_repo().create(id=sid, agent_id=agent_id, name=sid, schedule="daily 06:00", prompt="p")
+            agent_runs_repo().open_run(
+                id=f"run_{sid}", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule",
+                prompt="p", trigger_ref=sid,
+            )
+            agent_runs_repo().close_run(f"run_{sid}", "failed", error_code="boom")
+        headers = self._headers(env)
+
+        one = env["client"].post(
+            "/api/v1/agent-runs/attention/acknowledge", json={"schedule_id": "sch_a"}, headers=headers
+        )
+        assert one.status_code == 200, one.text
+        assert one.json() == {"acknowledged": 1, "count": 1}
+
+        rest = env["client"].post("/api/v1/agent-runs/attention/acknowledge", headers=headers)
+        assert rest.json() == {"acknowledged": 1, "count": 0}
+        # Dismissed, not rewritten: the run is still failed.
+        assert agent_runs_repo().get("run_sch_b")["status"] == "failed"
 
     def test_another_users_agent_is_not_readable(self, seeded_app_both):
         # The other half of the visibility contract: being able to read your
@@ -5299,6 +5440,45 @@ class TestAgentRunsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "run_has_no_session"
+
+
+class TestAgentActivitySmoke:
+    """The agent activity surface: the owner-wide schedule listing and the page
+    that renders it.
+
+    Run OUTCOMES are Postgres-only, so the DuckDB leg of `seeded_app_both`
+    exercises the degraded path on purpose — the listing must still answer 200
+    there, with `runs_available` false, because the schedules are real on both
+    backends and only their outcomes are not.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/v1/agent-schedules",
+        "GET /agents/schedules",
+    }
+
+    def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert isinstance(body.get("data"), list)
+        # The flag a client uses to tell "nothing has run" from "we cannot see
+        # what ran" — absent, those two render identically.
+        assert "runs_available" in body
+
+    def test_schedule_listing_refuses_an_unauthenticated_caller(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules")
+        assert r.status_code in (401, 403)
+
+    def test_the_activity_page_renders(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/agents/schedules",
+            cookies={"access_token": seeded_app_both["analyst_token"]},
+            follow_redirects=False,
+        )
+        # 200 with agent profiles on, 302 home when the instance has them off —
+        # both are the contract; a 500 is not.
+        assert r.status_code in (200, 302), r.text
 
 
 class TestAgentPromptBindingSmoke:

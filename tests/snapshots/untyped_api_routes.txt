@@ -12,7 +12,6 @@ GET /api/admin/adoption/users/{user_id}/kpis
 GET /api/admin/adoption/users/{user_id}/series
 GET /api/admin/adoption/users/{user_id}/top-skills
 GET /api/admin/adoption/users/{user_id}/top-tools
-GET /api/admin/authoring-suggestions
 GET /api/admin/cache-warmup/status
 GET /api/admin/cache-warmup/stream
 GET /api/admin/contributed-skills
@@ -28,7 +27,6 @@ GET /api/admin/discover-tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
-GET /api/admin/issues
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools
@@ -104,8 +102,6 @@ GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
 GET /api/admin/sso/config
 GET /api/admin/sso/identities
-GET /api/admin/store/lint-findings
-GET /api/admin/store/submissions
 GET /api/admin/store/submissions/{submission_id}
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost
@@ -226,7 +222,6 @@ GET /api/store/entities/{entity_id}/docs/{filename}
 GET /api/store/entities/{entity_id}/files
 GET /api/store/entities/{entity_id}/photo
 GET /api/store/entities/{entity_id}/status
-GET /api/studio/memory-mining/consent
 GET /api/studio/suggestions/mine
 GET /api/sync/manifest
 GET /api/sync/settings
@@ -266,8 +261,6 @@ PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
 PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
 POST /api/admin/agents/{agent_id}/revoke-tokens
 POST /api/admin/analytics/migrate
-POST /api/admin/authoring-suggestions/{sid}/approve
-POST /api/admin/authoring-suggestions/{sid}/reject
 POST /api/admin/bigquery/test-connection
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
@@ -304,7 +297,6 @@ POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
 POST /api/admin/memory-domains/{domain_id}/items
 POST /api/admin/memory-domains/{domain_id}/restore
-POST /api/admin/memory-mining/run
 POST /api/admin/metadata/{table_id}
 POST /api/admin/metadata/{table_id}/push
 POST /api/admin/metrics
@@ -381,8 +373,6 @@ POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
 POST /api/admin/source-connections/{connection_id}/test
 POST /api/admin/sso/test-config
-POST /api/admin/store/lint-audit
-POST /api/admin/store/lint-dismiss
 POST /api/admin/store/submissions/{submission_id}/override
 POST /api/admin/store/submissions/{submission_id}/rescan
 POST /api/admin/store/submissions/{submission_id}/retry
@@ -478,7 +468,6 @@ POST /api/stack/subscribe
 POST /api/store/entities/builder/preview-agent
 POST /api/store/entities/builder/turn
 POST /api/store/entities/from-components
-POST /api/studio/memory-mining/consent
 POST /api/studio/suggestions
 POST /api/support/changes
 POST /api/sync/pull-confirm
