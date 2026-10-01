@@ -433,6 +433,46 @@ def test_compare_classifies_every_rc_failure_and_fixes(compared: dict[str, Path]
     assert comparison.absent == 2
 
 
+def test_a_changed_test_failing_on_both_is_not_pre_existing(compared: dict[str, Path]) -> None:
+    rc = summ.parse_junit(compared["rc"])
+    summary = summ.summarize(rc, summ.load_known(compared["known"]))
+    comparison = summ.compare(summary, rc, summ.parse_junit(compared["baseline"]), frozenset({"test_a.py"}))
+    assert _ids(comparison.regressions) == ["test_a.py::test_reg"]
+    assert _ids(comparison.pre_existing) == []
+    assert _ids(comparison.not_compared) == ["test_a.py::test_pre", "test_a.py::test_new", "test_a.py::test_base_skip"]
+
+
+def test_an_unchanged_module_keeps_its_pre_existing_failures(compared: dict[str, Path]) -> None:
+    rc = summ.parse_junit(compared["rc"])
+    summary = summ.summarize(rc, summ.load_known(compared["known"]))
+    comparison = summ.compare(summary, rc, summ.parse_junit(compared["baseline"]), frozenset({"test_k.py"}))
+    assert _ids(comparison.pre_existing) == ["test_a.py::test_pre"]
+
+
+def test_changed_tests_file_takes_git_diff_paths(
+    compared: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed = tmp_path / "changed.txt"
+    changed.write_text("tests/remote/test_a.py\n\ntests/remote/_seed.py\n", encoding="utf-8")
+    code, out, _ = _run(_compared_argv(compared, "--changed-tests", str(changed)), capsys)
+    assert code == 0
+    assert "<b>Pre-existing (fail on RC and on baseline): 0</b>" in out
+    assert "**New failures the baseline could not run (skipped or absent there, or the test changed since): 3**" in out
+
+
+def test_unreadable_changed_tests_file_exits_2(
+    compared: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _, err = _run(_compared_argv(compared, "--changed-tests", str(tmp_path / "missing.txt")), capsys)
+    assert code == 2
+    assert "missing.txt: unreadable" in err
+
+
+def test_changed_tests_needs_a_baseline(compared: dict[str, Path], tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        summ.main(["--junit", str(compared["rc"]), "--changed-tests", str(tmp_path / "changed.txt")])
+
+
 @pytest.mark.parametrize(
     ("outcome", "label"),
     [
@@ -459,7 +499,7 @@ def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: py
     assert "**New failures (not in known issues): 4**" in lines
     headings = [
         "**Regressions (fail on RC, pass on baseline): 1**",
-        "**New failures the baseline could not run (skipped or absent there): 2**",
+        "**New failures the baseline could not run (skipped or absent there, or the test changed since): 2**",
         "<details><summary><b>Pre-existing (fail on RC and on baseline): 1</b></summary>",
         "**Fixed in RC (fail on baseline, pass on RC): 2**",
         "<details><summary><b>Known issues still failing: 3 (1 pass on baseline)</b></summary>",
@@ -503,7 +543,7 @@ def test_baseline_missing_tests_are_not_compared(tmp_path: Path, capsys: pytest.
     assert code == 0
     assert "Baseline: 1/1 passed, 0 skipped; 10 RC tests not on baseline" in out
     assert "**Regressions (fail on RC, pass on baseline): 0**" in out
-    assert "**New failures the baseline could not run (skipped or absent there): 4**" in out
+    assert "**New failures the baseline could not run (skipped or absent there, or the test changed since): 4**" in out
     assert "<b>Pre-existing (fail on RC and on baseline): 0</b>" in out
     assert "**Fixed in RC (fail on baseline, pass on RC): 0**" in out
 
@@ -522,7 +562,9 @@ def test_baseline_that_ran_nothing_compares_nothing(tmp_path: Path, capsys: pyte
     lines = out.splitlines()
     assert lines[1] == "**Baseline ran no tests (all skipped or none): nothing could be compared.**"
     assert "**Regressions (fail on RC, pass on baseline): 0**" in lines
-    assert "**New failures the baseline could not run (skipped or absent there): 4**" in lines
+    assert (
+        "**New failures the baseline could not run (skipped or absent there, or the test changed since): 4**" in lines
+    )
     assert "**Fixed in RC (fail on baseline, pass on RC): 0**" in lines
 
 

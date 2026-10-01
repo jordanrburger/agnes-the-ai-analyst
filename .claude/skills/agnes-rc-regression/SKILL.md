@@ -57,20 +57,21 @@ ratchet tests (step 10).
    (set -a; . <baseline-env-file>; set +a
     AGNES_RC_EXPECTED_VERSION=<prev without v> pytest tests/remote -m "remote and not llm" -p no:cacheprovider \
       --junitxml=$RUN/baseline/junit.baseline-instance.xml)
+   git diff --name-only <prev>..<commit> -- tests/remote > $RUN/baseline/changed-tests.txt
    python scripts/rc/summarize_junit.py --junit $RUN/baseline/junit.xml \
      --baseline-junit $RUN/baseline/junit.baseline-instance.xml \
+     --changed-tests $RUN/baseline/changed-tests.txt \
      --known tests/remote/known_issues.yaml --version <rc> --baseline-version <prev> \
      --out $RUN/baseline/summary.md
    ```
 
    Each new failure is already classified: regressions (fail on the RC, pass on
    the baseline) come first, then failures the baseline could not run (skipped
-   or absent there, usually a new feature), then pre-existing ones (fail on
+   or absent there, or from a test file added or changed since `<prev>`:
+   usually a new feature the baseline lacks), then pre-existing ones (fail on
    both), then tests fixed in the RC. A known issue labelled
    `baseline passed: regression` is a regression even though it is known.
-   A test added since `<prev>` (`git diff --name-only <prev>..<commit> -- tests/remote`)
-   that fails on both is a new feature the baseline lacks, not pre-existing,
-   and one that is "fixed in RC" simply works. These results are the first
+   A changed test that is "fixed in RC" simply works. These results are the first
    findings (charter `baseline`).
 
 ### Baseline instance

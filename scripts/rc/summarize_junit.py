@@ -19,6 +19,7 @@ XFAIL_TYPE = "pytest.xfail"
 BASELINE_FAILING = ("failed", "xfailed")
 BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
+REMOTE_TESTS_PREFIX = "tests/remote/"
 INFO_LINE = "Informational: this regression never blocks the release."
 
 
@@ -157,13 +158,37 @@ def baseline_outcomes(cases: Sequence[Case]) -> dict[str, str]:
     return outcomes
 
 
-def compare(summary: Summary, rc_cases: Sequence[Case], baseline_cases: Sequence[Case]) -> Comparison:
+def module_of(nid: str) -> str:
+    return nid.split("::", 1)[0]
+
+
+def load_changed_tests(path: Path | None) -> frozenset[str]:
+    if path is None:
+        return frozenset()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise InputError(f"{path}: unreadable ({type(exc).__name__})") from exc
+    changed = set()
+    for line in lines:
+        name = line.strip()
+        if name:
+            changed.add(name.removeprefix(REMOTE_TESTS_PREFIX))
+    return frozenset(changed)
+
+
+def compare(
+    summary: Summary,
+    rc_cases: Sequence[Case],
+    baseline_cases: Sequence[Case],
+    changed_tests: frozenset[str] = frozenset(),
+) -> Comparison:
     comparison = Comparison(baseline=baseline_outcomes(baseline_cases))
     for case in summary.new_failures:
         outcome = comparison.outcome(case.node_id)
         if outcome == "passed":
             comparison.regressions.append(case)
-        elif outcome in BASELINE_FAILING:
+        elif outcome in BASELINE_FAILING and module_of(case.node_id) not in changed_tests:
             comparison.pre_existing.append(case)
         else:
             comparison.not_compared.append(case)
@@ -330,7 +355,10 @@ def render_compared(
         ),
         (
             [
-                f"**New failures the baseline could not run (skipped or absent there): {len(comparison.not_compared)}**",
+                (
+                    "**New failures the baseline could not run (skipped or absent there, or the test changed since): "
+                    f"{len(comparison.not_compared)}**"
+                ),
                 "",
             ],
             failure_items(comparison.not_compared),
@@ -391,7 +419,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Every message is passed through scan_secrets and redacted. Prints the summary to stdout and, with "
             "--out, also writes it to a file. With --baseline-junit (the same test code run against the baseline "
             "instance on the previous release), each new failure is classified as a regression (passes on "
-            "baseline), could not be compared (skipped or absent there) or pre-existing (fails there too), and "
+            "baseline), could not be compared (skipped or absent there, or its test file is listed in "
+            "--changed-tests) or pre-existing (fails there too), and "
             "baseline failures that pass on the RC are listed as fixed in RC. Exit 0, or 2 when an input is "
             "unreadable."
         )
@@ -414,6 +443,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--baseline-version", help="version of the baseline instance; needs --baseline-junit")
     parser.add_argument(
+        "--changed-tests",
+        type=Path,
+        help="file listing the test files added or changed since the baseline release, one path per line "
+        "(`git diff --name-only <prev>..<commit> -- tests/remote`); their failures on both instances are "
+        "not counted as pre-existing; needs --baseline-junit",
+    )
+    parser.add_argument(
         "--max-lines",
         type=int,
         default=60,
@@ -422,10 +458,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.baseline_version is not None and args.baseline_junit is None:
         parser.error("--baseline-version needs --baseline-junit")
+    if args.changed_tests is not None and args.baseline_junit is None:
+        parser.error("--changed-tests needs --baseline-junit")
     try:
         cases = parse_junit(args.junit)
         known = load_known(args.known)
         baseline_cases = parse_junit(args.baseline_junit) if args.baseline_junit is not None else None
+        changed_tests = load_changed_tests(args.changed_tests)
     except InputError as exc:
         print(f"summarize_junit: {exc}", file=sys.stderr)
         return EXIT_UNREADABLE
@@ -441,7 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         text = render_compared(
             summary,
-            compare(summary, cases, baseline_cases),
+            compare(summary, cases, baseline_cases, changed_tests),
             version=args.version,
             baseline_version=args.baseline_version,
             run_url=args.run_url,

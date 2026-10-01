@@ -69,7 +69,8 @@ For the deterministic suite the same classes come from
 `scripts/rc/summarize_junit.py --baseline-junit`: a new failure that passes on
 the baseline is a regression, one that fails there too is pre-existing, one
 the baseline skipped or does not have could not be compared (usually a new
-feature; a test added since `<prev>` that fails on both is the same case), and
+feature; a test file added or changed since `<prev>`, passed with
+`--changed-tests`, that fails on both is the same case), and
 a baseline failure that passes on the RC is fixed in the RC. Known issues keep
 their list, labelled with the baseline outcome; `baseline passed: regression`
 on a known issue makes it a regression.
@@ -99,5 +100,6 @@ applies them over the charter's row.
 `accounts-tokens`, `admin-config`, `cli-mcp`, `ui-accessibility`,
 `performance`, `test-tooling` (another value becomes its own group).
 `regression` is `yes`, `no`, `new-feature-defect` or `unknown` and wins over
-`regression_of`. Tone: facts only, no opinions, no feelings, no blame; say what
+`baseline_result` (`reproduces` → `no`, `does-not-reproduce` → `yes`), which
+wins over `regression_of`. Tone: facts only, no opinions, no feelings, no blame; say what
 happens, who it affects, and what would fix it.
