@@ -1,0 +1,33 @@
+---
+status: accepted
+---
+
+# The Artifacts reader host follows the instance's TLS mode
+
+The reader host (`artifacts.host`) is a second hostname served by the same
+proxy. Its site block used to always request a public ACME certificate. That
+fails behind a corporate certificate authority, where the main host is served
+from certificates on disk and there is often no public DNS or inbound port 80.
+
+The reader host now gets its certificate the same way the main host does: by
+ACME when the instance uses ACME, and otherwise from the certificate on disk.
+The certificate rotator includes the reader host, and the domain alias when
+one is set, as extra subject alternative names in the CSR it generates. So
+one certificate covers every hostname the instance serves, and nothing in the
+host files needs a hand edit that an upgrade would overwrite. The multi-tier
+proxy gets the same reader-host block.
+
+## Considered Options
+
+- **A separate certificate per hostname.** This means more files and more
+  rotation work for operators. One SAN certificate matches how corporate CAs
+  usually issue.
+- **A wildcard certificate.** It is supported as an operator choice, but it
+  cannot be the default, because many corporate CAs refuse to issue them.
+
+## Consequences
+
+- An on-prem operator asks the CA for one certificate whose SANs include the
+  reader host.
+- An instance that already holds a certificate without that SAN must
+  re-issue it before enabling Artifacts.
