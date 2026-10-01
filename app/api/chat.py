@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
 from app.chat.agent_display import (
@@ -108,14 +108,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
 _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
-
-
-# Cloud chat is an RBAC resource: denied to everyone by default, granted to a
-# group on /admin/access. Every chat endpoint depends on this gate (the WS
-# stream is covered transitively — its ticket is only mintable through the
-# gated create/reissue endpoints). Admins short-circuit via god-mode. The
-# resource is a singleton, so the path template is the fixed id "chat".
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def chat_is_available(app: Any) -> bool:
@@ -1265,7 +1257,9 @@ async def open_in_full_chat(
         except ConcurrencyCapHit as again:
             raise _concurrency_cap_http(again) from again
 
-    def _copy() -> int:
+    def _copy() -> tuple[int, int]:
+        from app.chat.sandbox_uploads import rescope_referenced_uploads
+
         rows = _all_messages(repo, chat_id)
         for m in rows:
             repo.append_message(
@@ -1277,10 +1271,13 @@ async def open_in_full_chat(
                 model=m.model,
                 sender_email=m.sender_email,
             )
-        return len(rows)
+        rescoped = rescope_referenced_uploads(
+            user["email"], (m.content for m in rows if m.role == "user"), s.id, source_chat_id=chat_id
+        )
+        return len(rows), rescoped
 
     try:
-        copied = await asyncio.to_thread(_copy)
+        copied, rescoped = await asyncio.to_thread(_copy)
     except Exception as exc:
         # The target was created before the copy; a read or write failing
         # part-way must not leave a half-copied conversation in the rail (or
@@ -1295,7 +1292,7 @@ async def open_in_full_chat(
         user_id=user["id"],
         action="chat.session.open_in_full_chat",
         resource=f"session:{s.id}",
-        params={"source_session_id": chat_id, "messages": copied},
+        params={"source_session_id": chat_id, "messages": copied, "uploads_rescoped": rescoped},
     )
     return {"id": s.id, "url": f"/chat?session={s.id}", "messages_copied": copied}
 
@@ -1304,7 +1301,14 @@ class PinSessionBody(BaseModel):
     pinned: bool
 
 
-@router.put("/sessions/{chat_id}/pin")
+class SessionPinnedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state."""
+
+    id: str
+    pinned: bool
+
+
+@router.put("/sessions/{chat_id}/pin", response_model=SessionPinnedResponse)
 async def set_session_pinned(
     chat_id: str,
     body: PinSessionBody,
@@ -1353,7 +1357,14 @@ class RenameSessionBody(BaseModel):
     title: str
 
 
-@router.put("/sessions/{chat_id}/title")
+class SessionRenamedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/title``: the session's new title."""
+
+    id: str
+    title: str
+
+
+@router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
 async def rename_session(
     chat_id: str,
     body: RenameSessionBody,
@@ -2034,7 +2045,15 @@ class ArchiveSessionBody(BaseModel):
     archived: bool
 
 
-@router.put("/sessions/{chat_id}/archived")
+class SessionArchivedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/archived``: the session's new
+    lifecycle state — the Chats page's Archive/Restore action."""
+
+    id: str
+    archived: bool
+
+
+@router.put("/sessions/{chat_id}/archived", response_model=SessionArchivedResponse)
 async def set_session_archived(
     chat_id: str,
     body: ArchiveSessionBody,
@@ -3027,6 +3046,7 @@ async def _compose_user_msg(
     client_msg_id: str | None,
     raw_artifacts: Any = None,
     budget: _RefusalBudget | None = None,
+    images: Any = None,
 ) -> str | None:
     """The text ONE ``user_msg`` frame persists — ``text`` itself, or, for a
     frame carrying a ``selection`` on an artifact-bound session (a
@@ -3071,8 +3091,8 @@ async def _compose_user_msg(
         if budget is not None:
             budget.note_accepted()
         return text
-    from app.chat.artifact_attachments import AttachmentRefused, compose_attached
-    from app.chat.artifact_selection import SelectionRefused, compose_user_text
+    from app.chat.artifact_attachments import AttachmentRefused
+    from app.chat.artifact_selection import SelectionRefused
     from src.repositories import RequiresPostgresBackend
 
     async def _refuse(kind: str, message: str | None) -> None:
@@ -3094,6 +3114,8 @@ async def _compose_user_msg(
         return None
 
     def _compose() -> tuple[str, Any, list[Any]]:
+        from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
+        from app.chat.artifact_selection import prepare_selection
         from src.repositories import users_repo
 
         session = repo.get_session(chat_id)
@@ -3102,8 +3124,17 @@ async def _compose_user_msg(
         # an attachment. A row for them must exist for the read to be
         # theirs; without one the composers refuse below.
         user = users_repo().get_by_email(user_email) if session is not None else None
-        composed, grounded = compose_user_text(session, user, raw_selection, text)
-        composed, attached = compose_attached(user, raw_artifacts, composed)
+        pending = prepare_selection(session, user, raw_selection, text)
+        attached = resolve_attachments(user, parse_refs(raw_artifacts)) if raw_artifacts is not None else []
+        staging = images if pending.carries_images else None
+        lookup = getattr(repo, "get_message_by_client_msg_id", None)
+        if staging is not None and client_msg_id and lookup is not None and lookup(chat_id, client_msg_id):
+            staging = None
+
+        def _wrap(body: str) -> str:
+            return render_attached(attached, body) if raw_artifacts is not None else body
+
+        composed, grounded = pending.finish(staging=staging, wrap=_wrap)
         return composed, grounded, attached
 
     try:
@@ -3161,6 +3192,48 @@ async def _compose_user_msg(
     return composed
 
 
+async def _submit_with_selection(
+    ws: WebSocket,
+    mgr: Any,
+    repo: Any,
+    chat_id: str,
+    user_email: str,
+    text: str,
+    raw_selection: Any,
+    *,
+    client_msg_id: str | None,
+    raw_artifacts: Any,
+    budget: _RefusalBudget | None,
+) -> None:
+    from app.chat.artifact_selection_images import SelectionImageStaging
+
+    staging = SelectionImageStaging(user_email, chat_id) if raw_selection is not None else None
+    outcome: dict[str, bool] = {}
+    try:
+        composed = await _compose_user_msg(
+            ws,
+            repo,
+            chat_id,
+            user_email,
+            text,
+            raw_selection,
+            client_msg_id=client_msg_id,
+            raw_artifacts=raw_artifacts,
+            budget=budget,
+            images=staging,
+        )
+        if composed is None:
+            return
+        await _deliver_user_msg(
+            ws, mgr, chat_id, composed, sender_email=user_email, client_msg_id=client_msg_id, outcome=outcome
+        )
+    finally:
+        if staging is not None:
+            if outcome.get("persisted"):
+                staging.keep()
+            await asyncio.shield(asyncio.to_thread(staging.close))
+
+
 #: How long ``_deliver_user_msg`` keeps asking the manager — a booting sandbox
 #: (``SessionNotFound``) or a submit id another producer is still saving under
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
@@ -3176,6 +3249,7 @@ async def _deliver_user_msg(
     *,
     sender_email: str,
     client_msg_id: str | None,
+    outcome: dict[str, bool] | None = None,
 ) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — shared by the owner's ``ws_stream`` and the co-driver's
@@ -3235,6 +3309,8 @@ async def _deliver_user_msg(
             # 4512, not the retry-scheduling here).
             raise
         except UserMessagePersistedButUndelivered as exc:
+            if outcome is not None:
+                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
@@ -3273,6 +3349,8 @@ async def _deliver_user_msg(
             # AFTER its persist (the type itself stays what the Slack bot
             # catches); unmarked, the row does not exist.
             persisted_id = getattr(exc, "persisted_message_id", None)
+            if outcome is not None and persisted_id is not None:
+                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws,
                 chat_id,
@@ -3322,6 +3400,8 @@ async def _deliver_user_msg(
         ack: dict[str, Any] = {"type": "user_message_ack"}
         if client_msg_id:
             ack["client_msg_id"] = client_msg_id
+        if message_id and outcome is not None:
+            outcome["persisted"] = True
         if message_id:
             ack["message_id"] = message_id
         else:
@@ -3407,8 +3487,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # resolved as the sender or the frame is refused the
                     # same way. Absent on every other client — the text
                     # goes through untouched.
-                    composed = await _compose_user_msg(
+                    await _submit_with_selection(
                         ws,
+                        mgr,
                         ws.app.state.chat_repo,
                         chat_id_v,
                         user_email,
@@ -3417,11 +3498,6 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
-                    )
-                    if composed is None:
-                        continue
-                    await _deliver_user_msg(
-                        ws, mgr, chat_id_v, composed, sender_email=user_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
                     await mgr.cancel(chat_id_v)

@@ -82,3 +82,16 @@ def test_revoke_tokens_keeps_its_wire_shape(world):
     assert r.status_code == 200, r.text
     assert r.json() == {"agent_id": "bo-reviewer", "revoked": 1}
     assert AdminAgentTokensRevoked.model_validate(r.json()).model_dump() == r.json()
+
+
+def test_the_inventory_makes_no_per_agent_lookups(world, monkeypatch):
+    import app.api.agents_admin as agents_admin
+
+    def _per_agent(*_args, **_kwargs):
+        raise AssertionError("the inventory must not look anything up per agent")
+
+    monkeypatch.setattr(agents_admin, "_schedule_count", _per_agent)
+    monkeypatch.setattr(agents_admin, "_prompt_binding_git_path", _per_agent)
+    rows = {row["id"]: row for row in build_inventory()["rows"]}
+    assert rows["ada-analyst"]["status"] == "ready"
+    assert rows["ada-analyst"]["reach"] == {"kind": "all", "knowledge": 0, "plugins": 0}

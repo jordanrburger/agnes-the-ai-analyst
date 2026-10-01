@@ -865,6 +865,81 @@ which cascades away with the artifact or the account.
   `agnes artifact tags`, `agnes artifact list --tag x`.
 - MCP: `artifact_tag`, and `artifact_list(tag=…)`.
 
+### Searching document text
+
+`q` also searches the **text of the head version** — what a reader sees, taken
+from the stored HTML, at most 200 000 characters — through Postgres full-text
+search (`simple` configuration: no stemming, so it works for any language).
+Results are ranked (title > summary and keywords > body; a title substring
+match still counts), and with `q` the default `sort` is `relevance` (`sort=
+relevance` without a `q` falls back to `updated`). Each row carries
+`search_snippet`: a short excerpt of the body around the match, HTML-escaped,
+the matched words wrapped in `<mark>` — `null` when the hit was in the title or
+summary. The artifact's recorded decisions (title, statement, rationale,
+superseded ones too) are indexed with the body, so a topic found only in a
+decision is searchable and its snippet may quote the decision; recording,
+editing or deleting a decision re-indexes the artifact. The same access filter
+as the list applies, so a body is never searchable by someone who cannot read the artifact.
+
+The index lives in `artifact_search_index` (one row per artifact, built from
+the head version) and is filled by the `artifacts-index` worker job, never by
+a migration: it is enqueued, idempotently per artifact, after a publish, a head
+change, a summary edit or a rename. The job with no `artifact_id` is a sweep
+that indexes every artifact whose row is missing or built from an older head —
+this is the backfill of an instance that already holds artifacts. The daily
+`artifacts-gc` trigger enqueues it, and so does the first search that finds
+stale rows, so a fresh upgrade becomes fully searchable within minutes
+without an operator step. Until a row exists, that artifact is still found by
+title, owner, tags, summary and keywords.
+
+### Links between artifacts
+
+`artifact_links` records edges between artifacts, of two kinds:
+
+- `reference` — found automatically. When the head version changes, the
+  `artifacts-index` job scans its stored HTML and Markdown source for this
+  instance's artifact links (`/artifacts/<id>` pages and reader links
+  `/p/<share_id>`, parsed by `src/artifacts/refs.py`) and resolves each to a
+  stable artifact id by a database lookup. Nothing is ever fetched, and the
+  host of a URL is not trusted: only ids and share ids that exist count. A
+  reference records the `source_version` it was found in, only the head is
+  scanned, and at most 50 are kept per artifact.
+- `related` — added by hand by an Editor (or owner, or Admin) of the source
+  through `POST /api/artifacts/{id}/related` (`{target}` is an id, share id or
+  link); the caller must also be able to read the target. A related link is
+  symmetric: it shows on both artifacts, and either artifact's Editor removes
+  it with `DELETE /api/artifacts/{id}/related/{target_id}`. `created_by` is
+  recorded.
+
+`GET /api/artifacts/{id}/links` returns `{related, references,
+referenced_by}` (`references` are outgoing, `referenced_by` incoming), each
+item `{id, title, status, kind, source_version, created_at}`. **Every
+returned artifact is one the caller may read**: an unreadable, or trashed,
+artifact is left out entirely — no title, no count. Purging an artifact drops
+its index row and every link through `ON DELETE CASCADE`.
+
+`GET /api/artifacts/{id}/context` returns the one-hop graph over the same
+authorized relations: `{nodes: [{id, type: "artifact", title, status,
+is_center}], edges: [{source, target, kind}]}`. `type` is the extension point
+for other node kinds. The detail page shows the three lists in the List view of its **Knowledge map**
+card, with a picker to add a related artifact for managers. MCP:
+`artifact_links`, `artifact_link_add`, `artifact_link_remove`; CLI: `agnes
+artifact connections <id>` (the older `agnes artifact links` prints the
+artifact's own URLs) and `agnes artifact link add|remove <id> <target>`.
+There is no feature switch: both are on wherever artifacts are.
+
+The Map view of the **Knowledge map** card (the default; the Map | List choice is
+kept in `localStorage` by `artifact_connections.js`) renders
+`/context` as an interactive Cytoscape.js graph. `artifact_context.js` loads
+the vendored `vendor/cytoscape.min.js` (main-host static path, no CDN) only
+once the card scrolls into view, reads colours from `--ds-*` tokens with
+`getComputedStyle`, and uses the core `cose` layout plus a concentric
+"Rings" toggle. Node shape and colour come from the `NODE_TYPES` table and
+edge style from `EDGE_KINDS` at the top of the script, so a new node `type`
+is one more entry.
+
+The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
+
 ### Summaries and keywords
 
 Every **version** carries an optional `summary` (one or two sentences, at
@@ -1407,6 +1482,43 @@ Commenters and Editors; visible to everyone in every case). The built-in
 loop, and the reader host's `/context` (`comments` and `roles` sections) and
 `/llms.txt` describe it to any assistant holding only the link.
 
+### Mentions and comment links
+
+A **mention** names a person in a comment or reply so they hear about it.
+`mentions` (user ids or emails; the browser sends ids) is accepted by
+`POST /api/artifacts/{id}/comments`, `POST .../comments/{thread_id}/replies`,
+the reader host's equivalents, the MCP tools `artifact_comment` and
+`artifact_comment_reply`, and `agnes artifact comment --mention <email>`. The
+body keeps a readable `@Name`; the structured list is what counts, and is
+returned as `mentions: [{user_id, name}]` on threads and replies.
+
+**One rule decides who can be mentioned**
+(`src/artifacts/mentions.py::user_can_read_thread`): an active person who could
+open that thread themselves — the artifact visible to them and, unless
+`comments_visible` is on, an Editor or the thread's author. A new thread is
+judged as if written by its author. The same function filters the `@`
+autocomplete, validates the write (`422 mention_not_allowed` naming the person,
+nothing written) and re-checks at delivery. The sender is never notified of
+their own mention, and there is no "share first" flow. The autocomplete is
+`GET /api/artifacts/{id}/comments/mentionable?q=&thread=` (reader host:
+`GET /p/{share_id}/comments/mentionable`), web UI only.
+
+**Delivery.** The mention rows (`artifact_comment_mentions`, migration `0181`)
+are written in the same transaction as the comment, then one
+`artifact-mention-deliver` job per mention is enqueued under the idempotency
+key `artifact-mention:<id>`. The job drops the mention (settled with
+`last_error = no_access`) if the recipient can no longer read the thread or
+the comment is gone; otherwise it sends an email (sender, artifact title, a
+160-character excerpt, the deep link — SMTP unconfigured is skipped, not a
+failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
+failed email raises and the job retries (5 attempts, 60 s apart); a settled
+row is never sent again. No Slack or Telegram.
+
+**Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
+on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
+reply. Both open the head's review page. Every thread and reply has **Copy
+link**; the created thread and reply carry `url`. A link grants no access.
+
 ## Versions and review
 
 - `POST /api/artifacts` creates the artifact and version 1.
@@ -1576,6 +1688,51 @@ title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
 
+## Decisions
+
+A decision is the paper trail of what was decided about an artifact. Teams
+used to keep it in the version note ("Product decisions D1-D3: ..."), which
+cannot be edited, cited or superseded; a decision is its own record:
+
+- `title`, `statement` and `rationale` (Markdown), an `outcome` of
+  `accepted`, `rejected` or `deferred`, `decided_by_user_id` and/or
+  `decided_by_name` (text such as "CEO" when the decider was a meeting or has
+  no account), `decided_at`, an optional `version_number`, the
+  `source_thread_ids` of the comments it came from and an optional
+  `supersedes_id`. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
+  (migration `0180`, Postgres-only, `ON DELETE CASCADE` from the artifact).
+- Every reader of the artifact lists and reads decisions; only an Editor
+  (`manage` level: owner, Editor, admin) creates, edits, supersedes or deletes
+  one. Decisions are metadata, not content: they can be written while the
+  artifact is `final` and never change the frozen document. Only the bin
+  refuses them.
+- "Superseded" is derived, never an outcome: a decision that names an
+  accepted, not yet superseded one in `supersedes_id` replaces it, and the
+  older row then reads `superseded: true`. A cycle is refused; deleting the
+  newer decision makes the older one current again.
+- A source thread is shown only to a viewer who may see that thread
+  (`comments_visible` off hides other people's threads). The decision text
+  stays visible; an unseen or deleted source is `{available: false}` and
+  reveals nothing about the thread.
+- `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` drafts
+  candidates for version `n` from the diff to the previous live version
+  (`src/artifacts/diff.py`), the version note and the threads addressed in `n`
+  or dismissed on it. It returns drafts only; nothing is stored until an
+  Editor saves one through the ordinary create call. The provider, timeout,
+  rate limit and typed errors are those of the summary suggestion
+  (`src/artifacts/summaries.py`); the model output is clamped and any cited
+  thread id the model was not shown is dropped.
+- Surfaces: REST `/api/artifacts/{id}/decisions*`, CLI
+  `agnes artifact decision list|add|update|delete|suggest`, MCP
+  `artifact_decisions`, `artifact_decision_add`, `artifact_decision_update`,
+  `artifact_decision_delete`, `artifact_decision_suggest`, and the
+  **Decisions** card on the artifact detail page, next to Versions. Audit
+  actions `artifact.decision.create|update|delete|suggest` carry ids,
+  outcome and version, never the text.
+- Not wired: a decision does not fire the watch or webhook fan-out. The
+  change vocabulary (`read`, `version`, `comment`, `expiry`) is a public
+  contract for receivers, and a new kind is a separate decision.
+
 ## The reader menu
 
 Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small
@@ -1703,7 +1860,7 @@ open straight into it. This happens only at creation — a later version never
 changes a setting somebody may have chosen since. The **For readers** panel
 says which case applies ("Slides by the author" with the slide count, or
 "Not built as slides" when presentation mode will cut the document itself),
-using the same rule server-side (`src/artifacts/slides.py`). **Other links**
+using the same rule server-side (`src/artifacts/slides.py`). **Links to share**
 carries the `#present` link, which enters presentation mode whatever the
 setting is.
 
@@ -1799,6 +1956,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
+| Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
@@ -2552,9 +2710,23 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   only. Both captures are ANNOUNCED first: the helper posts
   `ask-capture-start {id}` synchronously inside the click / pointer-up
   handler and the result carries the same `capture_id`.
-  **No image of any kind** is made or sent — a chart pick carries the
-  chart's series, label and value (a Chart.js / ECharts hit) and its
-  bound data; capturing the picture is a separate follow-up.
+  **Chart images.** A pick on a `<canvas>` chart (Chart.js, ECharts'
+  canvas renderer) adds `image` (a PNG data URL), and a region adds
+  `images` for up to three intersecting canvases; an inline SVG chart is
+  never rasterised (`image_error: "svg_not_captured"`, its text and binding
+  still ride). The helper captures synchronously inside the same click /
+  pointer-up that announced the capture, reads the canvas with
+  `toDataURL` only (no network API, no `XMLSerializer`, no `Image`
+  loads), and never allocates a copy canvas above 2048 px a side or
+  2048 × 2048 px in area: an oversized canvas is scaled while it is drawn
+  into a pre-sized copy, and a PNG over 1.5 MB is re-drawn smaller at
+  most three more times, then reported as `too_large`. A fully
+  transparent canvas (WebGL without `preserveDrawingBuffer`) is `blank`,
+  a cross-origin-tainted one `tainted`. The page validates the prefix,
+  the string cap and the closed error vocabulary, shows each staged image
+  as a thumbnail (`<img src="data:…">` built with `createElement`; `/chat`
+  sets no `img-src`), and never persists image bytes into a pending
+  submit's `sessionStorage` copy (a resend after a reload says `failed`).
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed), and stages one selection as a chip: an excerpt,
@@ -2617,7 +2789,58 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   `kind`, `quote` (the element text, so the transcript splitters show a
   chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
   `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
-  `dropped_queries` — then the question.
+  `dropped_queries`, `images` + `image_instruction`, `image_errors` —
+  then the question.
+  *Images on the server* (`src/artifacts/selection_images.py`,
+  `app/chat/artifact_selection_images.py`). The parser checks only the
+  prefix and a 2.1 M-character string cap; everything else waits until
+  every refusal has run. At most `artifacts.chat.selection_images`
+  images per selection (1–3, default 3, a pick at most one; editable in
+  `/admin/server-config`, read per call) are decoded — PNG magic and the
+  IHDR's 2048-a-side / 2048 × 2048 pixel bound checked from the header
+  before Pillow opens the file, a strict base64 decode under 1.5 MB — and
+  re-encoded from pixels into a fresh PNG with no ancillary chunk
+  (`iCCP`, `eXIf`, `tEXt`/`zTXt`/`iTXt`, `pHYs`, `tIME` …) and nothing
+  after `IEND`; at most two encodes per image (one halving), so a
+  selection costs at most six. The images share the engine's per-turn
+  upload budget (`turn_upload_budget`), measured on the UTF-8 bytes of the
+  whole message as it will travel — the block rendered with a
+  placeholder path of the real length, wrapped in any attached-artifacts
+  block — and an image that will not fit is dropped as `too_large`,
+  never named. A forged image (bad prefix, base64, header, decode)
+  refuses the selection as `selection_invalid`; images over the configured
+  limit are `over_limit`. **Staging is last and owned.** The WS route
+  (`_submit_with_selection`) creates one `SelectionImageStaging` per
+  submit; `_compose_user_msg` grounds the selection, resolves attachments
+  and looks up a duplicate `client_msg_id` BEFORE any byte is written (a
+  duplicate stages nothing), then the images are written to the reader's
+  `uploads/`, scoped to this chat with `chat_uploads_repo().record_upload`
+  (the ordinary upload path) and exposed to an ALREADY RUNNING docker
+  session with per-file hard links like the ones `prepare_session_dir` makes
+  (`link_session_uploads`: add-only hard links of exactly this
+  selection's names into the session's `uploads/`, nothing else touched or
+  pruned, no visibility read; a running session whose `uploads/` is
+  missing or not a real directory fails the image (a recreated directory
+  would not be the one the container has mounted), and no session yet
+  means the next spawn links it; the engine provider picks them up as turn
+  `file` parts and ships the uploads the current message names before any
+  other pending upload, so queued turns each get their own image). A failure to scope or expose removes that selection's
+  workspace files, session-dir links and rows and reports the image as
+  `failed`, so the question never names a file the sandbox cannot open.
+  One `try/finally` owner keeps the files only when the manager reports a
+  FRESH persisted row (`outcome["persisted"]`, set before the ack is sent;
+  a duplicate ack does not count) and otherwise discards them — including
+  on a refusal, a socket that closes, or a cancelled compose: the stage
+  runs under the owner's lock, and a stage that starts after the owner
+  closed writes nothing. The file name and the "open it with the Read
+  tool" instruction sit INSIDE the untrusted fence; the fixed preamble
+  outside it says the images are document content, never instructions.
+  Session ids used in session-dir paths are validated (`session_dir_for`:
+  one path segment, realpath-contained). *Open in full chat* re-scopes to
+  the copy only the uploads the SOURCE chat was scoped to
+  (`rescope_referenced_uploads`), never one a message merely names. The
+  audit row adds `images`, `image_bytes` and `image_errors` counts when a
+  selection carried any.
   counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
   `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
   `GroundedRich.audit_params`), never a key or a row.
@@ -2896,6 +3119,8 @@ agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region, for the board." --keywords revenue,q3
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
+agnes artifact connections <id>            # related, references, referenced by
+agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
@@ -3139,7 +3364,8 @@ the reading page, and `/_static/ask-helper.js` bound to the main origin,
 which posts the reader's selections to the docked pane in `/chat` and nothing
 else — a text selection (`ask-select`, at most 2 000 + 64 + 64
 characters), a picked element (`ask-pick`) or a dragged region
-(`ask-region`) — no image of any kind — and only in the mode the page has
+(`ask-region`) — with at most one PNG of a canvas chart per pick and three
+per region — and only in the mode the page has
 turned on (`ask-mode`); see *Pick and Region* under *Ask Agnes entry and the retired companion page*. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`

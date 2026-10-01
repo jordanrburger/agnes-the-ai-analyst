@@ -310,3 +310,50 @@ console.log(JSON.stringify({
     assert "can no longer continue" in out["unknown"] and "can no longer continue" in out["proto"]
     for text in out.values():
         assert "Ask Agnes" not in text and "Ask " not in text
+
+
+def test_a_staged_chart_image_shows_as_a_data_url_thumbnail_and_rides_in_the_payload():
+    out = _node(
+        r"""
+El.prototype.replaceChildren = function (...kids) { this.children = []; kids.forEach((k) => this.appendChild(k)); };
+const images = new El('div');
+const chip2 = Object.assign({}, chip, { images });
+const frame2 = host.appendChild(new El('iframe'));
+const dock2 = window.ArtifactDock.create({ frame: frame2, status, title, modeBox, chip: chip2, readerOrigin: READER, fetch: fakeFetch });
+await dock2.show(A);
+const w = dock2.frame().contentWindow;
+const png = 'data:image/png;base64,iVBORw0KGgo=';
+const beforeHidden = images.hidden;
+modeBox.fire('change', { target: Object.assign(new El('input'), { type: 'radio', value: 'region' }) });
+dock2.handleMessage({ source: w, origin: 'null', data: { type: 'ask-capture-start', id: 'r1' } });
+dock2.handleMessage({ source: w, origin: 'null', data: { type: 'ask-region', capture_id: 'r1', rect: { x: 0, y: 0, width: 9, height: 9 },
+  text: '', queries: [], keys: [], images: [png, png], image_errors: ['svg_not_captured'] } });
+const thumbs = images.children.map((c) => ({ tag: c.tagName, src: c.getAttribute('src'), alt: c.getAttribute('alt'), html: c.innerHTML }));
+const text = chip2.text.textContent;
+const shown = !images.hidden;
+const payload = dock2.payload();
+dock2.clear();
+console.log(JSON.stringify({ beforeHidden, thumbs, shown, text, payload, afterClear: [images.children.length, images.hidden] }));
+"""
+    )
+    assert out["beforeHidden"] is True
+    assert [t["tag"] for t in out["thumbs"]] == ["IMG", "IMG"]
+    assert all(t["src"] == "data:image/png;base64,iVBORw0KGgo=" and t["alt"] and "html" not in t for t in out["thumbs"])
+    assert out["shown"] is True
+    assert out["text"] == "region with 2 charts · 2 chart images attached · 1 image unavailable"
+    assert out["payload"]["images"] == ["data:image/png;base64,iVBORw0KGgo="] * 2
+    assert out["payload"]["image_errors"] == ["svg_not_captured"]
+    assert out["payload"]["target"] == {"artifact": "shrA", "version": 2}
+    assert out["afterClear"] == [0, True]
+
+
+def test_the_chat_page_wires_the_thumbnail_holder_and_allows_data_images():
+    template = (ROOT / "app" / "web" / "templates" / "chat.html").read_text()
+    chat_js = (JS / "chat.js").read_text()
+    css = (ROOT / "app" / "web" / "static" / "css" / "chat.css").read_text()
+    assert 'id="chat-artifact-selection-images"' in template
+    assert 'images: $("chat-artifact-selection-images")' in chat_js
+    assert ".cloud-chat-artifact-selection-images" in css and ".cloud-chat-artifact-selection-thumb" in css
+    from app.middleware import security_headers
+
+    assert "img-src" not in security_headers._CSP and "default-src" not in security_headers._CSP
