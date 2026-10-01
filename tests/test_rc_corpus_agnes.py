@@ -35,11 +35,6 @@ MAX_COMMITTED_BYTES = 1024 * 1024
 
 
 def _load_entries() -> list[dict]:
-    merged = CORPUS / "manifest.yaml"
-    if merged.is_file():
-        data = yaml.safe_load(merged.read_text(encoding="utf-8")) or {}
-        if data.get("agnes"):
-            return data["agnes"]
     return yaml.safe_load((CORPUS / "agnes_manifest.yaml").read_text(encoding="utf-8"))["agnes"]
 
 
