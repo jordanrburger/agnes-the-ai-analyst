@@ -2549,6 +2549,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/store-probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Artifacts Store Probe
+         * @description Test the artifact object store now, write access included: list the
+         *     bucket, then put one small object under `_probe/`, read it back and
+         *     delete it. A read-only key passes the cached health check but fails
+         *     here (`error: auth`). Answers `200` whatever the store said; the
+         *     provider's own error text is never returned.
+         */
+        post: operations["artifacts_store_probe_api_admin_artifacts_store_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/summaries": {
         parameters: {
             query?: never;
@@ -27892,6 +27916,11 @@ export interface components {
             latency_ms: number;
             /** Ok */
             ok: boolean;
+            /**
+             * Write Checked
+             * @default false
+             */
+            write_checked: boolean;
         };
         /** ArtifactSummarySuggestion */
         ArtifactSummarySuggestion: {
@@ -40310,6 +40339,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_store_probe_api_admin_artifacts_store_probe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStoreStatus"];
+                };
             };
             /** @description Not authenticated */
             401: {

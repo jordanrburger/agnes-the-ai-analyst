@@ -3490,16 +3490,14 @@ _artifacts_store_vault_cache: tuple[str, float, tuple[str | None, str | None] | 
 def _artifacts_store_vault_read() -> tuple[str | None, str | None] | None:
     from src.repositories import system_secrets_repo
 
-    repo = system_secrets_repo()
-    pair = []
-    unreadable = False
-    for name in (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME):
-        value = repo.get(name) or None
-        if value is None and repo.has(name):
-            logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
-            unreadable = True
-        pair.append(value)
-    return None if unreadable else (pair[0], pair[1])
+    names = (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
+    rows = system_secrets_repo().get_many(names)
+    unreadable = [name for name in names if name in rows and rows[name] is None]
+    for name in unreadable:
+        logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
+    if unreadable:
+        return None
+    return (rows.get(names[0]) or None, rows.get(names[1]) or None)
 
 
 def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:

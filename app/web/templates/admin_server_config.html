@@ -675,6 +675,10 @@
       <button type="button" class="btn btn-secondary" id="store-cred-save-btn">Save credentials</button>
       <button type="button" class="btn btn-secondary" id="store-cred-clear-btn">Clear credentials</button>
     </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="store-probe-write-btn">Test write access</button>
+      <span id="store-probe-write-result" class="store-cred-status" hidden></span>
+    </div>
   </section>
 
   <!-- Trace export (OTLP) — bespoke panel (TEAG-176). The collector itself is
@@ -3593,6 +3597,29 @@ async function storeCredClear(btn) {
   }
 }
 
+async function storeProbeWrite(btn) {
+  const el = document.getElementById("store-probe-write-result");
+  btn.disabled = true;
+  el.hidden = false;
+  el.className = "store-cred-status cfg-loading";
+  el.textContent = "Testing…";
+  try {
+    const r = await fetch("/api/admin/artifacts/store-probe", { method: "POST", credentials: "include" });
+    if (!r.ok) throw new Error(await storeCredErrorMessage(r));
+    const store = await r.json();
+    el.className = "store-cred-status";
+    el.innerHTML = store.ok
+      ? '<span class="badge badge--success">ok</span> The store accepted a write, a read and a delete.'
+      : '<span class="badge badge--danger">failing</span> <span class="store-cred-error">' + escHtml(storeProbeErrorText(store)) + "</span>";
+  } catch (e) {
+    el.className = "store-cred-status";
+    el.innerHTML = '<span class="store-cred-error">Failed to test the store: ' + escHtml(e.message) + "</span>";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("store-probe-write-btn").addEventListener("click", (e) => storeProbeWrite(e.currentTarget));
 document.getElementById("store-cred-save-btn").addEventListener("click", (e) => storeCredSave(e.currentTarget));
 document.getElementById("store-cred-clear-btn").addEventListener("click", (e) => storeCredClear(e.currentTarget));
 storeCredRefresh();

@@ -264,6 +264,27 @@ def store_credentials(
         raise typer.Exit(2)
 
 
+@admin_artifacts_app.command("store-probe")
+def store_probe(as_json: bool = typer.Option(False, "--json")):
+    """Test the artifact object store now, write access included: list,
+    then put, read back and delete one probe object —
+    `POST /api/admin/artifacts/store-probe`. Exits 1 when the store fails."""
+    resp = api_post(f"{_BASE}/store-probe")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        typer.echo(
+            f"ok={body.get('ok')} backend={body.get('backend')} bucket={body.get('bucket')} "
+            f"credential_source={body.get('credential_source')} error={body.get('error')} "
+            f"latency_ms={body.get('latency_ms')}"
+        )
+    if not body.get("ok"):
+        raise typer.Exit(1)
+
+
 @admin_artifacts_app.command("telemetry-test")
 def telemetry_test(as_json: bool = typer.Option(False, "--json")):
     """Send one synthetic OTLP record to the configured endpoint now —

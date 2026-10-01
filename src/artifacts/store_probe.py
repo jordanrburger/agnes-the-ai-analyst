@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -15,6 +17,9 @@ if TYPE_CHECKING:
 
 PROBE_TIMEOUT_S = 5.0
 PROBE_CACHE_TTL_S = 45.0
+
+WRITE_PROBE_PREFIX = "_probe/"
+_WRITE_PROBE_BODY = b"agnes artifacts store write probe\n"
 
 ERROR_CODES = ("auth", "not_found", "timeout", "unreachable", "misconfigured", "unknown")
 
@@ -82,6 +87,25 @@ def classify_error(exc: BaseException) -> str:
     return "unknown"
 
 
+_PROVIDER_MODULES = (
+    "botocore.",
+    "boto3.",
+    "s3transfer.",
+    "google.api_core.",
+    "google.auth.",
+    "google.cloud.",
+    "google.resumable_media.",
+    "urllib3.",
+    "requests.",
+)
+
+
+def is_store_failure(exc: BaseException) -> bool:
+    if isinstance(exc, (ArtifactsStoreUnavailable, OSError)):
+        return True
+    return any(f"{cls.__module__}.".startswith(_PROVIDER_MODULES) for cls in type(exc).__mro__)
+
+
 def redact_endpoint(endpoint: object) -> str | None:
     if not endpoint:
         return None
@@ -100,6 +124,20 @@ def redact_endpoint(endpoint: object) -> str | None:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+class WriteProbeMismatch(RuntimeError):
+    pass
+
+
+def _write_round_trip(store: ObjectStore) -> None:
+    key = f"{WRITE_PROBE_PREFIX}{secrets.token_hex(8)}"
+    store.put_bytes(key, _WRITE_PROBE_BODY, hashlib.md5(_WRITE_PROBE_BODY, usedforsecurity=False).hexdigest())
+    try:
+        if store.get_bytes(key) != _WRITE_PROBE_BODY:
+            raise WriteProbeMismatch("the object read back differs from the one written")
+    finally:
+        store.delete_object(key)
+
+
 def _result(
     snapshot: Any,
     *,
@@ -108,6 +146,7 @@ def _result(
     error_class: str | None,
     started: float,
     credential_source: str | None = None,
+    write_checked: bool = False,
 ) -> dict[str, Any]:
     settings = dict(snapshot.settings) if snapshot is not None else {}
     if credential_source is None:
@@ -122,10 +161,15 @@ def _result(
         "error_class": error_class,
         "latency_ms": int((time.monotonic() - started) * 1000),
         "checked_at": datetime.now(UTC).isoformat(),
+        "write_checked": write_checked,
     }
 
 
-def probe_store(open_store: Callable[[dict, ArtifactsStoreCredentials], ObjectStore] | None = None) -> dict[str, Any]:
+def probe_store(
+    open_store: Callable[[dict, ArtifactsStoreCredentials], ObjectStore] | None = None,
+    *,
+    write: bool = False,
+) -> dict[str, Any]:
     started = time.monotonic()
     snapshot = None
     try:
@@ -137,13 +181,24 @@ def probe_store(open_store: Callable[[dict, ArtifactsStoreCredentials], ObjectSt
                 error_code="misconfigured",
                 error_class="ArtifactsStoreUnavailable",
                 started=started,
+                write_checked=write,
             )
         settings = {**dict(snapshot.settings), "timeout_s": PROBE_TIMEOUT_S}
         store = (open_store or backend.build)(settings, snapshot.credentials)
         next(iter(store.list_keys("")), None)
+        if write:
+            _write_round_trip(store)
         identity = getattr(store, "identity", None)
         source = f"adc:{identity}" if isinstance(identity, str) and identity else None
-        return _result(snapshot, ok=True, error_code=None, error_class=None, started=started, credential_source=source)
+        return _result(
+            snapshot,
+            ok=True,
+            error_code=None,
+            error_class=None,
+            started=started,
+            credential_source=source,
+            write_checked=write,
+        )
     except Exception as exc:  # noqa: BLE001
         return _result(
             snapshot,
@@ -151,6 +206,7 @@ def probe_store(open_store: Callable[[dict, ArtifactsStoreCredentials], ObjectSt
             error_code=classify_error(exc),
             error_class=type(exc).__name__,
             started=started,
+            write_checked=write,
         )
 
 

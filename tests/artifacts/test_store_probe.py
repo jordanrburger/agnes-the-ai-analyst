@@ -246,3 +246,113 @@ def test_probe_result_fits_the_usage_response_model(monkeypatch, configured):
     status = ArtifactStoreStatus.model_validate(result).model_dump(mode="json")
     assert status["checked_at"] and status["credential_source"] == result["credential_source"]
     assert status["error"] == result["error"] and status["error_class"] == result["error_class"]
+
+
+def test_the_default_probe_never_writes():
+    store = FakeObjectStore()
+    result = probe_store(lambda settings, creds: store)
+    assert result["ok"] is True
+    assert result["write_checked"] is False
+    assert store.objects == {} and store.deleted == []
+
+
+def test_the_write_probe_puts_reads_back_and_deletes_one_object():
+    store = FakeObjectStore()
+    result = probe_store(lambda settings, creds: store, write=True)
+    assert result["ok"] is True
+    assert result["write_checked"] is True
+    assert store.objects == {}
+    assert len(store.deleted) == 1 and store.deleted[0].startswith("_probe/")
+
+
+def test_a_read_only_key_fails_the_write_probe():
+    class ReadOnly(FakeObjectStore):
+        def put_bytes(self, key, data, md5):
+            raise PermissionError("AccessDenied: AKIASECRETKEY may not write")
+
+    result = probe_store(lambda settings, creds: ReadOnly(), write=True)
+    assert result["ok"] is False
+    assert result["error"] == "auth"
+    assert result["write_checked"] is True
+    assert "AKIASECRETKEY" not in repr(result)
+
+
+def test_a_write_that_does_not_read_back_fails_the_probe():
+    class Lossy(FakeObjectStore):
+        def get_bytes(self, key):
+            return b"other"
+
+    store = Lossy()
+    result = probe_store(lambda settings, creds: store, write=True)
+    assert result["ok"] is False
+    assert result["error"] == "unknown"
+    assert len(store.deleted) == 1
+
+
+def test_the_cached_health_probe_never_writes(monkeypatch):
+    seen = []
+    monkeypatch.setattr(store_probe, "probe_store", lambda **kw: seen.append(kw) or {"ok": True})
+    cached_probe_store()
+    assert seen == [{}]
+
+
+def _detailed_health(seeded_app, monkeypatch, token_key):
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    monkeypatch.setattr(store_probe, "probe_store", lambda: probe_store(lambda settings, creds: FakeObjectStore()))
+    response = seeded_app["client"].get(
+        "/api/health/detailed", headers={"Authorization": f"Bearer {seeded_app[token_key]}"}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["services"]["artifacts_store"]
+
+
+def test_detailed_health_shows_store_detail_to_an_admin(seeded_app, monkeypatch):
+    check = _detailed_health(seeded_app, monkeypatch, "admin_token")
+    assert check["backend"] == "s3"
+    assert check["bucket"] == "pubs"
+    assert check["endpoint"] == "https://s3.example.com"
+    assert check["credential_source"] == "vault"
+
+
+def test_detailed_health_shows_only_status_to_a_non_admin(seeded_app, monkeypatch):
+    check = _detailed_health(seeded_app, monkeypatch, "analyst_token")
+    assert check == {"status": "ok", "audience": "operator"}
+
+
+def _post_probe(seeded_app, token_key):
+    return seeded_app["client"].post(
+        "/api/admin/artifacts/store-probe", headers={"Authorization": f"Bearer {seeded_app[token_key]}"}
+    )
+
+
+def test_the_admin_store_probe_writes_and_audits(seeded_app, monkeypatch):
+    from src.repositories import audit_repo
+
+    store = FakeObjectStore()
+    real = probe_store
+    monkeypatch.setattr(store_probe, "probe_store", lambda **kw: real(lambda settings, creds: store, **kw))
+    response = _post_probe(seeded_app, "admin_token")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True and body["write_checked"] is True
+    assert "topsecretvalue" not in response.text and "AKIASECRETKEY" not in response.text
+    assert len(store.deleted) == 1
+    rows, _ = audit_repo().query(action="artifact.store.probe", limit=5)
+    assert len(rows) == 1
+    assert rows[0]["params"] in ({"ok": True, "error": None}, '{"ok": true, "error": null}')
+
+
+def test_the_admin_store_probe_reports_a_read_only_key(seeded_app, monkeypatch):
+    class ReadOnly(FakeObjectStore):
+        def put_bytes(self, key, data, md5):
+            raise PermissionError("AccessDenied")
+
+    real = probe_store
+    monkeypatch.setattr(store_probe, "probe_store", lambda **kw: real(lambda settings, creds: ReadOnly(), **kw))
+    response = _post_probe(seeded_app, "admin_token")
+    assert response.status_code == 200, response.text
+    assert response.json()["ok"] is False and response.json()["error"] == "auth"
+
+
+def test_the_admin_store_probe_requires_admin(seeded_app):
+    assert _post_probe(seeded_app, "analyst_token").status_code == 403

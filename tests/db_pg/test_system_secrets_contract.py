@@ -164,3 +164,24 @@ def test_delete_many_removes_every_row_and_reports_existing_both_backends(_env):
     assert repo.has("pair/a") is False
     assert repo.get("other") == "keep"
     assert repo.delete_many(["pair/a", "pair/b"]) == set()
+
+
+def test_get_many_returns_present_rows_only_both_backends(_env):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert_many({"pair/a": "a", "pair/b": "b"})
+    repo.upsert("other", "keep")
+
+    assert repo.get_many(["pair/a", "pair/b", "pair/missing"]) == {"pair/a": "a", "pair/b": "b"}
+    assert repo.get_many([]) == {}
+
+
+def test_get_many_marks_an_undecryptable_row_as_none_both_backends(_env, monkeypatch):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("pair/a", "a")
+    monkeypatch.setenv("AGNES_VAULT_KEY", "not-a-valid-fernet-key")
+
+    assert repo.get_many(["pair/a", "pair/b"]) == {"pair/a": None}

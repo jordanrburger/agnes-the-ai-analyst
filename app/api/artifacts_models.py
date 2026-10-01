@@ -685,6 +685,7 @@ class ArtifactStoreStatus(_Out):
     error_class: str | None = None
     latency_ms: int
     checked_at: datetime | None = None
+    write_checked: bool = False
 
 
 class ArtifactUsageResponse(_Out):

@@ -385,6 +385,20 @@ class SystemSecretsRepository:
             hint="Treating as unset.",
         )
 
+    def get_many(self, names: Sequence[str]) -> dict[str, Optional[str]]:
+        names = list(names)
+        if not names:
+            return {}
+        placeholders = ", ".join("?" for _ in names)
+        rows = self.conn.execute(
+            f"SELECT name, secret_value_enc FROM system_secrets WHERE name IN ({placeholders})",
+            names,
+        ).fetchall()
+        return {
+            name: decrypt_optional(token, context=f"system_secrets.secret_value_enc[{name}]", hint="Treating as unset.")
+            for name, token in rows
+        }
+
     def insert_if_absent(self, name: str, value: str) -> bool:
         """Store ``value`` under ``name`` ONLY if no row exists yet.
 

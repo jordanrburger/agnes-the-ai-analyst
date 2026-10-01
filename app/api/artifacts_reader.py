@@ -96,7 +96,8 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import usage_telemetry
-from src.artifacts.errors import ArtifactError, NotFound
+from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
+from src.artifacts.store_probe import classify_error, is_store_failure
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -272,15 +273,31 @@ class _ReaderRoute(APIRoute):
                 apply_chrome_headers(response)
                 return response
             except ArtifactError as exc:
-                if request.method == "GET" and _challenge_format(request, document=document) == "html":
-                    # A person who followed a link gets a page, not the JSON
-                    # body (``{"error":"not_found",...}``) a script expects.
-                    return reader_error_response(request, exc.status, exc.message)
-                response = JSONResponse(exc.as_dict(), status_code=exc.status)
-                apply_chrome_headers(response)
-                return response
+                return _artifact_error_response(request, exc, document=document)
+            except Exception as exc:
+                if not is_store_failure(exc):
+                    raise
+                log.warning(
+                    "artifacts store failure on %s: %s (%s)",
+                    request.url.path,
+                    classify_error(exc),
+                    type(exc).__name__,
+                )
+                return _artifact_error_response(
+                    request,
+                    StoreUnavailable("the artifact store is unavailable; try again shortly"),
+                    document=document,
+                )
 
         return handler
+
+
+def _artifact_error_response(request: Request, exc: ArtifactError, *, document: bool) -> Response:
+    if request.method == "GET" and _challenge_format(request, document=document) == "html":
+        return reader_error_response(request, exc.status, exc.message)
+    response = JSONResponse(exc.as_dict(), status_code=exc.status)
+    apply_chrome_headers(response)
+    return response
 
 
 def reader_error_response(request: Request, status_code: int, message: str = "") -> Response:

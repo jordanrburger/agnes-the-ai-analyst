@@ -993,6 +993,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
     "PUT /api/admin/artifacts/store-credentials": "artifact.store_credentials.set",
     "DELETE /api/admin/artifacts/store-credentials": "artifact.store_credentials.clear",
+    "POST /api/admin/artifacts/store-probe": "artifact.store.probe",
     "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",

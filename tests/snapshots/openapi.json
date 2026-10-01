@@ -5494,6 +5494,11 @@
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "write_checked": {
+            "default": false,
+            "title": "Write Checked",
+            "type": "boolean"
           }
         },
         "required": [
@@ -36167,6 +36172,62 @@
           }
         },
         "summary": "Set Store Credentials",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/store-probe": {
+      "post": {
+        "description": "Test the artifact object store now, write access included: list the\nbucket, then put one small object under `_probe/`, read it back and\ndelete it. A read-only key passes the cached health check but fails\nhere (`error: auth`). Answers `200` whatever the store said; the\nprovider's own error text is never returned.",
+        "operationId": "artifacts_store_probe_api_admin_artifacts_store_probe_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactStoreStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Store Probe",
         "tags": [
           "artifacts"
         ]

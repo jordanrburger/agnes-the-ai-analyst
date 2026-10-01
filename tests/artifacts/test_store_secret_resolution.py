@@ -23,6 +23,10 @@ class FakeVault:
     def has(self, name):
         return name in self.rows or name in self.unreadable
 
+    def get_many(self, names):
+        self.reads += 1
+        return {n: (None if n in self.unreadable else self.rows[n]) for n in names if self.has(n)}
+
 
 @pytest.fixture
 def vault(monkeypatch, tmp_path):

@@ -109,6 +109,9 @@ refetch() {
     return 1
   fi
   if [ ! -f "$dest" ] || ! cmp -s "$TMP" "$dest"; then
+    if [ "$kind" = cert ] && ! vet_fullchain "$TMP" "$dest" "${DOMAIN:-localhost}"; then
+      return 2
+    fi
     install -m "$mode" "$TMP" "$dest"
     echo "$(date -Is) rotated $(basename "$dest")"
     CHANGED=1
@@ -174,6 +177,39 @@ covers_sans() {
   while IFS= read -r name; do
     printf '%s\n' "$present" | grep -Fxq -- "$name" || return 1
   done < <(desired_sans "$cn")
+}
+
+missing_sans() {
+  local file="$1" cn="$2" present name
+  present=$(openssl x509 -in "$file" -noout -text 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p') || true
+  while IFS= read -r name; do
+    printf '%s\n' "$present" | grep -Fxq -- "$name" || printf '%s\n' "$name"
+  done < <(desired_sans "$cn")
+}
+
+current_cert_is_trusted_and_valid() {
+  local file="$1"
+  [ -s "$file" ] || return 1
+  openssl x509 -in "$file" -noout -checkend 0 >/dev/null 2>&1 || return 1
+  [ "$(openssl x509 -in "$file" -noout -issuer_hash 2>/dev/null)" != "$(openssl x509 -in "$file" -noout -subject_hash 2>/dev/null)" ]
+}
+
+vet_fullchain() {
+  local new="$1" current="$2" cn="$3" missing current_missing="" lost="" name
+  missing=$(missing_sans "$new" "$cn")
+  [ -z "$missing" ] && return 0
+  if current_cert_is_trusted_and_valid "$current"; then
+    current_missing=$(missing_sans "$current" "$cn")
+    while IFS= read -r name; do
+      printf '%s\n' "$current_missing" | grep -Fxq -- "$name" || lost="${lost:+$lost, }$name"
+    done <<< "$missing"
+  fi
+  if [ -n "$lost" ]; then
+    echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $lost, which the installed certificate covers — NOT installed, keeping the current $current. Have the certificate authority sign $CERT_DIR/cert.csr (SANs: $(san_ext_value "$cn")) and republish." >&2
+    return 1
+  fi
+  echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $(printf '%s' "$missing" | paste -sd, - | sed 's/,/, /g') — installing it anyway because no valid CA-signed certificate covering them is installed. Have the certificate authority sign $CERT_DIR/cert.csr (SANs: $(san_ext_value "$cn")) and republish." >&2
+  return 0
 }
 
 # Three modes (decided per-VM in the infra repo's local.vm_tls):
@@ -247,7 +283,9 @@ fi
 # Real cert fetch. On failure, fall back to self-signed IFF no
 # fullchain exists yet. If one exists (prior real OR prior self-signed)
 # keep it — a transient fetch failure should not churn certs.
-if ! refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert; then
+FULLCHAIN_RC=0
+refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert || FULLCHAIN_RC=$?
+if [ "$FULLCHAIN_RC" -eq 1 ]; then
   if [ ! -s "$CERT_DIR/fullchain.pem" ]; then
     echo "$(date -Is) real cert unavailable at $TLS_FULLCHAIN_URL — generating 30-day self-signed"
     if [ ! -s "$CERT_DIR/privkey.pem" ]; then

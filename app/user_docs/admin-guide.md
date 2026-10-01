@@ -200,7 +200,10 @@ access key ID and the secret access key and choose **Save credentials**;
 both are required, are stored encrypted, and are never shown again.
 **Clear credentials** removes them. Changes apply to the next store call,
 without a restart. The same actions are available as `agnes admin
-artifacts store-credentials`.
+artifacts store-credentials`. The reachability shown on the card only lists
+the store, so a read-only key passes it; **Test write access** writes one
+small object, reads it back and deletes it, and reports a key that cannot
+write. From the command line: `agnes admin artifacts store-probe`.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a

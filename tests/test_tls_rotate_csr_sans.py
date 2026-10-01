@@ -151,3 +151,108 @@ def test_self_signed_fallback_carries_the_extra_hosts(tmp_path):
     out = _text(cert_dir / "fullchain.pem", "cert")
     for host in ("agnes.example.com", "hub.example.com", "old.example.com"):
         assert f"DNS:{host}" in out
+
+
+def _cert(path: Path, key: Path, sans: list[str], *, ca: tuple[Path, Path] | None = None, days: int = 30) -> Path:
+    san = ",".join(f"DNS:{name}" for name in sans)
+    if ca is None:
+        subprocess.run(
+            [_OPENSSL, "req", "-x509", "-key", str(key), "-out", str(path), "-days", str(days),
+             "-subj", f"/CN={sans[0]}", "-addext", f"subjectAltName={san}"],
+            capture_output=True, check=True,
+        )
+        return path
+    csr = path.with_suffix(".csr")
+    ext = path.with_suffix(".ext")
+    ext.write_text(f"subjectAltName={san}\n")
+    subprocess.run(
+        [_OPENSSL, "req", "-new", "-key", str(key), "-out", str(csr), "-subj", f"/CN={sans[0]}"],
+        capture_output=True, check=True,
+    )
+    subprocess.run(
+        [_OPENSSL, "x509", "-req", "-in", str(csr), "-CA", str(ca[0]), "-CAkey", str(ca[1]), "-CAcreateserial",
+         "-out", str(path), "-days", str(days), "-extfile", str(ext)],
+        capture_output=True, check=True,
+    )
+    return path
+
+
+def _ca(tmp_path: Path) -> tuple[Path, Path]:
+    ca_key = tmp_path / "ca.key"
+    ca_cert = tmp_path / "ca.pem"
+    subprocess.run(
+        [_OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(ca_key), "-out", str(ca_cert),
+         "-days", "30", "-subj", "/CN=Test Corporate CA"],
+        capture_output=True, check=True,
+    )
+    return ca_cert, ca_key
+
+
+def _refetch_fn() -> str:
+    text = ROTATE.read_text()
+    fn = text[text.index("refetch() {") : text.index("# Private key handling.")]
+    return fn.replace("/usr/local/bin/tls-fetch.sh", "fake_fetch")
+
+
+def _install_from(tmp_path: Path, fetched: Path, **env: str) -> subprocess.CompletedProcess:
+    body = (
+        f"fake_fetch() {{ cp {str(fetched)!r} \"$2\"; }}\n"
+        "CHANGED=0\nTMP=$(mktemp)\n"
+        + _refetch_fn()
+        + 'rc=0\nrefetch url "$CERT_DIR/fullchain.pem" 644 cert || rc=$?\necho "rc=$rc changed=$CHANGED"\n'
+    )
+    return _run(tmp_path, body, **env)
+
+
+def test_fetched_fullchain_missing_a_host_the_current_cert_covers_is_refused(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    current = _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca)
+    before = current.read_bytes()
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com")
+    assert result.returncode == 0, result.stderr
+    assert "rc=2 changed=0" in result.stdout
+    assert (cert_dir / "fullchain.pem").read_bytes() == before
+    assert "hub.example.com" in result.stderr and "NOT installed" in result.stderr
+
+
+def test_fetched_fullchain_covering_every_host_is_installed(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com")
+    assert result.returncode == 0, result.stderr
+    assert "rc=0 changed=1" in result.stdout
+    assert (cert_dir / "fullchain.pem").read_bytes() == fetched.read_bytes()
+    assert "ERROR" not in result.stderr
+
+
+def test_fetched_fullchain_replaces_a_self_signed_bring_up_cert_even_when_short_of_a_host(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"])
+    ca = _ca(tmp_path)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com")
+    assert result.returncode == 0, result.stderr
+    assert "rc=0 changed=1" in result.stdout
+    assert (cert_dir / "fullchain.pem").read_bytes() == fetched.read_bytes()
+    assert "hub.example.com" in result.stderr and "installing it anyway" in result.stderr
+
+
+def test_a_renewal_missing_the_same_host_as_the_current_cert_is_still_installed(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca, days=60)
+    result = _install_from(tmp_path, fetched, DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com")
+    assert result.returncode == 0, result.stderr
+    assert "rc=0 changed=1" in result.stdout
+    assert (cert_dir / "fullchain.pem").read_bytes() == fetched.read_bytes()
+
+
+def test_the_fullchain_call_site_treats_a_refusal_differently_from_a_fetch_failure():
+    text = ROTATE.read_text()
+    assert 'refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert || FULLCHAIN_RC=$?' in text
+    assert 'if [ "$FULLCHAIN_RC" -eq 1 ]; then' in text
