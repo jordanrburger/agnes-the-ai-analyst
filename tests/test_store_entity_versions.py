@@ -1282,7 +1282,7 @@ class TestPrivateItemPromotion:
         return response.json()["id"]
 
     def _submit_v2_and_review(self, web_client, cookies, eid, name):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories import store_submissions_repo
         from src.store_guardrails.runner import run_llm_review
 
         response = web_client.put(
@@ -1291,23 +1291,18 @@ class TestPrivateItemPromotion:
             cookies=cookies,
         )
         assert response.status_code == 200, response.text
-        conn = get_system_db()
-        sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
-        conn.close()
+        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
         run_llm_review(
             sub_id,
             plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
-            conn_factory=get_system_db,
             api_key_loader=lambda: "sk-test",
             model_loader=lambda: "claude-haiku-4-5-20251001",
         )
 
     def _entity(self, eid):
-        conn = get_system_db()
-        try:
-            return StoreEntitiesRepository(conn).get(eid)
-        finally:
-            conn.close()
+        from src.repositories import store_entities_repo
+
+        return store_entities_repo().get(eid)
 
     def test_approved_new_version_of_private_item_goes_live_and_stays_private(self, web_client, monkeypatch):
         self._enable_guardrails(monkeypatch)
@@ -1325,19 +1320,17 @@ class TestPrivateItemPromotion:
         assert "v2 v2 v2" in live.json()["skill_md"]
 
     def test_new_version_of_quarantined_private_item_is_not_promoted(self, web_client, monkeypatch):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories import store_submissions_repo
 
         self._enable_guardrails(monkeypatch)
         _, cookies = _create_user(web_client, "privq@x.com")
         eid = self._upload_private(web_client, cookies, "privq")
-        conn = get_system_db()
-        subs = StoreSubmissionsRepository(conn)
+        subs = store_submissions_repo()
         assert subs.update_status(
             subs.latest_for_entity(eid)["id"],
             status="blocked_llm",
             allow_terminal_overwrite=True,
         )
-        conn.close()
 
         self._submit_v2_and_review(web_client, cookies, eid, "privq")
 
