@@ -430,6 +430,30 @@ def shared_session_spend_usd(session_id: str) -> Optional[float]:
         return None
 
 
+RUN_BUDGET_REFUSAL_TTL_S = 300
+
+
+def run_budget_refusal_key(session_id: str) -> str:
+    return f"agent-run-budget-refused:{session_id}"
+
+
+def mark_run_budget_refused(session_id: Optional[str]) -> None:
+    if not session_id:
+        return
+    try:
+        coordination().kv_set(run_budget_refusal_key(session_id), "1", ttl_s=RUN_BUDGET_REFUSAL_TTL_S)
+    except Exception:
+        logger.warning("run budget refusal marker for session %s not recorded", session_id, exc_info=True)
+
+
+def consume_run_budget_refusal(session_id: str) -> bool:
+    try:
+        return coordination().kv_delete(run_budget_refusal_key(session_id)) is not None
+    except Exception:
+        logger.warning("run budget refusal marker for session %s not readable", session_id, exc_info=True)
+        return False
+
+
 def check_run_budget(state: Optional[tuple[float, float]]) -> Optional[str]:
     """``"run_budget_exhausted"`` once spend has REACHED the budget (``>=``),
     never before; ``None`` without a budget."""

@@ -6691,7 +6691,11 @@ function handleFrame(frame) {
         break;
       }
       renderSystemNote(
-        chatErrorCopy(frame.message, frame.kind, { canResume, persisted: !!frame.persisted }),
+        chatErrorCopy(frame.message, frame.kind, {
+          canResume,
+          persisted: !!frame.persisted,
+          retryAfterSeconds: frame.retry_after_seconds,
+        }),
         chatErrorTone(frame.message, frame.kind),
         canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
       );

@@ -75,6 +75,7 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    failure_attention_reason,
     fix_for,
     needs_attention,
     summarize_answer,
@@ -542,6 +543,8 @@ def _close_sync_run(
     # `succeeded`: a request that failed (`ok is False`) already has the
     # owner's attention through that status.
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
+    if status == "failed":
+        attention_reason = failure_attention_reason(str(result_body.get("code") or ""))
     if terminal_status is not None:
         status, attention_reason = terminal_status, None
     attention_tool = unattended_denied_tool(run_result, status)
