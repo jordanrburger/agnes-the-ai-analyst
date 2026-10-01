@@ -39,6 +39,23 @@ test.describe('structure: extraction', () => {
       await page.locator('#flt-status').evaluate((el) => (el as HTMLElement).style.display),
     ).toBe('')
   })
+
+  test('an aria-hidden glyph inside a link or button is not part of its name', async ({ page }) => {
+    await page.setContent(`
+      <div id="root">
+        <a href="/admin/tokens/t1"><span aria-hidden="true">↗</span> Open</a>
+        <span id="lbl"><span aria-hidden="true">✕</span>Close panel</span>
+        <button aria-labelledby="lbl"><span aria-hidden="true">✕</span></button>
+        <label><span aria-hidden="true">★</span>Search <input type="search" /></label>
+      </div>
+    `)
+    const { actions } = await extractStructure(page, '#root', [])
+    expect(actions).toEqual([
+      { role: 'link', name: 'Open', href: '/admin/tokens/t1' },
+      { role: 'button', name: 'Close panel' },
+      { role: 'field', name: 'Search', kind: 'search' },
+    ])
+  })
 })
 
 test.describe('structure: React page matches its Jinja mirror', () => {
