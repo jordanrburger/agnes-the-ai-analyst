@@ -32,7 +32,7 @@ Outputs:
 - `agnes-deploy@<project>.iam.gserviceaccount.com` (Terraform SA with scoped roles — includes
   `roles/storage.hmacKeyAdmin`, which `artifacts_enabled = true` needs to create the Artifacts
   HMAC key; `roles/storage.admin` does not cover it. A project bootstrapped before that role was
-  added needs a one-off grant — see [Artifacts → Enabling](artifacts.md#1-terraform-infrastructure))
+  added needs a one-off grant — see [Artifacts → Enabling](artifacts.md#terraform-on-gcp))
 - `gs://agnes-<project>-tfstate` (versioned, uniform bucket-level access)
 - `./agnes-deploy-<project>-key.json` (SA JSON key — store in `~/.agnes-keys/` or password manager, **not git**)
 

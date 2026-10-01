@@ -1,0 +1,2 @@
+### Changed
+- Documentation: the on-prem runbook now covers deploying Artifacts without Google Cloud (local-disk or S3 store, a documented SeaweedFS compose overlay, vault credentials, reader-host DNS and TLS from a corporate CA, verification, backups). `docs/artifacts.md` Enabling is split into Terraform on GCP and any other deployment, and `instance.yaml.example` shows a neutral object-store setup.
