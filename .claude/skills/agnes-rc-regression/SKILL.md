@@ -7,8 +7,10 @@ allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
 
 # agnes-rc-regression
 
-The deterministic part of release testing is `tests/remote/` (run by the fleet
-after every deploy of the test instance, never blocking anything). This skill is
+The deterministic part of release testing is `tests/remote/` (run from this
+repository's nightly workflow once the fleet has deployed the candidate to the
+test instance; the fleet only deploys and hands over, and the run never blocks
+anything). This skill is
 the other part: an exploratory, change-driven regression a person starts by
 hand for one release candidate. Its output is information and never blocks the
 release; the release owner reads it. The agent never labels, approves, merges
