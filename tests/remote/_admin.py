@@ -78,9 +78,6 @@ def merged_leaf(admin: RemoteClient, path: ConfigPath) -> Any:
 
 
 def skip_unless_restorable(admin: RemoteClient, path: ConfigPath) -> tuple[bool, Any]:
-    # The server cannot unset an overlay key (C7-005): writing null leaves a null leaf, and that leaf
-    # overrides the static instance.yaml. A leaf absent from the overlay restores cleanly only when
-    # nothing below the overlay sets it; null then reads as unset, like the missing key it replaces.
     present, value = overlay_leaf(admin, path)
     if not present and merged_leaf(admin, path) is not None:
         pytest.skip(

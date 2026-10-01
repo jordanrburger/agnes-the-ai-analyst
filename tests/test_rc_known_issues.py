@@ -7,7 +7,6 @@ import sys
 from tests.remote.conftest import REMOTE_DIR, load_known_issues
 
 REPO_ROOT = REMOTE_DIR.parents[1]
-# Parametrized at run time from the instance (its OpenAPI routes); offline they collect as a placeholder only.
 LIVE_PARAMETRIZED = {"test_route_sweep.py::test_get_route"}
 REMOTE_ENV = ("AGNES_RC_URL", "AGNES_RC_TOKEN")
 

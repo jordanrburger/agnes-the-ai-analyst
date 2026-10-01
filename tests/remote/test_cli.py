@@ -97,8 +97,6 @@ class AgnesCli:
         return CliResult(completed.returncode, completed.stdout, completed.stderr)
 
     def sign_in(self, token: str) -> None:
-        # import-token takes the token only as --token; it goes in through stdin so it never shows in the
-        # process list. Rebinding sys.argv inside the interpreter does not change the OS command line.
         result = self._execute(["-c", SIGN_IN_SCRIPT, "--server", self.base_url], stdin=token + "\n")
         assert result.code == 0, f"CLI: auth import-token must succeed; {result.summary()}"
 

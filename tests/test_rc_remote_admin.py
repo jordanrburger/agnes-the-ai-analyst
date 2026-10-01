@@ -13,7 +13,6 @@ NEWS = ("features", "news_enabled")
 
 
 def _merge(base: dict, patch: dict) -> dict:
-    # Same semantics as the server's _deep_merge: a null patch value is stored, never deletes the key.
     out = dict(base)
     for key, value in patch.items():
         out[key] = _merge(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
