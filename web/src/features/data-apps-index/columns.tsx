@@ -1,6 +1,8 @@
 import type { Column } from '../../patterns'
 import type { DataAppRow } from './types'
 
+const MUTED = { color: 'var(--ds-text-muted)' } as const
+
 const STATE_BADGE_CLASS: Record<string, string> = {
   running: 'badge--success',
   deploying: 'badge--info',
@@ -25,7 +27,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    cell: (r) => (r.kind === 'linked' ? <span className="muted">Keboola</span> : r.owner_email),
+    cell: (r) => (r.kind === 'linked' ? <span style={MUTED}>Keboola</span> : r.owner_email),
   },
   {
     id: 'open',
@@ -36,7 +38,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
           Open ↗
         </a>
       ) : (
-        <span className="muted">not running</span>
+        <span style={MUTED}>not running</span>
       ),
   },
 ]

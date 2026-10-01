@@ -96,7 +96,7 @@
       "title": "Data apps",
       "chrome": "app",
       "admin": false,
-      "stylesheets": ["css/data_apps.css"]
+      "stylesheets": []
     }
   ]
 }
