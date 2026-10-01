@@ -36,6 +36,7 @@ import asyncio
 import html as html_mod
 import json
 import logging
+import mimetypes
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -731,7 +732,7 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     Independent of the reader-menu opt-out: the menu is a UI choice, while
     an assistant handed the link has no other way to learn what it holds.
     """
-    return pages.ai_head_snippet(str(ctx.artifact["share_id"]), number).encode("utf-8")
+    return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
 
 
 def _document_response(
@@ -1342,6 +1343,23 @@ def static_font_asset(path: str) -> Response:
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
     response.headers["access-control-allow-origin"] = "*"
+    return response
+
+
+@router.get("/favicon.ico", dependencies=[Depends(_require_host_scope)])
+def favicon() -> Response:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith(("https://", "http://")):
+        return RedirectResponse(href, status_code=302)
+    path = pages.favicon_file(href) or (_STATIC_ROOT / pages.DEFAULT_FAVICON)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
+    response = FileResponse(path, media_type=media_type)
+    apply_static_headers(response)
+    response.headers["cache-control"] = "public, max-age=300"
     return response
 
 

@@ -4506,6 +4506,7 @@ KNOWN_UNTESTED = {
     "POST /api/marketplaces/{marketplace_id}/sync",
     # MCP passthrough / user secrets
     "DELETE /api/mcp/sources/{source_id}/my-secret",
+    "GET /api/mcp/passthrough/sources/{source_id}",
     "GET /api/mcp/passthrough/tools",
     "GET /api/mcp/sources/{source_id}/my-secret",
     "POST /api/mcp/passthrough/tools/{tool_id}/call",
@@ -5805,6 +5806,7 @@ class TestSemanticLayerSmoke:
         "POST /api/admin/run-semantic-sources-refresh",
         "GET /api/semantic-models/search",
         "GET /api/semantic-models/{slug}.yaml",
+        "GET /api/semantic-models/{slug}/objects/{object_id}",
         "POST /api/semantic-models/validate-query",
         "GET /api/semantic-models/context",
         "GET /api/semantic-models/schema",
@@ -5894,6 +5896,11 @@ class TestSemanticLayerSmoke:
         assert exported.text == _SEMANTIC_DOC
 
         assert c.get("/api/semantic-models/search?q=smoke", headers=h).status_code == 200
+
+        obj = c.get("/api/semantic-models/smoke_model/objects/dataset:orders", headers=h)
+        assert obj.status_code == 200, obj.text
+        assert obj.json()["object_name"] == "orders"
+        assert obj.json()["dataset"]["source"] == "db.public.orders"
 
         validated = c.post(
             "/api/semantic-models/validate-query",
