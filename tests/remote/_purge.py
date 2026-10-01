@@ -7,13 +7,14 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from tests.remote._client import RemoteClient, brief, json_or_none
+from tests.remote._client import RemoteClient, brief, error_code, json_or_none
 from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
 EXIT_CLEAN = 0
 EXIT_LEFTOVERS = 1
 EXIT_UNUSABLE = 2
+ARTIFACTS_PATH = "/api/artifacts"
 PACKAGES_PATH = "/api/admin/data-packages"
 COLLECTIONS_PATH = "/api/collections"
 ADMIN_TOKENS_PATH = "/auth/admin/tokens"
@@ -22,6 +23,8 @@ GROUPS_PATH = "/api/admin/groups"
 PACKAGES_LIMIT = 5000
 USERS_LIMIT = 10000
 TOKENS_PAGE = 1000
+ARTIFACTS_PAGE = 200
+ARTIFACTS_UNAVAILABLE = ((404, "artifacts_disabled"), (503, "storage_unavailable"))
 RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
 
@@ -33,6 +36,7 @@ class PurgeError(RuntimeError):
 class Resource:
     label: str
     delete_path: str
+    trash_path: str | None = None
 
 
 @dataclass
@@ -62,6 +66,36 @@ def _capped(rows: list, limit: int, path: str) -> list:
 
 def _starts(value: object, prefix: str) -> bool:
     return isinstance(value, str) and value.lower().startswith(prefix.lower())
+
+
+def _all_artifacts(admin: RemoteClient) -> list[dict]:
+    rows: list[dict] = []
+    while True:
+        params = {"view": "instance", "include_trashed": "true", "limit": ARTIFACTS_PAGE, "offset": len(rows)}
+        response = admin.get(ARTIFACTS_PATH, params=params)
+        if (response.status_code, error_code(response)) in ARTIFACTS_UNAVAILABLE:
+            return []
+        if response.status_code != 200:
+            raise PurgeError(f"cannot list {ARTIFACTS_PATH}: {brief(response)}")
+        body = json_or_none(response)
+        page = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(page, list):
+            raise PurgeError(f"cannot list {ARTIFACTS_PATH}: unexpected response shape")
+        rows += [row for row in page if isinstance(row, dict)]
+        if len(page) < ARTIFACTS_PAGE:
+            return rows
+
+
+def _artifacts(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(
+            f"artifact {row.get('title')} ({row['id']})",
+            f"{ARTIFACTS_PATH}/{row['id']}/purge",
+            None if row.get("status") == "trashed" else f"{ARTIFACTS_PATH}/{row['id']}",
+        )
+        for row in _all_artifacts(admin)
+        if _starts(row.get("title"), prefix) or _starts(row.get("owner_email"), prefix)
+    ]
 
 
 def _packages(admin: RemoteClient, prefix: str) -> list[Resource]:
@@ -116,6 +150,7 @@ def _groups(admin: RemoteClient, prefix: str) -> list[Resource]:
 
 
 KINDS: tuple[Callable[[RemoteClient, str], list[Resource]], ...] = (
+    _artifacts,
     _packages,
     _collections,
     _tokens,
@@ -135,13 +170,17 @@ def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
             "so that no other run's prefix starts with it"
         )
     result = PurgeResult()
-    for kind in KINDS:
-        for resource in kind(admin, prefix):
-            response = admin.delete(resource.delete_path)
-            if response.status_code in CLEANUP_OK_STATUSES:
-                result.removed.append(resource.label)
-            else:
-                result.failures.append(f"{resource.label}: {brief(response)}")
+    for resource in find(admin, prefix):
+        if resource.trash_path is not None:
+            trashed = admin.delete(resource.trash_path)
+            if trashed.status_code not in CLEANUP_OK_STATUSES:
+                result.failures.append(f"{resource.label}: {brief(trashed)}")
+                continue
+        response = admin.delete(resource.delete_path)
+        if response.status_code in CLEANUP_OK_STATUSES:
+            result.removed.append(resource.label)
+        else:
+            result.failures.append(f"{resource.label}: {brief(response)}")
     result.leftovers = [resource.label for resource in find(admin, prefix)]
     return result
 
@@ -149,7 +188,7 @@ def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Remove everything a release regression run left on an instance: data packages, collections, "
+            "Remove everything a release regression run left on an instance: artifacts, data packages, collections, "
             "PATs, users (hard delete) and groups (with their grants) whose name or email starts with "
             f"rcqa-<{ENV_RUN_ID}>-. Agents are owner-only and are not removed. Reads AGNES_RC_URL, "
             f"AGNES_RC_TOKEN and {ENV_RUN_ID} like tests/remote. Exit 0 when nothing with the prefix is left, "

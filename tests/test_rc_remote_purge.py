@@ -34,10 +34,18 @@ class FakeAdmin:
             {"id": "u3", "email": "admin@example.com"},
         ]
         self.groups = [{"id": "g1", "name": f"{PREFIX}A"}, {"id": "g2", "name": "Everyone"}]
+        self.artifacts = [
+            {"id": "a1", "title": f"{PREFIX}lifecycle", "status": "draft", "owner_email": "admin@example.com"},
+            {"id": "a2", "title": f"{PREFIX}render", "status": "trashed", "owner_email": "admin@example.com"},
+            {"id": "a3", "title": "Q3 report", "status": "final", "owner_email": f"{PREFIX}analyst_a@example.com"},
+            {"id": "a4", "title": "rcqa-run10-render", "status": "draft", "owner_email": "admin@example.com"},
+        ]
+        self.artifacts_status: tuple[int, str] | None = None
         self.deleted: list[str] = []
         self.refuse: set[str] = set()
         self.list_status = 200
         self.token_pages = 0
+        self.artifact_pages = 0
 
     def get(self, path: str, params: dict | None = None, **kwargs) -> httpx.Response:
         if self.list_status != 200:
@@ -57,12 +65,29 @@ class FakeAdmin:
             return _response("GET", path, 200, [u for u in self.users if search in u["email"]])
         if path == _purge.GROUPS_PATH:
             return _response("GET", path, 200, self.groups)
+        if path == _purge.ARTIFACTS_PATH:
+            assert params["view"] == "instance"
+            if self.artifacts_status is not None:
+                status, code = self.artifacts_status
+                return _response("GET", path, status, {"detail": {"error": code}})
+            offset, limit = params["offset"], params["limit"]
+            self.artifact_pages += 1
+            page = self.artifacts[offset : offset + limit]
+            return _response("GET", path, 200, {"data": page, "total": len(self.artifacts)})
         raise AssertionError(f"unexpected GET {path}")
 
     def delete(self, path: str, **kwargs) -> httpx.Response:
         if path in self.refuse:
             return _response("DELETE", path, 409, {"detail": "conflict"})
         self.deleted.append(path)
+        if path.startswith(f"{_purge.ARTIFACTS_PATH}/"):
+            rid, _, action = path.removeprefix(f"{_purge.ARTIFACTS_PATH}/").partition("/")
+            for artifact in self.artifacts:
+                if artifact["id"] == rid and not action:
+                    artifact["status"] = "trashed"
+            if action == "purge":
+                self.artifacts[:] = [a for a in self.artifacts if a["id"] != rid]
+            return _response("DELETE", path, 204)
         rid = path.split("?", 1)[0].rsplit("/", 1)[1]
         for rows in (self.packages, self.collections, self.users, self.groups):
             rows[:] = [row for row in rows if row["id"] != rid]
@@ -76,6 +101,11 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
     admin = FakeAdmin()
     result = purge(admin, PREFIX)
     assert admin.deleted == [
+        "/api/artifacts/a1",
+        "/api/artifacts/a1/purge",
+        "/api/artifacts/a2/purge",
+        "/api/artifacts/a3",
+        "/api/artifacts/a3/purge",
         "/api/admin/data-packages/p1",
         "/api/collections/c1",
         "/auth/admin/tokens/t1",
@@ -86,7 +116,47 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
     ]
     assert result.failures == []
     assert result.leftovers == []
-    assert len(result.removed) == 7
+    assert len(result.removed) == 10
+    assert [a["id"] for a in admin.artifacts] == ["a4"]
+
+
+@pytest.mark.parametrize("status,code", [(404, "artifacts_disabled"), (503, "storage_unavailable")])
+def test_an_instance_without_artifacts_purges_the_rest(status, code):
+    admin = FakeAdmin()
+    admin.artifacts_status = (status, code)
+    result = purge(admin, PREFIX)
+    assert not any(path.startswith("/api/artifacts") for path in admin.deleted)
+    assert "/api/users/u1?hard=true" in admin.deleted
+    assert result.failures == []
+    assert result.leftovers == []
+
+
+def test_an_artifact_listing_error_stops_the_purge():
+    admin = FakeAdmin()
+    admin.artifacts_status = (500, "internal")
+    with pytest.raises(PurgeError, match="cannot list /api/artifacts"):
+        purge(admin, PREFIX)
+    assert admin.deleted == []
+
+
+def test_an_artifact_that_cannot_be_trashed_is_not_purged():
+    admin = FakeAdmin()
+    admin.refuse.add("/api/artifacts/a1")
+    result = purge(admin, PREFIX)
+    assert "/api/artifacts/a1/purge" not in admin.deleted
+    assert result.failures == [
+        f"artifact {PREFIX}lifecycle (a1): DELETE /api/artifacts/a1 status=409 detail='conflict'"
+    ]
+    assert result.leftovers == [f"artifact {PREFIX}lifecycle (a1)"]
+
+
+def test_artifacts_past_the_first_page_are_purged(monkeypatch):
+    monkeypatch.setattr(_purge, "ARTIFACTS_PAGE", 2)
+    admin = FakeAdmin()
+    result = purge(admin, PREFIX)
+    assert "/api/artifacts/a3/purge" in admin.deleted
+    assert result.leftovers == []
+    assert admin.artifact_pages > 2
 
 
 def test_a_refused_delete_is_reported_and_left_over():

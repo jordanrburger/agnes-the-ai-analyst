@@ -1,100 +1,34 @@
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from tests.remote._client import brief, error_code, json_or_none
+from tests.remote._artifacts import (
+    ARTIFACT_API_PATHS,
+    ARTIFACT_APPROVAL_PREFIX,
+    ARTIFACT_APPROVAL_PROBE,
+    ARTIFACT_MENU_MARKER,
+    ARTIFACT_PLUGIN,
+    ARTIFACT_TOOL_PREFIXES,
+    artifact_plugins,
+    put_tool_approvals,
+    tool_approvals,
+)
+from tests.remote._client import brief, error_code
+from tests.remote._mcp import open_session
 
 pytestmark = pytest.mark.remote
 
-MCP_PATH = "/api/mcp/http"
-MCP_PROTOCOL_VERSION = "2025-03-26"
-MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
-ARTIFACT_TOOL_PREFIXES = ("artifact_", "design_system_", "admin_artifacts_")
-ARTIFACT_PLUGIN = "artifact-publisher"
-ARTIFACT_API_PATHS = ("/api/artifacts", "/api/artifacts/tags", "/api/me/artifact-watches", "/api/artifacts/people?q=ab")
-ARTIFACT_MENU_MARKER = 'data-upload-action="artifact"'
 REFUSED_APPROVAL_STATUSES = (400, 422)
 
 
 @pytest.fixture(scope="module", autouse=True)
-def artifacts_flag_is_off(admin):
-    response = admin.get("/api/admin/server-config")
-    if response.status_code != 200:
-        pytest.skip(f"cannot read the artifacts feature flag; {brief(response)}")
-    flags = (json_or_none(response) or {}).get("feature_flags") or []
-    artifacts = next((f for f in flags if isinstance(f, dict) and f.get("name") == "artifacts"), None)
-    if artifacts is None:
-        pytest.skip("server-config lists no 'artifacts' feature flag")
-    if artifacts.get("effective") is True:
-        pytest.skip("artifacts feature flag is ON on this instance; the flag-off guards (R1) do not apply")
-
-
-def _rpc_messages(response) -> list[dict]:
-    content_type = response.headers.get("content-type", "")
-    if "text/event-stream" in content_type:
-        messages = []
-        for line in response.text.splitlines():
-            if line.startswith("data:"):
-                try:
-                    messages.append(json.loads(line[len("data:") :].strip()))
-                except json.JSONDecodeError:
-                    continue
-        return messages
-    body = json_or_none(response)
-    if isinstance(body, list):
-        return body
-    return [body] if isinstance(body, dict) else []
-
-
-def _rpc(client, headers: dict[str, str], request_id: int, method: str, params: dict) -> dict:
-    payload = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-    response = client.post(MCP_PATH, json=payload, headers=headers, follow_redirects=True)
-    assert response.status_code == 200, f"MCP {method} must answer 200; {brief(response)}"
-    reply = next((m for m in _rpc_messages(response) if m.get("id") == request_id), None)
-    assert reply is not None and "result" in reply, f"MCP {method} returned no result for id={request_id}"
-    return reply["result"]
-
-
-def list_mcp_tool_names(client) -> list[str]:
-    headers = dict(MCP_HEADERS)
-    init = client.post(
-        MCP_PATH,
-        json={
-            "jsonrpc": "2.0",
-            "id": 0,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "agnes-rc-regression", "version": "1"},
-            },
-        },
-        headers=headers,
-        follow_redirects=True,
-    )
-    assert init.status_code == 200, f"MCP initialize must answer 200; {brief(init)}"
-    session_id = init.headers.get("mcp-session-id")
-    if session_id:
-        headers["Mcp-Session-Id"] = session_id
-    client.post(
-        MCP_PATH, json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=headers, follow_redirects=True
-    )
-    names: list[str] = []
-    cursor = None
-    request_id = 1
-    while True:
-        result = _rpc(client, headers, request_id, "tools/list", {"cursor": cursor} if cursor else {})
-        names += [str(t.get("name")) for t in result.get("tools") or [] if isinstance(t, dict)]
-        cursor = result.get("nextCursor")
-        if not cursor:
-            return names
-        request_id += 1
+def artifacts_flag_is_off(artifacts_enabled):
+    if artifacts_enabled:
+        pytest.skip("artifacts feature flag is ON on this instance; test_artifacts_flag_on.py covers it")
 
 
 def test_mcp_tools_list_hides_artifact_tools(analyst_a):
-    names = list_mcp_tool_names(analyst_a)
+    names = open_session(analyst_a).tool_names()
     leaked = sorted(n for n in names if n.startswith(ARTIFACT_TOOL_PREFIXES))
     assert not leaked, (
         "C8-002: with artifacts off, tools/list must hide the artifact/design-system tool families "
@@ -103,14 +37,7 @@ def test_mcp_tools_list_hides_artifact_tools(analyst_a):
 
 
 def test_my_stack_has_no_artifact_publisher(analyst_a):
-    response = analyst_a.get("/api/my-stack")
-    assert response.status_code == 200, f"C8-001: /api/my-stack must answer 200; {brief(response)}"
-    curated = (json_or_none(response) or {}).get("curated") or []
-    hits = [
-        {k: p.get(k) for k in ("plugin_name", "enabled", "is_required")}
-        for p in curated
-        if ARTIFACT_PLUGIN in (str(p.get("plugin_name")), str(p.get("manifest_name")))
-    ]
+    hits = artifact_plugins(analyst_a, "C8-001")
     assert not hits, f"C8-001: with artifacts off, the {ARTIFACT_PLUGIN} plugin must not be in the stack; {hits}"
 
 
@@ -139,3 +66,26 @@ def test_chat_menu_hides_artifact_entry(analyst_a):
     assert response.status_code == 200, f"C4-005: /chat must render; {brief(response)}"
     offers_artifact = ARTIFACT_MENU_MARKER in response.text
     assert not offers_artifact, "C4-005: with artifacts off, the composer '+' menu must not offer the Artifact entry"
+
+
+def test_tool_approvals_offer_no_artifact_tools(analyst_a_session, analyst_agent):
+    _, available = tool_approvals(analyst_a_session, analyst_agent.id)
+    offered = sorted(k for k in available if k.startswith(ARTIFACT_APPROVAL_PREFIX))
+    assert not offered, (
+        "C2-F4: with artifacts off, unattended approvals must not offer artifact tools; "
+        f"{len(offered)} offered, e.g. {offered[:5]}"
+    )
+
+
+def test_tool_approvals_refuse_artifact_tools(analyst_a_session, analyst_agent):
+    approvals, _ = tool_approvals(analyst_a_session, analyst_agent.id)
+    response = put_tool_approvals(analyst_a_session, analyst_agent.id, [*approvals, ARTIFACT_APPROVAL_PROBE])
+    try:
+        assert response.status_code in REFUSED_APPROVAL_STATUSES and error_code(response) == "invalid_grant_key", (
+            "C2-F4: with artifacts off, an unattended approval for an artifact tool must be refused, "
+            f"or it auto-allows the tool the moment artifacts are enabled; {brief(response)}"
+        )
+    finally:
+        if response.status_code == 200:
+            restored = put_tool_approvals(analyst_a_session, analyst_agent.id, approvals)
+            assert restored.status_code == 200, f"cleanup: restore the agent's tool approvals; {brief(restored)}"

@@ -34,6 +34,14 @@ test_artifacts_flag_off.py::test_chat_menu_hides_artifact_entry:
   finding: C4-005
   issue: ''
   note: chat composer + menu offers Artifact while artifacts is disabled
+test_artifacts_flag_off.py::test_tool_approvals_offer_no_artifact_tools:
+  finding: C2-F4
+  issue: ''
+  note: unattended tool approvals list artifact_* tools while artifacts is disabled
+test_artifacts_flag_off.py::test_tool_approvals_refuse_artifact_tools:
+  finding: C2-F4
+  issue: ''
+  note: unattended tool approvals store an artifact_* grant while artifacts is disabled
 test_route_sweep.py::test_get_route[admin:/api/artifacts]:
   finding: C8-003
   issue: ''

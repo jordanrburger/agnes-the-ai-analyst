@@ -297,7 +297,8 @@ set -a; . <env-file>; set +a
 AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge
 ```
 
-It deletes the data packages, collections, PATs, users (hard delete) and
+It deletes the artifacts (trashed, then purged; an artifact owned by a run
+persona counts too), data packages, collections, PATs, users (hard delete) and
 groups (with their grants) whose name or email starts with `rcqa-<run_id>-`,
 lists the prefix again and exits 1 when anything is left. The lead then
 restores flags to

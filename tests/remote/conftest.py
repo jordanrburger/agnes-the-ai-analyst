@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.remote._artifacts import artifacts_flag_effective
 from tests.remote._client import RemoteClient
 from tests.remote._config import LLM_DISABLED_REASON, MISSING_ENV_REASON, RemoteConfig, get_config
 from tests.remote._seed import Seeder, SeedError
@@ -150,6 +151,16 @@ def analyst_a(seeder: Seeder, personas) -> RemoteClient:
 @pytest.fixture(scope="session")
 def analyst_a_session(seeder: Seeder, personas) -> RemoteClient:
     return seeder.client("analyst_a", "session")
+
+
+@pytest.fixture(scope="session")
+def analyst_b(seeder: Seeder, personas) -> RemoteClient:
+    return seeder.client("analyst_b")
+
+
+@pytest.fixture(scope="session")
+def artifacts_enabled(admin: RemoteClient) -> bool:
+    return artifacts_flag_effective(admin)
 
 
 @pytest.fixture(scope="session")
