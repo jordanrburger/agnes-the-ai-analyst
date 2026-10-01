@@ -3444,8 +3444,27 @@ const STORE_CRED_SOURCE_LABELS = {
   vault: "Vault",
   legacy_env: "Environment (legacy)",
   default_chain: "Default credential chain",
-  invalid: "Invalid — one key missing",
+  invalid: "Invalid — a key is missing or unreadable",
+  not_configured: "Store not configured",
 };
+const STORE_PROBE_ERROR_LABELS = {
+  auth: "The store refused the credentials.",
+  not_found: "The bucket or directory does not exist.",
+  timeout: "The store did not answer in time.",
+  unreachable: "The store endpoint cannot be reached.",
+  misconfigured: "The store configuration is incomplete or invalid.",
+  unknown: "The store check failed.",
+};
+
+function storeProbeErrorText(store) {
+  const text = STORE_PROBE_ERROR_LABELS[store.error] || STORE_PROBE_ERROR_LABELS.unknown;
+  return store.error_class ? text + " (" + store.error_class + ")" : text;
+}
+
+function storeProbeCheckedAt(store) {
+  const at = store.checked_at ? new Date(store.checked_at) : null;
+  return at && !isNaN(at.getTime()) ? at.toLocaleString() : "unknown";
+}
 
 function storeCredSourceLabel(source) {
   if (source === "none") return "No keys needed (local disk)";
@@ -3473,10 +3492,11 @@ async function storeCredSourceLoad() {
     const s = await r.json();
     const label = storeCredSourceLabel(s.source);
     el.className = "store-cred-status";
+    const badge = s.source === "invalid"
+      ? "badge--danger"
+      : s.source === "not_configured" ? "badge--warn" : "badge--success";
     el.innerHTML = "<strong>Active source:</strong> "
-      + (s.source === "invalid"
-        ? '<span class="badge badge--danger">' + escHtml(label) + "</span>"
-        : '<span class="badge badge--success">' + escHtml(label) + "</span>")
+      + '<span class="badge ' + badge + '">' + escHtml(label) + "</span>"
       + " · access key ID: " + (s.access_key_set ? "set" : "not set")
       + " · secret access key: " + (s.secret_key_set ? "set" : "not set");
   } catch (e) {
@@ -3497,24 +3517,26 @@ async function storeCredProbeLoad() {
       el.innerHTML = '<span class="store-cred-muted">Store status unavailable.</span>';
       return;
     }
-    const source = store.credential_source || "";
+    const source = store.credential_source || "not_configured";
     const keyless = source === "none" || source.startsWith("adc");
-    const noKeys = keyless || (store.backend && store.backend !== "s3");
+    const noKeys = source !== "not_configured" && (keyless || store.backend === "gcs" || store.backend === "local");
     document.getElementById("store-cred-form").hidden = !!noKeys;
     document.getElementById("store-cred-actions").hidden = !!noKeys;
     document.getElementById("store-cred-no-keys").hidden = !noKeys;
     document.getElementById("store-cred-no-keys").textContent = source === "none"
       ? "No keys needed (local disk)."
       : "This store backend needs no access keys.";
-    el.innerHTML = "<strong>Store:</strong> "
-      + (store.ok
-        ? '<span class="badge badge--success">ok</span>'
-        : '<span class="badge badge--danger">failing</span>')
+    const state = store.ok
+      ? '<span class="badge badge--success">ok</span>'
+      : source === "not_configured"
+        ? '<span class="badge badge--warn">' + escHtml(storeCredSourceLabel(source)) + "</span>"
+        : '<span class="badge badge--danger">failing</span>';
+    el.innerHTML = "<strong>Store:</strong> " + state
       + " · credentials: " + escHtml(storeCredSourceLabel(source))
       + " · endpoint: <code>" + escHtml(store.endpoint || "S3 default") + "</code>"
       + " · bucket: <code>" + escHtml(store.bucket || "—") + "</code>"
-      + (store.error ? '<br><span class="store-cred-error">' + escHtml(store.error) + "</span>" : "")
-      + '<br><span class="store-cred-muted">Checked ' + escHtml(new Date().toLocaleString())
+      + (store.error ? '<br><span class="store-cred-error">' + escHtml(storeProbeErrorText(store)) + "</span>" : "")
+      + '<br><span class="store-cred-muted">Checked ' + escHtml(storeProbeCheckedAt(store))
       + " (a result is reused for up to a minute)</span>";
   } catch (e) {
     el.className = "store-cred-status";

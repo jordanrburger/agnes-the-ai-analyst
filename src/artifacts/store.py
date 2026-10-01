@@ -163,5 +163,8 @@ def artifacts_object_store() -> ObjectStore:
 
 def reset_artifacts_object_store_cache() -> None:
     global _current
+    from app.instance_config import reset_artifacts_object_store_credentials_cache
+
+    reset_artifacts_object_store_credentials_cache()
     with _lock:
         _current = None

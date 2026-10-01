@@ -17,6 +17,7 @@ it as ``bytes``, matching the DuckDB ``BLOB`` round-trip.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from typing import Optional
 
 import sqlalchemy as sa
@@ -160,6 +161,44 @@ class SystemSecretsPgRepository:
                 {"name": name, "token": token},
             ).fetchone()
         return row is not None
+
+    def upsert_many(self, values: Mapping[str, str]) -> set[str]:
+        tokens = [(name, encrypt_secret(value)) for name, value in values.items()]
+        with self._engine.begin() as conn:
+            existed = {
+                name
+                for name, _ in tokens
+                if conn.execute(
+                    sa.text("SELECT 1 FROM system_secrets WHERE name = :name"),
+                    {"name": name},
+                ).fetchone()
+                is not None
+            }
+            for name, token in tokens:
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO system_secrets
+                               (name, secret_value_enc, updated_at)
+                           VALUES (:name, :token, CURRENT_TIMESTAMP)
+                           ON CONFLICT (name) DO UPDATE SET
+                               secret_value_enc = EXCLUDED.secret_value_enc,
+                               updated_at       = EXCLUDED.updated_at"""
+                    ),
+                    {"name": name, "token": token},
+                )
+        return existed
+
+    def delete_many(self, names: Sequence[str]) -> set[str]:
+        with self._engine.begin() as conn:
+            existed: set[str] = set()
+            for name in names:
+                row = conn.execute(
+                    sa.text("DELETE FROM system_secrets WHERE name = :name RETURNING name"),
+                    {"name": name},
+                ).fetchone()
+                if row is not None:
+                    existed.add(name)
+        return existed
 
     def delete(self, name: str) -> None:
         with self._engine.begin() as conn:
