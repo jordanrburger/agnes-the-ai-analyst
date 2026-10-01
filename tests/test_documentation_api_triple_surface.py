@@ -1713,6 +1713,18 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
+    "/api/admin/store/verification-requests": (
+        "admin-only read model for the /admin/store moderation hub web "
+        "page's 'Verification requests' queue — the grandfathered GET "
+        "/api/store/entities' verification facet only distinguishes "
+        "verified/unverified (a union of none/requested/changes_requested) "
+        "for the public browse grid, so it cannot select 'requested' alone. "
+        "Reviewing one request opens the entity's own detail page "
+        "(/marketplace/flea/{id}), whose store verbs already have CLI/MCP "
+        "coverage; the queue listing itself is a web-only moderation view, "
+        "mirroring its grandfathered sibling /api/admin/store/submissions "
+        "(predates this ratchet)."
+    ),
     "/api/me/elevation": (
         "admin elevation consent gate — sets the browser-session cookie the "
         "elevation middleware reads; structurally a web-browser surface (the "
@@ -2999,6 +3011,20 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/catalog/tables/{table_id}": (
+        "web-page-only detail read backing the /catalog/t/{id} SPA migration "
+        "(#3132) — coarser catalog access is already reachable via "
+        "`agnes catalog` / `catalog_tables` and `agnes schema`; this is the "
+        "one page's own hydrated projection (columns, parent packages, "
+        "pairs-well-with), not an independent scriptable surface"
+    ),
+    "/api/data-packages/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/p/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/data-packages/{slug}; CLI/MCP already reach package "
+        "membership via `agnes stack` and the store/library tools, so this "
+        "one page's own hydrated projection needs no separate CLI/MCP path"
     ),
 }
 

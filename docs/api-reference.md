@@ -3103,6 +3103,15 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 
 ### `/api/admin/store` — Marketplace store submissions (admin)
 
+`GET /api/admin/store/verification-requests` is the `/admin/store` moderation
+hub's "Verification requests" queue: store entities with
+`verification_state='requested'`, no visibility filter (a pending/hidden
+entity still surfaces). Separate from `GET /api/store/entities`'s own
+`verification` facet, which only distinguishes `verified`/`unverified` for
+the public browse grid and cannot select `requested` alone.
+`enabled=false` (`store.verification_enabled` off) returns an empty queue
+rather than an error — see [feature-flags.md](feature-flags.md).
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
@@ -3112,6 +3121,7 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/store/submissions/{submission_id}/override
 - /api/admin/store/submissions/{submission_id}/rescan
 - /api/admin/store/submissions/{submission_id}/retry
+- /api/admin/store/verification-requests
 
 ### `/api/admin/semantic-layer` — Keboola semantic-layer import status
 
@@ -3729,7 +3739,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/comments/{thread_id} — `GET` one (`404` when it is someone else's hidden thread). `PATCH {status, addressed_in_version?, note?}`: an Editor sets `addressed` (needs `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN comment (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. `DELETE` — its author or an Editor. Each fires the `comment` event.
 - /api/artifacts/{artifact_id}/comments/{thread_id}/replies — `POST {body, mentions?}` (whoever may comment and may see the thread); the created reply carries `artifact_title` and `url` (its own review-page link, `#rv-reply-<id>`) like a created thread does.
 - /api/artifacts/{artifact_id}/links — `GET` the artifacts linked to this one: `{related, references, referenced_by}`, each item `{id, title, status, kind, source_version, created_at}`. Only artifacts the caller may read appear; an unreadable or trashed one is omitted entirely.
-- /api/artifacts/{artifact_id}/context — `GET` the one-hop graph `{nodes: [{id, type, title, status, is_center}], edges: [{source, target, kind}]}` over the same authorized relations.
+- /api/artifacts/{artifact_id}/context — `GET` the one-hop graph `{nodes: [{id, type, title, status, is_center}], edges: [{source, target, kind}]}` over the same authorized relations. `type` is `artifact` or `decision`; a decision node (the artifact's 25 newest) carries `outcome` and `superseded` instead of `status`, and joins by a `decision` edge (artifact to decision) or a `supersedes` edge (newer to older).
 - /api/artifacts/{artifact_id}/related — `POST {target}` (artifact id, share id or link) links another artifact as `related`; Editor of this artifact, and the caller must be able to read the target (`404` otherwise). `201 {id, title, status, created}`; `400` for a link to itself.
 - /api/artifacts/{artifact_id}/related/{target_id} — `DELETE` removes the related link between the two (`204`; `404 link_not_found`); Editor of `artifact_id`.
 - /api/artifacts/{artifact_id}/comments/mentionable — `GET ?q=&thread=` the people matching `q` (1-64 characters) who can read `thread` (or a new thread the caller would start): `{data: [{user_id, email, name}]}`. Browser-only type-ahead for the review page's `@` autocomplete.
@@ -4239,6 +4249,12 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/catalog/profile/{table_name}
 - /api/catalog/profile/{table_name}/refresh
 - /api/catalog/tables
+- /api/catalog/tables/{table_id} — typed JSON sibling of the `/catalog/t/{id}`
+  Jinja/SPA page (#3132); readable by an admin on a credential whose surface
+  is `all`, a grant on any parent data package, or the table being in the
+  caller's stack (a `surface='stack'` admin token is held to its stack).
+  403 `not_shared:table:<name>` on no access, 404 on an unknown id.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/chat` — Chat sessions
 
@@ -5149,7 +5165,16 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 ### `/api/data-packages` — Public data packages
 
-- /api/data-packages/{slug}
+- /api/data-packages/{slug} — readable by an admin on a credential whose
+  surface is `all` or by a grant on the package; 403
+  `not_shared:data package:<name>` otherwise. A draft package answers 404 to
+  everyone else, as on `/catalog/p/{slug}`.
+- /api/data-packages/{slug}/detail — typed JSON sibling of the
+  `/catalog/p/{slug}` Jinja/SPA page (#3132), behind the same gate as
+  `GET /api/data-packages/{slug}`. `in_stack` is membership in the caller's
+  stack (`StackResolver`, so it follows `features.stack_auto_membership`);
+  `materialized` is whether `agnes pull` keeps a local copy.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/data` — Table data access
 

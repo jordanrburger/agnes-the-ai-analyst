@@ -44,7 +44,10 @@ def public_links(links: dict) -> dict:
     }
 
 
-def context_graph(repo: Any, user: Any, artifact: dict) -> dict:
+MAX_CONTEXT_DECISIONS = 25
+
+
+def context_graph(repo: Any, user: Any, artifact: dict, decisions: list[dict] | None = None) -> dict:
     links = visible_links(repo, user, artifact["id"])
     nodes: dict[str, dict] = {
         artifact["id"]: {
@@ -69,6 +72,19 @@ def context_graph(repo: Any, user: Any, artifact: dict) -> dict:
                 },
             )
             edges.append({"source": item["source_id"], "target": item["target_id"], "kind": item["kind"]})
+    kept = {row["id"] for row in (decisions or [])[:MAX_CONTEXT_DECISIONS]}
+    for row in (decisions or [])[:MAX_CONTEXT_DECISIONS]:
+        nodes[row["id"]] = {
+            "id": row["id"],
+            "type": "decision",
+            "title": row["title"],
+            "outcome": row["outcome"],
+            "superseded": bool(row.get("superseded_by_id")),
+            "is_center": False,
+        }
+        edges.append({"source": artifact["id"], "target": row["id"], "kind": "decision"})
+        if row.get("supersedes_id") in kept:
+            edges.append({"source": row["id"], "target": row["supersedes_id"], "kind": "supersedes"})
     return {"nodes": list(nodes.values()), "edges": edges}
 
 
