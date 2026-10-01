@@ -52,6 +52,13 @@
      no shared "copyable URL row" component exists yet: `ds.code_chip` is a
      dark terminal block for shell commands, which is the wrong register for
      a link somebody is about to paste into an email. */
+  .pd-links-group + .pd-links-group { margin-top: var(--ds-space-3, 12px); }
+  .pd-links-group__title { margin: 0 0 4px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-links-items, .pd-links-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .pd-links-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .pd-links-item__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pd-links-item__meta { flex: 0 0 auto; font-size: 12px; color: var(--ds-text-muted); }
+  .pd-links-add { margin-top: var(--ds-space-3, 12px); display: flex; flex-direction: column; gap: 6px; }
   .pd-links { display: flex; flex-direction: column; gap: 8px; }
   .pd-link { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .pd-link__label { flex: 0 0 auto; width: 104px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
@@ -977,6 +984,20 @@
   </div>
 {{ detail.section_close() }}
 
+{{ detail.section_open('Links', icon='link', id='pd-links-section', collapse='artifact-connections',
+     status='related, references and referenced by') }}
+  <div id="pd-links-panel" data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
+    <div id="pd-links-list"></div>
+    <p class="pd-note" id="pd-links-status" role="status"></p>
+    {% if can_manage and pub.status != 'trashed' %}
+    <div class="pd-links-add">
+      <input type="search" id="pd-links-search" placeholder="Find an artifact to link…" aria-label="Find an artifact to link as related" autocomplete="off">
+      <ul class="pd-links-results" id="pd-links-results"></ul>
+    </div>
+    {% endif %}
+  </div>
+{{ detail.section_close() }}
+
 {% if pub.url %}
 {{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw, review and presentation links', collapsed=True) }}
   <div class="pd-links">
@@ -1575,5 +1596,6 @@
 <script src="{{ static_url('js/detail_sections.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_links.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
 {% endblock %}

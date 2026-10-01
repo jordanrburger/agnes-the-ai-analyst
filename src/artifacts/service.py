@@ -80,6 +80,7 @@ from src.artifacts.errors import (
 )
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
+from src.artifacts.links import enqueue_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
@@ -749,6 +750,7 @@ class ArtifactsService:
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
+            enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
 
@@ -1052,6 +1054,7 @@ class ArtifactsService:
         updated = self.repo.set_version_summary(artifact_id, number, **patch)
         if updated is None:
             raise NotFound(f"no such version: v{number}")
+        enqueue_index(artifact_id)
         return updated
 
     def delete_live_version(self, *, actor: Any, artifact_id: str, number: int) -> None:
@@ -1111,6 +1114,7 @@ class ArtifactsService:
             )
             self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
+        enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
         headed = self._require(artifact_id)
         usage_telemetry.emit(
@@ -1278,6 +1282,8 @@ class ArtifactsService:
                 written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
         if patch.get("chat_agent_id"):
             written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
+        if "title" in patch:
+            enqueue_index(artifact_id)
         return self._decorated(written)
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:

@@ -63,6 +63,9 @@ def test_artifact_tools_registered():
         "artifact_refresh",
         "artifact_data_settings",
         "artifact_reads",
+        "artifact_links",
+        "artifact_link_add",
+        "artifact_link_remove",
         "artifact_webhook_add",
         "artifact_webhook_test",
         "design_system_list",
@@ -695,6 +698,47 @@ class TestArtifactReadsTool:
 
         assert result == data
         assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/reads")
+
+
+class TestArtifactLinkTools:
+    def test_links_calls_the_links_route(self):
+        mod = _import_mod()
+        data = {"related": [], "references": [], "referenced_by": []}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_links("pub1"))
+
+        assert result == data
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/links")
+
+    def test_link_add_posts_the_target(self):
+        mod = _import_mod()
+        data = {"id": "pub2", "title": "T", "status": "draft", "created": True}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_link_add("pub1", "pub2"))
+
+        assert result == data
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/related")
+        assert mock_post.call_args[1]["json"] == {"target": "pub2"}
+
+    def test_link_remove_deletes_the_pair(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_delete = AsyncMock(return_value=_mock_resp({}, status=204))
+            MC.return_value.__aenter__.return_value.delete = mock_delete
+            result = _run(mod.artifact_link_remove("pub1", "pub2"))
+
+        assert result == {"artifact_id": "pub1", "target": "pub2", "removed": True}
+        assert mock_delete.call_args[0][0].endswith("/api/artifacts/pub1/related/pub2")
 
 
 # ── artifact_webhook_add ──────────────────────────────────────────────────────

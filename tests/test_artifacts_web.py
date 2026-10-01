@@ -1133,7 +1133,7 @@ def test_list_row_shows_the_head_summary_as_one_muted_line(web_client, owner_hea
     ) in r.text
     assert ".art-summary {" in r.text and "text-overflow: ellipsis" in r.text
     assert 'placeholder="Search artifacts or owners"' in r.text
-    assert 'title="Searches title, summary, keywords, owner or your tags"' in r.text
+    assert 'title="Searches title, document text, summary, keywords, owner or your tags"' in r.text
 
 
 def test_list_row_without_a_summary_has_no_summary_line(web_client, owner_headers, fake_service):
@@ -2259,3 +2259,14 @@ def test_owner_matcher_is_the_same_in_python_and_in_the_typeahead_js():
     assert [_owner_matches(q, n, e) for q, n, e in cases] == [
         True, True, True, True, True, False, False, True, False, False, True, True, True, True, True, True,
     ]  # fmt: skip
+
+
+def test_search_page_offers_and_keeps_best_match_sort(web_client, owner_headers, fake_service):
+    _make_pub(fake_service, "Owned doc")
+    text = web_client.get("/artifacts?q=owned", headers=owner_headers).text
+    assert '<option value="relevance" selected>Best match</option>' in text
+    explicit = web_client.get("/artifacts?q=owned&sort=updated", headers=owner_headers).text
+    assert '<option value="updated" selected>Recently updated</option>' in explicit
+    assert 'value="relevance"' in explicit
+    plain = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'value="relevance"' not in plain

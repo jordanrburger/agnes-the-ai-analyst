@@ -412,6 +412,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
+    "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
@@ -1133,6 +1136,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/artifacts/{artifact_id}/context": (
+        "graph view model for the detail page; the same authorized relations are returned by "
+        "`artifact_links` / `agnes artifact connections`"
+    ),
     # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
     # visibility into another of the caller's own chats. This is a picker
     # action bound to the composer's own upload widget — there is no

@@ -877,6 +877,8 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/versions": "artifact.version.submit",
     "DELETE /api/artifacts/{artifact_id}/versions/{number}": "artifact.version.delete",
     "PUT /api/artifacts/{artifact_id}/head": "artifact.head.pin",
+    "POST /api/artifacts/{artifact_id}/related": "artifact.related.add",
+    "DELETE /api/artifacts/{artifact_id}/related/{target_id}": "artifact.related.remove",
     # Compare modal, side by side: mints single-use 120 s codes the reader
     # host redeems instead of its session cookie (a cross-site frame never
     # carries it). A credential issuance, so it is a real action -- the
@@ -1982,6 +1984,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data-settings": "artifact.read",
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/links": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
@@ -2292,6 +2296,7 @@ JOB_POSTURE: dict[str, str] = {
     # Its LLM call lands in the `llm_calls` ledger; the audit trail needs
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
+    "artifacts-index": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
     # see "Names a more specific action" above); the model call lands in the
@@ -2618,6 +2623,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
+    "artifact_links": "artifact.read",
+    "artifact_link_add": "artifact.related.add",
+    "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "artifact_decisions": "artifact.read",

@@ -116,6 +116,8 @@ distribution mirror, and the api-role write conversions) map onto:
   answer to the channel's surface (in-app notification, Telegram, Slack).
   Enqueued from ``app/worker/runtime.py``'s ``agent_response`` completion
   seam. See ``app/artifacts/watch_delivery.py`` for both.
+- ``artifacts-index`` (LIGHT) — rebuilds one artifact's full-text index row and
+  its detected links, or sweeps every artifact whose index is stale.
 - ``artifacts-summarize`` (LIGHT) — artifacts wave 3: one server-side LLM
   call that writes a summary + keywords for a version published without an
   author summary. Enqueued by
@@ -1499,6 +1501,13 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_artifacts_index(payload: dict) -> dict:
+    """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
+    from src.artifacts.links import run_index_job
+
+    return run_index_job(payload)
+
+
 def _run_artifacts_code_review(payload: dict) -> dict:
     """``artifacts-code-review`` — see ``src.artifacts.code_review.run_code_review_job``."""
     from src.artifacts.code_review import run_code_review_job
@@ -2404,6 +2413,15 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # A provider hiccup clears in minutes; the job's max_attempts
             # (not an ever-growing backoff) is what gives up on a version.
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-index",
+            handler=_run_artifacts_index,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )
     )

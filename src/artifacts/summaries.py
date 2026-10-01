@@ -28,6 +28,7 @@ import re
 from typing import Any
 
 from src.artifacts.errors import InvalidContent
+from src.artifacts.links import enqueue_index
 
 log = logging.getLogger(__name__)
 
@@ -228,6 +229,7 @@ def run_summarize_job(payload: dict) -> dict:
     stored = svc.repo.set_llm_summary(artifact_id, number, summary=summary, keywords=keywords)
     if not stored:
         return _skipped("an author summary arrived first")
+    enqueue_index(artifact_id)
     return {"status": "ok", "artifact_id": artifact_id, "number": number, "keywords": len(keywords)}
 
 

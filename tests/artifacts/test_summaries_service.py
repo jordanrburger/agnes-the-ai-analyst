@@ -36,6 +36,10 @@ class _Jobs:
         return {"id": f"j{len(self.enqueued)}", "deduped": False}
 
 
+def _summarize_jobs(recorder: _Jobs) -> list:
+    return [job for job in recorder.enqueued if job[0] == "artifacts-summarize"]
+
+
 @pytest.fixture
 def jobs(monkeypatch) -> _Jobs:
     recorder = _Jobs()
@@ -88,24 +92,24 @@ def test_over_long_summary_is_refused_before_anything_is_written(svc, store, job
 
 def test_llm_switch_off_never_enqueues(svc, jobs):
     _create(svc)
-    assert jobs.enqueued == []
+    assert _summarize_jobs(jobs) == []
 
 
 def test_llm_switch_on_with_author_summary_does_not_enqueue(make_svc, jobs):
     svc_on = make_svc(config=_config(summaries_llm_enabled=True))
     _create(svc_on, summary="Written by the author.")
-    assert jobs.enqueued == []
+    assert _summarize_jobs(jobs) == []
 
 
 def test_llm_switch_on_without_summary_enqueues_one_job_per_version(make_svc, jobs):
     svc_on = make_svc(config=_config(summaries_llm_enabled=True))
     pub = _create(svc_on, keywords=["only-keywords"])
     _submit(svc_on, pub)
-    assert [(k, p) for k, p, _ in jobs.enqueued] == [
+    assert [(k, p) for k, p, _ in _summarize_jobs(jobs)] == [
         ("artifacts-summarize", {"artifact_id": pub["id"], "number": 1}),
         ("artifacts-summarize", {"artifact_id": pub["id"], "number": 2}),
     ]
-    assert jobs.enqueued[0][2] == f"artifacts-summarize:{pub['id']}:1"
+    assert _summarize_jobs(jobs)[0][2] == f"artifacts-summarize:{pub['id']}:1"
 
 
 def test_a_queue_failure_never_fails_the_publish(make_svc, monkeypatch):
