@@ -10822,6 +10822,11 @@ async def admin_semantic_layer_page(
 # feedback); this one manages WHERE it comes from — `semantic_source` rows of
 # any kind (git/upload/connection) and any registered adapter (native/
 # keboola_metastore/snowflake_semantic/databricks_metric_views).
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/semantic-sources",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/semantic-sources", response_class=HTMLResponse)
 async def admin_semantic_sources_page(
     request: Request,

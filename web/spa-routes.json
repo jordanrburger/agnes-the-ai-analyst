@@ -89,6 +89,15 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/admin/semantic-sources",
+      "spa": false,
+      "title": "Semantic sources",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/ds_dropdown.css", "css/icon_btn.css", "css/admin_semantic_sources.css"]
     }
   ]
 }

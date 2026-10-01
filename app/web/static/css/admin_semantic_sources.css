@@ -1,0 +1,89 @@
+.ss-page { font-family: var(--font-primary, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif); }
+
+.ss-toolbar {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
+}
+
+.ss-kind-pill, .ss-status-pill {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600;
+}
+.ss-kind-git        { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+.ss-kind-upload      { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+.ss-kind-connection  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+
+.ss-status-ok       { color: var(--ds-accent-success-ink); }
+.ss-status-error     { color: var(--ds-accent-danger-ink); }
+.ss-status-none      { color: var(--ds-text-muted); }
+.ss-status-disabled  { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
+
+.ss-adapter { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--ds-text-secondary); }
+
+.ss-models {
+  display: inline-block; padding: 2px 8px; border-radius: var(--ds-radius-pill, 999px);
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.ss-models-neutral { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
+.ss-models-empty { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.ss-models-unknown { color: var(--ds-text-muted); }
+.ss-models-link { color: var(--ds-primary); text-decoration: none; }
+.ss-models-link:hover { text-decoration: underline; }
+
+.ss-scope { color: var(--ds-text-muted); font-size: 12px; white-space: nowrap; }
+
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+
+.ss-empty, .ss-loading {
+  text-align: center; padding: 48px 16px;
+  color: var(--ds-text-secondary); font-size: 13px;
+}
+.ss-empty .big { font-size: 15px; color: var(--ds-text-primary); margin-bottom: 6px; font-weight: 500; }
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+  display: none; align-items: center; justify-content: center; z-index: 1000;
+  padding: 16px;
+}
+.modal-backdrop.is-open { display: flex; }
+.modal-card {
+  background: var(--ds-surface); border-radius: 12px;
+  padding: 24px; width: 100%; max-width: 520px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+  max-height: 90vh; overflow-y: auto;
+}
+.modal-card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+.modal-card p.sub { margin: 0 0 18px; font-size: 13px; color: var(--ds-text-secondary); }
+.modal-card label { display: block; font-size: 12px; font-weight: 500; color: var(--ds-text-secondary); margin: 12px 0 6px; }
+.modal-card .help { font-size: 11px; color: var(--ds-text-muted); margin-top: 4px; }
+.modal-card input[type="text"], .modal-card input[type="url"], .modal-card select, .modal-card textarea {
+  width: 100%; padding: 9px 12px; border: 1px solid var(--ds-border);
+  border-radius: 8px; font-size: 13px; box-sizing: border-box;
+  background: var(--ds-surface); color: var(--ds-text-primary);
+  font-family: inherit;
+}
+.modal-card textarea { min-height: 100px; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); }
+.modal-card input:focus, .modal-card textarea:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+
+.kind-fields { display: none; }
+.kind-fields.is-active { display: block; }
+
+.toast-stack {
+  position: fixed; bottom: 24px; right: 24px; z-index: 2000;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.toast {
+  background: var(--ds-text-primary); color: var(--ds-text-inverse); padding: 10px 16px;
+  border-radius: 8px; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  opacity: 0; transform: translateY(8px); transition: opacity 0.2s, transform 0.2s;
+  pointer-events: auto; max-width: 380px; white-space: pre-wrap;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast.success { background: var(--ds-accent-success-ink); }
+.toast.error { background: var(--ds-accent-danger-ink); }
+
+.ss-create-field { margin: 0 0 16px; }
+.ss-create-field label { display: block; font-size: 12px; font-weight: 500; color: var(--ds-text-secondary); margin: 0 0 6px; }
+.ss-create-field .help { font-size: 11px; color: var(--ds-text-muted); margin-top: 4px; }
+.ss-create-field .optional { font-weight: 400; color: var(--ds-text-muted); }

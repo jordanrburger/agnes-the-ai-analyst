@@ -8,9 +8,17 @@ page needs no new server-side query logic — just auth + template rendering.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+_CSS_PATH = Path(__file__).resolve().parent.parent / "app/web/static/css/admin_semantic_sources.css"
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _css() -> str:
+    return _CSS_PATH.read_text()
 
 
 class TestSemanticSourcesPageAuth:
@@ -66,9 +74,8 @@ class TestOwnedModelCountColumn:
     def test_neither_marker_is_an_error_state(self, seeded_app):
         """Importing nothing is worth attention, not an error — no danger
         accent on either marker (design-system status vocabulary)."""
-        body = self._body(seeded_app)
-        marker_css = [line for line in body.splitlines() if ".ss-models" in line]
-        assert marker_css, "the marker styles must be in the page's head_extra"
+        marker_css = [line for line in _css().splitlines() if ".ss-models" in line]
+        assert marker_css, "the marker styles must be in the page's stylesheet"
         assert not any("danger" in line for line in marker_css)
 
     def test_the_attention_marker_fires_only_for_a_source_that_actually_synced(self, seeded_app):
@@ -180,6 +187,6 @@ class TestScanScopeBesideTheSyncResult:
     def test_it_is_informational_not_a_status_accent(self, seeded_app):
         """A scope is neither good nor bad news — it must not borrow the
         success/warn/danger vocabulary."""
-        scope_css = [line for line in self._body(seeded_app).splitlines() if ".ss-scope" in line]
-        assert scope_css, "the scope style must be in the page's head_extra"
+        scope_css = [line for line in _css().splitlines() if ".ss-scope" in line]
+        assert scope_css, "the scope style must be in the page's stylesheet"
         assert not any("accent" in line for line in scope_css)
