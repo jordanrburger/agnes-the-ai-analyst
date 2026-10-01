@@ -48,8 +48,12 @@ REASON_NO_BASELINE = "no baseline result tonight"
 REASON_CHANGED = "test file differs between the baseline and candidate test commits"
 REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
+REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
 
 TESTS_PREFIX = "tests/remote/"
+TEST_MODULE_PREFIX = "test_"
+TEST_MODULE_SUFFIX = ".py"
+NOT_TEST_CODE = ("tests/remote/known_issues.yaml",)
 FINISHED_JOB_RESULTS = ("success", "failure")
 # pytest exit codes: 0 all passed, 1 some failed; anything else means the run did not complete.
 PYTEST_FINISHED = ("0", "1")
@@ -122,9 +126,19 @@ class Baseline:
     build_tag: str
     changed: frozenset[str]
 
+    @property
+    def shared_changes(self) -> list[str]:
+        return sorted(path for path in self.changed if is_shared_test_code(path))
+
 
 def test_file(node_id: str) -> str:
     return TESTS_PREFIX + node_id.split("::", 1)[0]
+
+
+def is_shared_test_code(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    is_module = name.startswith(TEST_MODULE_PREFIX) and name.endswith(TEST_MODULE_SUFFIX)
+    return path.startswith(TESTS_PREFIX) and not is_module and path not in NOT_TEST_CODE
 
 
 def unfinished_step(tests_result: str, outcome: dict[str, str] | None) -> str | None:
@@ -170,6 +184,8 @@ def classify(
             verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_NO_BASELINE))
         elif test_file(case.node_id) in baseline.changed:
             verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_CHANGED))
+        elif baseline.shared_changes:
+            verdict.failures.append(Failure(case.node_id, case.message, CLASS_NOT_COMPARED, REASON_SHARED))
         else:
             outcome = outcomes.get(case.node_id, summ.BASELINE_ABSENT)
             if outcome == "passed":
@@ -227,6 +243,17 @@ def _baseline_line(baseline: Baseline | None) -> str:
         f"Baseline: {summ.clean(baseline.build_tag or 'unknown build')}, test commit "
         f"`{summ.clean(baseline.test_commit[:12] or 'unknown')}` ({summ.clean(baseline.run_url)}); "
         f"{len(baseline.changed)} test files differ from the candidate's, and their failures are not compared."
+        + _shared_line(baseline)
+    )
+
+
+def _shared_line(baseline: Baseline) -> str:
+    shared = baseline.shared_changes
+    if not shared:
+        return ""
+    return (
+        f" Shared test code differs too ({len(shared)} files, first `{summ.clean(shared[0])}`), "
+        "so no failure is compared with the baseline."
     )
 
 

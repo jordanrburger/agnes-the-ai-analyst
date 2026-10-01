@@ -156,6 +156,28 @@ def test_a_changed_test_file_is_never_red(tmp_path):
     assert verdict.colour == sem.AMBER
 
 
+@pytest.mark.parametrize(
+    "shared",
+    ["tests/remote/conftest.py", "tests/remote/_config.py", "tests/remote/ui/conftest.py", "tests/remote/corpus/a.csv"],
+)
+def test_changed_shared_test_code_compares_nothing(tmp_path, shared):
+    verdict, base = _verdict(tmp_path, changed=["tests/remote/test_chat_turns.py", shared])
+    by_reason = {f.node_id: f.reason for f in verdict.failures}
+    assert by_reason["test_chat_turns.py::test_changed"] == sem.REASON_CHANGED
+    assert {by_reason[node] for node in by_reason if node != "test_chat_turns.py::test_changed"} == {sem.REASON_SHARED}
+    assert {f.cls for f in verdict.failures} == {sem.CLASS_NOT_COMPARED}
+    assert verdict.colour == sem.AMBER
+    text = sem.render_summary(verdict, CANDIDATE, base, None, max_items=5, max_message_chars=80)
+    assert f"Shared test code differs too (1 files, first `{shared}`)" in text
+
+
+@pytest.mark.parametrize(
+    "path", ["tests/remote/test_smoke.py", "tests/remote/ui/test_pages.py", "tests/remote/known_issues.yaml"]
+)
+def test_test_modules_and_the_known_issues_are_not_shared_code(tmp_path, path):
+    assert sem.is_shared_test_code(path) is False
+
+
 def test_without_a_baseline_nothing_is_red(tmp_path):
     verdict, _ = _verdict(tmp_path, baseline=False)
     assert {f.cls for f in verdict.failures} == {sem.CLASS_NOT_COMPARED}
