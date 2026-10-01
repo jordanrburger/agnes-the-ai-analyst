@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -18,7 +19,10 @@ COLLECTIONS_PATH = "/api/collections"
 ADMIN_TOKENS_PATH = "/auth/admin/tokens"
 USERS_PATH = "/api/users"
 GROUPS_PATH = "/api/admin/groups"
-LIST_LIMIT = 5000
+PACKAGES_LIMIT = 5000
+USERS_LIMIT = 10000
+TOKENS_PAGE = 1000
+RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
 
 class PurgeError(RuntimeError):
@@ -50,6 +54,12 @@ def _rows(admin: RemoteClient, path: str, params: dict[str, object] | None = Non
     return [row for row in body if isinstance(row, dict)]
 
 
+def _capped(rows: list, limit: int, path: str) -> list:
+    if len(rows) >= limit:
+        raise PurgeError(f"cannot list {path}: {len(rows)} rows reach the page limit, the inventory may be incomplete")
+    return rows
+
+
 def _starts(value: object, prefix: str) -> bool:
     return isinstance(value, str) and value.lower().startswith(prefix.lower())
 
@@ -57,7 +67,9 @@ def _starts(value: object, prefix: str) -> bool:
 def _packages(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"data package {row['name']} ({row['id']})", f"{PACKAGES_PATH}/{row['id']}")
-        for row in _rows(admin, PACKAGES_PATH, {"limit": LIST_LIMIT})
+        for row in _capped(
+            _rows(admin, PACKAGES_PATH, {"search": prefix, "limit": PACKAGES_LIMIT}), PACKAGES_LIMIT, PACKAGES_PATH
+        )
         if _starts(row.get("name"), prefix)
     ]
 
@@ -70,10 +82,19 @@ def _collections(admin: RemoteClient, prefix: str) -> list[Resource]:
     ]
 
 
+def _all_tokens(admin: RemoteClient) -> list[dict]:
+    rows: list[dict] = []
+    while True:
+        page = _rows(admin, ADMIN_TOKENS_PATH, {"limit": TOKENS_PAGE, "offset": len(rows)})
+        rows += page
+        if len(page) < TOKENS_PAGE:
+            return rows
+
+
 def _tokens(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"PAT {row['name']} ({row['id']})", f"{ADMIN_TOKENS_PATH}/{row['id']}")
-        for row in _rows(admin, ADMIN_TOKENS_PATH, {"limit": LIST_LIMIT})
+        for row in _all_tokens(admin)
         if not row.get("revoked_at") and (_starts(row.get("user_email"), prefix) or _starts(row.get("name"), prefix))
     ]
 
@@ -81,7 +102,7 @@ def _tokens(admin: RemoteClient, prefix: str) -> list[Resource]:
 def _users(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"user {row['email']} ({row['id']})", f"{USERS_PATH}/{row['id']}?hard=true")
-        for row in _rows(admin, USERS_PATH, {"search": prefix, "limit": LIST_LIMIT})
+        for row in _capped(_rows(admin, USERS_PATH, {"search": prefix, "limit": USERS_LIMIT}), USERS_LIMIT, USERS_PATH)
         if _starts(row.get("email"), prefix)
     ]
 
@@ -108,8 +129,11 @@ def find(admin: RemoteClient, prefix: str) -> list[Resource]:
 
 
 def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
-    if not prefix.startswith("rcqa-") or prefix == "rcqa-":
-        raise PurgeError(f"refusing to purge with prefix {prefix!r}")
+    if not RUN_PREFIX_RE.match(prefix):
+        raise PurgeError(
+            f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, "
+            "so that no other run's prefix starts with it"
+        )
     result = PurgeResult()
     for kind in KINDS:
         for resource in kind(admin, prefix):
@@ -139,6 +163,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     cfg = load_config()
     if not cfg.configured or cfg.base_url is None:
         print(f"purge: {MISSING_ENV_REASON}", file=sys.stderr)
+        return EXIT_UNUSABLE
+    if not RUN_PREFIX_RE.match(cfg.prefix):
+        print(f"purge: {ENV_RUN_ID} must be letters and digits only, got {cfg.run_id!r}", file=sys.stderr)
         return EXIT_UNUSABLE
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         try:

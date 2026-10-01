@@ -123,7 +123,9 @@ AGNES_RC_RUN_ID=<run_id> AGNES_RC_KEEP_SEED=1 pytest tests/remote/test_seed.py -
 
 `test_seed.py` requests the personas and the seeded tables, so this run
 creates them and, with `AGNES_RC_KEEP_SEED=1`, leaves them in place; it creates
-no agent. Use a fresh `<run_id>`: the seed refuses a run whose personas exist.
+no agent. Use a fresh `<run_id>` of letters and digits only: the seed refuses a
+run whose personas exist, and the purge in step 11 refuses a run id with any
+other character, so that no other run's prefix can start with this one.
 
 Read `tests/remote/_seed.py` for the exact names it creates. Persona
 credentials the agents need (passwords, PATs, session JWTs) are minted by the

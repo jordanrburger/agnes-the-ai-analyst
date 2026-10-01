@@ -37,16 +37,21 @@ class FakeAdmin:
         self.deleted: list[str] = []
         self.refuse: set[str] = set()
         self.list_status = 200
+        self.token_pages = 0
 
     def get(self, path: str, params: dict | None = None, **kwargs) -> httpx.Response:
         if self.list_status != 200:
             return _response("GET", path, self.list_status, {"detail": "nope"})
         if path == _purge.PACKAGES_PATH:
-            return _response("GET", path, 200, self.packages)
+            search = (params or {}).get("search", "")
+            matching = [row for row in self.packages if search.lower() in row["name"].lower()]
+            return _response("GET", path, 200, matching[: params["limit"]])
         if path == _purge.COLLECTIONS_PATH:
             return _response("GET", path, 200, {"items": self.collections})
         if path == _purge.ADMIN_TOKENS_PATH:
-            return _response("GET", path, 200, self.tokens)
+            offset, limit = params["offset"], params["limit"]
+            self.token_pages += 1
+            return _response("GET", path, 200, self.tokens[offset : offset + limit])
         if path == _purge.USERS_PATH:
             search = (params or {}).get("search", "")
             return _response("GET", path, 200, [u for u in self.users if search in u["email"]])
@@ -100,7 +105,27 @@ def test_an_instance_that_cannot_be_listed_stops_the_purge():
     assert admin.deleted == []
 
 
-@pytest.mark.parametrize("prefix", ["rcqa-", "", "prod-"])
+def test_tokens_past_the_first_page_are_revoked(monkeypatch):
+    monkeypatch.setattr(_purge, "TOKENS_PAGE", 2)
+    admin = FakeAdmin()
+    admin.tokens = [{"id": f"o{i}", "name": "ci", "user_email": "admin@example.com"} for i in range(5)] + admin.tokens
+    result = purge(admin, PREFIX)
+    assert {"/auth/admin/tokens/t1", "/auth/admin/tokens/t2", "/auth/admin/tokens/t3"} <= set(admin.deleted)
+    assert not any(path.startswith("/auth/admin/tokens/o") for path in admin.deleted)
+    assert result.leftovers == []
+    assert admin.token_pages > 2
+
+
+def test_a_package_inventory_at_the_page_limit_stops_the_purge(monkeypatch):
+    monkeypatch.setattr(_purge, "PACKAGES_LIMIT", 2)
+    admin = FakeAdmin()
+    admin.packages += [{"id": "p4", "name": f"{PREFIX}more"}, {"id": "p5", "name": f"{PREFIX}most"}]
+    with pytest.raises(PurgeError, match="page limit"):
+        purge(admin, PREFIX)
+    assert admin.deleted == []
+
+
+@pytest.mark.parametrize("prefix", ["rcqa-", "", "prod-", "rcqa-run1-b-", "rcqa-run_1-"])
 def test_a_prefix_that_is_not_a_run_is_refused(prefix):
     admin = FakeAdmin()
     with pytest.raises(PurgeError, match="refusing"):
@@ -114,6 +139,14 @@ def test_main_needs_an_explicit_run_id(monkeypatch, capsys):
     monkeypatch.delenv("AGNES_RC_RUN_ID", raising=False)
     assert _purge.main([]) == _purge.EXIT_UNUSABLE
     assert "AGNES_RC_RUN_ID must name the run" in capsys.readouterr().err
+
+
+def test_main_refuses_a_run_id_another_run_could_extend(monkeypatch, capsys):
+    monkeypatch.setenv("AGNES_RC_URL", "https://instance.example.com")
+    monkeypatch.setenv("AGNES_RC_TOKEN", "unused")
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "gh-1-1")
+    assert _purge.main([]) == _purge.EXIT_UNUSABLE
+    assert "letters and digits only" in capsys.readouterr().err
 
 
 def test_main_needs_an_instance(monkeypatch, capsys):
