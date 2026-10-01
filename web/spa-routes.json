@@ -40,6 +40,15 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false,
+      "stylesheets": ["css/admin_studio_index.css"]
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",

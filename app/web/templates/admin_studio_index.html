@@ -8,17 +8,7 @@
 {% set page_hero_subtitle = "Chat-assisted builders for data packages, connections, and content — describe what you need and the assistant grounds it in your live instance." %}
 
 {% block head_extra %}
-<style>
-  .studio-index-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: var(--space-4);
-  }
-  .studio-index-card { display: flex; flex-direction: column; gap: var(--space-1); }
-  .studio-index-card .ttl { font-size: var(--text-md); font-weight: var(--font-bold); color: var(--ds-text-primary); }
-  .studio-index-card .desc { font-size: var(--text-sm); color: var(--ds-text-secondary); line-height: var(--leading-relaxed); }
-  .studio-index-admin-row { margin-top: var(--space-5); font-size: var(--text-sm); color: var(--ds-text-secondary); }
-</style>
+<link rel="stylesheet" href="{{ static_url('css/admin_studio_index.css') }}">
 {% endblock %}
 
 {% block page %}

@@ -6930,6 +6930,11 @@ async def admin_issues_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/studio",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/studio", response_class=HTMLResponse)
 async def studio_index(
     request: Request,
@@ -6947,7 +6952,7 @@ async def studio_index(
     through to the dynamic domain matcher.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(
         request,
         "admin_studio_index.html",

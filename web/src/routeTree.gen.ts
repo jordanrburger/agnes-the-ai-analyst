@@ -18,6 +18,7 @@ import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStoreSubmissionsRouteImport } from './routes/admin/store/submissions'
+import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
@@ -66,6 +67,11 @@ const AdminStoreSubmissionsRoute = AdminStoreSubmissionsRouteImport.update({
   path: '/admin/store/submissions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminStudioIndexRoute = AdminStudioIndexRouteImport.update({
+  id: '/admin/studio/',
+  path: '/admin/studio/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   id: '/admin/studio/suggestions',
   path: '/admin/studio/suggestions',
@@ -83,6 +89,7 @@ export interface FileRoutesByFullPath {
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/studio/': typeof AdminStudioIndexRoute
 }
 export interface FileRoutesByTo {
   '/admin/issues': typeof AdminIssuesRoute
@@ -95,6 +102,7 @@ export interface FileRoutesByTo {
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
+  '/admin/studio': typeof AdminStudioIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -108,6 +116,7 @@ export interface FileRoutesById {
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/studio/': typeof AdminStudioIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
     | '/admin/data-packages/'
+    | '/admin/studio/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/admin/issues'
@@ -134,6 +144,7 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
     | '/admin/data-packages'
+    | '/admin/studio'
   id:
     | '__root__'
     | '/admin/issues'
@@ -146,6 +157,7 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
     | '/admin/data-packages/'
+    | '/admin/studio/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -159,6 +171,7 @@ export interface RootRouteChildren {
   AdminStoreSubmissionsRoute: typeof AdminStoreSubmissionsRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
+  AdminStudioIndexRoute: typeof AdminStudioIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -226,6 +239,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStoreSubmissionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/studio/': {
+      id: '/admin/studio/'
+      path: '/admin/studio'
+      fullPath: '/admin/studio/'
+      preLoaderRoute: typeof AdminStudioIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/studio/suggestions': {
       id: '/admin/studio/suggestions'
       path: '/admin/studio/suggestions'
@@ -247,6 +267,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStoreSubmissionsRoute: AdminStoreSubmissionsRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
+  AdminStudioIndexRoute: AdminStudioIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
