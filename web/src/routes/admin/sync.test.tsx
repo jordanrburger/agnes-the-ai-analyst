@@ -359,6 +359,34 @@ describe('AdminSyncPage', () => {
     await waitFor(() => expect(screen.queryByText(/Last sync failed/)).toBeNull())
   })
 
+  it('still follows an accepted sync when a newer download fails first', async () => {
+    let release: (() => void) | undefined
+    mount({
+      'POST /api/sync/trigger': async (req) => {
+        const text = await req.text()
+        if (text) return json({ detail: 'boom' }, 500)
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(triggered('job-8'))
+        })
+      },
+      'GET /api/jobs/job-8': () => jobBody('job-8', 'failed', 'disk full'),
+    })
+    await screen.findByText('orders')
+    await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
+    await waitFor(() => expect(release).toBeDefined())
+    await userEvent.click(within(rowOf('orders')).getByRole('button', { name: 'Download now' }))
+    await waitFor(() =>
+      expect(appToast).toHaveBeenCalledWith(
+        expect.objectContaining({ msg: expect.stringMatching(/^Download failed: /) }),
+      ),
+    )
+    release?.()
+    await toastShown('Sync started (job job-8)')
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Last sync failed: disk full'),
+    )
+  })
+
   it('ignores a second trigger click while the first is in flight', async () => {
     let release: (() => void) | undefined
     mount({

@@ -31,6 +31,7 @@ export function useSyncPage(api: ApiClient) {
   const mountedRef = useRef(true)
   const triggeringRef = useRef(false)
   const triggerSeqRef = useRef(0)
+  const acceptedSeqRef = useRef(0)
 
   const loadRegistry = useCallback(async () => {
     try {
@@ -148,11 +149,13 @@ export function useSyncPage(api: ApiClient) {
           const label = tables ? 'Download started for ' + tables.join(', ') : 'Sync started'
           toast(result.jobId ? label + ' (job ' + result.jobId + ')' : label, 'success')
         }
-        const latest = seq === triggerSeqRef.current
-        if (latest && result.jobId && result.jobId !== lastJobIdRef.current) {
-          lastJobIdRef.current = result.jobId
-          setJobError(null)
-          setRunSummaryJob(null)
+        if (result.jobId && seq > acceptedSeqRef.current) {
+          acceptedSeqRef.current = seq
+          if (result.jobId !== lastJobIdRef.current) {
+            lastJobIdRef.current = result.jobId
+            setJobError(null)
+            setRunSummaryJob(null)
+          }
         }
         await checkStatus()
       } catch (e) {
