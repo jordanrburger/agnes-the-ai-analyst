@@ -163,7 +163,7 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         "../../../../etc/passwd",
         "..%2f..%2fmain.py",
         "app.js",
-        "marked.min.js",
+        "codemirror.min.js",
         "",
         "sw.js",
     ):
