@@ -78,19 +78,29 @@ describe('cadence column', () => {
 })
 
 describe('next run column', () => {
-  it('shows a connection issue note over everything else', () => {
+  it('shows a connection issue note beside the next run time', () => {
     cell('next_run', {
       ...BASE,
       connection_issues: [{ id: 'c1', name: 'Slack', kind: 'expired', href: '/x' }],
     })
     expect(screen.getByText('Connection to Slack expired')).toBeInTheDocument()
+    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-10-01T09:00:00Z')
+    expect(screen.queryByRole('link', { name: 'Connect' })).toBeNull()
+  })
+  it('links a never-connected source to its connect page', () => {
+    cell('next_run', {
+      ...BASE,
+      connection_issues: [{ id: 'c1', name: 'Slack', kind: 'not_connected', href: '/me/c/slack' }],
+    })
+    expect(screen.getByText('Slack not connected')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Connect' })).toHaveAttribute('href', '/me/c/slack')
   })
   it('shows Paused when disabled', () => {
-    cell('next_run', { ...BASE, enabled: false })
+    cell('next_run', { ...BASE, enabled: false, next_run_at: null })
     expect(screen.getByText('Paused')).toBeInTheDocument()
   })
   it('shows Agent is a draft', () => {
-    cell('next_run', { ...BASE, agent_is_draft: true })
+    cell('next_run', { ...BASE, agent_is_draft: true, next_run_at: null })
     expect(screen.getByText('Agent is a draft')).toBeInTheDocument()
   })
   it('shows an em dash without a next run', () => {

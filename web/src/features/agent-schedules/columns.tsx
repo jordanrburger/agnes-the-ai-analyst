@@ -20,19 +20,57 @@ function formatTime(iso: string): string {
   })
 }
 
+function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }) {
+  const [first] = issues
+  if (!first) return null
+  if (issues.length === 1) {
+    const expired = first.kind === 'expired'
+    return (
+      <span className="act-conn-note">
+        <span className="act-conn-note__txt">
+          {expired ? `Connection to ${first.name} expired` : `${first.name} not connected`}
+        </span>
+        {expired ? null : (
+          <>
+            {' · '}
+            <a className="act-conn-note__fix" href={first.href}>
+              Connect
+            </a>
+          </>
+        )}
+      </span>
+    )
+  }
+  const allExpired = issues.every((c) => c.kind === 'expired')
+  return (
+    <span className="act-conn-note" title={issues.map((c) => c.name).join(', ')}>
+      <span className="act-conn-note__txt">
+        {issues.length} connections {allExpired ? 'expired' : 'unavailable'}
+      </span>
+      {allExpired ? null : (
+        <>
+          {' · '}
+          <a className="act-conn-note__fix" href="/me/connections">
+            Connect
+          </a>
+        </>
+      )}
+    </span>
+  )
+}
+
 function NextRun({ s }: { s: ScheduleRow }) {
-  const [first] = s.connection_issues
-  if (s.next_run_at && first) {
-    const label =
-      s.connection_issues.length === 1
-        ? `Connection to ${first.name} ${first.kind === 'expired' ? 'expired' : 'not connected'}`
-        : `${s.connection_issues.length} connections expired or unavailable`
-    return <span className="act-conn-note">{label}</span>
+  if (s.next_run_at) {
+    return (
+      <>
+        <time dateTime={s.next_run_at}>{formatTime(s.next_run_at)}</time>
+        <ConnectionNote issues={s.connection_issues} />
+      </>
+    )
   }
   if (!s.enabled) return <span className="muted">Paused</span>
   if (s.agent_is_draft) return <span className="muted">Agent is a draft</span>
-  if (!s.next_run_at) return <span className="muted">—</span>
-  return <time dateTime={s.next_run_at}>{formatTime(s.next_run_at)}</time>
+  return <span className="muted">—</span>
 }
 
 const LAST_RUN_TONE: Record<string, string> = {

@@ -58,7 +58,7 @@ describe('NeedsYou', () => {
         attention_summary: { count: 1, last_message: 'Needs a Slack reconnect', all_failed: true },
       }),
     ])
-    expect(screen.getByText('1 schedule need you')).toBeInTheDocument()
+    expect(screen.getByText('1 schedule needs you')).toBeInTheDocument()
     expect(screen.getByText('Needs a Slack reconnect')).toBeInTheDocument()
   })
 
@@ -69,6 +69,7 @@ describe('NeedsYou', () => {
         attention_summary: {
           count: 1,
           all_failed: false,
+          last_status: 'needs_input',
           fix: { kind: 'conversation', label: 'Answer', href: '/chat/1' },
         },
       }),
@@ -86,13 +87,33 @@ describe('NeedsYou', () => {
       [
         row({
           attention_count: 1,
-          attention_summary: { count: 1, all_failed: true, fix: { kind: 'retry', label: 'Retry' } },
+          attention_summary: {
+            count: 1,
+            all_failed: true,
+            fix: { kind: 'retry', label: 'Try again — the agent stopped responding' },
+          },
         }),
       ],
       { onRetry },
     )
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalled()
+  })
+
+  it('offers no retry for a schedule whose agent has no slug', () => {
+    mount([
+      row({
+        agent_slug: null,
+        attention_count: 1,
+        attention_summary: {
+          count: 1,
+          all_failed: true,
+          fix: { kind: 'retry', label: 'Try again — the agent stopped responding' },
+        },
+      }),
+    ])
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument()
   })
 
   it('hides an admin fix link from a non-admin', () => {
@@ -124,7 +145,7 @@ describe('NeedsYou', () => {
       ],
       { isAdmin: true },
     )
-    expect(screen.getByRole('link', { name: 'Fix config' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Open server settings' })).toHaveAttribute(
       'href',
       '/admin/server-config#cfg-s-chat',
     )

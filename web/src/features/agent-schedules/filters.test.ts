@@ -119,6 +119,23 @@ describe('sortSchedules', () => {
     ]
     expect(sortSchedules(rows, 'last_desc').map((r) => r.id)).toEqual(['s2', 's1'])
   })
+  it('sorts a manual run by when it started, not the last scheduled tick', () => {
+    const rows = [
+      row({ id: 's1', last_run_at: '2026-09-20T00:00:00Z' }),
+      row({
+        id: 's2',
+        last_run_at: '2026-09-01T00:00:00Z',
+        last_run: {
+          id: 'r',
+          status: 'succeeded',
+          asks_owner: false,
+          needs_attention: false,
+          started_at: '2026-09-30T00:00:00Z',
+        },
+      }),
+    ]
+    expect(sortSchedules(rows, 'last_desc').map((r) => r.id)).toEqual(['s2', 's1'])
+  })
   it('sorts by agent ascending', () => {
     const rows = [row({ id: 's1', agent_name: 'Zed' }), row({ id: 's2', agent_name: 'Ada' })]
     expect(sortSchedules(rows, 'agent_asc').map((r) => r.id)).toEqual(['s2', 's1'])

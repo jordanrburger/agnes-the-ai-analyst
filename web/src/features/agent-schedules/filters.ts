@@ -51,12 +51,14 @@ export function applyAgentSelection(
   return rows.filter((s) => selection.includes(agentKey(s)))
 }
 
+const lastRunAt = (s: ScheduleRow) => s.last_run?.started_at ?? s.last_run_at ?? ''
+
 function compareBy(sort: ScheduleSort): (a: ScheduleRow, b: ScheduleRow) => number {
   switch (sort) {
     case 'next_asc':
       return (a, b) => (a.next_run_at ?? '￿').localeCompare(b.next_run_at ?? '￿')
     case 'last_desc':
-      return (a, b) => (b.last_run_at ?? '').localeCompare(a.last_run_at ?? '')
+      return (a, b) => lastRunAt(b).localeCompare(lastRunAt(a))
     case 'name_asc':
       return (a, b) => a.name.localeCompare(b.name)
     case 'agent_asc':

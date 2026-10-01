@@ -17,6 +17,7 @@ import {
 } from '../../features/agent-schedules/filters'
 import { NeedsYou } from '../../features/agent-schedules/NeedsYou'
 import { followRun, loadScheduleRuns, runOutcomeMessage } from '../../features/agent-schedules/runs'
+import { RunList } from '../../features/agent-schedules/RunList'
 import { ScheduleFilterBar } from '../../features/agent-schedules/ScheduleFilterBar'
 import type {
   AgentRun,
@@ -50,19 +51,6 @@ export const Route = createFileRoute('/agents/schedules')({
   validateSearch,
   component: AgentSchedulesRoute,
 })
-
-function RunList({ runs }: { runs: AgentRun[] }) {
-  return (
-    <ul className="act-runs-list">
-      {runs.map((r) => (
-        <li key={r.id}>
-          <span className={'status-pill status-' + r.status}>{r.status}</span>
-          {r.started_at ? <time dateTime={r.started_at}>{r.started_at}</time> : null}
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 function AgentSchedulesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
@@ -193,6 +181,13 @@ function AgentSchedulesRoute() {
     deleting !== null && writing.includes(writeTarget('delete', deleting.id))
 
   const lapsed = owner.data?.lapsed_connections ?? []
+  const retryOpen =
+    openRunsFor?.agent_slug && runsAvailable ? () => runNow.mutate(openRunsFor) : undefined
+  const filtersHideAll = all.length > 0 && filtered.length === 0
+  const clearFilters = () => {
+    setAgentSelection([])
+    setShow('all')
+  }
 
   return (
     <IndexPage
@@ -279,7 +274,16 @@ function AgentSchedulesRoute() {
         onRowActivate: runsAvailable ? (s) => setOpenRunsId(s.id) : undefined,
         messages: {
           loading: 'Loading schedules…',
-          empty: (
+          empty: filtersHideAll ? (
+            <>
+              <div className="big">No schedules match these filters</div>
+              <div>
+                <button type="button" className="icon-btn" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              </div>
+            </>
+          ) : (
             <>
               <div className="big">No schedules yet</div>
               <div>
@@ -307,11 +311,15 @@ function AgentSchedulesRoute() {
                 ? 'Still asking for you — older than the runs below'
                 : `${runs.data.older.length} still asking for you — older than the runs below`}
             </div>
-            <RunList runs={runs.data.older} />
+            <RunList runs={runs.data.older} isAdmin={bootstrap.user.is_admin} onRetry={retryOpen} />
             <div className="act-runs-cap">Recent</div>
           </>
         ) : null}
-        <RunList runs={runs.data?.recent ?? []} />
+        <RunList
+          runs={runs.data?.recent ?? []}
+          isAdmin={bootstrap.user.is_admin}
+          onRetry={retryOpen}
+        />
       </SidePanel>
       <ConfirmAction
         open={deleting !== null}

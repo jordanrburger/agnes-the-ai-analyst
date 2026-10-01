@@ -840,3 +840,5 @@
 }
 
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.act-needs--plain .act-needs__head,
+.act-needs--plain .act-needs__item { grid-template-columns: minmax(0, 1fr) auto; }
