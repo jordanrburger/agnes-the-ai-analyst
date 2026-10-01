@@ -38,6 +38,15 @@ def test_context_assets_use_tokens_only():
     assert "getComputedStyle" in js
 
 
+def test_context_map_keeps_the_page_scrollable_and_selects_the_current_artifact():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert "userZoomingEnabled: false" in js
+    assert "evt.ctrlKey || evt.metaKey" in js
+    assert "FIT_MAX_ZOOM" in js
+    assert "pickCenter()" in js
+    assert "MutationObserver" in js
+
+
 def test_link_changes_refresh_the_context_map():
     links = Path("app/web/static/js/artifact_links.js").read_text(encoding="utf-8")
     context = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")

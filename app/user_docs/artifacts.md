@@ -216,11 +216,15 @@ entirely.
 
 The **Context** card on the same page draws the same connections as a map. Open it
 to see this artifact in the middle with the artifacts it is connected to
-around it: solid lines are related links, dashed arrows are references, and a
-draft is drawn lighter than a final one. Click an artifact to highlight its
-neighbours and see its title and status with an *Open* link, click the empty
-background to reset, and double-click to open it. *Rings* switches between a
-free layout and rings around the centre. Decisions recorded on the artifact
+around it: thin solid lines are related links, solid arrows are references, dotted
+lines are decisions and dashed arrows mean one decision supersedes another. A draft
+is drawn lighter than a final one. The side panel always shows the selected node
+(this artifact at first), its connections grouped by type and a legend; click an
+artifact on the map or in the list to select it, which keeps its neighbours in
+focus and fades the rest, click the empty background to go back to this artifact,
+and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
+the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
+and rings around the centre; large maps start as rings. Decisions recorded on the artifact
 appear as diamonds coloured by outcome (faded once superseded), linked to the
 artifact; selecting one offers *Show in Decisions*. With no connections the
 card says so.
