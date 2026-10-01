@@ -171,6 +171,10 @@ def test_metric_sql_runs_and_matches_expectation(entry, sample_db):
     for size in SIZES:
         value = sample_db[size].execute(metric["sql"]).fetchone()[0]
         assert str(value) == entry["expect"][size], size
+        for name, sql in ((k, v) for k, v in metric.items() if k.startswith("sql_by_")):
+            rows = sample_db[size].execute(sql).fetchall()
+            assert rows, f"{name} returns no rows on sample {size}"
+            assert all(row[0] is not None for row in rows), f"{name} has a NULL group on sample {size}"
 
 
 def test_metric_categories_and_count():
