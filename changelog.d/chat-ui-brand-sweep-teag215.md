@@ -1,2 +1,0 @@
-### Fixed
-- **Removed the remaining hardcoded "Agnes" mentions from the chat UI's error copy, notifications, and empty-state suggestions.** A white-labeled instance previously saw the literal "Agnes" in several chat-error sentences, the "needs your input" desktop notification title, and the admin empty-state Dashboard suggestion descriptions, alongside the "no answer" timeout notice fixed earlier. All of these now resolve the instance's own configured product brand.

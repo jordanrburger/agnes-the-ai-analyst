@@ -412,6 +412,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
+    "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
@@ -435,6 +438,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
+    "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
+    "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
+        "artifact decision suggest",
+        "artifact_decision_suggest",
+    ),
     # One comment model (2026-09-23): GET is the thread (`artifact_comment_get`),
     # PATCH sets its status (`artifact comment-status` / `artifact_comment_status`),
     # DELETE removes it (`artifact_comment_delete`) — one row per path.
@@ -1127,6 +1136,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/design-systems/examples": (
+        "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
+        "which is idempotent and reports already-installed slugs under skipped"
+    ),
+    "/api/artifacts/{artifact_id}/context": (
+        "graph view model for the detail page; the same authorized relations are returned by "
+        "`artifact_links` / `agnes artifact connections`"
+    ),
     # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
     # visibility into another of the caller's own chats. This is a picker
     # action bound to the composer's own upload widget — there is no
@@ -1154,6 +1171,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/{artifact_id}/comments/mentionable": (
+        "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
+        "callers pass the person's email in `mentions` and the server resolves it"
     ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
@@ -1693,11 +1714,34 @@ _EXEMPT: dict[str, str] = {
         "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
         "plus /api/admin/grants expose to CLI/MCP"
     ),
+    "/api/mcp/passthrough/sources/{source_id}": (
+        "read model for the /connections/{id} web page. Its tool list and "
+        "per-tool `mutating` flag are the ones GET /api/mcp/passthrough/tools "
+        "already serves to the CLI (cli/mcp/_dynamic_passthrough.py) and the "
+        "MCP server, under the same agent-aware authority; the two fields it "
+        "adds are page-only render hints — `allowed` (whether the mutating "
+        "gate would let this caller run the tool, which a CLI/MCP call "
+        "learns by calling it) and `state` (the caller's personal "
+        "connection status, which `agnes mcp connect` and GET "
+        "/api/mcp/sources/{source_id}/my-secret already cover)"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
+    "/api/admin/store/verification-requests": (
+        "admin-only read model for the /admin/store moderation hub web "
+        "page's 'Verification requests' queue — the grandfathered GET "
+        "/api/store/entities' verification facet only distinguishes "
+        "verified/unverified (a union of none/requested/changes_requested) "
+        "for the public browse grid, so it cannot select 'requested' alone. "
+        "Reviewing one request opens the entity's own detail page "
+        "(/marketplace/flea/{id}), whose store verbs already have CLI/MCP "
+        "coverage; the queue listing itself is a web-only moderation view, "
+        "mirroring its grandfathered sibling /api/admin/store/submissions "
+        "(predates this ratchet)."
+    ),
     "/api/me/elevation": (
         "admin elevation consent gate — sets the browser-session cookie the "
         "elevation middleware reads; structurally a web-browser surface (the "
@@ -2525,6 +2569,14 @@ _EXEMPT: dict[str, str] = {
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
     ),
+    "/api/semantic-models/{slug}/objects/{object_id}": (
+        "read model for the /semantic-layer/{slug}/{object_id} web page — "
+        "drills into ONE object of a document the caller can already pull "
+        "whole via the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
+    ),
     "/api/attachments/{source}/{attachment_id}/download": (
         "connector-catalogued attachment binary download (Jira first) — one-shot "
         "fetch by id consumed by `agnes attachment get`; binary byte-stream with "
@@ -2984,6 +3036,20 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/catalog/tables/{table_id}": (
+        "web-page-only detail read backing the /catalog/t/{id} SPA migration "
+        "(#3132) — coarser catalog access is already reachable via "
+        "`agnes catalog` / `catalog_tables` and `agnes schema`; this is the "
+        "one page's own hydrated projection (columns, parent packages, "
+        "pairs-well-with), not an independent scriptable surface"
+    ),
+    "/api/data-packages/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/p/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/data-packages/{slug}; CLI/MCP already reach package "
+        "membership via `agnes stack` and the store/library tools, so this "
+        "one page's own hydrated projection needs no separate CLI/MCP path"
     ),
 }
 

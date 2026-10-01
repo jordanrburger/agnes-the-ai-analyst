@@ -168,6 +168,13 @@ class ArtifactListItem(ArtifactDetail):
     opens_unique: int | None = None
     my_tags: list[str] | None = None
     i_watch: bool | None = None
+    search_snippet: str | None = Field(
+        default=None,
+        description=(
+            "With a search term: a short excerpt of the document body around the match, HTML-escaped, "
+            "the matched words wrapped in <mark>. Null when the match was in the title or summary."
+        ),
+    )
     webhook_count: int | None = None
     shared_directly: bool | None = None
     new_for_me: bool | None = None
@@ -497,6 +504,21 @@ class ArtifactQueryResult(_Out):
 # ---------------------------------------------------------------------------
 # comments
 # ---------------------------------------------------------------------------
+class ArtifactCommentMention(_Out):
+    user_id: str
+    name: str | None = None
+
+
+class ArtifactMentionablePerson(_Out):
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+
+
+class ArtifactMentionablePeopleResponse(_Out):
+    data: list[ArtifactMentionablePerson]
+
+
 class ArtifactCommentReply(_Out):
     id: str
     thread_id: str | None = None
@@ -504,9 +526,7 @@ class ArtifactCommentReply(_Out):
     author_user_id: str | None = None
     author_name: str | None = None
     created_at: Stamp | None = None
-    # On the CREATED reply only (``POST .../replies``): which document it
-    # landed on and the review-page link focused on its thread, so an agent
-    # can confirm the write by title and link rather than by a bare id.
+    mentions: list[ArtifactCommentMention] | None = None
     artifact_title: str | None = None
     url: str | None = None
 
@@ -528,9 +548,8 @@ class ArtifactCommentThread(_Out):
     created_at: Stamp | None = None
     kind: str | None = None
     replies: list[ArtifactCommentReply] | None = None
+    mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
-    # On the CREATED thread only (``POST .../comments``) — see
-    # ``ArtifactCommentReply``.
     artifact_title: str | None = None
     url: str | None = None
 
@@ -712,6 +731,10 @@ class DesignSystemOut(_Out):
     name: str | None = None
     description: str | None = None
     owner_user_id: str | None = None
+    owner_email: str | None = None
+    guide_url: str | None = Field(
+        default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
+    )
     forked_from: dict[str, Any] | None = None
     next_version: int | None = None
     head_version: int | None = None
@@ -721,6 +744,19 @@ class DesignSystemOut(_Out):
 
 class DesignSystemsListResponse(_Out):
     data: list[DesignSystemOut]
+    reader_host_configured: bool = Field(
+        default=False, description="Whether artifacts.host is set — governs each row's guide_url."
+    )
+
+
+class DesignSystemExampleOut(_Out):
+    slug: str
+    name: str
+    description: str | None = None
+
+
+class DesignSystemExamplesResponse(_Out):
+    data: list[DesignSystemExampleOut]
 
 
 class DesignSystemVersionSummary(_Out):
@@ -743,3 +779,51 @@ class DesignSystemVersionCreated(_Out):
     author_user_id: str | None = None
     created_at: Stamp | None = None
     warnings: list[dict[str, str]]
+
+
+class ArtifactLinkItem(_Out):
+    id: str
+    title: str
+    status: str
+    kind: str = Field(description="reference (found in the document's own links) or related (added by hand).")
+    source_version: int | None = Field(
+        default=None, description="For a reference: the version of the linking artifact the link was found in."
+    )
+    created_at: Stamp | None = None
+
+
+class ArtifactLinksResponse(_Out):
+    related: list[ArtifactLinkItem]
+    references: list[ArtifactLinkItem]
+    referenced_by: list[ArtifactLinkItem]
+
+
+class ArtifactRelatedCreated(_Out):
+    id: str
+    title: str
+    status: str
+    created: bool
+
+
+class ArtifactContextNode(_Out):
+    id: str
+    type: str = Field(description="Node type: artifact or decision.")
+    title: str
+    status: str | None = None
+    outcome: str | None = Field(default=None, description="Decision nodes only: accepted, rejected or deferred.")
+    superseded: bool | None = Field(default=None, description="Decision nodes only: a newer decision replaces it.")
+    is_center: bool
+
+
+class ArtifactContextEdge(_Out):
+    source: str
+    target: str
+    kind: str = Field(
+        description="related or reference between artifacts; decision (artifact to decision); "
+        "supersedes (newer decision to older)."
+    )
+
+
+class ArtifactContextResponse(_Out):
+    nodes: list[ArtifactContextNode]
+    edges: list[ArtifactContextEdge]
