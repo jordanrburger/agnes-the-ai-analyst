@@ -168,7 +168,9 @@
       if (!hooks.landed) { return attempt(); }
       return call("/comments").then(function (data) {
         stopIfCancelled();
-        return hooks.landed((data && data.threads) || []) ? data : attempt();
+        if (hooks.landed((data && data.threads) || [])) { return data; }
+        if (expired()) { throw new Error(RESTARTING); }
+        return attempt();
       }, function (err) {
         if (!restarting(err) || expired()) { throw err; }
         return pause().then(retry);

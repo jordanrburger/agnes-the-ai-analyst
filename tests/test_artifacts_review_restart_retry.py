@@ -248,3 +248,28 @@ def test_a_cancelled_passage_comment_is_not_sent_when_agnes_comes_back():
         """
     )
     assert result == {"posts": 1, "stored": 0, "afterCancel": False, "locked": False}
+
+
+def test_no_resend_once_the_landed_check_returns_after_the_limit():
+    result = _run(
+        f"""
+        await settle();
+        let now = Date.now();
+        Date.now = () => now;
+        const realFetch = global.fetch;
+        global.fetch = (url, init) => {{
+          if ((!init || !init.method || init.method === 'GET') && url.endsWith('/comments') && posts.length) now += 200000;
+          return realFetch(url, init);
+        }};
+        replies = [{{ status: 502, text: {json.dumps(_UPGRADE_PAGE)} }}];
+        nodes['rv-doc-comment'].value = 'hello';
+        nodes['rv-doc-post'].fire('click');
+        await settle();
+        await fireTimers();
+        {_state()}
+        """
+    )
+    assert result["posts"] == 1
+    assert "send it again" in result["text"]
+    assert result["draft"] == "hello"
+    assert result["disabled"] is False
