@@ -234,6 +234,12 @@ def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _semantic_model_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import semantic_model_repo
+
+    return semantic_model_repo().get_by_slug(slug) is not None
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
@@ -246,6 +252,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
+    "semantic_model": EntityLookup(exists=_semantic_model_exists, not_found="semantic_model_not_found"),
 }
 
 

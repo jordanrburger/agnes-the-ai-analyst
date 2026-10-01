@@ -328,6 +328,15 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}/$",
+      "spa": false,
+      "title": "Semantic object",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model",
+      "stylesheets": ["css/section_card.css", "css/semantic_layer_object.css"]
     }
   ]
 }
