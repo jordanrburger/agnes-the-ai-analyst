@@ -132,6 +132,29 @@ def test_registry_refuses_a_root_that_is_a_file(tmp_path):
         BACKENDS["local"].validate({"backend": "local", "root": "", "prefix": "p"})
 
 
+def test_registry_reports_a_root_it_cannot_create_as_unavailable(tmp_path, monkeypatch):
+    from src.artifacts import store as artifacts_store
+    from src.artifacts.store_probe import probe_store
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    root = blocker / "blobs"
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "local", "root": str(root), "prefix": "p"},
+    )
+    artifacts_store.reset_artifacts_object_store_cache()
+    try:
+        with pytest.raises(artifacts_store.ArtifactsStoreUnavailable, match="artifacts.object_store.root"):
+            artifacts_store.artifacts_object_store()
+        probed = probe_store()
+    finally:
+        artifacts_store.reset_artifacts_object_store_cache()
+
+    assert probed["error"] == "misconfigured"
+    assert probed["error_class"] == "ArtifactsStoreUnavailable"
+
+
 def test_local_config_needs_no_bucket_and_defaults_under_data_dir(tmp_path, monkeypatch):
     from app import instance_config as ic
 
@@ -177,3 +200,32 @@ def test_sweep_stale_parts_removes_only_old_hidden_part_files(tmp_path):
     assert not stale.exists()
     assert fresh.exists()
     assert store.get_bytes("artifacts/a/v1/index.html") == b"x"
+
+
+def test_the_main_host_answers_a_typed_503_for_a_root_it_cannot_create(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import artifacts
+    from app.auth.dependencies import get_current_user
+    from src.artifacts import store as artifacts_store
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "local", "root": str(blocker / "blobs"), "prefix": "p"},
+    )
+    for factory in ("artifacts_repo", "artifact_comments_repo", "design_systems_repo"):
+        monkeypatch.setattr(f"src.repositories.{factory}", lambda: object())
+    app = FastAPI()
+    app.include_router(artifacts.router)
+    app.dependency_overrides[get_current_user] = lambda: {"id": "someone"}
+    artifacts_store.reset_artifacts_object_store_cache()
+    try:
+        response = TestClient(app).get("/api/artifacts/tags")
+    finally:
+        artifacts_store.reset_artifacts_object_store_cache()
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["error"] == "storage_unavailable"

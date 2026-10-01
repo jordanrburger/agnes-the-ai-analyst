@@ -66,7 +66,7 @@ def test_a_store_failure_is_a_typed_503_without_provider_text(
     monkeypatch.setattr(reader_state["service"], "read_html", _failing(exc))
     response = reader_client.get(path, headers={"accept": "application/json"})
     assert response.status_code == 503, response.text
-    assert response.json()["error"] == "artifacts_store_unavailable"
+    assert response.json()["error"] == "storage_unavailable"
     assert "AKIA" not in response.text and "internal-bucket" not in response.text
     assert reads == []
 
@@ -92,7 +92,7 @@ def test_a_store_failure_on_the_source_route_is_a_typed_503(reader_client, reade
     monkeypatch.setattr(reader_state["service"], "read_source", _boom, raising=False)
     response = reader_client.get(f"/p/{SHARE}/source", headers={"accept": "application/json"})
     assert response.status_code == 503, response.text
-    assert response.json()["error"] == "artifacts_store_unavailable"
+    assert response.json()["error"] == "storage_unavailable"
 
 
 @pytest.mark.parametrize(

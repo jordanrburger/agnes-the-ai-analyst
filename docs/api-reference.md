@@ -3833,14 +3833,17 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
+`storage_unavailable` 503 (the object store cannot be reached or read right
+now; nothing changed),
 `queries_unavailable` 503 (a
 version published without `queries` inherits its base version's bundle,
 and that bundle could not be read from the object store — retry, or send
 one), `insufficient_level` 403, `mention_not_allowed` 422. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
-`503 storage_unavailable` rather than crashing — the startup guard already
-refuses `artifacts.enabled: true` without a bucket, so this only fires
-in a test harness that skips startup validation.
+`503 storage_unavailable` rather than crashing. The startup guard refuses
+`artifacts.enabled: true` with an unusable store configuration, but it
+validates a local store root without creating it, so a root the process
+cannot create reaches this 503 at request time.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
 `data_mode` is `shared` or `viewer` serves five extra routes on the reader

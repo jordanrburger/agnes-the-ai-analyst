@@ -71,7 +71,7 @@ class NotFound(_Coded):
 
 
 class StoreUnavailable(_Coded):
-    CODE = "artifacts_store_unavailable"
+    CODE = "storage_unavailable"
     STATUS = 503
 
 

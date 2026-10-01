@@ -124,7 +124,12 @@ def _local_build(settings: dict, credentials: ArtifactsStoreCredentials) -> Obje
     from src.artifacts.store_local import LocalDiskObjectStore
 
     root = Path(str(settings["root"]).strip())
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ArtifactsStoreUnavailable(
+            f"artifacts.object_store.root {str(root)!r} cannot be created: {exc.strerror or type(exc).__name__}"
+        ) from exc
     return LocalDiskObjectStore(root, prefix=str(settings.get("prefix") or ""))
 
 
