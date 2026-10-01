@@ -50,7 +50,11 @@ def probe_store(open_store: Callable[[dict, ArtifactsStoreCredentials], ObjectSt
         settings = {**dict(snapshot.settings), "timeout_s": PROBE_TIMEOUT_S}
         store = (open_store or backend.build)(settings, snapshot.credentials)
         next(iter(store.list_keys("")), None)
-        return _result(snapshot, ok=True, error=None, started=started)
+        result = _result(snapshot, ok=True, error=None, started=started)
+        identity = getattr(store, "identity", None)
+        if isinstance(identity, str) and identity:
+            result["credential_source"] = f"adc:{identity}"
+        return result
     except Exception as exc:  # noqa: BLE001
         return _result(snapshot, ok=False, error=_describe_error(exc), started=started)
 

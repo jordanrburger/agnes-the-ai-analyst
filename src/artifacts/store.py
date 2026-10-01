@@ -66,8 +66,27 @@ def _s3_build(settings: dict, credentials: ArtifactsStoreCredentials) -> ObjectS
     )
 
 
+def _gcs_resolve_credentials(settings: dict) -> ArtifactsStoreCredentials:
+    from app.instance_config import ArtifactsStoreCredentials
+
+    return ArtifactsStoreCredentials("adc")
+
+
+def _gcs_build(settings: dict, credentials: ArtifactsStoreCredentials) -> ObjectStore:
+    from src.artifacts import store_gcs
+
+    if not store_gcs.gcs_library_available():
+        raise ArtifactsStoreUnavailable(store_gcs.GCS_MISSING_MSG)
+    return store_gcs.GcsObjectStore(
+        bucket=settings["bucket"],
+        prefix=settings.get("prefix") or "",
+        timeout_s=settings.get("timeout_s"),
+    )
+
+
 BACKENDS: dict[str, StoreBackend] = {
     "s3": StoreBackend(validate=_s3_validate, resolve_credentials=_s3_resolve_credentials, build=_s3_build),
+    "gcs": StoreBackend(validate=_s3_validate, resolve_credentials=_gcs_resolve_credentials, build=_gcs_build),
 }
 
 _lock = threading.Lock()
