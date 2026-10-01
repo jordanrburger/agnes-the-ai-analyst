@@ -1,6 +1,3 @@
-/* Suggested-question chips (issue 2983) — js/suggested_questions.js.
-   Loaded by the Ask Agnes page (artifact_ask.html) and the chat page
-   (chat.html). Tokens only (--ds-*), so the chips follow every theme. */
 .sq-chips {
   display: flex;
   flex-wrap: wrap;

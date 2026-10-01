@@ -684,6 +684,7 @@ from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifact_comments import router as artifact_comments_router
+from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
@@ -724,6 +725,7 @@ from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
+from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
@@ -3388,6 +3390,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
@@ -3519,6 +3522,7 @@ def create_app() -> FastAPI:
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
+    app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)

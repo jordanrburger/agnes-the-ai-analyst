@@ -407,9 +407,90 @@ def test_the_module_is_a_classic_script_with_no_markup_or_image_apis():
         "eval(",
         "new Function",
         "fetch(",
-        "data:image",
-        "image_error",
     ):
         assert forbidden not in js, forbidden
     assert "window.ArtifactSelectionPanel = {" in js
     assert 'var MODES = ["off", "text", "pick", "region"];' in js
+
+
+PNG = "data:image/png;base64,iVBORw0KGgo="
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ image: 'data:image/svg+xml,<svg/>' }",
+        "{ image: 'data:image/png;base64,' + 'A'.repeat(2100000) }",
+        "{ image: 7 }",
+        "{ image_error: 'screenshot' }",
+        "{ image_error: 'over_limit' }",
+        "{ image: 'data:image/png;base64,AAAA', image_error: 'blank' }",
+    ],
+)
+def test_a_pick_with_a_malformed_image_field_is_dropped_whole(over):
+    out = _node(
+        f"""
+panel.setMode('pick');
+const bad = panel.accept(pick({over}));
+console.log(JSON.stringify({{ bad, staged: panel.staged() }}));
+"""
+    )
+    assert out["bad"] is None and out["staged"] is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ images: ['data:image/png;base64,AAAA'].concat(Array(3).fill('data:image/png;base64,AAAA')) }",
+        "{ images: ['data:image/jpeg;base64,AAAA'] }",
+        "{ images: 'data:image/png;base64,AAAA' }",
+        "{ image_errors: ['blank', 'blank', 'blank', 'blank'] }",
+        "{ image_errors: ['nope'] }",
+    ],
+)
+def test_a_region_with_a_malformed_image_field_is_dropped_whole(over):
+    out = _node(
+        f"""
+panel.setMode('region');
+const bad = panel.accept(region({over}));
+console.log(JSON.stringify({{ bad, staged: panel.staged() }}));
+"""
+    )
+    assert out["bad"] is None and out["staged"] is None
+
+
+def test_an_image_or_an_image_error_is_a_selection_described_and_sent():
+    out = _node(
+        f"""
+const png = '{PNG}';
+const r = {{}};
+panel.setMode('pick');
+r.imageOnly = !!panel.accept(pick({{ text: '', query: null, keys: [], chart: null, section: '', image: png }}));
+r.imageChip = panel.describe();
+r.imagePayload = panel.payload();
+r.errorOnly = !!panel.accept(pick({{ text: '', query: null, keys: [], chart: null, section: '', image_error: 'svg_not_captured' }}));
+r.errorChip = panel.describe();
+r.errorPayload = panel.payload();
+panel.setMode('region');
+r.region = !!panel.accept(region({{ text: '', queries: [], images: [png, png], image_errors: ['tainted'] }}));
+r.regionChip = panel.describe();
+r.regionPayload = panel.payload();
+r.errorRegion = !!panel.accept(region({{ text: '', queries: [], image_errors: ['blank'] }}));
+r.errorRegionChip = panel.describe().text;
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["imageOnly"] is True
+    assert out["imageChip"]["text"] == "chart image · chart image attached"
+    assert out["imageChip"]["images"] == [PNG]
+    assert out["imagePayload"]["image"] == PNG and "image_error" not in out["imagePayload"]
+    assert out["errorOnly"] is True
+    assert out["errorChip"]["text"] == "chart image (not captured) · image unavailable (svg_not_captured)"
+    assert "images" not in out["errorChip"]
+    assert out["errorPayload"]["image_error"] == "svg_not_captured" and "image" not in out["errorPayload"]
+    assert out["region"] is True
+    assert out["regionChip"]["text"] == "region with 2 charts · 2 chart images attached · 1 image unavailable"
+    assert out["regionChip"]["images"] == [PNG, PNG]
+    assert out["regionPayload"]["images"] == [PNG, PNG] and out["regionPayload"]["image_errors"] == ["tainted"]
+    assert out["errorRegion"] is True
+    assert out["errorRegionChip"] == "region with 1 chart (not captured) · 1 image unavailable"
