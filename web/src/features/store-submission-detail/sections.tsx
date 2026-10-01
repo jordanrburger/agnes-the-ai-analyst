@@ -336,7 +336,7 @@ function overviewSection(d: StoreSubmissionDetailResponse): DetailSection {
     title: 'Overview',
     body: (
       <>
-        <FactList facts={overviewFacts(d)} />
+        <FactList layout="grid" facts={overviewFacts(d)} />
         {deleteScopeHelp(d)}
         {overrideAvailabilityHelp(d.sub)}
       </>
@@ -428,7 +428,7 @@ function submissionActivitySection(d: StoreSubmissionDetailResponse): DetailSect
   return {
     id: 'subdet-activity',
     title: 'Activity timeline',
-    actions: <Vchip n={d.submission_version_no} />,
+    badges: <Vchip n={d.submission_version_no} />,
     body: (
       <>
         <p>
@@ -469,11 +469,11 @@ function manifestSection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-manifest',
     title: 'Manifest check',
-    actions: (
-      <span className="tw:flex tw:items-center tw:gap-2">
+    badges: (
+      <>
         <Vchip n={d.submission_version_no} />
         {ic.manifest && <Verdict value={ic.manifest.status || 'pass'} />}
-      </span>
+      </>
     ),
     body: (
       <Records
@@ -507,11 +507,11 @@ function staticSecuritySection(d: StoreSubmissionDetailResponse): DetailSection 
   return {
     id: 'subdet-security',
     title: 'Static security scan',
-    actions: (
-      <span className="tw:flex tw:items-center tw:gap-2">
+    badges: (
+      <>
         <Vchip n={d.submission_version_no} />
         {ic.static_security && <Verdict value={ic.static_security.status || 'pass'} />}
-      </span>
+      </>
     ),
     body: (
       <Records
@@ -529,11 +529,11 @@ function qualitySection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-quality',
     title: 'Quality + templating',
-    actions: (
-      <span className="tw:flex tw:items-center tw:gap-2">
+    badges: (
+      <>
         <Vchip n={d.submission_version_no} />
         {ic.quality && <Verdict value={ic.quality.status || 'pass'} />}
-      </span>
+      </>
     ),
     body: ic.quality ? (
       <>
@@ -668,11 +668,11 @@ function llmReviewSection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-llm',
     title: 'LLM security review',
-    actions: (
-      <span className="tw:flex tw:items-center tw:gap-2">
+    badges: (
+      <>
         <Vchip n={d.submission_version_no} />
         {llm?.risk_level && <Verdict value={llm.risk_level} />}
-      </span>
+      </>
     ),
     body: llmBody(d.sub),
   }
