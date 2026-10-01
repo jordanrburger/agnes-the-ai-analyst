@@ -10962,6 +10962,10 @@
             ],
             "title": "Long Description"
           },
+          "materialized": {
+            "title": "Materialized",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -11046,6 +11050,7 @@
           "tables",
           "effective_requirement",
           "in_stack",
+          "materialized",
           "total_size_bytes",
           "badges"
         ],

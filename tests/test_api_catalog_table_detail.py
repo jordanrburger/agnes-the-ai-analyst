@@ -83,6 +83,25 @@ def _grant_pkg(group_name: str, resource_id: str, requirement: str = "available"
         conn.close()
 
 
+def _stack_surface_pat(user_id: str, email: str) -> str:
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return jwt_token
+
+
 class TestCatalogTableDetailApi:
     def test_unknown_table_returns_404(self, seeded_app):
         c = seeded_app["client"]
@@ -149,3 +168,22 @@ class TestCatalogTableDetailApi:
         assert resp.status_code == 200
         pairs = resp.json()["pairs_well_with"]
         assert pairs == [{"id": related_id, "name": "Related Table"}]
+
+    def test_stack_scoped_admin_token_cannot_read_an_out_of_stack_table(self, seeded_app):
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(table_id, "Out Of Stack Table")
+        pkg_id = _make_pkg(f"oos-pkg-{uuid.uuid4().hex[:8]}", "Out Of Stack Pkg")
+        _add_table_to_pkg(pkg_id, table_id)
+        token = _stack_surface_pat("admin1", "admin@test.com")
+        resp = seeded_app["client"].get(f"/api/catalog/tables/{table_id}", headers=_auth(token))
+        assert resp.status_code == 403
+
+    def test_stack_scoped_admin_token_reads_a_table_in_its_stack(self, seeded_app):
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(table_id, "In Stack Table")
+        pkg_id = _make_pkg(f"is-pkg-{uuid.uuid4().hex[:8]}", "In Stack Pkg")
+        _add_table_to_pkg(pkg_id, table_id)
+        _grant_pkg("Everyone", pkg_id, requirement="required", users=["admin1"])
+        token = _stack_surface_pat("admin1", "admin@test.com")
+        resp = seeded_app["client"].get(f"/api/catalog/tables/{table_id}", headers=_auth(token))
+        assert resp.status_code == 200, resp.text

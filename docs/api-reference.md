@@ -4203,8 +4203,10 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/catalog/profile/{table_name}/refresh
 - /api/catalog/tables
 - /api/catalog/tables/{table_id} — typed JSON sibling of the `/catalog/t/{id}`
-  Jinja/SPA page (#3132); same RBAC as the page (admin, a grant on any parent
-  data package, or a direct table grant), 404 on no access or an unknown id.
+  Jinja/SPA page (#3132); readable by an admin on a credential whose surface
+  is `all`, a grant on any parent data package, or the table being in the
+  caller's stack (a `surface='stack'` admin token is held to its stack).
+  403 `not_shared:table:<name>` on no access, 404 on an unknown id.
   `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/chat` — Chat sessions
@@ -5101,10 +5103,15 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 ### `/api/data-packages` — Public data packages
 
-- /api/data-packages/{slug}
+- /api/data-packages/{slug} — readable by an admin on a credential whose
+  surface is `all` or by a grant on the package; 403
+  `not_shared:data package:<name>` otherwise. A draft package answers 404 to
+  everyone else, as on `/catalog/p/{slug}`.
 - /api/data-packages/{slug}/detail — typed JSON sibling of the
-  `/catalog/p/{slug}` Jinja/SPA page (#3132); mirrors `GET /api/data-packages/{slug}`'s
-  RBAC gate, hiding a draft package behind 404 rather than 403.
+  `/catalog/p/{slug}` Jinja/SPA page (#3132), behind the same gate as
+  `GET /api/data-packages/{slug}`. `in_stack` is membership in the caller's
+  stack (`StackResolver`, so it follows `features.stack_auto_membership`);
+  `materialized` is whether `agnes pull` keeps a local copy.
   `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/data` — Table data access
