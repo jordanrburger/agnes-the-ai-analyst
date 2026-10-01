@@ -842,3 +842,9 @@
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
 .act-needs--plain .act-needs__head,
 .act-needs--plain .act-needs__item { grid-template-columns: minmax(0, 1fr) auto; }
+@media (max-width: 720px) {
+    .act-needs--plain .act-needs__head,
+    .act-needs--plain .act-needs__item { grid-template-columns: minmax(0, 1fr); }
+    .act-needs--plain .act-needs__all,
+    .act-needs--plain .act-needs__acts { grid-column: 1 / -1; }
+}
