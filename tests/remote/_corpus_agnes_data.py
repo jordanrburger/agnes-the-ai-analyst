@@ -5,6 +5,7 @@ import mimetypes
 import os
 import re
 import time
+import weakref
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -33,6 +34,8 @@ METRIC_SIZE = "s"
 SAMPLE_FORMAT = "csv"
 FILE_LIST_LIMIT = 200
 MEMORY_LIST_PAGE = 100
+GRANTED_PERSONA = "analyst_a"
+PACKAGE_RESOURCE = "data_package"
 
 
 def _seconds(name: str, default: float) -> float:
@@ -327,8 +330,12 @@ class LoadedSet:
         return {k: t.bucket for k, t in self.indexed().items() if t.bucket}
 
 
-_LOADED: dict[str, LoadedSet] = {}
-_PACKAGES: dict[str, dict] = {}
+_LOADED: weakref.WeakKeyDictionary[Seeder, dict[str, LoadedSet]] = weakref.WeakKeyDictionary()
+_PACKAGES: weakref.WeakKeyDictionary[Seeder, dict[str, dict]] = weakref.WeakKeyDictionary()
+
+
+def _cache(store: weakref.WeakKeyDictionary, seeder: Seeder) -> dict:
+    return store.setdefault(seeder, {})
 
 
 def create_collection(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, suffix: str) -> str:
@@ -397,8 +404,9 @@ def registry_by_id(admin: RemoteClient) -> dict[str, dict]:
 def load_tables(
     admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, key: str, files: dict[str, tuple[str, Path]]
 ) -> LoadedSet:
-    if key in _LOADED:
-        return _LOADED[key]
+    loaded_sets = _cache(_LOADED, seeder)
+    if key in loaded_sets:
+        return loaded_sets[key]
     collection_id = create_collection(admin, seeder, cfg, key)
     ordered = list(files.items())
     response = upload(admin, collection_id, [spec for _, spec in ordered])
@@ -426,7 +434,7 @@ def load_tables(
             registry_name=(reg or {}).get("name"),
             bucket=(reg or {}).get("bucket"),
             detail=detail,
-            file_id=row.get("id"),
+            file_id=row.get("file_id"),
         )
     ready = wait_for_views(
         admin,
@@ -436,7 +444,7 @@ def load_tables(
     )
     tables = {k: replace(t, view_ready=t.table_id in ready) for k, t in tables.items()}
     loaded = LoadedSet(key=key, collection_id=collection_id, tables=tables)
-    _LOADED[key] = loaded
+    loaded_sets[key] = loaded
     return loaded
 
 
@@ -471,18 +479,25 @@ def repair_views(admin: RemoteClient, cfg: RemoteConfig, loaded: LoadedSet) -> l
         response = admin.post(f"/api/collections/{loaded.collection_id}/files/{table.file_id}/reingest")
         if response.status_code not in (200, 202):
             raise SeedError(f"reingest {table.logical}: {brief(response)}")
-        wait_for_ingest(
+        rows = wait_for_ingest(
             admin, loaded.collection_id, [table.filename], timeout_s=INGEST_TIMEOUT_S, interval_s=cfg.poll_interval_s
         )
-        if wait_for_views(admin, [table.table_id], timeout_s=VIEW_WAIT_S, interval_s=cfg.poll_interval_s):
+        table_id = detail_of(rows[table.filename]).get("derived_table_id") or table.table_id
+        if table_id != table.table_id:
+            reg = registry_by_id(admin).get(str(table_id)) or {}
+            table = replace(table, table_id=table_id, registry_name=reg.get("name"), bucket=reg.get("bucket"))
+        ready = wait_for_views(admin, [table_id], timeout_s=VIEW_WAIT_S, interval_s=cfg.poll_interval_s)
+        loaded.tables[table.logical] = replace(table, view_ready=bool(ready))
+        if ready:
             repaired.append(table.logical)
     return repaired
 
 
 def load_sample(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, tmp_root: Path, size: str) -> LoadedSet:
     key = f"sample-{size}"
-    if key in _LOADED:
-        return _LOADED[key]
+    loaded_sets = _cache(_LOADED, seeder)
+    if key in loaded_sets:
+        return loaded_sets[key]
     paths = _corpus.sample_tables(tmp_root, size, fmt=SAMPLE_FORMAT)
     tag = run_tag(cfg)
     files = {stem: (f"{tag}_{size}_{stem}.{SAMPLE_FORMAT}", path) for stem, path in paths.items()}
@@ -506,7 +521,8 @@ def load_tabular(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig) -> Load
 
 
 def granted_package(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, table_ids: list[str]) -> str:
-    state = _PACKAGES.get("granted")
+    packages = _cache(_PACKAGES, seeder)
+    state = packages.get("granted")
     if state is None:
         response = admin.post(
             "/api/admin/data-packages",
@@ -527,7 +543,7 @@ def granted_package(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, tabl
             "/api/admin/grants",
             json={
                 "group_id": seeder.group_id(GROUP_A),
-                "resource_type": "data_package",
+                "resource_type": PACKAGE_RESOURCE,
                 "resource_id": package_id,
                 "requirement": "available",
             },
@@ -538,8 +554,18 @@ def granted_package(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, tabl
         seeder.register_cleanup(
             f"corpus package grant ({grant_id})", delete_action(admin, f"/api/admin/grants/{grant_id}")
         )
+        analyst = seeder.client(GRANTED_PERSONA)
+        subscribed = analyst.post(
+            "/api/stack/subscribe", json={"resource_type": PACKAGE_RESOURCE, "resource_id": package_id}
+        )
+        if subscribed.status_code != 200:
+            raise SeedError(f"subscribe {GRANTED_PERSONA} to corpus package: {brief(subscribed)}")
+        seeder.register_cleanup(
+            f"corpus package subscription of {GRANTED_PERSONA}",
+            delete_action(analyst, f"/api/stack/subscription/{PACKAGE_RESOURCE}/{package_id}"),
+        )
         state = {"id": package_id, "tables": set()}
-        _PACKAGES["granted"] = state
+        packages["granted"] = state
     for table_id in table_ids:
         if table_id in state["tables"]:
             continue

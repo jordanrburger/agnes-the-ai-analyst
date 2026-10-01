@@ -5,9 +5,11 @@ import io
 import json
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import duckdb
+import httpx
 import pytest
 import yaml
 
@@ -281,3 +283,192 @@ def test_volume_defaults_to_standard(monkeypatch):
     monkeypatch.setenv(data.VOLUME_ENV, "huge")
     with pytest.raises(ValueError):
         data.volume()
+
+
+class _RecordingClient:
+    def __init__(self, name: str, log: list, replies: dict[tuple[str, str], tuple[int, dict]]) -> None:
+        self.name = name
+        self.log = log
+        self.replies = replies
+
+    def _send(self, method: str, path: str, body: dict | None) -> httpx.Response:
+        self.log.append((self.name, method, path, body))
+        status, payload = self.replies.get((method, path), (200, {}))
+        return httpx.Response(status, json=payload, request=httpx.Request(method, f"https://rc.test{path}"))
+
+    def post(self, path: str, json: dict | None = None) -> httpx.Response:
+        return self._send("POST", path, json)
+
+    def delete(self, path: str) -> httpx.Response:
+        return self._send("DELETE", path, None)
+
+
+class _RecordingSeeder:
+    def __init__(self, analyst: _RecordingClient) -> None:
+        self.analyst = analyst
+        self.cleanups: list = []
+
+    def group_id(self, key: str) -> str:
+        return f"group-{key}"
+
+    def client(self, key: str) -> _RecordingClient:
+        assert key == data.GRANTED_PERSONA
+        return self.analyst
+
+    def register_cleanup(self, label: str, action) -> None:
+        self.cleanups.append((label, action))
+
+
+def _package_setup(monkeypatch, subscribe_status: int = 200):
+    monkeypatch.setattr(data, "_PACKAGES", weakref.WeakKeyDictionary())
+    log: list = []
+    admin = _RecordingClient(
+        "admin",
+        log,
+        {
+            ("POST", "/api/admin/data-packages"): (201, {"id": "pkg1"}),
+            ("POST", "/api/admin/grants"): (201, {"id": "grant1"}),
+        },
+    )
+    analyst = _RecordingClient(data.GRANTED_PERSONA, log, {("POST", "/api/stack/subscribe"): (subscribe_status, {})})
+    cfg = type("Cfg", (), {"prefix": "rc_", "slug_prefix": "rc-"})()
+    return admin, _RecordingSeeder(analyst), cfg, log
+
+
+def test_granted_package_subscribes_the_granted_analyst(monkeypatch):
+    admin, seeder, cfg, log = _package_setup(monkeypatch)
+    assert data.granted_package(admin, seeder, cfg, ["t1"]) == "pkg1"
+    subscribe = (
+        data.GRANTED_PERSONA,
+        "POST",
+        "/api/stack/subscribe",
+        {"resource_type": "data_package", "resource_id": "pkg1"},
+    )
+    assert subscribe in log
+    assert log.index(subscribe) > next(i for i, e in enumerate(log) if e[2] == "/api/admin/grants")
+    seeder.cleanups[-1][1]()
+    assert log[-1] == (data.GRANTED_PERSONA, "DELETE", "/api/stack/subscription/data_package/pkg1", None)
+
+
+def test_granted_package_subscribes_only_once(monkeypatch):
+    admin, seeder, cfg, log = _package_setup(monkeypatch)
+    data.granted_package(admin, seeder, cfg, ["t1"])
+    data.granted_package(admin, seeder, cfg, ["t1", "t2"])
+    assert [e for e in log if e[2] == "/api/stack/subscribe"] == [
+        (data.GRANTED_PERSONA, "POST", "/api/stack/subscribe", {"resource_type": "data_package", "resource_id": "pkg1"})
+    ]
+    assert [e[3] for e in log if e[2] == "/api/admin/data-packages/pkg1/tables"] == [
+        {"table_id": "t1"},
+        {"table_id": "t2"},
+    ]
+
+
+def test_granted_package_fails_when_subscribe_is_refused(monkeypatch):
+    admin, seeder, cfg, _ = _package_setup(monkeypatch, subscribe_status=403)
+    with pytest.raises(data.SeedError, match="subscribe analyst_a"):
+        data.granted_package(admin, seeder, cfg, ["t1"])
+
+
+class _BareSeeder:
+    pass
+
+
+def _ingested(name: str, file_id: str, table_id: str) -> dict:
+    return {
+        "file_id": file_id,
+        "filename": name,
+        "processing_status": "indexed",
+        "processing_detail": {"derived_table_id": table_id},
+    }
+
+
+def _load_setup(monkeypatch) -> list[str]:
+    created: list[str] = []
+    monkeypatch.setattr(data, "_LOADED", weakref.WeakKeyDictionary())
+
+    def create_collection(admin, seeder, cfg, key):
+        created.append(key)
+        return f"col{len(created)}"
+
+    monkeypatch.setattr(data, "create_collection", create_collection)
+    monkeypatch.setattr(
+        data, "upload", lambda admin, cid, specs: httpx.Response(201, request=httpx.Request("POST", "https://rc.test"))
+    )
+    monkeypatch.setattr(
+        data,
+        "wait_for_ingest",
+        lambda admin, cid, names, **kw: {n: _ingested(n, f"file-{n}", f"table-{n}") for n in names},
+    )
+    monkeypatch.setattr(data, "registry_by_id", lambda admin: {})
+    monkeypatch.setattr(data, "wait_for_views", lambda admin, ids, **kw: set(ids))
+    return created
+
+
+def _cfg():
+    return type("Cfg", (), {"poll_interval_s": 0.0})()
+
+
+def test_load_tables_keeps_the_file_id_of_the_listing(monkeypatch, tmp_path):
+    _load_setup(monkeypatch)
+    loaded = data.load_tables(None, _BareSeeder(), _cfg(), "set", {"orders": ("rc_orders.csv", tmp_path / "o.csv")})
+    assert loaded.tables["orders"].file_id == "file-rc_orders.csv"
+    assert loaded.tables["orders"].table_id == "table-rc_orders.csv"
+
+
+def test_loaded_tables_are_cached_per_seeder(monkeypatch, tmp_path):
+    created = _load_setup(monkeypatch)
+    files = {"orders": ("rc_orders.csv", tmp_path / "o.csv")}
+    first, second = _BareSeeder(), _BareSeeder()
+    one = data.load_tables(None, first, _cfg(), "set", files)
+    assert data.load_tables(None, first, _cfg(), "set", files) is one
+    other = data.load_tables(None, second, _cfg(), "set", files)
+    assert other is not one
+    assert other.collection_id != one.collection_id
+    assert created == ["set", "set"]
+
+
+def test_packages_are_cached_per_seeder(monkeypatch):
+    admin, seeder, cfg, log = _package_setup(monkeypatch)
+    data.granted_package(admin, seeder, cfg, ["t1"])
+    data.granted_package(admin, _RecordingSeeder(seeder.analyst), cfg, ["t1"])
+    assert [e[2] for e in log].count("/api/admin/data-packages") == 2
+
+
+def test_repair_views_reingests_by_file_id_and_follows_a_new_table_id(monkeypatch):
+    table = data.LoadedTable(
+        logical="orders",
+        filename="rc_orders.csv",
+        status="indexed",
+        table_id="old-table",
+        registry_name="old_name",
+        bucket="old_bucket",
+        detail={},
+        file_id="file-1",
+    )
+    loaded = data.LoadedSet(key="set", collection_id="col1", tables={"orders": table})
+    log: list = []
+    admin = _RecordingClient("admin", log, {})
+    waited: list[list[str]] = []
+    monkeypatch.setattr(data, "view_answers", lambda client, table_id: False)
+    monkeypatch.setattr(
+        data,
+        "wait_for_ingest",
+        lambda client, cid, names, **kw: {n: _ingested(n, "file-1", "new-table") for n in names},
+    )
+    monkeypatch.setattr(data, "registry_by_id", lambda client: {"new-table": {"name": "new_name", "bucket": "b2"}})
+
+    def wait_for_views(client, ids, **kw):
+        waited.append(list(ids))
+        return set(ids)
+
+    monkeypatch.setattr(data, "wait_for_views", wait_for_views)
+    assert data.repair_views(admin, _cfg(), loaded) == ["orders"]
+    assert log == [("admin", "POST", "/api/collections/col1/files/file-1/reingest", None)]
+    assert waited == [["new-table"]]
+    repaired = loaded.tables["orders"]
+    assert (repaired.table_id, repaired.registry_name, repaired.bucket, repaired.view_ready) == (
+        "new-table",
+        "new_name",
+        "b2",
+        True,
+    )
