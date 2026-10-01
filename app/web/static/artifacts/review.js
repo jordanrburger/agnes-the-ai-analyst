@@ -60,6 +60,9 @@
   var liveSnapshot = null;
   var mentionStores = {};
   var targetReplyId = null;
+  var busy = {};
+  var failures = {};
+  var composerSend = null;
   var MENTION_DEBOUNCE_MS = 200;
 
   function $(id) { return document.getElementById(id); }
@@ -148,21 +151,47 @@
     return err.status === 502 || err.status === 503;
   }
 
-  function send(path, options, errBox) {
+  function send(path, options, hooks) {
     var started = Date.now();
-    function attempt() {
-      return call(path, options).catch(function (err) {
-        if (!restarting(err) || Date.now() - started >= RESTART_RETRY_LIMIT_MS) { throw err; }
-        setWaiting(errBox);
-        return new Promise(function (resolve) {
-          window.setTimeout(resolve, RESTART_RETRY_MS);
-        }).then(attempt);
+    function expired() { return Date.now() - started >= RESTART_RETRY_LIMIT_MS; }
+    function pause() {
+      return new Promise(function (resolve) { window.setTimeout(resolve, RESTART_RETRY_MS); });
+    }
+    function stopIfCancelled() {
+      if (!hooks.cancelled || !hooks.cancelled()) { return; }
+      var err = new Error("cancelled");
+      err.cancelled = true;
+      throw err;
+    }
+    function retry() {
+      stopIfCancelled();
+      if (!hooks.landed) { return attempt(); }
+      return call("/comments").then(function (data) {
+        stopIfCancelled();
+        return hooks.landed((data && data.threads) || []) ? data : attempt();
+      }, function (err) {
+        if (!restarting(err) || expired()) { throw err; }
+        return pause().then(retry);
       });
     }
-    return attempt().then(function (data) {
-      setError(errBox, "");
-      return data;
-    });
+    function attempt() {
+      return call(path, options).catch(function (err) {
+        if (!restarting(err) || expired()) { throw err; }
+        if (hooks.onWait) { hooks.onWait(); }
+        return pause().then(retry);
+      });
+    }
+    return attempt();
+  }
+
+  function countMyThreads(list, body) {
+    return list.filter(function (t) { return t.mine && t.body === body; }).length;
+  }
+
+  function countReplies(list, threadId, body) {
+    var thread = list.filter(function (t) { return t.id === threadId; })[0];
+    if (!thread) { return 0; }
+    return (thread.replies || []).filter(function (r) { return r.body === body; }).length;
   }
 
   function threadLink(threadId) {
@@ -412,7 +441,13 @@
   function threadActions(thread) {
     var wrap = el("div", null);
     var errBox = el("p", "err");
+    errBox.id = "rv-thread-err-" + thread.id;
     errBox.hidden = true;
+    if (busy[thread.id] === "waiting") {
+      setWaiting(errBox);
+    } else if (failures[thread.id]) {
+      setError(errBox, failures[thread.id]);
+    }
 
     var box = el("textarea", "rv-field");
     var draft = drafts[thread.id] || "";
@@ -427,15 +462,26 @@
     });
 
     function run(button, handler) {
+      busy[thread.id] = "sending";
+      delete failures[thread.id];
       button.disabled = true;
       setError(errBox, "");
       handler().then(function () {
-        button.disabled = false;
+        delete busy[thread.id];
+        renderThreads();
       }, function (err) {
-        setError(errBox, err.message);
-        button.disabled = false;
+        delete busy[thread.id];
+        failures[thread.id] = err.message;
+        renderThreads();
       });
     }
+
+    var threadHooks = {
+      onWait: function () {
+        busy[thread.id] = "waiting";
+        setWaiting($("rv-thread-err-" + thread.id));
+      }
+    };
 
     var actions = el("div", "rv-actions");
     var base = "/comments/" + encodeURIComponent(thread.id);
@@ -444,6 +490,7 @@
     function button(label, cls, onClick) {
       var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
       node.type = "button";
+      node.disabled = !!busy[thread.id];
       node.addEventListener("click", function (event) {
         event.stopPropagation();
         onClick(node);
@@ -454,7 +501,7 @@
 
     function setStatus(node, body) {
       run(node, function () {
-        return send(base + "/status", { method: "POST", body: body }, errBox).then(loadThreads);
+        return send(base + "/status", { method: "POST", body: body }, threadHooks).then(loadThreads);
       });
     }
 
@@ -463,11 +510,16 @@
         if (box.hidden) { box.hidden = false; box.focus(); return; }
         var text = box.value.trim();
         if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
+        var replyBody = text.slice(0, MAX_BODY);
+        var repliesBefore = countReplies(threads, thread.id, replyBody);
         run(node, function () {
           return send(base + "/replies", {
             method: "POST",
-            body: { body: text.slice(0, MAX_BODY), mentions: replyMentions.collect() }
-          }, errBox).then(function () {
+            body: { body: replyBody, mentions: replyMentions.collect() }
+          }, {
+            onWait: threadHooks.onWait,
+            landed: function (list) { return countReplies(list, thread.id, replyBody) > repliesBefore; }
+          }).then(function () {
             box.value = "";
             delete drafts[thread.id];
             replyMentions.reset();
@@ -495,7 +547,10 @@
       button("Delete", "btn-danger", function (node) {
         if (!window.confirm("Delete this comment? This is permanent.")) { return; }
         run(node, function () {
-          return send(base, { method: "DELETE" }, errBox).then(loadThreads);
+          return send(base, { method: "DELETE" }, {
+            onWait: threadHooks.onWait,
+            landed: function (list) { return !list.some(function (t) { return t.id === thread.id; }); }
+          }).then(loadThreads);
         });
       });
     }
@@ -522,7 +577,13 @@
 
   /* --------------------------------------------------------- composer */
 
+  function releaseComposer() {
+    composerSend = null;
+    $("rv-post").disabled = false;
+  }
+
   function openComposer(data) {
+    releaseComposer();
     selection = data;
     $("rv-quote").textContent = data.exact;
     setError($("rv-composer-error"), "");
@@ -532,6 +593,7 @@
   }
 
   function closeComposer() {
+    releaseComposer();
     selection = null;
     passageMentions.reset();
     $("rv-comment").value = "";
@@ -546,8 +608,12 @@
     }
     var text = $("rv-comment").value.trim();
     if (!text) { setError($("rv-composer-error"), "Write something first."); return; }
-    var button = $("rv-post");
-    button.disabled = true;
+    var token = {};
+    function current() { return composerSend === token; }
+    var body = text.slice(0, MAX_BODY);
+    var before = countMyThreads(threads, body);
+    composerSend = token;
+    $("rv-post").disabled = true;
     setError($("rv-composer-error"), "");
     send("/comments", {
       method: "POST",
@@ -556,17 +622,24 @@
         exact: selection.exact,
         prefix: selection.prefix,
         suffix: selection.suffix,
-        body: text.slice(0, MAX_BODY),
+        body: body,
         mentions: passageMentions.collect()
       }
-    }, $("rv-composer-error")).then(function () {
-      closeComposer();
+    }, {
+      onWait: function () { if (current()) { setWaiting($("rv-composer-error")); } },
+      cancelled: function () { return !current(); },
+      landed: function (list) { return countMyThreads(list, body) > before; }
+    }).then(function () {
+      if (current()) { closeComposer(); }
       return loadThreads();
     }).catch(function (err) {
+      if (err.cancelled || !current()) { return; }
       /* The quote and the typed text stay in the composer, so a refused
          write can be corrected and re-sent rather than retyped. */
       setError($("rv-composer-error"), err.message);
-    }).then(function () { button.disabled = false; });
+    }).then(function () {
+      if (current()) { releaseComposer(); }
+    });
   }
 
   function submitDocumentComment() {
@@ -578,10 +651,15 @@
     var button = $("rv-doc-post");
     button.disabled = true;
     setError(errBox, "");
+    var before = countMyThreads(threads, text);
     send("/comments", {
       method: "POST",
       body: { version: headVersion, body: text, mentions: documentMentions.collect() }
-    }, errBox).then(function () {
+    }, {
+      onWait: function () { setWaiting(errBox); },
+      landed: function (list) { return countMyThreads(list, text) > before; }
+    }).then(function () {
+      setError(errBox, "");
       box.value = "";
       documentMentions.reset();
       return loadThreads();
