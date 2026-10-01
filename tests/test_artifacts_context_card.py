@@ -80,3 +80,9 @@ def test_copy_menu_escapes_the_clipping_hero_and_picker_filters_after_a_wide_fet
     assert "position: fixed" in css.split(".pd-split__menu {", 1)[1].split("}", 1)[0]
     assert "getBoundingClientRect" in menu
     assert "limit=25" in links and ".slice(0, 8)" in links
+
+
+def test_copy_menu_flips_above_when_there_is_no_room_and_focuses_without_scrolling():
+    menu = Path("app/web/static/js/artifact_copy_menu.js").read_text(encoding="utf-8")
+    assert "window.innerHeight" in menu
+    assert "preventScroll: true" in menu

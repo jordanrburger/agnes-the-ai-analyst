@@ -22,7 +22,9 @@
 
   function place() {
     var box = document.getElementById("pd-copy-split").getBoundingClientRect();
-    menu.style.top = box.bottom + 4 + "px";
+    var below = box.bottom + 4;
+    var top = below + menu.offsetHeight > window.innerHeight ? box.top - 4 - menu.offsetHeight : below;
+    menu.style.top = Math.max(8, top) + "px";
     menu.style.left = Math.max(8, box.right - menu.offsetWidth) + "px";
   }
 
@@ -31,7 +33,7 @@
     place();
     caret.setAttribute("aria-expanded", "true");
     var first = items()[0];
-    if (first) first.focus();
+    if (first) first.focus({ preventScroll: true });
   }
 
   caret.addEventListener("click", function () {
