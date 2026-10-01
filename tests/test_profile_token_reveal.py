@@ -125,8 +125,7 @@ def test_hide_clears_token_and_command():
 
 def test_cli_command_matches_import_token_signature():
     from cli.commands.auth import auth_app
-    from tests._cli import CliRunner
+    from tests._cli import command_for
 
-    help_text = CliRunner().invoke(auth_app, ["import-token", "--help"]).output
-    assert "--token" in help_text
-    assert "--server" in help_text
+    options = {opt for param in command_for(auth_app).commands["import-token"].params for opt in param.opts}
+    assert {"--token", "--server"} <= options
