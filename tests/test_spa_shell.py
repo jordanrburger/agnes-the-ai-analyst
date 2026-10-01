@@ -759,9 +759,6 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
 
 
 class TestRecipeShellHidesWhatTheApiHides:
-    """The recipe shell answers 404 wherever `GET /api/recipes/{slug}/detail` does,
-    so a slug the caller may not see cannot be told apart from one that is absent."""
-
     @pytest.fixture
     def recipe_shell(self, seeded_app, shell_app: TestClient) -> TestClient:
         route = SpaRoute(path="/catalog/r/{slug}", spa=True, chrome="app", admin=False, entity="recipe_by_slug")
