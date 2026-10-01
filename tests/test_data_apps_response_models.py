@@ -1,14 +1,3 @@
-"""New `response_model`s for the six `/api/data-apps*` routes the `/apps`
-and `/apps/detail/{slug}` SPA pages consume — list, detail, patch, deploy,
-stop, logs — must serialize exactly what the handlers returned before they
-were typed. FastAPI's `response_model` FILTERS the returned dict to its
-declared fields, so a narrower model would silently drop a key from the
-wire response with no error anywhere. This pins the representative rows
-these routes actually build against the new models, keyed on the raw
-serializer output rather than an HTTP call, so it holds regardless of which
-app-state backend is active.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -75,9 +64,7 @@ def test_data_app_detail_out_keeps_drafts_and_visibility():
         **_serialize(row, {"subdomain_base": ""}),
         "owner_email": "owner@example.com",
         "visibility": "shared",
-        "drafts": [
-            {"id": "draft_1", "slug": "my-app--init", "branch": "init", "state": "stopped", "url": "https://x"}
-        ],
+        "drafts": [{"id": "draft_1", "slug": "my-app--init", "branch": "init", "state": "stopped", "url": "https://x"}],
     }
 
     dumped = DataAppDetailOut.model_validate(expected).model_dump(exclude_unset=True)

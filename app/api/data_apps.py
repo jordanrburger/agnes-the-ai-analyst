@@ -1644,7 +1644,7 @@ async def list_data_apps(
         rows = repo.list_linked(source_ref_prefix=f"{source}:" if source is not None else None)
     else:
         rows = repo.list(include_drafts=False)
-    out = []
+    visible: list[tuple[dict, str]] = []
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
@@ -1657,10 +1657,11 @@ async def list_data_apps(
         # branch and as a belt-and-braces check on the SQL-filtered rows).
         if source is not None and not str(r.get("source_ref") or "").startswith(f"{source}:"):
             continue
-        owner = users_repo().get_by_id(r["owner_user_id"])
-        serialized["owner_email"] = (owner or {}).get("email") or r["owner_user_id"]
-        out.append(serialized)
-    return out
+        visible.append((serialized, r["owner_user_id"]))
+    owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
+    for serialized, owner_id in visible:
+        serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
+    return [serialized for serialized, _ in visible]
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
