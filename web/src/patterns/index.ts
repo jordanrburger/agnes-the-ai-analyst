@@ -22,6 +22,7 @@ export {
   type Facet,
   type FacetSelection,
 } from './facets'
+export { FactList, type Fact, type FactListProps } from './FactList'
 export {
   IndexBody,
   type ActionsColumn,
