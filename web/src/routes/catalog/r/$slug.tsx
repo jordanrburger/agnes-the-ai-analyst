@@ -39,7 +39,6 @@ function CatalogRecipeDetailRoute() {
         back: { href: '/catalog?kind=recipes', label: 'All recipes' },
         actions: canChat ? (
           <a
-            className="detail-ask"
             href={`/chat?q=${encodeURIComponent(`Walk me through the ${recipe.title} recipe and adapt it to my data.`)}`}
           >
             Ask Agnes
