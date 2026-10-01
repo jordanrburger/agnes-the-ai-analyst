@@ -216,7 +216,13 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
     padding: 0 .85rem calc(.85rem + env(safe-area-inset-bottom));
     border: 0;
   }
-  .rv[data-mview="comments"] .rv-side { inset: 0; height: 100vh; height: 100dvh; }
+  .rv[data-mview="comments"] .rv-side {
+    left: 0;
+    right: 0;
+    top: var(--rv-vtop, 0px);
+    height: 100vh;
+    height: var(--rv-vh, 100dvh);
+  }
   .rv[data-mview^="composing"] .rv-side {
     left: 0;
     right: 0;

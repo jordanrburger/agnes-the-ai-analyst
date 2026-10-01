@@ -336,3 +336,43 @@ def test_helper_mouseup_selection_is_not_marked_pending():
     assert len(result) == 1
     assert result[0]["exact"] == "brave"
     assert "pending" not in result[0]
+
+
+def test_mobile_comments_view_shows_an_aside_hidden_on_desktop():
+    result = _review(
+        """
+        await settle();
+        nodes['rv-side'].hidden = true;
+        nodes['rv-mcount'].fire('click');
+        console.log(JSON.stringify({ view: view(), hidden: nodes['rv-side'].hidden }));
+        """
+    )
+    assert result == {"view": "comments", "hidden": False}
+
+
+def test_dismissing_an_empty_passage_composer_frees_the_action_for_a_document_comment():
+    result = _review(
+        """
+        await settle();
+        frameSays({ type: 'pub-select', exact: 'Alternatives', pending: true });
+        nodes['rv-maction'].fire('click');
+        frameSays({ type: 'pub-select-clear' });
+        press('Escape');
+        const afterDismiss = label();
+        nodes['rv-maction'].fire('click');
+        console.log(JSON.stringify({ afterDismiss, view: view() }));
+        """
+    )
+    assert result == {"afterDismiss": "Add comment", "view": "composing-document"}
+
+
+def test_reloading_the_frame_drops_a_pending_selection():
+    result = _review(
+        """
+        await settle();
+        frameSays({ type: 'pub-select', exact: 'Alternatives', pending: true });
+        nodes['rv-live-go'].fire('click');
+        console.log(JSON.stringify({ label: label() }));
+        """
+    )
+    assert result == {"label": "Add comment"}

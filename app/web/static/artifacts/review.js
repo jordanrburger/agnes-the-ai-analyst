@@ -416,7 +416,13 @@
     var vv = window.visualViewport;
     if (!vv || !root || !root.style || !root.style.setProperty) { return; }
     root.style.setProperty("--rv-vh", vv.height + "px");
+    root.style.setProperty("--rv-vtop", vv.offsetTop + "px");
     root.style.setProperty("--rv-vbottom", Math.max(0, window.innerHeight - vv.offsetTop - vv.height) + "px");
+    var active = document.activeElement;
+    var side = $("rv-side");
+    if (mview === "comments" && active && active.tagName === "TEXTAREA" && side && side.contains && side.contains(active) && active.scrollIntoView) {
+      active.scrollIntoView({ block: "nearest" });
+    }
   }
 
   function scheduleViewport() {
@@ -449,6 +455,7 @@
     if (root) { root.setAttribute("data-mview", next); }
     var side = $("rv-side");
     var label = overlay ? VIEW_LABELS[next] : VIEW_LABELS.comments;
+    if (side && overlay) { side.hidden = false; }
     if (side) {
       side.setAttribute("role", overlay ? "dialog" : "complementary");
       side.setAttribute("aria-modal", overlay ? "true" : "false");
@@ -461,6 +468,11 @@
 
   function dismissView() {
     if (mview === "reading") { return; }
+    if (mview === "composing-passage" && !$("rv-comment").value.trim()) {
+      releaseComposer();
+      selection = null;
+      show($("rv-composer"), false);
+    }
     setMView("reading");
     var target = openerNode;
     if (!target || target.hidden) { target = $("rv-mcount"); }
@@ -867,6 +879,7 @@
     }
     var composer = $("rv-composer");
     if (composer && !composer.hidden) { return false; }
+    if (pendingSelection) { return false; }
     return true;
   }
 
@@ -877,6 +890,8 @@
       docScrollY = null;
       docLoadedAt = Date.now();
     }
+    pendingSelection = null;
+    updateBar();
     show($("rv-live"), false);
   }
 
