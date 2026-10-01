@@ -5398,8 +5398,8 @@ metered server-side.
 - /api/knowledge/artifacts/{corpus_id}/download — streams the per-collection
   `knowledge.duckdb` artifact (chunks + embeddings) built by the K3 local
   packaging pass; listed in the sync manifest's `knowledge_artifacts` array
-  and fetched by `agnes pull`. ETag/304 support. RBAC = collection grants via
-  `require_resource_access`: ungranted analyst on a known collection → 403;
+  and fetched by `agnes pull`. ETag/304 support. RBAC = collection grants or
+  ownership via `require_collection_access`: an analyst with neither on a known collection → 403;
   unknown corpus or a not-yet-built artifact → 404. REST-only (no CLI/MCP
   analogue — mirrors `/api/data/{table_id}/download`).
 - /api/knowledge/digests — the maintained digests THIS caller can read:
