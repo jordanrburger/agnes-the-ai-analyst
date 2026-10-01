@@ -1057,8 +1057,10 @@ proxy and use an `https://` endpoint instead.
 
 #### Configure it
 
-Settings go in `config/instance.yaml` (created in Phase 1). Artifacts is not
-one of the sections that is inert there. Only some keys are editable later in
+Settings go in `config/instance.yaml` (created in Phase 1). On the role-split
+chain (`docker-compose.mtier.yml`) the role services mount
+`config/instance.mtier.yaml` in its place, so put the section there instead.
+Artifacts is not one of the sections that is inert there. Only some keys are editable later in
 `/admin/server-config`: `code_review.model`, `status_bars.*`,
 `expiry_reminders.*`, `usage_telemetry.*`, `chat.*`, `download_mode` and
 `object_store.endpoint_url` / `region`. `enabled`, `host`, `backend`, `bucket`,
@@ -1213,7 +1215,9 @@ starts it on ports 80 and 443. On the role-split chain
 (`docker-compose.mtier.yml`), naming `app` starts its `standalone`-profiled
 service beside the role services, so run
 `docker compose up -d --force-recreate api1 api2 gateway worker caddy-mtier`
-instead and read the boot logs of those services rather than `app`'s.
+instead and read the boot logs of those services rather than `app`'s; they
+pick up the edit only if it is in `config/instance.mtier.yaml` (see
+*Configure it*).
 `artifacts_misconfigured` in the boot log names the missing piece. The
 `artifacts_store` check of `/api/health/detailed` is `ok` when a
 trial listing of the store succeeds and a **warning** otherwise (bad
