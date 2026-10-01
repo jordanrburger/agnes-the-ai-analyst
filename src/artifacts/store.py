@@ -67,6 +67,21 @@ def _s3_build(settings: dict, credentials: ArtifactsStoreCredentials) -> ObjectS
     )
 
 
+_GCS_IGNORED_WARNED: set[str] = set()
+
+
+def _gcs_validate(settings: dict) -> None:
+    if not settings.get("bucket"):
+        raise ArtifactsStoreUnavailable("artifacts.object_store.bucket is not configured")
+    ignored = sorted(name for name in ("endpoint_url", "region") if settings.get(name))
+    if ignored and "gcs" not in _GCS_IGNORED_WARNED:
+        _GCS_IGNORED_WARNED.add("gcs")
+        logger.warning(
+            "artifacts.object_store.%s ignored under backend 'gcs'; remove it from instance.yaml",
+            ", ".join(ignored),
+        )
+
+
 def _gcs_resolve_credentials(settings: dict) -> ArtifactsStoreCredentials:
     from app.instance_config import ArtifactsStoreCredentials
 
@@ -115,7 +130,7 @@ def _local_build(settings: dict, credentials: ArtifactsStoreCredentials) -> Obje
 
 BACKENDS: dict[str, StoreBackend] = {
     "s3": StoreBackend(validate=_s3_validate, resolve_credentials=_s3_resolve_credentials, build=_s3_build),
-    "gcs": StoreBackend(validate=_s3_validate, resolve_credentials=_gcs_resolve_credentials, build=_gcs_build),
+    "gcs": StoreBackend(validate=_gcs_validate, resolve_credentials=_gcs_resolve_credentials, build=_gcs_build),
     "local": StoreBackend(validate=_local_validate, resolve_credentials=_local_resolve_credentials, build=_local_build),
 }
 

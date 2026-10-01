@@ -14,3 +14,6 @@
   age was unknown (`skipped_unknown_age` in the `artifact.gc` summary). An
   unknown backend in `artifacts.object_store.backend` now refuses to boot with
   a clear message.
+- **The artifacts reconcile job removes abandoned partial uploads** (hidden
+  `.part` files left by a crash) from a local-disk store once they are older
+  than the grace period (at least an hour).

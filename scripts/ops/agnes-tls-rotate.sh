@@ -117,6 +117,65 @@ refetch() {
 
 # Private key handling.
 #
+desired_sans() {
+  local cn="$1" seen=" $1 " extra
+  printf '%s\n' "$cn"
+  for extra in "${AGNES_ARTIFACTS_HOST:-}" "${DOMAIN_ALIAS:-}"; do
+    case "$extra" in
+      ""|127.0.0.1:*|localhost:*|*:*) continue ;;
+    esac
+    case "$seen" in *" $extra "*) continue ;; esac
+    seen="${seen}${extra} "
+    printf '%s\n' "$extra"
+  done
+}
+
+san_ext_value() {
+  local out="" name
+  while IFS= read -r name; do
+    out="${out:+$out,}DNS:$name"
+  done < <(desired_sans "$1")
+  printf '%s' "$out"
+}
+
+write_csr_conf() {
+  local cn="$1" conf="$2" index=1 name
+  cat > "$conf" <<CFG
+[ req ]
+prompt             = no
+distinguished_name = req_distinguished_name
+req_extensions     = ext
+
+[ req_distinguished_name ]
+CN = $cn
+
+[ ext ]
+keyUsage         = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName   = @subject_alt_names
+
+[ subject_alt_names ]
+CFG
+  while IFS= read -r name; do
+    echo "DNS.${index} = ${name}" >> "$conf"
+    index=$((index + 1))
+  done < <(desired_sans "$cn")
+}
+
+covers_sans() {
+  local kind="$1" file="$2" cn="$3" present name
+  [ -s "$file" ] || return 1
+  if [ "$kind" = csr ]; then
+    present=$(openssl req -in "$file" -noout -text 2>/dev/null) || return 1
+  else
+    present=$(openssl x509 -in "$file" -noout -text 2>/dev/null) || return 1
+  fi
+  present=$(printf '%s\n' "$present" | tr ',' '\n' | sed -n 's/^ *DNS://p')
+  while IFS= read -r name; do
+    printf '%s\n' "$present" | grep -Fxq -- "$name" || return 1
+  done < <(desired_sans "$cn")
+}
+
 # Three modes (decided per-VM in the infra repo's local.vm_tls):
 #
 #   1. TLS_PRIVKEY_URL set (sm://, gs://, https://, file://) — fetch it
@@ -154,33 +213,7 @@ elif [ ! -s "$CERT_DIR/privkey.pem" ]; then
   SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
   echo "$(date -Is) no privkey — generating RSA-2048 key + CSR (subject: $SUBJECT)"
   CSR_CONF=$(mktemp)
-  EXTRA_SANS=""
-  SAN_INDEX=2
-  for extra in "${AGNES_ARTIFACTS_HOST:-}" "${DOMAIN_ALIAS:-}"; do
-    case "$extra" in
-      ""|"$CN"|127.0.0.1:*|localhost:*|*:*) continue ;;
-    esac
-    EXTRA_SANS="${EXTRA_SANS}DNS.${SAN_INDEX} = ${extra}"$'\n'
-    SAN_INDEX=$((SAN_INDEX + 1))
-  done
-  cat > "$CSR_CONF" <<CFG
-[ req ]
-prompt             = no
-distinguished_name = req_distinguished_name
-req_extensions     = ext
-
-[ req_distinguished_name ]
-CN = $CN
-
-[ ext ]
-keyUsage         = digitalSignature, keyEncipherment
-extendedKeyUsage = serverAuth
-subjectAltName   = @subject_alt_names
-
-[ subject_alt_names ]
-DNS.1 = $CN
-${EXTRA_SANS}
-CFG
+  write_csr_conf "$CN" "$CSR_CONF"
   umask 077
   openssl req -newkey rsa:2048 \
     -keyout "$CERT_DIR/privkey.pem" \
@@ -192,6 +225,23 @@ CFG
   rm -f "$CSR_CONF"
   echo "$(date -Is) privkey.pem + cert.csr written to $CERT_DIR"
   echo "$(date -Is) ACTION: send $CERT_DIR/cert.csr to your certificate authority for signing — the CSR is public and safe to transit; the key never leaves this VM."
+fi
+
+if [ -s "$CERT_DIR/privkey.pem" ] && [ -s "$CERT_DIR/fullchain.pem" ]; then
+  CN="${DOMAIN:-localhost}"
+  if ! covers_sans cert "$CERT_DIR/fullchain.pem" "$CN" && ! covers_sans csr "$CERT_DIR/cert.csr" "$CN"; then
+    SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
+    CSR_CONF=$(mktemp)
+    write_csr_conf "$CN" "$CSR_CONF"
+    openssl req -new -key "$CERT_DIR/privkey.pem" \
+      -out "$CERT_DIR/cert.csr" \
+      -subj "$SUBJECT" \
+      -config "$CSR_CONF" -extensions ext 2>/dev/null
+    chmod 644 "$CERT_DIR/cert.csr"
+    rm -f "$CSR_CONF"
+    echo "$(date -Is) current fullchain.pem does not cover every configured host — regenerated $CERT_DIR/cert.csr from the existing key (SANs: $(san_ext_value "$CN"))"
+    echo "$(date -Is) ACTION: submit $CERT_DIR/cert.csr to your certificate authority, then publish the signed fullchain at TLS_FULLCHAIN_URL — the next rotate tick installs it; the key was not replaced."
+  fi
 fi
 
 # Real cert fetch. On failure, fall back to self-signed IFF no
@@ -213,7 +263,7 @@ if ! refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert; then
     openssl req -x509 -new -key "$CERT_DIR/privkey.pem" \
       -out "$CERT_DIR/fullchain.pem" -days 30 \
       -subj "$SUBJECT" \
-      -addext "subjectAltName=DNS:$CN" \
+      -addext "subjectAltName=$(san_ext_value "$CN")" \
       -addext "basicConstraints=critical,CA:FALSE" \
       -addext "keyUsage=digitalSignature,keyEncipherment" \
       -addext "extendedKeyUsage=serverAuth" 2>/dev/null

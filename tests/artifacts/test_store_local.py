@@ -157,3 +157,23 @@ def test_local_config_reads_the_root_per_call(tmp_path, monkeypatch):
     assert ic.artifacts_object_store_config()["root"] == "/srv/a"
     values[("artifacts", "object_store", "root")] = "/srv/b"
     assert ic.artifacts_object_store_config()["root"] == "/srv/b"
+
+
+def test_sweep_stale_parts_removes_only_old_hidden_part_files(tmp_path):
+    import os
+    import time
+
+    store = LocalDiskObjectStore(tmp_path / "s", prefix="p")
+    store.put_bytes("artifacts/a/v1/index.html", b"x", "m")
+    directory = store.root / "p" / "artifacts" / "a" / "v1"
+    stale = directory / ".index.html.deadbeef.part"
+    fresh = directory / ".index.html.cafef00d.part"
+    stale.write_bytes(b"half")
+    fresh.write_bytes(b"half")
+    past = time.time() - 10_000
+    os.utime(stale, (past, past))
+
+    assert store.sweep_stale_parts(3600) == 1
+    assert not stale.exists()
+    assert fresh.exists()
+    assert store.get_bytes("artifacts/a/v1/index.html") == b"x"
