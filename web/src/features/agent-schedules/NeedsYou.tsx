@@ -1,4 +1,7 @@
+import { Button } from '@keboola/design'
 import { useState } from 'react'
+import { RowActions, type RowAction } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
 import type { ScheduleRow } from './types'
 
 const VISIBLE_LIMIT = 5
@@ -27,67 +30,35 @@ function sortByRecency(rows: ScheduleRow[]): ScheduleRow[] {
   })
 }
 
-function FixAction({
-  schedule,
-  isAdmin,
-  onRetry,
-  onOpenRuns,
-}: {
-  schedule: ScheduleRow
-  isAdmin: boolean
-  onRetry: (schedule: ScheduleRow) => void
-  onOpenRuns: (schedule: ScheduleRow) => void
-}) {
+const editPromptHref = (s: ScheduleRow) =>
+  `/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}&focus=prompt`
+
+function fixActions(
+  schedule: ScheduleRow,
+  isAdmin: boolean,
+  onRetry: (schedule: ScheduleRow) => void,
+  onOpenRuns: (schedule: ScheduleRow) => void,
+): RowAction[] {
   const fix = schedule.attention_summary?.fix
-  if (!fix) return null
+  if (!fix) return []
   if (fix.kind === 'conversation') {
-    return (
-      <>
-        {fix.href ? (
-          <a className="icon-btn" href={fix.href}>
-            Answer in chat
-          </a>
-        ) : null}
-        {schedule.agent_slug ? (
-          <a
-            className="icon-btn"
-            href={`/agents?open=${encodeURIComponent(schedule.agent_id)}&section=schedules&schedule=${encodeURIComponent(schedule.id)}&focus=prompt`}
-          >
-            Edit the prompt
-          </a>
-        ) : null}
-      </>
-    )
-  }
-  if (fix.kind === 'agent') {
-    return (
-      <button className="icon-btn" onClick={() => onOpenRuns(schedule)}>
-        See runs
-      </button>
-    )
-  }
-  if (fix.kind === 'retry') {
-    return (
-      <button className="icon-btn" onClick={() => onRetry(schedule)}>
-        Try again
-      </button>
-    )
-  }
-  if (fix.kind === 'admin') {
-    if (isAdmin) {
-      return (
-        <a className="icon-btn" href="/admin/server-config#cfg-s-chat">
-          {fix.label}
-        </a>
-      )
+    const actions: RowAction[] = []
+    if (fix.href) actions.push({ label: 'Answer in chat', href: fix.href })
+    if (schedule.agent_slug) {
+      actions.push({ label: 'Edit the prompt', href: editPromptHref(schedule) })
     }
-    return <span className="muted">Needs an admin</span>
+    return actions
   }
-  return fix.href ? (
-    <a className="icon-btn" href={fix.href}>
-      {fix.label}
-    </a>
-  ) : null
+  if (fix.kind === 'agent') return [{ label: 'See runs', onClick: () => onOpenRuns(schedule) }]
+  if (fix.kind === 'retry') return [{ label: 'Try again', onClick: () => onRetry(schedule) }]
+  if (fix.kind === 'admin') {
+    return isAdmin ? [{ label: fix.label, href: '/admin/server-config#cfg-s-chat' }] : []
+  }
+  return fix.href ? [{ label: fix.label, href: fix.href }] : []
+}
+
+function needsAnAdmin(schedule: ScheduleRow, isAdmin: boolean): boolean {
+  return schedule.attention_summary?.fix?.kind === 'admin' && !isAdmin
 }
 
 export function NeedsYou({
@@ -105,39 +76,54 @@ export function NeedsYou({
   const overflow = attention.length - visible.length
 
   return (
-    <div className="act-needs" id="act-needs">
-      <div className="act-needs__head">
-        <span>
-          {attention.length} schedule{attention.length === 1 ? '' : 's'} need you
-        </span>
-        <button type="button" data-needs-dismiss-all onClick={onDismissAll}>
+    <SectionCard
+      id="act-needs"
+      title={`${attention.length} schedule${attention.length === 1 ? '' : 's'} need you`}
+      actions={
+        <Button
+          type="button"
+          size="small"
+          variant="outline"
+          data-needs-dismiss-all
+          onClick={onDismissAll}
+        >
           Dismiss all
-        </button>
-      </div>
-      <ul className="act-needs__list">
+        </Button>
+      }
+    >
+      <ul>
         {visible.map((s) => (
           <li key={s.id}>
-            <button type="button" data-needs-open onClick={() => onOpenRuns(s)}>
+            <Button type="button" variant="inline" data-needs-open onClick={() => onOpenRuns(s)}>
               {s.name}
-            </button>
-            <span className="act-needs__agent">{s.agent_name || s.agent_slug}</span>
-            {!s.enabled ? <span className="act-needs__tag">Paused</span> : null}
-            {s.agent_is_draft ? <span className="act-needs__tag">Draft agent</span> : null}
-            <div className="act-needs__what">{s.attention_summary?.last_message}</div>
-            <div className="act-needs__fix" data-needs-fix>
-              <FixAction schedule={s} isAdmin={isAdmin} onRetry={onRetry} onOpenRuns={onOpenRuns} />
-              <button type="button" data-needs-dismiss={s.id} onClick={() => onDismiss(s)}>
-                Dismiss
-              </button>
+            </Button>
+            <span>{s.agent_name || s.agent_slug}</span>
+            {!s.enabled ? <span>Paused</span> : null}
+            {s.agent_is_draft ? <span>Draft agent</span> : null}
+            <div>{s.attention_summary?.last_message}</div>
+            <div data-needs-fix>
+              {needsAnAdmin(s, isAdmin) ? <span>Needs an admin</span> : null}
+              <RowActions
+                actions={[
+                  ...fixActions(s, isAdmin, onRetry, onOpenRuns),
+                  { label: 'Dismiss', onClick: () => onDismiss(s) },
+                ]}
+              />
             </div>
           </li>
         ))}
       </ul>
       {overflow > 0 ? (
-        <button type="button" data-needs-overflow onClick={() => setShowAll(true)}>
+        <Button
+          type="button"
+          size="small"
+          variant="inline"
+          data-needs-overflow
+          onClick={() => setShowAll(true)}
+        >
           Show {overflow} more
-        </button>
+        </Button>
       ) : null}
-    </div>
+    </SectionCard>
   )
 }

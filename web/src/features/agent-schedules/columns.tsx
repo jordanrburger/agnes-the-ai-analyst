@@ -1,4 +1,4 @@
-import type { Column } from '../../patterns'
+import { RowActions, type Column, type RowAction } from '../../patterns'
 import type { ScheduleRow } from './types'
 
 export function matchesFilter(s: ScheduleRow, filter: string): boolean {
@@ -127,46 +127,36 @@ export function scheduleRowActions(
 ) {
   const disabled = !s.agent_slug
   const title = disabled ? NO_AGENT_TITLE : undefined
-  return (
-    <div className="row-actions" data-row-actions>
-      {runsAvailable ? (
-        <button
-          className="icon-btn"
-          title={title}
-          disabled={disabled || writing.includes('run:' + s.id)}
-          onClick={() => onRunNow(s)}
-        >
-          Run now
-        </button>
-      ) : null}
-      <button
-        className="icon-btn"
-        title={title}
-        disabled={disabled || writing.includes('pause:' + s.id)}
-        onClick={() => onTogglePause(s)}
-      >
-        {s.enabled ? 'Pause' : 'Resume'}
-      </button>
-      {s.agent_slug ? (
-        <a
-          className="icon-btn primary"
-          href={`/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}`}
-        >
-          Edit
-        </a>
-      ) : (
-        <span className="icon-btn primary" aria-disabled="true" title={title}>
-          Edit
-        </span>
-      )}
-      <button
-        className="icon-btn danger"
-        title={title}
-        disabled={disabled || writing.includes('delete:' + s.id)}
-        onClick={() => onDelete(s)}
-      >
-        Delete
-      </button>
-    </div>
+  const actions: RowAction[] = []
+  if (runsAvailable) {
+    actions.push({
+      label: 'Run now',
+      title,
+      disabled: disabled || writing.includes('run:' + s.id),
+      onClick: () => onRunNow(s),
+    })
+  }
+  actions.push(
+    {
+      label: s.enabled ? 'Pause' : 'Resume',
+      title,
+      disabled: disabled || writing.includes('pause:' + s.id),
+      onClick: () => onTogglePause(s),
+    },
+    {
+      label: 'Edit',
+      tone: 'primary',
+      title,
+      disabled,
+      href: `/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}`,
+    },
+    {
+      label: 'Delete',
+      tone: 'danger',
+      title,
+      disabled: disabled || writing.includes('delete:' + s.id),
+      onClick: () => onDelete(s),
+    },
   )
+  return <RowActions actions={actions} />
 }
