@@ -996,20 +996,29 @@ def policied_from_sql(relation: PoliciedRelation, *, table_name: str, source_sql
         raise ValueError("policied_from_sql() called on a non-policied relation -- use source_sql directly instead")
 
     body = relation.relation_sql
-    cte_names = [table_name]
-    if relation.view_name and relation.view_name.lower() != table_name.lower():
-        cte_names.append(relation.view_name)
-    source_cte = ", ".join(f"{quote_ident(n)} AS (SELECT * FROM {source_sql})" for n in cte_names)
-
     try:
         with_node = _leading_with_node(sqlglot.parse_one(body, read="duckdb"))
     except Exception:
         with_node = None
 
+    authored_ctes = (
+        {(cte.alias_or_name or "").lower() for cte in with_node.expressions if isinstance(cte, exp.CTE)}
+        if with_node is not None
+        else set()
+    )
+    cte_names = [table_name]
+    if relation.view_name and relation.view_name.lower() != table_name.lower():
+        cte_names.append(relation.view_name)
+    source_ctes = [
+        f"{quote_ident(n)} AS (SELECT * FROM {source_sql})" for n in cte_names if n.lower() not in authored_ctes
+    ]
+    source_cte = ", ".join(source_ctes)
+
     if with_node is None:
-        # The common case: a plain SELECT. Byte-identical to what this
-        # function has always produced.
         return f"(WITH {source_cte} {relation.relation_sql})"
+
+    if not source_ctes:
+        return f"({body})"
 
     is_recursive = bool(with_node.args.get("recursive"))
     skip_tokens = 2 if is_recursive else 1

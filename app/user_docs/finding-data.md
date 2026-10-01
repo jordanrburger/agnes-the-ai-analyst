@@ -94,6 +94,10 @@ If there is nothing to show, the section says so, and why when it can: the file 
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
+### Spreadsheets and CSV files as tables
+
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
+
 ## When a table is missing
 
 If you can't find the data you expected, work through these steps:

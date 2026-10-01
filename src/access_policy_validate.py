@@ -373,6 +373,13 @@ def _reject_bad_table_references(
     allowed = {table_name.lower()} | {n.lower() for n in mapping_table_names}
     if view_name:
         allowed.add(view_name.lower())
+    own_names = {table_name.lower()} | ({view_name.lower()} if view_name else set())
+    for cte_name in sorted(cte_names & own_names):
+        raise PolicyValidationError(
+            "policy_cte_shadows_table",
+            f"policy defines a CTE named {cte_name!r}, which is the name of this table; "
+            "rename the CTE so the table's own name still resolves to the table",
+        )
     for table in statement.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             # A $variable in table position (`FROM $t`) has no static name

@@ -218,3 +218,150 @@ def test_semantic_binder_resolves_a_collection_table_to_its_view_name(collection
     assert binder is not None
     bucket = collection_env["corpus_id"]
     assert binder(f"{bucket}.{collection_env['table_id']}") == collection_env["table_id"]
+
+
+def _policy_body(env, by: str) -> str:
+    target = "sales" if by == "name" else env["table_id"]
+    return f"SELECT * EXCLUDE (secret) FROM {target} WHERE list_contains($user_groups, unit)"
+
+
+def _register_other_source_sales(env, mock_extract_factory):
+    from src.db import get_system_db
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories.table_registry import TableRegistryRepository
+
+    mock_extract_factory(
+        "keboola",
+        [{"name": "sales", "data": [{"id": "99", "unit": "TeamA", "secret": "x", "amount": "1"}]}],
+    )
+    conn = get_system_db()
+    try:
+        TableRegistryRepository(conn).register(
+            id="tbl_sales_keboola", name="sales", source_type="keboola", query_mode="local"
+        )
+    finally:
+        conn.close()
+    SyncOrchestrator(analytics_db_path=env["env"]["analytics_db"]).rebuild()
+
+
+@pytest.mark.parametrize("other_source", [False, True])
+@pytest.mark.parametrize("by", ["name", "view"])
+def test_single_persona_preview_of_collection_table(
+    collection_env, mock_extract_factory, monkeypatch, by, other_source
+):
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    if other_source:
+        _register_other_source_sales(collection_env, mock_extract_factory)
+    r = collection_env["client"].post(
+        f"/api/admin/registry/{collection_env['table_id']}/policy/preview",
+        json={"sql": _policy_body(collection_env, by), "as_groups": ["TeamA"]},
+        headers=_auth(collection_env["admin_token"]),
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["rows_total"] == 3
+    assert body["rows_visible"] == 2
+    assert "secret" not in body["columns"]
+
+
+@pytest.mark.parametrize("other_source", [False, True])
+@pytest.mark.parametrize("by", ["name", "view"])
+def test_all_groups_preview_of_collection_table(collection_env, mock_extract_factory, monkeypatch, by, other_source):
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    if other_source:
+        _register_other_source_sales(collection_env, mock_extract_factory)
+    r = collection_env["client"].post(
+        f"/api/admin/registry/{collection_env['table_id']}/policy/preview-groups",
+        json={"sql": _policy_body(collection_env, by)},
+        headers=_auth(collection_env["admin_token"]),
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["rows_total"] == 3
+    by_group = {g["group"]: g for g in body["groups"]}
+    assert by_group["TeamA"]["error"] is None
+    assert by_group["TeamA"]["rows_visible"] == 2
+
+
+@pytest.mark.parametrize("other_source", [False, True])
+@pytest.mark.parametrize("by", ["name", "view"])
+def test_matrix_preview_of_collection_table(collection_env, mock_extract_factory, monkeypatch, by, other_source):
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    if other_source:
+        _register_other_source_sales(collection_env, mock_extract_factory)
+    r = collection_env["client"].post(
+        f"/api/admin/registry/{collection_env['table_id']}/policy/preview-matrix",
+        json={"sql": _policy_body(collection_env, by), "personas": "policy_groups"},
+        headers=_auth(collection_env["admin_token"]),
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["rows_total"] == 3
+    assert body["personas"]
+
+
+def _relation(body: str):
+    from src.access_policy import PoliciedRelation
+
+    return PoliciedRelation(
+        relation_sql=body,
+        params={},
+        policied=True,
+        table_id="coll_t",
+        name="sales",
+        view_name="coll_t",
+    )
+
+
+@pytest.mark.parametrize("alias", ["sales", "coll_t"])
+def test_wrapper_does_not_redefine_a_cte_the_body_already_defines(alias):
+    import duckdb
+
+    from src.access_policy import policied_from_sql
+
+    body = f'WITH "{alias}" AS (SELECT 1 AS a) SELECT * FROM "{alias}"'
+    wrapped = policied_from_sql(_relation(body), table_name="sales", source_sql='"coll_t"')
+    assert wrapped.count(f'"{alias}" AS') == 1
+    conn = duckdb.connect()
+    conn.execute("CREATE TABLE coll_t AS SELECT 5 AS a")
+    assert conn.execute(f"SELECT * FROM {wrapped}").fetchall() == [(1,)]
+
+
+def test_wrapper_skips_every_injected_cte_when_the_body_defines_both():
+    import duckdb
+
+    from src.access_policy import policied_from_sql
+
+    body = 'WITH "sales" AS (SELECT 1 AS a), "coll_t" AS (SELECT 2 AS a) SELECT * FROM sales'
+    wrapped = policied_from_sql(_relation(body), table_name="sales", source_sql='"coll_t"')
+    conn = duckdb.connect()
+    assert conn.execute(f"SELECT * FROM {wrapped}").fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("alias", ["sales", "coll_t"])
+def test_validation_refuses_a_cte_named_like_the_table(alias):
+    from src.access_policy_validate import PolicyValidationError, validate_policy_sql
+
+    with pytest.raises(PolicyValidationError) as exc:
+        validate_policy_sql(
+            f"WITH {alias} AS (SELECT * FROM coll_t) SELECT * FROM {alias}",
+            table_id="coll_t",
+            table_name="sales",
+            mapping_table_names=set(),
+            for_remote=False,
+            view_name="coll_t",
+        )
+    assert exc.value.reason == "policy_cte_shadows_table"
+
+
+def test_validation_still_accepts_an_unrelated_cte():
+    from src.access_policy_validate import validate_policy_sql
+
+    validate_policy_sql(
+        "WITH recent AS (SELECT * FROM sales) SELECT * FROM recent",
+        table_id="coll_t",
+        table_name="sales",
+        mapping_table_names=set(),
+        for_remote=False,
+        view_name="coll_t",
+    )
