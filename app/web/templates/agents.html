@@ -3954,6 +3954,8 @@
   }
 
   var CREATE_PENDING_KEY = 'agnes.agents.pendingCreate';
+  var CREATE_ANSWERED_KEY = 'agnes.agents.answeredCreates';
+  var CREATE_ANSWERED_KEEP = 50;
 
   function draftSlug() {
     var words = new Uint32Array(2);
@@ -3974,6 +3976,26 @@
       return null;
     } catch (_) { return null; }
   }
+  function readAnsweredCreates() {
+    try {
+      var answered = JSON.parse(localStorage.getItem(CREATE_ANSWERED_KEY) || '{}');
+      return answered && typeof answered === 'object' && !Array.isArray(answered) ? answered : {};
+    } catch (_) { return {}; }
+  }
+  function markCreateAnswered(slug) {
+    try {
+      var answered = readAnsweredCreates();
+      answered[slug] = Date.now();
+      Object.keys(answered)
+        .sort(function (a, b) { return answered[b] - answered[a]; })
+        .slice(CREATE_ANSWERED_KEEP)
+        .forEach(function (old) { delete answered[old]; });
+      localStorage.setItem(CREATE_ANSWERED_KEY, JSON.stringify(answered));
+    } catch (_) {}
+  }
+  function isCreateAnswered(slug) {
+    return Object.prototype.hasOwnProperty.call(readAnsweredCreates(), slug);
+  }
   function orphanedDrafts(rows, pending) {
     return rows.filter(function (a) {
       return !!a.mine && a.status === 'draft' && a.slug === pending.slug && a.created_at === a.updated_at;
@@ -3982,6 +4004,10 @@
   function discardAbandonedCreate() {
     var pending = readCreatePending();
     if (!pending) return Promise.resolve();
+    if (isCreateAnswered(pending.slug)) {
+      clearCreatePending();
+      return Promise.resolve();
+    }
     return Promise.all(orphanedDrafts(agents, pending).map(function (a) {
       return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { method: 'DELETE', credentials: 'same-origin' })
         .then(function (r) {
@@ -4027,6 +4053,7 @@
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     }).then(function (r) {
+      markCreateAnswered(payload.slug);
       if (!r.ok) {
         clearCreatePending();
         // Say WHY: the server's `detail` (a quota, a missing grant, an

@@ -74,28 +74,48 @@ def _node(script: str) -> dict:
     return json.loads(out.stdout)
 
 
-def _sweep(markup: str, rows: list[dict], pending: dict | None, delete_status: int = 200) -> dict:
-    constants = re.search(r"  var CREATE_PENDING_KEY = [^;]+;", markup).group(0)
-    functions = "".join(
-        _function_source(markup, name)
-        for name in (
-            "markCreatePending",
-            "clearCreatePending",
-            "readCreatePending",
-            "orphanedDrafts",
-            "discardAbandonedCreate",
-        )
-    )
-    script = (
-        "const store = new Map();\n"
-        "const sessionStorage = {\n"
-        "  getItem: (k) => (store.has(k) ? store.get(k) : null),\n"
-        "  setItem: (k, v) => store.set(k, String(v)),\n"
-        "  removeItem: (k) => store.delete(k),\n"
+_STORAGE_FUNCTIONS = (
+    "markCreatePending",
+    "clearCreatePending",
+    "readCreatePending",
+    "readAnsweredCreates",
+    "markCreateAnswered",
+    "isCreateAnswered",
+    "orphanedDrafts",
+    "discardAbandonedCreate",
+)
+
+
+def _storage_stub(name: str) -> str:
+    return (
+        f"const {name}Store = new Map();\n"
+        f"const {name} = {{\n"
+        f"  getItem: (k) => ({name}Store.has(k) ? {name}Store.get(k) : null),\n"
+        f"  setItem: (k, v) => {name}Store.set(k, String(v)),\n"
+        f"  removeItem: (k) => {name}Store.delete(k),\n"
         "};\n"
-        "const deleted = [];\n"
-        f"const fetch = (url, opts) => {{ deleted.push([opts.method, url]); return Promise.resolve({{ ok: {delete_status} < 400, status: {delete_status} }}); }};\n"
-        f"let agents = {json.dumps(rows)};\n"
+    )
+
+
+def _constants(markup: str, *names: str) -> str:
+    return "".join(re.search(rf"  var {name} = [^;]+;\n", markup).group(0) for name in names)
+
+
+def _sweep(
+    markup: str,
+    rows: list[dict],
+    pending: dict | None,
+    delete_status: int = 200,
+    answered: tuple[str, ...] = (),
+) -> dict:
+    constants = _constants(markup, "CREATE_PENDING_KEY", "CREATE_ANSWERED_KEY", "CREATE_ANSWERED_KEEP")
+    functions = "".join(_function_source(markup, name) for name in _STORAGE_FUNCTIONS)
+    script = (
+        _storage_stub("sessionStorage")
+        + _storage_stub("localStorage")
+        + "const deleted = [];\n"
+        + f"const fetch = (url, opts) => {{ deleted.push([opts.method, url]); return Promise.resolve({{ ok: {delete_status} < 400, status: {delete_status} }}); }};\n"
+        + f"let agents = {json.dumps(rows)};\n"
         + constants
         + functions
         + (
@@ -103,9 +123,10 @@ def _sweep(markup: str, rows: list[dict], pending: dict | None, delete_status: i
             if pending is not None
             else ""
         )
+        + "".join(f"markCreateAnswered({json.dumps(slug)});\n" for slug in answered)
         + "discardAbandonedCreate().then(() => {\n"
-        "  process.stdout.write(JSON.stringify({ deleted, remaining: agents.map((a) => a.id), marker: sessionStorage.getItem(CREATE_PENDING_KEY) }));\n"
-        "});\n"
+        + "  process.stdout.write(JSON.stringify({ deleted, remaining: agents.map((a) => a.id), marker: sessionStorage.getItem(CREATE_PENDING_KEY) }));\n"
+        + "});\n"
     )
     return _node(script)
 
@@ -176,6 +197,29 @@ def test_an_already_gone_orphan_clears_the_marker(markup):
     assert result["marker"] is None
 
 
+def test_a_create_another_copy_of_this_tab_saw_answered_is_left_alone(markup):
+    row = _row("open-in-other-tab", slug=PENDING["slug"])
+    result = _sweep(markup, [row], PENDING, answered=(PENDING["slug"],))
+    assert result["deleted"] == []
+    assert result["remaining"] == ["open-in-other-tab"]
+    assert result["marker"] is None
+
+
+def test_the_answered_record_keeps_only_the_most_recent_creates(markup):
+    script = (
+        _storage_stub("localStorage")
+        + "let tick = 0; Date.now = () => ++tick;\n"
+        + _constants(markup, "CREATE_ANSWERED_KEY", "CREATE_ANSWERED_KEEP")
+        + _function_source(markup, "readAnsweredCreates")
+        + _function_source(markup, "markCreateAnswered")
+        + _function_source(markup, "isCreateAnswered")
+        + "for (let i = 0; i < 60; i++) markCreateAnswered('untitled-' + i);\n"
+        + "process.stdout.write(JSON.stringify({ count: Object.keys(readAnsweredCreates()).length,"
+        + " oldest: isCreateAnswered('untitled-0'), newest: isCreateAnswered('untitled-59') }));"
+    )
+    assert _node(script) == {"count": 50, "oldest": False, "newest": True}
+
+
 def test_a_marker_without_a_slug_is_dropped_rather_than_matched(markup):
     result = _sweep(markup, [_row("row")], {"startedAt": 5_000_000})
     assert result["deleted"] == []
@@ -206,12 +250,15 @@ def test_the_pending_create_carries_the_slug_the_post_sends(markup):
         < body.index("markCreatePending(payload.slug);")
         < body.index("fetch('/api/v1/agents'")
     )
+    answered_at = body.index("markCreateAnswered(payload.slug);")
+    assert body.index("fetch('/api/v1/agents'") < answered_at < body.index("if (!r.ok) {")
     refused = body.split("if (!r.ok) {", 1)[1].split("throw new Error(why)", 1)[0]
     assert "clearCreatePending();" in refused
     opened = body.split("openBuilder(created.id, { isNew: true });", 1)[1].split("})", 1)[0]
     assert "clearCreatePending();" in opened
     network_failure = body.split(".catch(function (err) {", 1)[1]
     assert "clearCreatePending" not in network_failure, "a request cut off by the unload must stay recorded"
+    assert "markCreateAnswered" not in network_failure
 
 
 def test_the_list_load_sweeps_the_abandoned_create_before_rendering(markup):
