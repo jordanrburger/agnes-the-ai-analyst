@@ -349,8 +349,8 @@
 }
 
 .pattern-row-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: flex;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 6px;
 }

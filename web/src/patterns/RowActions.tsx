@@ -1,16 +1,17 @@
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 
-export interface RowAction {
+interface RowActionBase {
   label: string
-  onClick?: () => void
-  href?: string
   tone?: 'primary' | 'danger'
   disabled?: boolean
   icon?: ReactNode
   ariaLabel?: string
   title?: string
 }
+
+export type RowAction = RowActionBase &
+  ({ href: string; onClick?: never } | { onClick: () => void; href?: never })
 
 export interface RowActionsProps {
   actions: RowAction[]

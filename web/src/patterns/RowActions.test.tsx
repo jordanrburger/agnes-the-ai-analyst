@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { RowActions } from './RowActions'
+import { RowActions, type RowAction } from './RowActions'
 
 describe('RowActions', () => {
   it('renders buttons and links with their accessible names', () => {
@@ -56,5 +56,13 @@ describe('RowActions', () => {
     expect(onToggle).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('refuses an action with neither a target nor a handler, or with both', () => {
+    // @ts-expect-error an action needs an href or an onClick
+    const inert: RowAction = { label: 'Delete' }
+    // @ts-expect-error an action is a link or a button, never both
+    const both: RowAction = { label: 'Open', href: '/x', onClick: () => {} }
+    expect([inert, both]).toHaveLength(2)
   })
 })
