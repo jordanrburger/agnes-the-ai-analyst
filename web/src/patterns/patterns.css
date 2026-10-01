@@ -137,10 +137,6 @@
   }
 }
 
-.detail-page__cols--single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .detail-page__main,
 .detail-page__aside {
   display: flex;
@@ -314,26 +310,10 @@
   color: var(--ds-text-secondary);
 }
 
-.page-header--plain.page-header--with-actions {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.page-header--plain.page-header--with-actions .page-header__main {
-  flex: 1 1 320px;
-  min-width: 0;
-}
-
+/* The plain header is `display: block`, so an `actions` slot stacks under the
+   subtitle and inherits no gap from the `.page-header` flex rule. */
 .page-header--plain .page-header__actions {
-  flex-shrink: 0;
-}
-
-.page-header--plain .page-header__actions a.page-header__action-button {
-  color: revert-layer;
-  text-decoration: none;
+  margin-top: 16px;
 }
 
 .form-page {
@@ -402,8 +382,4 @@
   flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.state-panel > .state-panel__body {
-  flex: 1 1 auto;
 }
