@@ -4,9 +4,7 @@ What these tests are for: the pages come from the Hub, where every endpoint
 was ``/a/{id}`` and every comment call went to ``/api/artifacts/…``. A port
 that left one of those behind produces a page that looks right and links
 nowhere, which no other test in this task would notice. So this file pins the
-rewrite, the copy rule ("artifact", never "artifact"), the escaping, and
-the client-script invariant: ``review-helper.js`` posts only to its
-``data-origin``.
+rewrite, the copy rule ("artifact", never "artifact"), the escaping.
 """
 
 from __future__ import annotations
