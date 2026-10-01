@@ -1083,10 +1083,6 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
             loud = _first_engine_listing_failure(chat_id)
             repeat_note = "" if loud else " (repeat poll, traceback suppressed — see the first occurrence)"
             if not harvested:
-                # Nothing of our own OUTPUT to serve — the outage IS the
-                # answer. An upload alone must never suppress this: it is an
-                # INPUT the caller attached, not evidence that the run's
-                # generated files are reachable (Devin Review on #3082).
                 logger.warning(
                     "chat_session_files: engine listing unavailable for session %s%s",
                     chat_id,

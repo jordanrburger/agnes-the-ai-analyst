@@ -257,11 +257,9 @@ def test_listing_engine_malformed_body_maps_to_502(
 def test_listing_engine_unavailable_with_only_an_upload_still_502s(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
 ) -> None:
-    """An uploaded INPUT file must never suppress the outage signal for the
-    run's OUTPUT listing (Devin Review on #3082): the "nothing of our own to
-    serve" fallback used to key off `stored` (uploads + harvested), so a
-    session with an upload but no harvested deliverable silently degraded
-    to `supported: False` instead of reporting the real engine outage."""
+    """An upload is an input, not a harvested deliverable: with no outputs
+    to fall back on, a real engine outage must still 502 even when the
+    session has an unrelated upload."""
     import app.api.chat_session_files as mod
 
     monkeypatch.setattr(
