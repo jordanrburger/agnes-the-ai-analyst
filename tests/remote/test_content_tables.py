@@ -6,6 +6,7 @@ import pytest
 from tests.remote import _corpus
 from tests.remote import _corpus_agnes_data as data
 from tests.remote._client import brief, json_or_none
+from tests.remote._config import get_config
 from tests.remote.test_cli import AgnesCli
 
 pytestmark = pytest.mark.remote
@@ -55,7 +56,7 @@ def test_sample_tables_load_with_expected_rows(size, admin, seeder, remote_confi
     assert len(loaded.tables) == 9, f"sample {size}: expected 9 generated tables, got {len(loaded.tables)}"
     no_view = sorted(k for k, t in loaded.tables.items() if not t.view_ready)
     assert not no_view, (
-        f"sample {size}: indexed tables whose query view never appeared within {data.VIEW_WAIT_S:.0f}s "
+        f"sample {size}: indexed tables whose query view never appeared within {get_config().view_wait_s:.0f}s "
         f"(NEW-TABLES-1): {no_view}"
     )
     mismatched = []
@@ -77,7 +78,7 @@ def test_tabular_file_loads_and_passes_checks(entry, tabular, admin):
     assert loaded.status == "indexed", f"{entry['path']}: ingest ended {loaded.status!r}, not indexed"
     assert loaded.table_id, f"{entry['path']}: no derived_table_id"
     assert loaded.view_ready, (
-        f"{entry['path']}: indexed but its query view never appeared within {data.VIEW_WAIT_S:.0f}s (NEW-TABLES-1)"
+        f"{entry['path']}: indexed but its query view never appeared within {get_config().view_wait_s:.0f}s (NEW-TABLES-1)"
     )
     sample = admin.get(f"/api/v2/sample/{loaded.table_id}", params={"n": 3})
     assert sample.status_code == 200, f"{entry['path']}: sample; {brief(sample)}"
@@ -185,8 +186,8 @@ def test_unregister_removes_sample_tables(admin, seeder, remote_config, personas
     remaining = set(data.registry_by_id(admin)) & set(table_ids)
     assert not remaining, f"{len(remaining)} unregistered table(s) are still in the registry"
     alive = data.wait_for_views_gone(
-        admin, table_ids, timeout_s=data.VIEW_WAIT_S, interval_s=remote_config.poll_interval_s
+        admin, table_ids, timeout_s=get_config().view_wait_s, interval_s=remote_config.poll_interval_s
     )
     assert not alive, (
-        f"{len(alive)} unregistered table(s) still answer admin /api/query after {data.VIEW_WAIT_S:.0f}s (NEW-TABLES-2)"
+        f"{len(alive)} unregistered table(s) still answer admin /api/query after {get_config().view_wait_s:.0f}s (NEW-TABLES-2)"
     )

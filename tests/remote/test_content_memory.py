@@ -28,7 +28,7 @@ class Posted:
 
 @pytest.fixture(scope="module")
 def memory_run(admin, seeder, remote_config) -> dict:
-    tag = data.slug_tag(remote_config)
+    tag = remote_config.slug_prefix
     domains: dict[str, str] = {}
     for domain in data.memory_domains(tag):
         response = admin.post("/api/admin/memory-domains", json=domain)

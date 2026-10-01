@@ -94,7 +94,7 @@ def _collection(analyst_a, seeder, remote_config, name: str) -> str:
         status = next((r.get("processing_status") for r in rows if r.get("filename") == doc.name), None)
         return status if status in ("indexed", "rejected", "needs_review") else None
 
-    status = content.poll(indexed, timeout_s=content.ingest_timeout_s(), interval_s=remote_config.poll_interval_s)
+    status = content.poll(indexed, timeout_s=remote_config.ingest_timeout_s, interval_s=remote_config.poll_interval_s)
     assert status == "indexed", f"agents setup: the corpus document must index, ended {status!r}"
     return collection_id
 
@@ -141,11 +141,14 @@ def _expected_pairs(entry: dict, knowledge: dict) -> set[tuple[str, str]]:
     return {(kind, knowledge[(kind, name)]) for kind, name in content.knowledge_refs(entry)}
 
 
-def test_agent_create_needs_a_session(analyst_a, knowledge, remote_config):
+def test_agent_create_needs_a_session(analyst_a, analyst_a_session, knowledge, seeder, remote_config):
     entry = AGENT_ENTRIES[0]
     create, _ = content.agent_payload(entry, prefix=remote_config.prefix, resolve=lambda k, n: knowledge[(k, n)])
     create["slug"] = content.prefixed_slug(remote_config.prefix, f"pat-{entry['slug']}")
     response = analyst_a.post(AGENTS, json=create)
+    if response.status_code == 201:
+        leaked = _body(response)["id"]
+        seeder.register_cleanup(f"agent pat ({leaked})", delete_action(analyst_a_session, f"{AGENTS}/{leaked}"))
     assert response.status_code in (401, 403), f"agents: a PAT must not create an agent; {brief(response)}"
 
 

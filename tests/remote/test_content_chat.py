@@ -37,15 +37,13 @@ from tests.remote._content_chat import (
     restore_chat,
     search_hits,
     session_files,
-    sha256,
     table_name_for,
     track_collection,
     upload,
     uploads_named,
-    volume,
     wait_for_ingest,
 )
-from tests.remote._corpus import corpus_path, sized_file
+from tests.remote._corpus import corpus_path, sha256, sized_file
 from tests.remote._mcp import open_session
 from tests.remote.test_cli import AgnesCli
 
@@ -248,10 +246,10 @@ def test_files_drawer_lists_without_uploads(uploaded, analyst_a, chats):
 
 @pytest.mark.parametrize("fmt", SIZED_FORMATS)
 def test_sized_upload_near_volume_target(seeder, analyst_a, chats, remote_config, tmp_path, fmt):
-    nbytes = SIZED_BYTES[volume()]
+    nbytes = SIZED_BYTES[remote_config.volume]
     path = sized_file(tmp_path, fmt, nbytes, seed=SIZED_SEED)
     data = path.read_bytes()
-    name = f"{remote_config.prefix}sized-{volume()}.{fmt}"
+    name = f"{remote_config.prefix}sized-{remote_config.volume}.{fmt}"
     kind = "data" if fmt == "csv" else "document"
     response = upload(
         analyst_a,

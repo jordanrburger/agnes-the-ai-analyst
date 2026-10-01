@@ -6,7 +6,9 @@ import duckdb
 import pytest
 
 from tests.remote import _content_collections as cc
+from tests.remote._admin import delete_action
 from tests.remote._client import brief, json_or_none
+from tests.remote._config import get_config
 from tests.remote._seed import GROUP_A
 
 pytestmark = pytest.mark.remote
@@ -85,11 +87,9 @@ def digest(knowledge, admin, seeder, remote_config):
     assert response.status_code == 201, f"digest create; {brief(response)}"
     body = json_or_none(response) or {}
     digest_id = body["id"]
-
-    def remove() -> None:
-        admin.delete(f"/api/admin/knowledge-digests/{digest_id}")
-
-    seeder.register_cleanup(f"knowledge digest ({digest_id})", remove)
+    seeder.register_cleanup(
+        f"knowledge digest ({digest_id})", delete_action(admin, f"/api/admin/knowledge-digests/{digest_id}")
+    )
     cc.grant(admin, seeder, seeder.group_id(GROUP_A), "knowledge_digest", digest_id)
     return body
 
@@ -120,7 +120,7 @@ def test_digest_content_gate_before_generation(digest, knowledge):
 @pytest.mark.llm
 def test_digest_generated_content_is_readable_by_grantee(digest, knowledge, admin):
     _, clients = knowledge
-    run = admin.post("/api/admin/run-knowledge-digests", timeout=cc.knowledge_wait_s())
+    run = admin.post("/api/admin/run-knowledge-digests", timeout=get_config().knowledge_wait_s)
     assert run.status_code == 200, f"digest pass must run; {brief(run)}"
     content = clients["grantee"].get(f"/api/knowledge/digests/{digest['id']}/content")
     assert content.status_code == 200, f"the grantee must read the generated digest; {brief(content)}"
@@ -149,7 +149,7 @@ def test_digest_delete_removes_it(knowledge, admin, seeder, remote_config):
     assert created.status_code == 201, f"digest create; {brief(created)}"
     digest_id = (json_or_none(created) or {})["id"]
     seeder.register_cleanup(
-        f"knowledge digest ({digest_id})", lambda: admin.delete(f"/api/admin/knowledge-digests/{digest_id}")
+        f"knowledge digest ({digest_id})", delete_action(admin, f"/api/admin/knowledge-digests/{digest_id}")
     )
     cc.grant(admin, seeder, seeder.group_id(GROUP_A), "knowledge_digest", digest_id)
     deleted = admin.delete(f"/api/admin/knowledge-digests/{digest_id}")
@@ -161,7 +161,7 @@ def test_digest_delete_removes_it(knowledge, admin, seeder, remote_config):
 
 
 def _run_packaging(admin) -> dict:
-    deadline = time.monotonic() + cc.knowledge_wait_s()
+    deadline = time.monotonic() + get_config().knowledge_wait_s
     waited_for_busy = False
     while True:
         response = admin.post("/api/admin/run-knowledge-packaging")
@@ -181,7 +181,7 @@ def _run_packaging(admin) -> dict:
 def packaged(knowledge, admin):
     job = _run_packaging(admin)
     assert job.get("status") == "done", (
-        f"packaging job must finish within {cc.knowledge_wait_s()}s; status={job.get('status')!r}"
+        f"packaging job must finish within {get_config().knowledge_wait_s}s; status={job.get('status')!r}"
     )
     return job
 

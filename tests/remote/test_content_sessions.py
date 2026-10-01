@@ -9,8 +9,7 @@ import pytest
 
 from tests.remote._admin import feature_flags
 from tests.remote._client import brief, json_or_none
-from tests.remote._content_chat import sha256
-from tests.remote._corpus import corpus_path, entries
+from tests.remote._corpus import corpus_path, entries, sha256
 from tests.remote.test_cli import AgnesCli
 
 pytestmark = pytest.mark.remote

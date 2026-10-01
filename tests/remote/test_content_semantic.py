@@ -205,16 +205,24 @@ def upload_source(admin, seeder, remote_config, sample_s):
     def cleanup() -> None:
         detached = admin.post(f"/api/admin/semantic-models/{slug}/detach", json={"confirm_detach": True})
         if detached.status_code in (200, 409):
-            admin.delete(f"/api/admin/semantic-models/{slug}")
+            steps = [admin.delete(f"/api/admin/semantic-models/{slug}")]
         else:
-            admin.put(f"/api/admin/semantic-sources/{source_id}", json={"config": {"documents": []}})
-            admin.post(f"/api/admin/semantic-sources/{source_id}/sync", timeout=data.SYNC_TIMEOUT_S)
+            steps = [
+                admin.put(f"/api/admin/semantic-sources/{source_id}", json={"config": {"documents": []}}),
+                admin.post(
+                    f"/api/admin/semantic-sources/{source_id}/sync", timeout=remote_config.semantic_sync_timeout_s
+                ),
+            ]
+        model = admin.get(f"/api/admin/semantic-models/{slug}")
         response = admin.delete(f"/api/admin/semantic-sources/{source_id}")
+        errors = [] if model.status_code == 404 else [f"model {slug} still present after {[brief(r) for r in steps]}"]
         if response.status_code not in (204, 404):
-            raise SeedError(brief(response))
+            errors.append(brief(response))
+        if errors:
+            raise SeedError("; ".join(errors))
 
     seeder.register_cleanup(f"semantic source {source_id}", cleanup)
-    synced = admin.post(f"/api/admin/semantic-sources/{source_id}/sync", timeout=data.SYNC_TIMEOUT_S)
+    synced = admin.post(f"/api/admin/semantic-sources/{source_id}/sync", timeout=remote_config.semantic_sync_timeout_s)
     return {"entry": entry, "slug": slug, "text": text, "source_id": source_id, "sync": synced}
 
 
