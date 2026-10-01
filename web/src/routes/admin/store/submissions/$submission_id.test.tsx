@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../../api/client'
 import type { Bootstrap } from '../../../../bootstrap'
 import { createAppRouter } from '../../../../router'
+import { isValidOverrideReason } from '../../../../features/store-submission-detail/OverrideReason'
 
 const PILOT = '/admin/store/submissions/sub1'
 
@@ -177,13 +178,10 @@ describe('StoreSubmissionDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Override & approve' })).toBeInTheDocument()
   })
 
-  it('caps the override reason at the length the server accepts', async () => {
-    mount()
-    await screen.findByText('weekly-report v3')
-    expect(screen.getByPlaceholderText(/Reason for overriding/)).toHaveAttribute(
-      'maxlength',
-      '2000',
-    )
+  it('measures the override reason in characters, as the server does', () => {
+    expect(isValidOverrideReason('😀'.repeat(2000))).toBe(true)
+    expect(isValidOverrideReason('😀'.repeat(2001))).toBe(false)
+    expect(isValidOverrideReason('  abc  ')).toBe(false)
   })
 
   it('links Download bundle to the ZIP endpoint while the bundle is on disk', async () => {
