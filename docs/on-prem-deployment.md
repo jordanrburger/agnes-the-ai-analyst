@@ -1155,10 +1155,13 @@ Point the reader host at the same machine as the main host. Then:
   `cert.csr` to `/data/state/certs/cert.csr` from the existing `privkey.pem`
   (it logs an `ACTION:` line); submit that CSR to your CA, publish the signed
   fullchain at `TLS_FULLCHAIN_URL`, and the following rotator run installs it.
-  The rotator refuses to install a fetched fullchain that lacks the required
-  SANs, so a certificate that forgot the reader host is rejected at install
-  time instead of being flagged a run later. A wildcard certificate also works
-  where your CA issues one.
+  Before installing a fetched fullchain, the rotator checks it against the
+  required SANs and logs an `ERROR` naming any missing host. It refuses the
+  new certificate only when it drops a name that the installed, CA-signed,
+  unexpired certificate still covers; it still installs one that replaces a
+  self-signed or expired certificate, so a gap never blocks renewal until the
+  old certificate expires. A wildcard certificate also works where your CA
+  issues one.
 - **Caddy may try public ACME until a covering certificate is loaded.** The
   reader-host block has no `tls` directive, so while no loaded certificate
   covers the name, Caddy's automatic HTTPS may attempt a public ACME issuance

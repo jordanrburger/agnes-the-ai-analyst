@@ -373,6 +373,11 @@ read-only key passes it and publishing then fails. For a write check use
 `POST /api/admin/artifacts/store-probe` (admin only), or
 `agnes admin artifacts store-probe`.
 
+When the store fails on a reader route (unreachable endpoint, bad or
+incomplete credentials, an unusable local `root`), the reader host answers
+`503 {"error": "artifacts_store_unavailable"}` (an error page in a browser)
+without provider text; a missing object stays a 404.
+
 An `https://` endpoint signed by a corporate CA needs that CA bundle for the
 AWS SDK, which ignores `SSL_CERT_FILE`: set the standard AWS SDK variable
 `AWS_CA_BUNDLE` on the app and worker containers. A plain `http://` endpoint on
