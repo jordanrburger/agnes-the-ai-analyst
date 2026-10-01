@@ -1958,6 +1958,8 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-people-add-input"' in owner_text
     assert 'id="pd-people-list"' in owner_text
+    add_box = owner_text[owner_text.index('id="pd-people-add-input"'):]
+    assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
     assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
     reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
@@ -1977,6 +1979,23 @@ def test_people_picker_js_reads_the_data_envelope():
     assert "/api/artifacts/people?q=" in js
     assert "body.data" in js
     assert re.search(r"peopleResults\s*=\s*list", js)
+
+
+def test_people_picker_keeps_results_when_an_option_is_picked():
+    """Picking a datalist option fires ``input`` with the option's label
+    (``Name <email>``); searching for that label matches nobody, so the
+    picker must not re-query and wipe the results ``Add person`` resolves
+    against."""
+    import re
+    from pathlib import Path
+
+    js = Path("app/web/static/js/artifacts.js").read_text()
+    handler = js[js.index('peopleAddInput.addEventListener("input"'):]
+    guard = handler.index("if (findPerson(q))")
+    assert guard < handler.index("/api/artifacts/people?q=")
+    assert re.search(r"if \(findPerson\(q\)\) \{ clearErr\(peopleErrEl\); return; \}", handler)
+    add_person = js[js.index("function addPerson()"):js.index("function peoplePayload()")]
+    assert "showErr(peopleErrEl" in add_person and "showErr(errEl" not in add_person
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):
