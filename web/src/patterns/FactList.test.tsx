@@ -1,5 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { FactList } from './FactList'
 
 describe('FactList', () => {
@@ -40,5 +40,21 @@ describe('FactList', () => {
   it('leaves a plain value without a tone', () => {
     render(<FactList facts={[{ label: 'Owner', value: 'Ada' }]} />)
     expect(screen.getByRole('definition')).not.toHaveAttribute('data-tone')
+  })
+
+  it('keeps every row when two facts share a label', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { rerender } = render(
+      <FactList
+        facts={[
+          { label: 'Status', value: 'Current' },
+          { label: 'Status', value: 'Previous' },
+        ]}
+      />,
+    )
+    rerender(<FactList facts={[{ label: 'Status', value: 'Previous' }]} />)
+    expect(screen.getAllByRole('definition').map((d) => d.textContent)).toEqual(['Previous'])
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 })

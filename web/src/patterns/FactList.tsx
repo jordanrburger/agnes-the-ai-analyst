@@ -14,8 +14,8 @@ export interface FactListProps {
 export function FactList({ facts }: FactListProps) {
   return (
     <dl className="pattern-facts">
-      {facts.map((fact) => (
-        <div className="pattern-facts__row" key={fact.label}>
+      {facts.map((fact, index) => (
+        <div className="pattern-facts__row" key={`${index}:${fact.label}`}>
           <dt className="pattern-facts__label">{fact.label}</dt>
           <dd className="pattern-facts__value" id={fact.id} data-tone={fact.tone}>
             {fact.value}
