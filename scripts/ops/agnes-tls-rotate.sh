@@ -175,22 +175,48 @@ covers_sans() {
   fi
   present=$(printf '%s\n' "$present" | tr ',' '\n' | sed -n 's/^ *DNS://p')
   while IFS= read -r name; do
-    printf '%s\n' "$present" | grep -Fxq -- "$name" || return 1
+    san_list_covers "$present" "$name" || return 1
   done < <(desired_sans "$cn")
+}
+
+san_list_covers() {
+  local sans want parent san
+  sans=$(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]')
+  want=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  parent="${want#*.}"
+  case "$parent" in
+    *.*) ;;
+    *) parent="" ;;
+  esac
+  while IFS= read -r san; do
+    [ "$san" = "$want" ] && return 0
+    [ -n "$parent" ] && [ "$san" = "*.$parent" ] && return 0
+  done <<< "$sans"
+  return 1
 }
 
 missing_sans() {
   local file="$1" cn="$2" present name
   present=$(openssl x509 -in "$file" -noout -text 2>/dev/null | tr ',' '\n' | sed -n 's/^ *DNS://p') || true
   while IFS= read -r name; do
-    printf '%s\n' "$present" | grep -Fxq -- "$name" || printf '%s\n' "$name"
+    san_list_covers "$present" "$name" || printf '%s\n' "$name"
   done < <(desired_sans "$cn")
 }
 
+certificate_matches_key() {
+  local cert_pub key_pub
+  cert_pub=$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null) || return 1
+  key_pub=$(openssl pkey -in "$2" -pubout 2>/dev/null) || return 1
+  [ -n "$cert_pub" ] && [ "$cert_pub" = "$key_pub" ]
+}
+
 current_cert_is_trusted_and_valid() {
-  local file="$1"
+  local file="$1" min_validity_seconds=172800
   [ -s "$file" ] || return 1
-  openssl x509 -in "$file" -noout -checkend 0 >/dev/null 2>&1 || return 1
+  openssl x509 -in "$file" -noout -checkend "$min_validity_seconds" >/dev/null 2>&1 || return 1
+  if [ -s "$CERT_DIR/privkey.pem" ]; then
+    certificate_matches_key "$file" "$CERT_DIR/privkey.pem" || return 1
+  fi
   [ "$(openssl x509 -in "$file" -noout -issuer_hash 2>/dev/null)" != "$(openssl x509 -in "$file" -noout -subject_hash 2>/dev/null)" ]
 }
 
@@ -205,10 +231,10 @@ vet_fullchain() {
     done <<< "$missing"
   fi
   if [ -n "$lost" ]; then
-    echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $lost, which the installed certificate covers — NOT installed, keeping the current $current. Have the certificate authority sign $CERT_DIR/cert.csr (SANs: $(san_ext_value "$cn")) and republish." >&2
+    echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $lost, which the installed certificate covers — NOT installed, keeping the current $current. Publish a certificate covering $(san_ext_value "$cn") at TLS_FULLCHAIN_URL; if you use the CSR this host generated, that is $CERT_DIR/cert.csr." >&2
     return 1
   fi
-  echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $(printf '%s' "$missing" | paste -sd, - | sed 's/,/, /g') — installing it anyway because no valid CA-signed certificate covering them is installed. Have the certificate authority sign $CERT_DIR/cert.csr (SANs: $(san_ext_value "$cn")) and republish." >&2
+  echo "$(date -Is) ERROR: the fullchain at TLS_FULLCHAIN_URL does not cover $(printf '%s' "$missing" | paste -sd, - | sed 's/,/, /g') — installing it anyway because no CA-signed certificate covering them, matching the private key and valid for at least two more days is installed. Publish a certificate covering $(san_ext_value "$cn") at TLS_FULLCHAIN_URL; if you use the CSR this host generated, that is $CERT_DIR/cert.csr." >&2
   return 0
 }
 

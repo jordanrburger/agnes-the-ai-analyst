@@ -157,7 +157,7 @@ def _cert(path: Path, key: Path, sans: list[str], *, ca: tuple[Path, Path] | Non
     san = ",".join(f"DNS:{name}" for name in sans)
     if ca is None:
         subprocess.run(
-            [_OPENSSL, "req", "-x509", "-key", str(key), "-out", str(path), "-days", str(days),
+            [_OPENSSL, "req", "-x509", "-new", "-key", str(key), "-out", str(path), "-days", str(days),
              "-subj", f"/CN={sans[0]}", "-addext", f"subjectAltName={san}"],
             capture_output=True, check=True,
         )
@@ -256,3 +256,148 @@ def test_the_fullchain_call_site_treats_a_refusal_differently_from_a_fetch_failu
     text = ROTATE.read_text()
     assert 'refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert || FULLCHAIN_RC=$?' in text
     assert 'if [ "$FULLCHAIN_RC" -eq 1 ]; then' in text
+
+
+_HOSTS = {"DOMAIN": "agnes.example.com", "AGNES_ARTIFACTS_HOST": "hub.example.com"}
+
+
+def _key(path: Path, kind: str) -> Path:
+    if kind == "ec":
+        cmd = [_OPENSSL, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(path)]
+    else:
+        cmd = [_OPENSSL, "genrsa", "-out", str(path), "2048"]
+    subprocess.run(cmd, capture_output=True, check=True)
+    return path
+
+
+def _covers(tmp_path: Path, sans: list[str], domain: str) -> bool:
+    cert_dir = _existing_key_and_cert(tmp_path)
+    cert = _cert(tmp_path / "probe.pem", cert_dir / "privkey.pem", sans)
+    result = _run(
+        tmp_path, f'if covers_sans cert {str(cert)!r} "$DOMAIN"; then echo yes; else echo no; fi\n', DOMAIN=domain
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip() == "yes"
+
+
+def test_a_wildcard_fullchain_replaces_an_explicit_ca_certificate(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["*.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=0 changed=1" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == fetched.read_bytes()
+    assert "ERROR" not in result.stderr
+
+
+def test_an_installed_wildcard_ca_certificate_is_kept_over_one_dropping_the_reader_host(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    current = _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["*.example.com"], ca=ca)
+    before = current.read_bytes()
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=2 changed=0" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == before
+    assert "hub.example.com" in result.stderr and "NOT installed" in result.stderr
+
+
+def test_a_wildcard_covers_a_host_one_label_below_it(tmp_path):
+    assert _covers(tmp_path, ["*.example.com"], "hub.example.com")
+
+
+@pytest.mark.parametrize(
+    ("san", "domain"),
+    [("*.example.com", "example.com"), ("*.example.com", "a.b.example.com"), ("*.com", "example.com")],
+)
+def test_a_wildcard_does_not_cover_the_bare_parent_a_deeper_name_or_a_second_level_name(tmp_path, san, domain):
+    assert not _covers(tmp_path, [san], domain)
+
+
+def test_a_san_differing_only_in_case_covers_the_host(tmp_path):
+    assert _covers(tmp_path, ["AGNES.Example.COM"], "agnes.example.com")
+    cert_dir = tmp_path / "certs"
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["AGNES.example.com", "Hub.Example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=0 changed=1" in result.stdout, result.stderr
+    assert "ERROR" not in result.stderr
+
+
+def test_a_ca_certificate_expiring_within_two_days_is_replaced_with_a_warning(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca, days=1)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=0 changed=1" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == fetched.read_bytes()
+    assert "hub.example.com" in result.stderr and "installing it anyway" in result.stderr
+
+
+def test_a_ca_certificate_with_three_days_left_is_still_kept(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    current = _cert(
+        cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca, days=3
+    )
+    before = current.read_bytes()
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=2 changed=0" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["rsa", "ec"])
+def test_an_installed_certificate_for_another_key_is_replaced(tmp_path, kind):
+    cert_dir = tmp_path / "certs"
+    cert_dir.mkdir()
+    key = _key(cert_dir / "privkey.pem", kind)
+    other = _key(tmp_path / "other.key", kind)
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", other, ["agnes.example.com", "hub.example.com"], ca=ca)
+    fetched = _cert(tmp_path / "fetched.pem", key, ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=0 changed=1" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == fetched.read_bytes()
+    assert "installing it anyway" in result.stderr
+    assert "PRIVATE KEY" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("kind", ["rsa", "ec"])
+def test_an_installed_certificate_matching_the_key_is_kept(tmp_path, kind):
+    cert_dir = tmp_path / "certs"
+    cert_dir.mkdir()
+    key = _key(cert_dir / "privkey.pem", kind)
+    ca = _ca(tmp_path)
+    current = _cert(cert_dir / "fullchain.pem", key, ["agnes.example.com", "hub.example.com"], ca=ca)
+    before = current.read_bytes()
+    fetched = _cert(tmp_path / "fetched.pem", key, ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=2 changed=0" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == before
+
+
+def test_without_a_key_file_the_key_condition_does_not_apply(tmp_path):
+    cert_dir = tmp_path / "certs"
+    cert_dir.mkdir()
+    key = _key(tmp_path / "elsewhere.key", "ec")
+    ca = _ca(tmp_path)
+    current = _cert(cert_dir / "fullchain.pem", key, ["agnes.example.com", "hub.example.com"], ca=ca)
+    before = current.read_bytes()
+    fetched = _cert(tmp_path / "fetched.pem", key, ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "rc=2 changed=0" in result.stdout, result.stderr
+    assert (cert_dir / "fullchain.pem").read_bytes() == before
+
+
+def test_the_operator_is_told_to_publish_a_certificate_for_every_host_not_to_sign_a_possibly_absent_csr(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    ca = _ca(tmp_path)
+    _cert(cert_dir / "fullchain.pem", cert_dir / "privkey.pem", ["agnes.example.com", "hub.example.com"], ca=ca)
+    fetched = _cert(tmp_path / "fetched.pem", cert_dir / "privkey.pem", ["agnes.example.com"], ca=ca)
+    result = _install_from(tmp_path, fetched, **_HOSTS)
+    assert "DNS:agnes.example.com,DNS:hub.example.com" in result.stderr
+    assert "Have the certificate authority sign" not in result.stderr
