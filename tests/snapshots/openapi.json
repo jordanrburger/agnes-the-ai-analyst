@@ -8319,6 +8319,217 @@
         "title": "BundleSubmit",
         "type": "object"
       },
+      "CatalogParentPackage": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "CatalogParentPackage",
+        "type": "object"
+      },
+      "CatalogRelatedTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CatalogRelatedTable",
+        "type": "object"
+      },
+      "CatalogTableColumn": {
+        "properties": {
+          "masked": {
+            "default": false,
+            "title": "Masked",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "nullable": {
+            "default": true,
+            "title": "Nullable",
+            "type": "boolean"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "title": "CatalogTableColumn",
+        "type": "object"
+      },
+      "CatalogTableDetail": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogTableColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pairs_well_with": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogRelatedTable"
+            },
+            "title": "Pairs Well With",
+            "type": "array"
+          },
+          "parent_packages": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParentPackage"
+            },
+            "title": "Parent Packages",
+            "type": "array"
+          },
+          "query_mode": {
+            "default": "local",
+            "title": "Query Mode",
+            "type": "string"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "sample_questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Questions",
+            "type": "array"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "things_to_know": {
+            "title": "Things To Know",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "columns",
+          "parent_packages",
+          "pairs_well_with",
+          "sample_questions",
+          "things_to_know"
+        ],
+        "title": "CatalogTableDetail",
+        "type": "object"
+      },
       "CatalogTableItem": {
         "properties": {
           "description": {
@@ -11499,6 +11710,282 @@
           "enabled"
         ],
         "title": "CuratedPlugin",
+        "type": "object"
+      },
+      "DataPackageDetail": {
+        "properties": {
+          "badges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Badges",
+            "type": "array"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "effective_requirement": {
+            "title": "Effective Requirement",
+            "type": "string"
+          },
+          "example_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Example Questions",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "long_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Long Description"
+          },
+          "materialized": {
+            "title": "Materialized",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Team"
+          },
+          "publisher_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher Kind"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/DataPackageDetailTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total_size_bytes": {
+            "title": "Total Size Bytes",
+            "type": "integer"
+          },
+          "when_not_to_use": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "When Not To Use",
+            "type": "array"
+          },
+          "when_to_use": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "When To Use",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "tables",
+          "effective_requirement",
+          "in_stack",
+          "materialized",
+          "total_size_bytes",
+          "badges"
+        ],
+        "title": "DataPackageDetail",
+        "type": "object"
+      },
+      "DataPackageDetailTable": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "gotchas": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Gotchas",
+            "type": "array"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "history": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "partition_col": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Col"
+          },
+          "platforms": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "query_mode": {
+            "default": "local",
+            "title": "Query Mode",
+            "type": "string"
+          },
+          "sample_questions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Questions",
+            "type": "array"
+          },
+          "size_bytes": {
+            "default": 0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DataPackageDetailTable",
         "type": "object"
       },
       "DataPackagesOverview": {
@@ -68271,6 +68758,71 @@
         ]
       }
     },
+    "/api/catalog/tables/{table_id}": {
+      "get": {
+        "description": "Return one catalog table's detail: columns, sync state, related tables and parent packages.",
+        "operationId": "get_catalog_table_detail_api_catalog_tables__table_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_id",
+            "required": true,
+            "schema": {
+              "title": "Table Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogTableDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Catalog Table Detail",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
     "/api/chat/citation": {
       "get": {
         "description": "What the chat's citation panel should show for one `sources` claim.\n\nSee the module docstring for why the four kinds are resolved here rather\nthan by four fetches from the browser.",
@@ -73745,6 +74297,89 @@
           }
         },
         "summary": "View Data Package",
+        "tags": [
+          "stack-views"
+        ]
+      }
+    },
+    "/api/data-packages/{slug}/detail": {
+      "get": {
+        "description": "Return one data package's detail: its tables, requirement, stack membership and badges.",
+        "operationId": "view_data_package_detail_api_data_packages__slug__detail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Originating page hint for telemetry (browse|my-stack)",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Originating page hint for telemetry (browse|my-stack)",
+              "title": "Source"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataPackageDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "View Data Package Detail",
         "tags": [
           "stack-views"
         ]

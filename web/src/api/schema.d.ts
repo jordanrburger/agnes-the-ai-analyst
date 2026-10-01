@@ -13600,6 +13600,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/tables/{table_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Catalog Table Detail
+         * @description Return one catalog table's detail: columns, sync state, related tables and parent packages.
+         */
+        get: operations["get_catalog_table_detail_api_catalog_tables__table_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/citation": {
         parameters: {
             query?: never;
@@ -15823,6 +15843,26 @@ export interface paths {
          * @description Public-ish detail view — slug-keyed for stable URLs.
          */
         get: operations["view_data_package_api_data_packages__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-packages/{slug}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * View Data Package Detail
+         * @description Return one data package's detail: its tables, requirement, stack membership and badges.
+         */
+        get: operations["view_data_package_detail_api_data_packages__slug__detail_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28802,6 +28842,73 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** CatalogParentPackage */
+        CatalogParentPackage: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
+        /** CatalogRelatedTable */
+        CatalogRelatedTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** CatalogTableColumn */
+        CatalogTableColumn: {
+            /**
+             * Masked
+             * @default false
+             */
+            masked: boolean;
+            /** Name */
+            name?: string | null;
+            /**
+             * Nullable
+             * @default true
+             */
+            nullable: boolean;
+            /** Type */
+            type?: string | null;
+        };
+        /** CatalogTableDetail */
+        CatalogTableDetail: {
+            /** Color */
+            color?: string | null;
+            /** Columns */
+            columns: components["schemas"]["CatalogTableColumn"][];
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Name */
+            name: string;
+            /** Pairs Well With */
+            pairs_well_with: components["schemas"]["CatalogRelatedTable"][];
+            /** Parent Packages */
+            parent_packages: components["schemas"]["CatalogParentPackage"][];
+            /**
+             * Query Mode
+             * @default local
+             */
+            query_mode: string;
+            /** Rows */
+            rows?: number | null;
+            /** Sample Questions */
+            sample_questions: string[];
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** Things To Know */
+            things_to_know: string;
+        };
         /** CatalogTableItem */
         CatalogTableItem: {
             /** Description */
@@ -29929,6 +30036,105 @@ export interface components {
             plugin_name: string;
             /** Version */
             version?: string | null;
+        };
+        /** DataPackageDetail */
+        DataPackageDetail: {
+            /** Badges */
+            badges: string[];
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Effective Requirement */
+            effective_requirement: string;
+            /**
+             * Example Questions
+             * @default []
+             */
+            example_questions: string[];
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** Long Description */
+            long_description?: string | null;
+            /** Materialized */
+            materialized: boolean;
+            /** Name */
+            name: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner Team */
+            owner_team?: string | null;
+            /** Publisher Kind */
+            publisher_kind?: string | null;
+            /** Slug */
+            slug: string;
+            /** Tables */
+            tables: components["schemas"]["DataPackageDetailTable"][];
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /**
+             * When Not To Use
+             * @default []
+             */
+            when_not_to_use: string[];
+            /**
+             * When To Use
+             * @default []
+             */
+            when_to_use: string[];
+        };
+        /** DataPackageDetailTable */
+        DataPackageDetailTable: {
+            /** Description */
+            description?: string | null;
+            /**
+             * Gotchas
+             * @default []
+             */
+            gotchas: {
+                [key: string]: unknown;
+            }[];
+            /** Grain */
+            grain?: string | null;
+            /** History */
+            history?: string | null;
+            /** Id */
+            id: string;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Name */
+            name: string;
+            /** Partition Col */
+            partition_col?: string | null;
+            /**
+             * Platforms
+             * @default []
+             */
+            platforms: string[];
+            /**
+             * Query Mode
+             * @default local
+             */
+            query_mode: string;
+            /**
+             * Sample Questions
+             * @default []
+             */
+            sample_questions: string[];
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /** Source Type */
+            source_type?: string | null;
         };
         /** DataPackagesOverview */
         DataPackagesOverview: {
@@ -62224,6 +62430,53 @@ export interface operations {
             };
         };
     };
+    get_catalog_table_detail_api_catalog_tables__table_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogTableDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_citation_api_chat_citation_get: {
         parameters: {
             query: {
@@ -65940,6 +66193,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_data_package_detail_api_data_packages__slug__detail_get: {
+        parameters: {
+            query?: {
+                /** @description Originating page hint for telemetry (browse|my-stack) */
+                source?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataPackageDetail"];
                 };
             };
             /** @description Not authenticated */

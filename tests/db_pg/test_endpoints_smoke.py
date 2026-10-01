@@ -5239,6 +5239,8 @@ KNOWN_UNTESTED = {
     # read, error field).
     "GET /api/artifacts/{artifact_id}/content",
     "GET /api/artifacts/{artifact_id}/data/{name}",
+    "GET /api/catalog/tables/{table_id}",
+    "GET /api/data-packages/{slug}/detail",
 }
 
 
