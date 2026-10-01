@@ -1059,7 +1059,9 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
     web route, the job's session row for the job route) — this function does
     no ownership check of its own.
     """
-    stored = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id) + _harvested_entries(chat_id)
+    harvested = _harvested_entries(chat_id)
+    uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
+    stored = uploads + harvested
     if _files_source(cfg) == "engine":
         if not sandbox_id:
             # Still validate the engine URL: a provider misconfiguration
@@ -1080,8 +1082,11 @@ async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_
             # the log — see _first_engine_listing_failure.
             loud = _first_engine_listing_failure(chat_id)
             repeat_note = "" if loud else " (repeat poll, traceback suppressed — see the first occurrence)"
-            if not stored:
-                # Nothing of our own to serve — the outage IS the answer.
+            if not harvested:
+                # Nothing of our own OUTPUT to serve — the outage IS the
+                # answer. An upload alone must never suppress this: it is an
+                # INPUT the caller attached, not evidence that the run's
+                # generated files are reachable (Devin Review on #3082).
                 logger.warning(
                     "chat_session_files: engine listing unavailable for session %s%s",
                     chat_id,

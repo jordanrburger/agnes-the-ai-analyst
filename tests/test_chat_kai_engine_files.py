@@ -254,6 +254,27 @@ def test_listing_engine_malformed_body_maps_to_502(
     assert resp.json()["detail"]["kind"] == "engine_files_unavailable"
 
 
+def test_listing_engine_unavailable_with_only_an_upload_still_502s(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    """An uploaded INPUT file must never suppress the outage signal for the
+    run's OUTPUT listing (Devin Review on #3082): the "nothing of our own to
+    serve" fallback used to key off `stored` (uploads + harvested), so a
+    session with an upload but no harvested deliverable silently degraded
+    to `supported: False` instead of reporting the real engine outage."""
+    import app.api.chat_session_files as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_chat_upload_entries",
+        lambda email, chat_id: [{"path": "uploads/input.csv", "name": "input.csv", "size_bytes": 3}],
+    )
+    client = _make_client(data_dir, monkeypatch, lambda request: httpx.Response(500))
+    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    assert resp.status_code == 502
+    assert resp.json()["detail"]["kind"] == "engine_files_unavailable"
+
+
 @pytest.mark.parametrize("status", [500, 502, 503])
 def test_listing_engine_5xx_maps_to_502(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, status: int
