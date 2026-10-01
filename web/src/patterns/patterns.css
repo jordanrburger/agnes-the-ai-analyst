@@ -347,3 +347,35 @@
   margin: 4px 0 0;
   color: var(--ds-text-muted);
 }
+
+.pattern-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.pattern-facts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pattern-facts__label {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+}
+
+.pattern-facts__value {
+  min-width: 0;
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  text-align: right;
+}
+
+.pattern-facts__value[data-tone='warn'] {
+  color: var(--ds-accent-warn-ink);
+}

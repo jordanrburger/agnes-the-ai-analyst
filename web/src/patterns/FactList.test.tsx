@@ -1,0 +1,44 @@
+import { render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { FactList } from './FactList'
+
+describe('FactList', () => {
+  it('pairs each label with its value in a description list', () => {
+    render(
+      <FactList
+        facts={[
+          { label: 'Source', value: 'keboola' },
+          { label: 'Tables', value: 3 },
+        ]}
+      />,
+    )
+    const terms = screen.getAllByRole('term').map((t) => t.textContent)
+    const definitions = screen.getAllByRole('definition').map((d) => d.textContent)
+    expect(terms).toEqual(['Source', 'Tables'])
+    expect(definitions).toEqual(['keboola', '3'])
+  })
+
+  it('renders rich values and marks a warning value with its id', () => {
+    render(
+      <FactList
+        facts={[
+          {
+            label: 'Shared with',
+            value: <strong>0 groups</strong>,
+            tone: 'warn',
+            id: 'fact-groups',
+          },
+        ]}
+      />,
+    )
+    const value = screen.getByRole('definition')
+    expect(value).toHaveAttribute('id', 'fact-groups')
+    expect(value).toHaveAttribute('data-tone', 'warn')
+    expect(within(value).getByText('0 groups').tagName).toBe('STRONG')
+  })
+
+  it('leaves a plain value without a tone', () => {
+    render(<FactList facts={[{ label: 'Owner', value: 'Ada' }]} />)
+    expect(screen.getByRole('definition')).not.toHaveAttribute('data-tone')
+  })
+})
