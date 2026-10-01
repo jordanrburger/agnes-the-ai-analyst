@@ -507,3 +507,9 @@ def test_a_saved_stream_download_mode_survives_a_save_of_another_field(seeded_ap
     assert on_disk["status_bars"]["draft"] == "full"
     exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
     assert exported["artifacts"]["download_mode"] == "stream"
+
+
+def test_every_editable_artifacts_key_reaches_the_form():
+    from app.api.admin import _ARTIFACTS_EDITABLE_TOP_KEYS, _PARTIAL_SECTION_LEAVES
+
+    assert _ARTIFACTS_EDITABLE_TOP_KEYS <= {path[0] for path in _PARTIAL_SECTION_LEAVES["artifacts"]}
