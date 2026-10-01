@@ -31833,6 +31833,64 @@ export interface components {
             source: string;
         };
         /**
+         * JobEnvelope
+         * @description ``GET /api/jobs/{job_id}``'s response shape.
+         */
+        JobEnvelope: {
+            job: components["schemas"]["JobRecord"];
+        };
+        /**
+         * JobRecord
+         * @description A ``jobs`` row as ``_serialize`` renders it — timestamp columns are
+         *     already isoformatted strings.
+         */
+        JobRecord: {
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /** Kind */
+            kind: string;
+            /** Lease Expires At */
+            lease_expires_at?: string | null;
+            /** Leased By */
+            leased_by?: string | null;
+            /**
+             * Max Attempts
+             * @default 3
+             */
+            max_attempts: number;
+            /**
+             * Payload
+             * @default {}
+             */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Priority
+             * @default 0
+             */
+            priority: number;
+            /** Run After */
+            run_after?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
          * JourneyUpdateBody
          * @description Partial update — every field optional; only the ones present change.
          */
@@ -33909,6 +33967,47 @@ export interface components {
                 [key: string]: unknown;
             }[] | null;
         };
+        /**
+         * RegistryGotcha
+         * @description One entry of a table's ``gotchas`` docs column (v56).
+         */
+        RegistryGotcha: {
+            /** Body */
+            body: string;
+            /**
+             * Key
+             * @default false
+             */
+            key: boolean;
+        };
+        /**
+         * RegistryListResponse
+         * @description ``GET /api/admin/registry``'s full-registry shape.
+         */
+        RegistryListResponse: {
+            /** Count */
+            count: number;
+            /** Packaged Read Ok */
+            packaged_read_ok: boolean;
+            /** Tables */
+            tables: components["schemas"]["TableRegistryRow"][];
+        };
+        /**
+         * RegistryPolicyMappingStatus
+         * @description One ``policy_mapping`` dependency of a policied row's SQL body
+         *     (``src.access_policy.policy_mapping_statuses``).
+         */
+        RegistryPolicyMappingStatus: {
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Mapping Table */
+            mapping_table: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "empty" | "never_synced" | "remote_unknown";
+        };
         /** RelatedAdd */
         RelatedAdd: {
             /**
@@ -35396,6 +35495,14 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * SyncStatusResponse
+         * @description Whether a sync is currently in flight on this app process.
+         */
+        SyncStatusResponse: {
+            /** Locked */
+            locked: boolean;
+        };
         /** TableAccessDiagnosis */
         TableAccessDiagnosis: {
             policy: components["schemas"]["TablePolicyDiagnosis"];
@@ -35497,6 +35604,131 @@ export interface components {
             table_id: string;
             /** Truncated */
             truncated: boolean;
+        };
+        /**
+         * TableRegistryRow
+         * @description One ``table_registry`` row as ``GET /api/admin/registry`` emits it —
+         *     every stored column plus the per-request enrichment.
+         */
+        TableRegistryRow: {
+            /** Access Policy Note */
+            access_policy_note?: string | null;
+            /** Access Policy Sql */
+            access_policy_sql?: string | null;
+            /** Access Policy Updated At */
+            access_policy_updated_at?: string | null;
+            /** Access Policy Updated By */
+            access_policy_updated_by?: string | null;
+            /** Bq Fqn */
+            bq_fqn?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Downloaded At */
+            downloaded_at?: string | null;
+            /** Effective Sync Schedule */
+            effective_sync_schedule?: string | null;
+            /** File Size Bytes */
+            file_size_bytes?: number | null;
+            /** Folder */
+            folder?: string | null;
+            /**
+             * Gotchas
+             * @default []
+             */
+            gotchas: components["schemas"]["RegistryGotcha"][];
+            /** Grain */
+            grain?: string | null;
+            /** History */
+            history?: string | null;
+            /** Id */
+            id: string;
+            /** Incremental Column */
+            incremental_column?: string | null;
+            /** Incremental Window Days */
+            incremental_window_days?: number | null;
+            /** Initial Load Chunk Days */
+            initial_load_chunk_days?: number | null;
+            /** Last Check Outcome */
+            last_check_outcome?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Last Sync Display */
+            last_sync_display?: string | null;
+            /** Last Sync Error */
+            last_sync_error?: string | null;
+            /** Last Sync Status */
+            last_sync_status: string;
+            /** Max History Days */
+            max_history_days?: number | null;
+            /** Name */
+            name: string;
+            /** Packaged */
+            packaged: boolean;
+            /**
+             * Pairs Well With
+             * @default []
+             */
+            pairs_well_with: string[];
+            /** Partition By */
+            partition_by?: string | null;
+            /** Partition Col */
+            partition_col?: string | null;
+            /** Partition Granularity */
+            partition_granularity?: string | null;
+            /**
+             * Platforms
+             * @default []
+             */
+            platforms: string[];
+            /** Policy Mapping */
+            policy_mapping?: boolean | null;
+            /** Policy Mapping Status */
+            policy_mapping_status?: components["schemas"]["RegistryPolicyMappingStatus"][] | null;
+            /** Primary Key */
+            primary_key?: string[] | null;
+            /** Profile After Sync */
+            profile_after_sync?: boolean | null;
+            /** Query Mode */
+            query_mode?: string | null;
+            /** Refresh Mode */
+            refresh_mode: string;
+            /** Registered At */
+            registered_at?: string | null;
+            /** Registered By */
+            registered_by?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /**
+             * Sample Questions
+             * @default []
+             */
+            sample_questions: string[];
+            /** Server Only */
+            server_only?: boolean | null;
+            /** Source Query */
+            source_query?: string | null;
+            /** Source Table */
+            source_table?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** Sync Schedule */
+            sync_schedule?: string | null;
+            /** Sync Strategy */
+            sync_strategy?: string | null;
+            /** Things To Know */
+            things_to_know?: string | null;
+            /** Upstream Changed At */
+            upstream_changed_at?: string | null;
+            /** Where Filters */
+            where_filters?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** TableSubscriptionUpdate */
         TableSubscriptionUpdate: {
@@ -35741,6 +35973,25 @@ export interface components {
             updated_at: string;
             /** Verifier */
             verifier: string;
+        };
+        /**
+         * TriggerSyncResponse
+         * @description ``POST /api/sync/trigger``'s success shape (a new job was enqueued).
+         */
+        TriggerSyncResponse: {
+            /** Job Id */
+            job_id: string;
+            /** Message */
+            message: string;
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "triggered";
+            /** Tables */
+            tables: string[] | "all";
         };
         /**
          * TriggerWithSecretOut
@@ -48549,7 +48800,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RegistryListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -67829,7 +68080,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["JobEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -76327,7 +76578,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SyncStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -76464,7 +76715,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TriggerSyncResponse"];
                 };
             };
             /** @description Not authenticated */
