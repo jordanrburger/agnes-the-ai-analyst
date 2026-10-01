@@ -34,12 +34,48 @@ class TestGetMetadata:
         resp = c.get("/api/admin/metadata/some_table")
         assert resp.status_code == 401
 
-    def test_get_metadata_analyst_allowed(self, seeded_app):
-        """GET metadata is allowed for authenticated users (not admin-only)."""
+    def test_get_metadata_analyst_gets_403(self, seeded_app):
         c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/api/admin/metadata/some_table", headers=_auth(token))
-        assert resp.status_code == 200
+        admin_token = seeded_app["admin_token"]
+        table_id = _register_table(c, admin_token, "ungranted_meta")
+        seeded = c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "secret_col", "description": "Hidden description"}]},
+            headers=_auth(admin_token),
+        )
+        assert seeded.status_code == 200
+
+        resp = c.get(f"/api/admin/metadata/{table_id}", headers=_auth(seeded_app["analyst_token"]))
+
+        assert resp.status_code == 403
+        assert "secret_col" not in resp.text
+        assert "Hidden description" not in resp.text
+
+    def test_get_metadata_analyst_with_table_grant_still_gets_403(self, seeded_app):
+        from src.db import get_system_db
+        from src.rbac import can_access_table
+        from tests.conftest import grant_table_via_package
+
+        c = seeded_app["client"]
+        admin_token = seeded_app["admin_token"]
+        table_id = _register_table(c, admin_token, "granted_meta")
+        seeded = c.post(
+            f"/api/admin/metadata/{table_id}",
+            json={"columns": [{"column_name": "amount", "description": "Order amount"}]},
+            headers=_auth(admin_token),
+        )
+        assert seeded.status_code == 200
+        conn = get_system_db()
+        try:
+            grant_table_via_package(conn, table_id, "analyst1")
+            assert can_access_table({"id": "analyst1", "email": "analyst@test.com"}, table_id, conn)
+        finally:
+            conn.close()
+
+        resp = c.get(f"/api/admin/metadata/{table_id}", headers=_auth(seeded_app["analyst_token"]))
+
+        assert resp.status_code == 403
+        assert "Order amount" not in resp.text
 
 
 class TestSaveMetadata:

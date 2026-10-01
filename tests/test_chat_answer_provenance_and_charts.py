@@ -1117,7 +1117,7 @@ def test_a_fenced_chart_goes_through_the_same_sanitizer_as_an_unfenced_one():
     chat = _read(CHAT_JS)
     fn = re.search(r"function renderMarkdownSafe\(text, parseOptions\) \{.*?\n\}\n", chat, re.DOTALL)
     assert fn, "renderMarkdownSafe no longer takes parse options — re-point this guard"
-    assert "return window.AgnesMarkdown.render(text, applyInlineIcons, parseOptions);" in fn.group(0), (
+    assert "return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);" in fn.group(0), (
         "the answer's parse options must reach the shared sanitizing renderer"
     )
     shared = _read(MARKDOWN_SAFE_JS)

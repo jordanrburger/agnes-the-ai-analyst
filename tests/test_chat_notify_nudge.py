@@ -55,7 +55,7 @@ def test_nudge_is_armed_after_the_onboarding_takeover_check():
     # `composedText` rides along separately, only for the resolver's own
     # resubmit (#2446 — "Onboarding resubmit drops attachments").
     takeover = js.index(
-        "if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts }))"
+        "const onboardingTook = await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection });"
     )
     armed = js.index("onboardingNoteTurnStarted()")
     ready_wait = js.index("serverReadyPromise,")
