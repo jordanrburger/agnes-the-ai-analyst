@@ -6,15 +6,13 @@ import asyncio
 import logging
 import secrets
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from src.audit_helpers import log_safe
-from src.repositories import audit_repo
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     get_llm_runtime_diagnostic,
@@ -26,6 +24,8 @@ from app.chat.readiness import (
 )
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from src.audit_helpers import log_safe
+from src.repositories import audit_repo
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/chat", tags=["admin-chat"])
@@ -48,7 +48,7 @@ def _issue_admin_ticket(user_id: str) -> str:
     return ticket
 
 
-def _consume_admin_ticket(ticket: str) -> Optional[str]:
+def _consume_admin_ticket(ticket: str) -> str | None:
     return coordination().kv_delete(f"{_ADMIN_TICKET_KEY_PREFIX}{ticket}")
 
 
@@ -72,7 +72,12 @@ class AdminChatTailTicket(BaseModel):
     ws_url: str
 
 
-@router.get("", response_model=AdminChatSessionList, response_model_exclude_unset=True)
+@router.get(
+    "",
+    response_model=AdminChatSessionList,
+    response_model_exclude_unset=True,
+    responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+)
 async def list_active(request: Request, admin: dict = Depends(require_admin)):
     """List active chat sessions (or render the dashboard shell).
 
@@ -91,7 +96,8 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
     # route in app/web/router.py — it would never match because this prefix wins.
     accept = request.headers.get("accept", "")
     if "text/html" in accept and "application/json" not in accept:
-        from app.web.router import templates as _templates, _build_context as _build_ctx
+        from app.web.router import _build_context as _build_ctx
+        from app.web.router import templates as _templates
 
         ctx = _build_ctx(request, user=admin)
         return _templates.TemplateResponse(request, "admin_chat.html", ctx)
@@ -128,7 +134,7 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
 
 
 class ChatSecretsBody(BaseModel):
-    anthropic_api_key: Optional[str] = None
+    anthropic_api_key: str | None = None
 
 
 @router.get("/readiness")

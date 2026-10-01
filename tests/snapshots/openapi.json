@@ -29173,6 +29173,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/AdminChatSessionList"
                 }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"

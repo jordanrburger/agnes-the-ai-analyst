@@ -36363,6 +36363,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminChatSessionList"];
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */
