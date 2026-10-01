@@ -1158,31 +1158,36 @@ Point the reader host at the same machine as the main host. Then:
   `cert.csr` to `/data/state/certs/cert.csr` from the existing `privkey.pem`
   (it logs an `ACTION:` line); submit that CSR to your CA, publish the signed
   fullchain at `TLS_FULLCHAIN_URL`, and the following rotator run installs it.
-  Before installing a fetched fullchain, the rotator checks it against the
-  main host, the reader host and `DOMAIN_ALIAS` (when set), and logs an
-  `ERROR` naming any host it lacks. It keeps the installed certificate only
-  when the fetched one drops a name the installed one covers and the installed
-  one is CA-issued (not the self-signed bring-up certificate), matches the
-  private key on disk and stays valid for at least two more days; in every
-  other case it installs the fetched one anyway, so a gap never blocks
-  renewal. A wildcard certificate also works where your CA issues one: a
-  wildcard SAN covers a host one label below it, and names match
-  case-insensitively.
+  Before installing a fetched fullchain, the rotator checks it against the main
+  host, the reader host and `DOMAIN_ALIAS` (when set), and logs an `ERROR` when
+  it lacks one. When it installs the fetched certificate anyway, the error
+  names every host that certificate lacks; when it keeps the installed one, it
+  names the hosts the fetched one would lose. It keeps the installed
+  certificate only when the fetched one drops a name the installed one covers
+  and the installed one is CA-issued (not the self-signed bring-up
+  certificate), matches the private key on disk and stays valid for at least
+  two more days; in every other case it installs the fetched one anyway, so a
+  gap never blocks renewal. A wildcard certificate also works where your CA
+  issues one: a wildcard SAN covers a host one label below it, and names match
+  case-insensitively. With the reader host named `hub.<DOMAIN>`, ask for
+  `DOMAIN` plus `*.<DOMAIN>`: a wildcard for the parent of `DOMAIN` covers
+  `DOMAIN` but not the reader host.
 - **Caddy may try public ACME until a covering certificate is loaded.** The
   reader-host block has no `tls` directive, so while no loaded certificate
   covers the name, Caddy's automatic HTTPS may attempt a public ACME issuance
   for it. Behind a corporate network that is a failed outbound attempt to a
   public CA (Appendix A), not a security problem, but it is noise and retries.
-  Avoid it by having the SAN in the loaded certificate before the host is set,
-  or by setting `AGNES_ARTIFACTS_HOST` and recreating `caddy` only after the
-  covering certificate is installed. That Caddy then serves the name from the
-  loaded certificate, with no automatic certificate for it, was verified with
-  `caddy:2-alpine` and a test CA, for a certificate listing both names and for
-  a wildcard one ([ADR 0005](adr/0005-artifacts-reader-host-tls.md)). A name
-  that cannot get a public certificate (one under `.internal`, for example)
-  gets one from Caddy's own CA instead of a public ACME attempt; either way
-  the reader sees a certificate error until the covering certificate is
-  loaded.
+  Avoid it by setting `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's
+  first run, so the first CSR and the self-signed bring-up certificate already
+  carry it; when you add the host to a running instance, recreate `caddy` only
+  after a certificate covering it is installed. That Caddy then serves the
+  name from the loaded certificate, with no automatic certificate for it, was
+  verified with `caddy:2-alpine` and a test CA, for a certificate listing both
+  names and for a wildcard one
+  ([ADR 0005](adr/0005-artifacts-reader-host-tls.md)). A name that cannot get
+  a public certificate (one under `.internal`, for example) gets one from
+  Caddy's own CA instead of a public ACME attempt; either way the reader sees
+  a certificate error until the covering certificate is loaded.
 - **Your own terminator in front of the multi-tier proxy.** The multi-tier
   Caddyfile has a reader-host block on its plain-HTTP listener; the proxy in
   front of it must terminate TLS for the reader host too.
@@ -1202,8 +1207,15 @@ agnes admin artifacts store-probe
 The first line recreates `app`, which reads the static `instance.yaml` edit
 only when it starts, and `caddy`, which reads `AGNES_ARTIFACTS_HOST` from
 `.env` only when it starts; the SeaweedFS overlay's services were started when
-you added it. `artifacts_misconfigured` in the boot log names the missing
-piece. The `artifacts_store` check of `/api/health/detailed` is `ok` when a
+you added it. That line is for the bundled Caddy. With your own TLS
+terminator, recreate only `app`: naming `caddy` enables its `tls` profile and
+starts it on ports 80 and 443. On the role-split chain
+(`docker-compose.mtier.yml`), naming `app` starts its `standalone`-profiled
+service beside the role services, so run
+`docker compose up -d --force-recreate api1 api2 gateway worker caddy-mtier`
+instead and read the boot logs of those services rather than `app`'s.
+`artifacts_misconfigured` in the boot log names the missing piece. The
+`artifacts_store` check of `/api/health/detailed` is `ok` when a
 trial listing of the store succeeds and a **warning** otherwise (bad
 credentials never block boot); the same result is the `store` field of
 `agnes admin artifacts usage --json` (the plain table output omits it). The
@@ -1225,10 +1237,10 @@ the store holds the content, and one without the other restores nothing.
   1. Pick a time away from the scheduler's daily `artifacts-gc` tick (05:45,
      which drains the blob-delete outbox), or stop its trigger for the
      window: `docker compose stop scheduler`. On this layout `scheduler` only
-     calls the API at 05:45; the job itself runs in `app`'s worker lane, and
-     `extraction-worker` (behind its own profile, extraction only) plays no
-     part. That is enough as long as the morning's run has finished and
-     nobody runs `agnes admin artifacts gc` during the window.
+     calls the API at 05:45 for this job; the job itself runs in `app`'s worker
+     lane, and `extraction-worker` (behind its own profile, extraction only)
+     plays no part. That is enough as long as the morning's run has finished
+     and nobody runs `agnes admin artifacts gc` during the window.
   2. Dump Postgres:
      `docker compose exec -T postgres pg_dump -U agnes -Fc agnes > /backup/agnes-$(date +%F).dump`.
   3. Straight after it, copy the store: the `artifacts.object_store.root`
@@ -1244,8 +1256,10 @@ the store holds the content, and one without the other restores nothing.
   dump still holds the row, the copy no longer holds its blob, and the restored
   artifact has no content. Keeping `scheduler` stopped, or the window clear of
   the tick, closes that.
-- **Restore.** With only `postgres` running (`docker compose up -d postgres`),
-  restore the dump:
+- **Restore.** Stop every service that connects to the database first
+  (`app`, `scheduler`, and any worker or role services), since `--clean` can
+  block on or partly fail against open connections. With only `postgres`
+  running (`docker compose up -d postgres`), restore the dump:
   `docker compose exec -T postgres pg_restore -U agnes -d agnes --clean --if-exists < /backup/agnes-<date>.dump`.
   Copy the store back to the same root (or the SeaweedFS data directory), then
   bring the stack up. On a scratch host, open one artifact from the restored

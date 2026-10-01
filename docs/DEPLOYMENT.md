@@ -1914,11 +1914,12 @@ artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
 tools) is an optional, PG-only feature — off by default. It needs a blob store
 and its own dedicated hostname. The store is one of three backends
 (`artifacts.object_store.backend`): `local` disk, `s3` (SeaweedFS, AWS S3, Ceph
-or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud. On GCP the
-Terraform module provisions a bucket, an HMAC key pair, and the two Secret
-Manager secrets that reach the VM through the existing `runtime_secret_env`
-mechanism (`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"`
-on `module.customer`). Off Google Cloud, follow the on-prem runbook:
+or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud.
+On GCP the Terraform module provisions a bucket, an HMAC key pair, and the
+two Secret Manager secrets that reach the VM through the existing
+`runtime_secret_env` mechanism (`artifacts_enabled = true`,
+`artifacts_host = "hub.<your-domain>"` on `module.customer`). Off Google
+Cloud, follow the on-prem runbook:
 [`on-prem-deployment.md`](on-prem-deployment.md#artifacts) (store choice,
 SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,
 backups). Full enable checklist and the startup guard's failure modes are in
