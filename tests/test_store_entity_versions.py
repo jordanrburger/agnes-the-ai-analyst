@@ -1254,6 +1254,100 @@ class TestPRReviewFixes:
         assert "store.submission.approved" not in actions, f"archive-during-review must NOT log approved; got {actions}"
 
 
+class TestPrivateItemPromotion:
+    def _enable_guardrails(self, monkeypatch):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        monkeypatch.setattr("app.api.store._schedule_llm_review", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": "safe",
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+
+    def _upload_private(self, web_client, cookies, name):
+        response = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC, "access": "private"},
+            cookies=cookies,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def _submit_v2_and_review(self, web_client, cookies, eid, name):
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.runner import run_llm_review
+
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("v2.zip", _make_skill_zip(name, body="v2 " * 80), "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+        conn = get_system_db()
+        sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
+        conn.close()
+        run_llm_review(
+            sub_id,
+            plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
+            conn_factory=get_system_db,
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+        )
+
+    def _entity(self, eid):
+        conn = get_system_db()
+        try:
+            return StoreEntitiesRepository(conn).get(eid)
+        finally:
+            conn.close()
+
+    def test_approved_new_version_of_private_item_goes_live_and_stays_private(self, web_client, monkeypatch):
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privv2@x.com")
+        eid = self._upload_private(web_client, cookies, "privv2")
+        assert self._entity(eid)["visibility_status"] == "hidden"
+
+        self._submit_v2_and_review(web_client, cookies, eid, "privv2")
+
+        entity = self._entity(eid)
+        assert entity["version_no"] == 2
+        assert entity["visibility_status"] == "hidden"
+        live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
+        assert live.status_code == 200, live.text
+        assert "v2 v2 v2" in live.json()["skill_md"]
+
+    def test_new_version_of_quarantined_private_item_is_not_promoted(self, web_client, monkeypatch):
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privq@x.com")
+        eid = self._upload_private(web_client, cookies, "privq")
+        conn = get_system_db()
+        subs = StoreSubmissionsRepository(conn)
+        assert subs.update_status(
+            subs.latest_for_entity(eid)["id"],
+            status="blocked_llm",
+            allow_terminal_overwrite=True,
+        )
+        conn.close()
+
+        self._submit_v2_and_review(web_client, cookies, eid, "privq")
+
+        entity = self._entity(eid)
+        assert entity["version_no"] == 1
+        assert entity["visibility_status"] == "hidden"
+        live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
+        assert "v2 v2 v2" not in live.json()["skill_md"]
+
+
 class TestAdminQueueShowsVersion:
     def test_admin_queue_shows_v_no_after_name(self, web_client):
         """v# column derives version_no from entity.version_history by
