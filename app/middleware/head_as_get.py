@@ -3,6 +3,10 @@ from __future__ import annotations
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
+class _HeadAnswered(Exception):
+    pass
+
+
 class HeadAsGetMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -12,13 +16,16 @@ class HeadAsGetMiddleware:
             await self.app(scope, receive, send)
             return
 
-        async def send_without_body(message: Message) -> None:
-            if message["type"] == "http.response.body":
-                message = {"type": "http.response.body", "body": b"", "more_body": message.get("more_body", False)}
+        async def send_headers_only(message: Message) -> None:
+            if message["type"] in ("http.response.body", "http.response.pathsend"):
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                raise _HeadAnswered()
             await send(message)
 
         scope["method"] = "GET"
         try:
-            await self.app(scope, receive, send_without_body)
+            await self.app(scope, receive, send_headers_only)
+        except* _HeadAnswered:
+            pass
         finally:
             scope["method"] = "HEAD"

@@ -12,7 +12,6 @@ enqueue, does a worker pick it up, does it finish.
 
 SKIPs cleanly (never fails) when:
 
-  - ``sharepoint.enabled`` is off on the instance — nothing to trigger.
   - ``AGNES_E2E_SP_CONNECTION_ID`` is not set — nothing to trigger it FOR.
     Find one with ``GET /api/admin/source-connections`` (``source_type=
     "sharepoint"``) on the target instance.

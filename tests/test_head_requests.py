@@ -1,8 +1,68 @@
+import asyncio
+
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.middleware.gzip import GZipMiddleware
 
 from app.middleware.head_as_get import HeadAsGetMiddleware
+
+
+def _asgi_head(app, path, headers=(), extensions=None):
+    sent = []
+    request_consumed = asyncio.Event()
+
+    async def receive():
+        if not request_consumed.is_set():
+            request_consumed.set()
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "HEAD",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+        "extensions": extensions or {},
+    }
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+def _body_bytes(sent):
+    return b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+
+
+def _streaming_app(progress):
+    app = FastAPI()
+
+    @app.get("/stream")
+    def stream():
+        async def events():
+            try:
+                yield b"first chunk\n"
+                progress.append("first")
+                await asyncio.sleep(30)
+                yield b"second chunk\n"
+                progress.append("second")
+            finally:
+                progress.append("closed")
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    return app
 
 
 @pytest.fixture
@@ -96,3 +156,38 @@ def test_post_is_untouched():
     assert resp.status_code == 200
     assert resp.json() == {"ok": True}
     assert calls == [1]
+
+
+def test_head_on_a_stream_answers_after_the_first_chunk_and_closes_the_generator():
+    progress = []
+    sent = _asgi_head(HeadAsGetMiddleware(_streaming_app(progress)), "/stream")
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    assert sent[0]["status"] == 200
+    assert _body_bytes(sent) == b""
+    assert sent[-1]["more_body"] is False
+    assert progress == ["closed"]
+
+
+def test_head_sends_no_bytes_through_an_outer_gzip_layer():
+    progress = []
+    app = GZipMiddleware(HeadAsGetMiddleware(_streaming_app(progress)), minimum_size=1)
+    sent = _asgi_head(app, "/stream", headers=[("accept-encoding", "gzip")])
+    assert sent[0]["type"] == "http.response.start"
+    assert _body_bytes(sent) == b""
+    assert sent[-1]["more_body"] is False
+
+
+def test_head_on_a_file_download_never_forwards_pathsend(tmp_path):
+    target = tmp_path / "orders.parquet"
+    target.write_bytes(b"PAR1" + b"x" * 64)
+    app = FastAPI()
+
+    @app.get("/download")
+    def download():
+        return FileResponse(str(target), filename="orders.parquet")
+
+    sent = _asgi_head(HeadAsGetMiddleware(app), "/download", extensions={"http.response.pathsend": {}})
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    headers = dict(sent[0]["headers"])
+    assert headers[b"content-length"] == str(68).encode()
+    assert _body_bytes(sent) == b""

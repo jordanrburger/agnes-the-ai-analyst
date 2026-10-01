@@ -4,12 +4,7 @@
 Proves the basics every other script in this pack depends on: the instance
 is reachable and healthy, ``AGNES_ADMIN_TOKEN`` actually authenticates as an
 admin (and an absent/garbage token is actually refused — auth that always
-says yes is worse than no auth), and reports the live state of the
-feature switches the rest of the pack cares about: ``graph`` (gates the whole
-``/api/graph*`` surface, see ``app/auth/access.py::require_graph_enabled``),
-``sharepoint`` (gates the SharePoint connector and its ``corpus-extraction``
-job, see ``app/api/admin_sharepoint.py``) and ``extraction_facts`` (the LLM
-fact-extraction stage).
+says yes is worse than no auth).
 
 Nothing here mutates instance state. Safe to run at any time, including
 against a production-shaped instance, though this pack as a whole is meant
