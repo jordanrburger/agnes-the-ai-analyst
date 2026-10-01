@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { Badge, Checkbox } from '@keboola/design'
 import type { Column } from '../../patterns'
 import { KindGlyph } from '../../patterns'
 import type { GroupGrantRow } from './types'
@@ -56,12 +56,11 @@ export function groupGrantColumns(
       className: 'num',
       col: { width: '40px' },
       cell: (row) => (
-        <input
-          type="checkbox"
+        <Checkbox
           checked={row.granted}
           disabled={pendingIds.includes(row.group.id)}
           aria-label={`Grant ${row.group.name}`}
-          onChange={() => onToggle(row)}
+          onCheckedChange={() => onToggle(row)}
         />
       ),
     },

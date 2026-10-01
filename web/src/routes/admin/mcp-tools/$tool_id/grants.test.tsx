@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../../api/client'
@@ -50,8 +50,26 @@ const TOOL = {
 }
 
 const GROUPS = [
-  { id: 'g1', name: 'Analysts', description: 'Data analysts', origin: 'custom', is_system: false, is_google_managed: false, member_count: 3, grant_count: 1 },
-  { id: 'g2', name: 'Admins', description: 'System admins', origin: 'system', is_system: true, is_google_managed: false, member_count: 1, grant_count: 5 },
+  {
+    id: 'g1',
+    name: 'Analysts',
+    description: 'Data analysts',
+    origin: 'custom',
+    is_system: false,
+    is_google_managed: false,
+    member_count: 3,
+    grant_count: 1,
+  },
+  {
+    id: 'g2',
+    name: 'Admins',
+    description: 'System admins',
+    origin: 'system',
+    is_system: true,
+    is_google_managed: false,
+    member_count: 1,
+    grant_count: 5,
+  },
 ]
 
 function rowOf(name: string) {
@@ -106,14 +124,19 @@ describe('MCPToolGrantsPage', () => {
         return () => {
           n += 1
           if (n === 1) return json(TOOL)
-          return json({ ...TOOL, grant_rows: [...TOOL.grant_rows, { group_id: 'g2', allow_mutating: false }] })
+          return json({
+            ...TOOL,
+            grant_rows: [...TOOL.grant_rows, { group_id: 'g2', allow_mutating: false }],
+          })
         }
       })(),
     })
     await screen.findByText('Analysts')
     await userEvent.click(within(rowOf('Admins')).getByRole('checkbox'))
     await screen.findByText('Grant added')
-    const post = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants')
+    const post = calls.find(
+      (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
+    )
     expect(post?.body).toEqual({ group_id: 'g2' })
   })
 

@@ -755,6 +755,7 @@ the right tool:
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
+| Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
 
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,

@@ -66,6 +66,14 @@
       "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
     },
     {
+      "path": "/admin/store",
+      "spa": false,
+      "title": "Store moderation",
+      "chrome": "admin",
+      "guard": "store_moderation",
+      "admin": true
+    },
+    {
       "path": "/admin/store/lint",
       "spa": true,
       "title": "Store lint",
@@ -80,6 +88,14 @@
       "chrome": "admin",
       "admin": true,
       "stylesheets": ["css/admin_store_submissions.css"]
+    },
+    {
+      "path": "/admin/store/submissions/{submission_id}",
+      "spa": false,
+      "title": "Submission detail",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "store_submission"
     },
     {
       "path": "/admin/tokens",
@@ -97,6 +113,14 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "spa": false,
+      "title": "Table",
+      "chrome": "app",
+      "admin": false,
+      "entity": "table"
     }
   ]
 }

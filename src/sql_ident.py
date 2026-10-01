@@ -33,3 +33,7 @@ def quote_ident(name: str) -> str:
     sync manifest.
     """
     return '"' + str(name).replace('"', '""') + '"'
+
+
+def quote_literal(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"

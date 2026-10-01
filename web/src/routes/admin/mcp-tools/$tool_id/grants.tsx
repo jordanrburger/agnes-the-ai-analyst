@@ -2,10 +2,22 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ToastStack, useToasts } from '../../../../components/Toaster'
-import { ConfirmAction, IndexPage, IndexSection, type QueryLike } from '../../../../patterns'
+import {
+  ConfirmAction,
+  FactList,
+  IndexPage,
+  IndexSection,
+  type Fact,
+  type QueryLike,
+} from '../../../../patterns'
+import { SectionCard } from '../../../../patterns/SectionCard'
 import { mcpToolGrantsApi } from '../../../../features/mcp-tool-grants/api'
 import { groupGrantColumns, matchesFilter } from '../../../../features/mcp-tool-grants/columns'
-import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
+import type {
+  GroupGrantRow,
+  MCPToolDetail,
+  UserGroup,
+} from '../../../../features/mcp-tool-grants/types'
 
 const SUBTITLE =
   'Pick which user groups can call this passthrough MCP tool. Grants are checked at MCP tools/list time and at invocation.'
@@ -14,19 +26,14 @@ export const Route = createFileRoute('/admin/mcp-tools/$tool_id/grants')({
   component: MCPToolGrantsRoute,
 })
 
-function toolMetaLine(tool: {
-  original_name?: string | null
-  exposed_name?: string | null
-  mode?: string | null
-  source_id?: string | null
-}): string {
-  const bits: string[] = []
+function toolFacts(tool: MCPToolDetail): Fact[] {
+  const facts: Fact[] = [{ label: 'Name', value: tool.exposed_name || tool.original_name }]
   if (tool.original_name && tool.exposed_name && tool.original_name !== tool.exposed_name) {
-    bits.push(`upstream: ${tool.original_name}`)
+    facts.push({ label: 'Upstream', value: tool.original_name })
   }
-  if (tool.mode) bits.push(`mode: ${tool.mode}`)
-  if (tool.source_id) bits.push(`source: ${tool.source_id}`)
-  return bits.join(' · ')
+  if (tool.mode) facts.push({ label: 'Mode', value: tool.mode })
+  if (tool.source_id) facts.push({ label: 'Source', value: tool.source_id })
+  return facts
 }
 
 function MCPToolGrantsRoute() {
@@ -124,15 +131,9 @@ function MCPToolGrantsRoute() {
       }}
       intro={
         tool && (
-          <div className="page-header page-header--plain">
-            <div className="page-header__main">
-              <h3 className="page-header__title" style={{ fontSize: 14 }}>
-                Tool
-              </h3>
-              <p className="page-header__subtitle">{tool.exposed_name || tool.original_name}</p>
-              <p className="page-header__subtitle">{toolMetaLine(tool)}</p>
-            </div>
-          </div>
+          <SectionCard id="tool" title="Tool">
+            <FactList facts={toolFacts(tool)} />
+          </SectionCard>
         )
       }
       sections={

@@ -15,6 +15,7 @@ export const BootstrapSchema = z.object({
     email: z.string().nullable(),
     name: z.string().nullable(),
     is_admin: z.boolean(),
+    can_chat: z.boolean().optional(),
   }),
   csrf_token: z.string(),
   instance: z.object({ name: z.string(), brand: z.string() }),

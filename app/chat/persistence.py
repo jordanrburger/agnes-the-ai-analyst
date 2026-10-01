@@ -31,6 +31,7 @@ from app.chat.types import (
     SessionParticipant,
     Surface,
     UserWorkdir,
+    validate_chat_session_id,
 )
 
 
@@ -227,7 +228,7 @@ class ChatRepository:
         # agent-API session it did not create — ChatManager._delegation_depth_of). Everything it drives — the rail's exclusion, the builder
         # finding its conversation again — then reads as "not a builder
         # session", which is this backend's behaviour before 0145.
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -1319,7 +1320,7 @@ class ChatRepository:
                 seed_summary=seed_summary,
                 session_id=session_id,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -1372,7 +1373,7 @@ class ChatRepository:
                 owner_email=owner_email,
                 session_id=session_id,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
