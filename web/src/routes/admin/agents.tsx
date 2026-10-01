@@ -9,11 +9,11 @@ import {
   IndexSection,
   Note,
   SectionTabs,
+  StateView,
   type FacetSelection,
 } from '../../patterns'
 import { adminAgentsApi } from '../../features/admin-agents/api'
 import {
-  AGENT_ACTIONS_COLUMN,
   AGENT_COLUMNS,
   AGENT_FACETS,
   agentRowActions,
@@ -90,7 +90,7 @@ function AdminAgentsRoute() {
 
   useEffect(() => {
     if (!targetId || !q.data) return
-    document.querySelector('.adm-ag-row.is-target')?.scrollIntoView?.({ block: 'center' })
+    document.querySelector('.is-target')?.scrollIntoView?.({ block: 'center' })
   }, [targetId, q.data])
 
   const settle = (row: AdminAgentRow) => {
@@ -185,15 +185,19 @@ function AdminAgentsRoute() {
           }}
           count={{ noun: 'agent' }}
           empty={
-            <div className="adm-ag-empty">
-              <h3>No agents yet</h3>
-              <p>
-                Nobody has built one. Each person's first web chat seeds their default agent, which
-                will appear here.
-              </p>
-            </div>
+            <StateView
+              state="empty"
+              message={
+                <>
+                  <strong>No agents yet</strong> — nobody has built one. Each person's first web
+                  chat seeds their default agent, which will appear here.
+                </>
+              }
+            />
           }
-          nothingFound={<div className="adm-ag-noresults">No agents match these filters.</div>}
+          nothingFound={
+            <StateView state="nothing_found" message="No agents match these filters." />
+          }
           body={{
             columns: AGENT_COLUMNS,
             rowKey: (r) => r.id,
@@ -205,8 +209,6 @@ function AdminAgentsRoute() {
                 busy: (row) => writing.includes(row.id),
               }),
             pinnedActions: true,
-            tableExtraClassName: 'adm-ag-table',
-            actionsColumn: AGENT_ACTIONS_COLUMN,
             messages: {
               loading: 'Loading agents…',
               empty: '',

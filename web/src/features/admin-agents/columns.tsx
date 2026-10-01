@@ -1,4 +1,5 @@
-import type { ActionsColumn, Column, Facet } from '../../patterns'
+import { Badge } from '@keboola/design'
+import { RowActions, type Column, type Facet, type RowAction } from '../../patterns'
 import type { AdminAgentRow } from './types'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
@@ -57,61 +58,32 @@ function StatusPill({ row }: { row: AdminAgentRow }) {
   if (row.is_default) {
     if (row.name.toLowerCase() === 'default') return null
     return (
-      <span
-        className="adm-ag-pill"
+      <Badge
+        color="gray"
         title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted"
       >
         Default
-      </span>
+      </Badge>
     )
   }
-  if (row.status === 'ready') return <span className="adm-ag-pill adm-ag-pill--ready">Ready</span>
-  return <span className="adm-ag-pill">Draft</span>
+  if (row.status === 'ready') return <Badge color="green">Ready</Badge>
+  return <Badge color="gray">Draft</Badge>
 }
 
 function RoleLine({ row }: { row: AdminAgentRow }) {
-  if (row.role) {
-    return (
-      <span className="adm-ag-role" title={row.role}>
-        {row.role}
-      </span>
-    )
-  }
-  if (row.is_default) return <span className="adm-ag-role">The plain chat, as this person</span>
-  return <span className="adm-ag-role adm-ag-muted">No role yet</span>
+  if (row.role) return <small title={row.role}>{row.role}</small>
+  if (row.is_default) return <small>The plain chat, as this person</small>
+  return <small>No role yet</small>
 }
 
 function AgentCell({ row }: { row: AdminAgentRow }) {
   return (
-    <div className="adm-ag-name">
-      <span className="adm-ag-glyph" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect
-            x={4}
-            y={8}
-            width={16}
-            height={11}
-            rx={2.5}
-            stroke="currentColor"
-            strokeWidth={1.6}
-          />
-          <path
-            d="M12 4v4M8.5 13h.01M15.5 13h.01"
-            stroke="currentColor"
-            strokeWidth={1.6}
-            strokeLinecap="round"
-          />
-          <circle cx={12} cy={4} r={1.2} fill="currentColor" />
-        </svg>
-      </span>
-      <span className="adm-ag-text">
-        <b>
-          {row.name}
-          <StatusPill row={row} />
-        </b>
-        <RoleLine row={row} />
-      </span>
-    </div>
+    <>
+      <div>
+        <strong>{row.name}</strong> <StatusPill row={row} />
+      </div>
+      <RoleLine row={row} />
+    </>
   )
 }
 
@@ -119,12 +91,12 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'unknown') {
     return (
       <>
-        <span
-          className="adm-ag-pill"
+        <Badge
+          color="gray"
           title="The users table could not be read, so nothing can be said about this owner right now — reload to try again"
         >
           Owner unknown
-        </span>{' '}
+        </Badge>{' '}
         <small>{row.owner_id}</small>
       </>
     )
@@ -132,12 +104,12 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'missing') {
     return (
       <>
-        <span
-          className="adm-ag-pill adm-ag-pill--gone"
+        <Badge
+          color="red"
           title="The owner's account no longer exists; nothing can authenticate as it"
         >
           Account gone
-        </span>{' '}
+        </Badge>{' '}
         <small>{row.owner_id}</small>
       </>
     )
@@ -146,20 +118,20 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
     <>
       <a href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>{row.owner_name}</a>{' '}
       {row.owner_state === 'deactivated' && (
-        <span
-          className="adm-ag-pill adm-ag-pill--left"
+        <Badge
+          color="amber"
           title="Deactivated account — its agents, tokens and shares stay until an admin acts"
         >
           Left
-        </span>
+        </Badge>
       )}
       {row.owner_state === 'system' && (
-        <span
-          className="adm-ag-pill"
+        <Badge
+          color="gray"
           title="A built-in service account, not a person — this agent is part of the platform"
         >
           System
-        </span>
+        </Badge>
       )}{' '}
       {row.owner_email && row.owner_email !== row.owner_name && <small>{row.owner_email}</small>}
     </>
@@ -181,15 +153,12 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
         Narrowed
       </span>{' '}
       {knowledge || plugins ? (
-        <small className="adm-ag-muted">
+        <small>
           {' · '}
           {plural(knowledge, 'source', 'sources')}, {plural(plugins, 'tool', 'tools')}
         </small>
       ) : (
-        <small
-          className="adm-ag-muted"
-          title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing"
-        >
+        <small title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing">
           {' · pinned scope, nothing selected'}
         </small>
       )}
@@ -199,13 +168,9 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
 
 function WhoCell({ row }: { row: AdminAgentRow }) {
   if (!row.shares_known) {
-    return (
-      <span className="adm-ag-muted" title="The grants table could not be read">
-        Unknown
-      </span>
-    )
+    return <small title="The grants table could not be read">Unknown</small>
   }
-  if (row.shares.length === 0) return <span className="adm-ag-muted">Owner only</span>
+  if (row.shares.length === 0) return <small>Owner only</small>
   const names = row.shares.map((s) => s.group ?? '')
   return (
     <>
@@ -213,10 +178,7 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
         {row.shares.length === 1 ? names[0] : `${row.shares.length} groups`}
       </a>{' '}
       {row.owner_state === 'deactivated' && (
-        <small
-          className="adm-ag-muted"
-          title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted"
-        >
+        <small title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
           {' · paused while the owner is deactivated'}
         </small>
       )}
@@ -226,11 +188,7 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
 
 function TokensCell({ row }: { row: AdminAgentRow }) {
   if (!row.tokens_known) {
-    return (
-      <span className="adm-ag-muted" title="The token table could not be read">
-        ?
-      </span>
-    )
+    return <small title="The token table could not be read">?</small>
   }
   if (row.live_tokens > 0) {
     const query = row.owner_email ? `?user=${encodeURIComponent(row.owner_email)}` : ''
@@ -243,53 +201,40 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
       </a>
     )
   }
-  return <span className="adm-ag-muted">0</span>
+  return <small>0</small>
 }
 
 export const AGENT_COLUMNS: Column<AdminAgentRow>[] = [
   {
     id: 'agent',
     header: 'Agent',
-    col: { className: 'adm-ag-col--agent' },
     cell: (r) => <AgentCell row={r} />,
   },
   {
     id: 'owner',
     header: 'Owner',
     headTitle: 'The person whose access this agent runs on',
-    className: 'adm-ag-owner',
-    col: { className: 'adm-ag-col--owner' },
     cell: (r) => <OwnerCell row={r} />,
   },
   {
     id: 'reach',
     header: 'Reach',
     headTitle: "How much of the owner's access the agent can reach",
-    col: { className: 'adm-ag-col--reach' },
     cell: (r) => <ReachCell row={r} />,
   },
   {
     id: 'who',
     header: 'Who can use it',
     headTitle: "Groups granted this agent — they use it on the owner's access",
-    col: { className: 'adm-ag-col--who' },
     cell: (r) => <WhoCell row={r} />,
   },
   {
     id: 'tokens',
     header: 'Tokens',
     headTitle: 'Agent tokens still live for this agent',
-    className: 'adm-ag-num',
-    col: { className: 'adm-ag-col--tokens' },
     cell: (r) => <TokensCell row={r} />,
   },
 ]
-
-export const AGENT_ACTIONS_COLUMN: ActionsColumn = {
-  className: 'adm-ag-cell--act',
-  headClassName: 'adm-ag-cell--act',
-  col: { className: 'adm-ag-col--act' },
-}
 
 export interface AgentActionHandlers {
   onRevoke: (row: AdminAgentRow) => void
@@ -299,56 +244,42 @@ export interface AgentActionHandlers {
 
 export function agentRowActions(row: AdminAgentRow, h: AgentActionHandlers) {
   const busy = h.busy(row)
+  const actions: RowAction[] = []
+  if (row.live_tokens > 0) {
+    actions.push({
+      label: 'Revoke tokens',
+      disabled: busy,
+      title: 'Revoke every live token minted for this agent; the agent stays',
+      onClick: () => h.onRevoke(row),
+    })
+  }
+  if (!row.is_default && row.owner_state !== 'system') {
+    actions.push({
+      label: 'Delete',
+      disabled: busy,
+      title: 'Soft-delete the agent, revoke its tokens, drop its sharing grants',
+      onClick: () => h.onDelete(row),
+    })
+  }
   return (
-    <div className="adm-ag-acts">
-      {row.live_tokens > 0 && (
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy}
-          title="Revoke every live token minted for this agent; the agent stays"
-          onClick={() => h.onRevoke(row)}
-        >
-          Revoke tokens
-        </button>
-      )}
-      {row.is_default ? (
-        <span
-          className="adm-ag-muted"
-          title="The seeded default agent is the plain chat's identity; it lives and dies with the account"
-        >
+    <>
+      <RowActions actions={actions} />
+      {row.is_default && (
+        <small title="The seeded default agent is the plain chat's identity; it lives and dies with the account">
           Default · stays with the account
-        </span>
-      ) : row.owner_state === 'system' ? (
-        <span
-          className="adm-ag-muted"
-          title="A platform component running as an agent — not a person's to delete"
-        >
-          Part of the platform
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy}
-          title="Soft-delete the agent, revoke its tokens, drop its sharing grants"
-          onClick={() => h.onDelete(row)}
-        >
-          Delete
-        </button>
+        </small>
       )}
-    </div>
+      {!row.is_default && row.owner_state === 'system' && (
+        <small title="A platform component running as an agent — not a person's to delete">
+          Part of the platform
+        </small>
+      )}
+    </>
   )
 }
 
-export function agentRowClassName(row: AdminAgentRow, targetId: string): string {
-  return [
-    'adm-ag-row',
-    row.owner_state === 'missing' && 'is-gone',
-    row.id === targetId && 'is-target',
-  ]
-    .filter(Boolean)
-    .join(' ')
+export function agentRowClassName(row: AdminAgentRow, targetId: string): string | undefined {
+  return row.id === targetId ? 'is-target' : undefined
 }
 
 export function headCount(total: number, owners: number): string {

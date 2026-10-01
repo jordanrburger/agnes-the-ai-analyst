@@ -45,8 +45,7 @@
       "title": "Agents",
       "chrome": "admin",
       "admin": true,
-      "section_tabs": true,
-      "stylesheets": ["css/filter_toolbar.css", "css/admin_agents.css"]
+      "section_tabs": true
     },
     {
       "path": "/admin/studio/suggestions",
