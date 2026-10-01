@@ -116,6 +116,8 @@ distribution mirror, and the api-role write conversions) map onto:
   answer to the channel's surface (in-app notification, Telegram, Slack).
   Enqueued from ``app/worker/runtime.py``'s ``agent_response`` completion
   seam. See ``app/artifacts/watch_delivery.py`` for both.
+- ``artifacts-index`` (LIGHT) — rebuilds one artifact's full-text index row and
+  its detected links, or sweeps every artifact whose index is stale.
 - ``artifacts-summarize`` (LIGHT) — artifacts wave 3: one server-side LLM
   call that writes a summary + keywords for a version published without an
   author summary. Enqueued by
@@ -1499,6 +1501,13 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_artifacts_index(payload: dict) -> dict:
+    """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
+    from src.artifacts.links import run_index_job
+
+    return run_index_job(payload)
+
+
 def _run_artifacts_code_review(payload: dict) -> dict:
     """``artifacts-code-review`` — see ``src.artifacts.code_review.run_code_review_job``."""
     from src.artifacts.code_review import run_code_review_job
@@ -2154,6 +2163,12 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_artifact_mention_deliver(payload: dict) -> None:
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+
+    run_mention_delivery(payload)
+
+
 def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     """``artifacts-expiry-reminders`` — see ``app.worker.kinds_artifact_expiry``."""
     from app.worker.kinds_artifact_expiry import run_expiry_reminders
@@ -2403,6 +2418,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-index",
+            handler=_run_artifacts_index,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-code-review",
             handler=_run_artifacts_code_review,
             lane=LIGHT_LANE,
@@ -2460,6 +2484,15 @@ def register_all_kinds() -> None:
             # default; the per-artifact coordination lease inside the
             # handler (not this job-claim lease) is what stops two runs for
             # the same artifact overlapping.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-mention-deliver",
+            handler=_run_artifact_mention_deliver,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )

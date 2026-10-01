@@ -195,7 +195,7 @@ def test_onboarding_on_user_message_forwards_the_composed_text():
     fn = src[src.index("export async function onUserMessage(") :]
     fn = fn[: fn.index("\n}")]
     assert "{ synced, composedText }" in fn or "composedText" in fn.split("{", 1)[1].split(")", 1)[0]
-    assert "maybeShowGapResolver(text, composedText, bubble, artifacts)" in fn
+    assert "maybeShowGapResolver(text, composedText, bubble, artifacts, selection)" in fn
 
 
 def test_submit_user_message_passes_the_settled_text_not_raw_text():
@@ -204,7 +204,7 @@ def test_submit_user_message_passes_the_settled_text_not_raw_text():
     still matching commands on `rawText`."""
     chat = _chat_src()
     call = chat.index(
-        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })"
+        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection })"
     )
     assert call != -1
     # The composed text must already exist by the time onboarding is called —
@@ -235,7 +235,7 @@ def test_each_card_resubmits_with_its_own_bubble():
     ]
     chat = _chat_src()
     assert (
-        "resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),"
+        "resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),"
         in chat
     )
 
@@ -259,9 +259,9 @@ def test_the_resubmit_carries_the_artifacts_the_message_was_sent_with():
     src = _onboarding_src()
     fn = src[src.index("export async function onUserMessage(") :]
     fn = fn[: fn.index("\n}")]
-    assert "maybeShowGapResolver(text, composedText, bubble, artifacts)" in fn
+    assert "maybeShowGapResolver(text, composedText, bubble, artifacts, selection)" in fn
     chat = _chat_src()
     assert (
-        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })"
+        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection })"
         in chat
     )

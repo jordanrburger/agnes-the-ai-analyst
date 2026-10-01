@@ -384,7 +384,7 @@ def test_the_deep_link_pins_the_prefill_to_the_session_new_chat_created():
     `currentChatId` happens to name when the promise settles."""
     js = CHAT_JS.read_text(encoding="utf-8")
     code = _code_only(js)
-    new_chat = code[code.index("async function newChat(agentSlug, artifactId) {") :]
+    new_chat = code[code.index("async function newChat(agentSlug, artifactId") :]
     new_chat = new_chat[: new_chat.index("\n}\n")]
     assert "return created.id;" in new_chat
     deep_link = code[code.index("const _artifactId = _takeArtifactIdFromUrl();") :]

@@ -63,8 +63,10 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
     assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
-    assert set(fields["chat"]["fields"]) == {"enabled"}
+    assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
+    assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"
+    assert fields["chat"]["fields"]["selection_images"]["default"] == 3
     assert set(fields["code_review"]["fields"]) == {"model"}
     assert set(fields["status_bars"]["fields"]) == {"expiry_warning_days", "draft"}
     assert set(fields["expiry_reminders"]["fields"]) == {"default_days", "enforce"}
@@ -228,12 +230,43 @@ def test_a_saved_chat_switch_is_used_by_the_next_call_without_a_restart(seeded_a
         {"chat": {"agent_id": "x"}},
         {"chat": None},
         {"chat": True},
+        {"chat": {"selection_images": -1}},
+        {"chat": {"selection_images": 0}},
+        {"chat": {"selection_images": 4}},
+        {"chat": {"selection_images": "3"}},
+        {"chat": {"selection_images": True}},
+        {"chat": {"selection_images": 1.5}},
     ],
 )
 def test_an_invalid_chat_value_is_refused_and_nothing_is_written(seeded_app, patch):
     r = _post(seeded_app, patch)
     assert r.status_code == 422, r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_saved_selection_image_limit_is_used_by_the_next_call_without_a_restart(seeded_app):
+    from app.instance_config import artifact_chat_selection_images
+
+    assert artifact_chat_selection_images() == 3
+    r = _post(seeded_app, {"chat": {"selection_images": 1}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    assert artifact_chat_selection_images() == 1
+    assert _post(seeded_app, {"chat": {"selection_images": 2}}).status_code == 200
+    assert artifact_chat_selection_images() == 2
+    assert _overlay(seeded_app)["artifacts"]["chat"] == {"selection_images": 2}
+
+
+@pytest.mark.parametrize(("stored", "expected"), [(2, 2), (0, 1), (9, 3), (-4, 1), ("two", 3), (True, 3), (None, 3)])
+def test_the_selection_image_limit_reads_clamped(monkeypatch, stored, expected):
+    from app import instance_config
+
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: stored if keys == ("artifacts", "chat", "selection_images") else default,
+    )
+    assert instance_config.artifact_chat_selection_images() == expected
 
 
 def test_a_saved_model_is_used_by_the_next_check_without_a_restart(seeded_app):

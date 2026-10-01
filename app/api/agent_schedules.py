@@ -572,7 +572,7 @@ def _enqueue_schedule_job(
     response_format = row.get("response_format")
     prompt = row["prompt"]
     if response_format is not None:
-        prompt = f"{prompt}\n\n{schema_directive(response_format)}"
+        prompt = f"{prompt}\n\n{schema_directive(response_format, keep_prose=True)}"
     metadata: dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
     if manual:
         # Nothing branches on this today; it says, in the job itself, that a
