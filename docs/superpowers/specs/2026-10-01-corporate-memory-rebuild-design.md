@@ -3,7 +3,7 @@
 **Status:** Proposal. Nothing here is built.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
-**Tracking:** GitHub issue and Linear issue filed with this spec; related umbrella #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
+**Tracking:** #3258 / TEAG-293. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
 
 ## 0. Summary
 
