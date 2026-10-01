@@ -228,18 +228,58 @@ as `blocked: permission`, never worked around.
 
 ## 10. Ratchet — every confirmed finding becomes a test
 
-For each confirmed finding that can be checked deterministically:
+The exploratory pass exists to find what the suite does not check yet. A
+finding that stays only in a report is found again, by hand, at the next
+release. So the pass ends with every confirmed finding either turned into a
+test or listed with the reason it cannot be one.
 
-1. Add a test in the matching `tests/remote/test_*.py` module (every module
-   sets `pytestmark = pytest.mark.remote`; use the fixtures in
-   `tests/remote/conftest.py` and tunables from `tests/remote/_config.py`).
-2. If the defect ships as a known issue, add
-   `<node id relative to tests/remote>: {finding: <id>, issue: <url or "">, note: <one line>}`
-   to `tests/remote/known_issues.yaml`. That list only shrinks: an entry that
-   starts passing shows up as "fixed? remove from known_issues.yaml" in the
-   summary, and is then removed.
-3. Findings that need a browser or an LLM verdict stay in the report and get a
-   one-line reason why they have no test.
+### Where a finding goes
+
+| The finding is about | Module | Marker |
+|---|---|---|
+| a documented limit or rule (length, range, required field, allowed values) | `test_boundaries.py`, one parametrized case per partition and boundary | `remote` |
+| who may see or do what, across personas and surfaces | `test_rbac_matrix.py` (a new cell) or `test_mcp_parity.py` | `remote` |
+| an admin setting, a feature switch, server-config behaviour | `test_admin_config.py`; a switch test restores the prior value in `finally` | `remote` |
+| authentication, tokens, sessions, redirects | `test_auth_guards.py` | `remote` |
+| the query endpoint, guards, formats | `test_query_guards.py` | `remote` |
+| a route answering 5xx or leaking access | nothing to write: `test_route_sweep.py` covers every parameter-free GET; add a route to its exclusion list only with a reason | `remote` |
+| the CLI | `test_cli.py`, with an isolated HOME per test | `remote` |
+| chat turns, streaming, cancel, queueing | `test_chat_turns.py` / `test_chat_stream.py` | `remote`, `llm` |
+| a rendered page (HTML content, a control that must be absent) | `test_findings.py`, asserting on the served HTML | `remote` |
+| accessibility, layout at a viewport, browser compatibility | `tests/remote/ui/` (Playwright + axe) | `remote`, `ui` |
+| anything else deterministic over HTTP | `test_findings.py`, named after the behaviour, the finding id in the assertion message | `remote` |
+
+### How to write it
+
+1. Assert the **intended** behaviour, not the observed defect. The test fails
+   on the current build; that is the point.
+2. Name the finding id and the invariant in the assertion message. Use
+   `brief(response)` from `tests/remote/_client.py`, never a response body.
+3. Create test data through `seeder` fixtures or with the run prefix
+   (`remote_config.prefix`) and register its cleanup. A test that changes
+   state restores it in `finally`.
+4. Add the entry to `tests/remote/known_issues.yaml`, keyed by the node id
+   relative to `tests/remote`:
+   `<node id>: {finding: <id>, issue: <url or "">, note: <one line>}`.
+   The list only shrinks: when a fix lands, the summary shows the entry under
+   "now passing", and the fix PR removes it.
+5. Run the new test against `<rc-instance>` (it must fail as a known issue,
+   not error) and, when comparable, against `<baseline-instance>` (its result
+   there confirms the regression class). Run it once with no env: it must
+   skip.
+
+### What stays manual
+
+List these in the report with the reason, never as silent gaps:
+
+- new features without a stable contract yet: explore first, test once the
+  behaviour is agreed;
+- usability judgements (heuristic review) and anything that needs a human
+  verdict;
+- behaviour that needs infrastructure the test instances do not have: a
+  feature whose switch is locked off there, restarts and takeovers, several
+  replicas, external chat channels (Slack, Telegram);
+- one-off data problems on a specific instance.
 
 This goes into a normal PR against `main` with a `changelog.d/` fragment
 (`### Internal`).
