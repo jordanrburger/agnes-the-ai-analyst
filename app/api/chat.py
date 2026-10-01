@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
 from app.chat.agent_display import (
@@ -108,14 +108,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
 _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
-
-
-# Cloud chat is an RBAC resource: denied to everyone by default, granted to a
-# group on /admin/access. Every chat endpoint depends on this gate (the WS
-# stream is covered transitively — its ticket is only mintable through the
-# gated create/reissue endpoints). Admins short-circuit via god-mode. The
-# resource is a singleton, so the path template is the fixed id "chat".
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def chat_is_available(app: Any) -> bool:
