@@ -26,6 +26,12 @@ class SemanticObjectNotFound(Exception):
 ObjectType = Literal["dataset", "metric", "relationship", "constraint", "glossary"]
 
 
+def _text(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
 class SemanticAiContext(BaseModel):
     instructions: str | None = None
     examples: list[str] = []
@@ -134,7 +140,7 @@ def build_semantic_object_detail(
 
     registry_href = None
     if object_type == "metric":
-        registry_href = _registry_href_for_metric(row, obj.get("name") or object_name, user, conn)
+        registry_href = _registry_href_for_metric(row, _text(obj.get("name")) or object_name, user, conn)
 
     dataset = metric = relationship = constraint = glossary = None
     if object_type == "dataset":
@@ -163,7 +169,7 @@ def build_semantic_object_detail(
     elif object_type == "constraint":
         constraint = SemanticConstraintDetail(
             severity=str(obj.get("severity") or "warning"),
-            constraint_type=obj.get("constraint_type"),
+            constraint_type=_text(obj.get("constraint_type")),
             rule=str(obj.get("rule") or ""),
             metrics=[str(m) for m in (obj.get("metrics") or [])],
         )
@@ -183,8 +189,8 @@ def build_semantic_object_detail(
         object_type=object_type,
         object_type_label=OBJECT_TYPE_LABELS[object_type],
         back_tab=OBJECT_TYPE_TAB[object_type],
-        object_name=obj.get("name") or obj.get("term") or object_name,
-        description=obj.get("description") or None,
+        object_name=_text(obj.get("name")) or _text(obj.get("term")) or object_name,
+        description=_text(obj.get("description")),
         registry_href=registry_href,
         ai=ai,
         dataset=dataset,
