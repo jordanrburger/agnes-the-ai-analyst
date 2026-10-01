@@ -60,9 +60,11 @@ const lastAnchors = () => anchorMsgs[anchorMsgs.length - 1];
 let poll = null;
 window.setInterval = (f) => { poll = f; return 0; };
 let liveCount = 1;
+let liveReplies = 0;
+El.prototype.focus = function () { document.activeElement = this; };
 const realFetch = global.fetch;
 global.fetch = (url, init) => (String(url).endsWith('/live')
-  ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ head_version: 3, comment_threads: liveCount })) })
+  ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ head_version: 3, comment_threads: liveCount, comment_replies: liveReplies })) })
   : realFetch(url, init));
 const start = async () => { await settle(); };
 """
@@ -243,3 +245,29 @@ def test_escape_closes_the_popover_and_returns_focus_and_an_outside_click_closes
     assert result["opened"] == [False, "true"]
     assert result["afterEsc"] == [True, "false", "button"]
     assert result["afterOutside"] is True
+
+
+def test_a_new_reply_refreshes_the_people_list_and_keyboard_focus_survives_rerenders():
+    result = _run(
+        _THREADS,
+        """
+        await start();
+        await poll();
+        await settle();
+        nodes['rv-people-btn'].fire('click');
+        rows().find((r) => r.name === 'Bob').box.fire('change');
+        await settle();
+        const focusedAfterPick = document.activeElement && document.activeElement.getAttribute('data-key');
+        stored[1].replies.push({ id: 'r9', body: 'z', author_name: 'Dave', author_key: 'dddd', mine: false });
+        liveReplies = 1;
+        await poll();
+        await settle();
+        console.log(JSON.stringify({ focusedAfterPick, names: rows().map((r) => r.name),
+          focusedAfterReload: document.activeElement && document.activeElement.getAttribute('data-key'),
+          focusInList: nodes['rv-people-list'].contains(document.activeElement) }));
+        """,
+    )
+    assert result["focusedAfterPick"] == "k:bbbb"
+    assert "Dave" in result["names"]
+    assert result["focusedAfterReload"] == "k:bbbb"
+    assert result["focusInList"] is True

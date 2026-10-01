@@ -2410,11 +2410,13 @@ def live(ctx: ReaderContext = _META) -> Response:
     from src.repositories import artifacts_repo
 
     versions = artifacts_repo().list_versions(ctx.artifact_id)
+    visible = _visible_threads(ctx)
     payload = {
         "head_version": ctx.artifact.get("head_version"),
         "updated_at": str(ctx.artifact.get("updated_at") or ""),
         "versions_count": len(versions),
-        "comment_threads": len(_visible_threads(ctx)),
+        "comment_threads": len(visible),
+        "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
         "status": ctx.artifact["status"],
     }
     response = JSONResponse(payload)

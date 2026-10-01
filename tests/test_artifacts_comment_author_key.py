@@ -50,3 +50,20 @@ def test_replies_say_which_ones_are_mine():
     out = _thread_payload([_thread("usr-alice-1", ["usr-bob-2", "usr-alice-1"])], {}, "usr-alice-1", "art-1")[0]
     assert out["mine"] is True
     assert [r["mine"] for r in out["replies"]] == [False, True]
+
+
+def test_the_live_pointer_moves_when_a_reply_is_added(monkeypatch):
+    from types import SimpleNamespace
+
+    import src.repositories as repositories
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr(repositories, "artifacts_repo", lambda: SimpleNamespace(list_versions=lambda _id: [{}]))
+    ctx = SimpleNamespace(artifact_id="art-1", artifact={"head_version": 1, "updated_at": "", "status": "published"})
+    visible = [_thread("usr-alice-1", ["usr-bob-2"])]
+    monkeypatch.setattr(artifacts_reader, "_visible_threads", lambda _ctx: visible)
+    before = json.loads(artifacts_reader.live(ctx).body)
+    visible[0]["replies"].append({"id": "pcr_9", "author_user_id": "usr-carol-3"})
+    after = json.loads(artifacts_reader.live(ctx).body)
+    assert before["comment_threads"] == after["comment_threads"] == 1
+    assert (before["comment_replies"], after["comment_replies"]) == (1, 2)

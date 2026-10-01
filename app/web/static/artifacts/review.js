@@ -506,8 +506,11 @@
     if (!peopleOpen) { return; }
 
     var list = $("rv-people-list");
+    var focused = document.activeElement;
+    var keepKey = focused && list.contains(focused) ? focused.getAttribute("data-key") : null;
     list.textContent = "";
     var focusTarget = null;
+    var wantKey = pendingFocusKey || keepKey;
     var query = fold(peopleSearch);
     var mine = all.filter(function (person) { return person.mine; });
     if (mine.length && !query) {
@@ -520,7 +523,7 @@
         return peopleFilter.indexOf(key) !== -1;
       }), function () { toggleMe(myKeys); });
       list.appendChild(meRow.item);
-      if (pendingFocusKey === "me") { focusTarget = meRow.box; }
+      if (wantKey === "me") { focusTarget = meRow.box; }
     }
     all.filter(function (person) {
       return !query || fold(person.name).indexOf(query) !== -1;
@@ -532,7 +535,7 @@
       var row = peopleRow(person.key, person.name, person.count, peopleFilter.indexOf(person.key) !== -1,
         function () { togglePerson(person.key); });
       list.appendChild(row.item);
-      if (pendingFocusKey === person.key) { focusTarget = row.box; }
+      if (wantKey === person.key) { focusTarget = row.box; }
     });
     if (focusTarget) { focusTarget.focus(); }
     pendingFocusKey = null;
@@ -978,7 +981,9 @@
 
   function pollLive() {
     call("/live").then(function (data) {
-      var next = data ? String(data.head_version) + "/" + String(data.comment_threads) : "";
+      var next = data
+        ? String(data.head_version) + "/" + String(data.comment_threads) + "/" + String(data.comment_replies)
+        : "";
       if (liveSnapshot === null) { liveSnapshot = next; return; }
       if (next === liveSnapshot) { return; }
       if (selectionWithin($("rv-threads"))) { return; }
