@@ -157,13 +157,33 @@ describe('StoreSubmissionDetailPage', () => {
     )
   })
 
-  it('does not offer Retry review while an LLM review is in flight', async () => {
+  it('does not offer Retry review or Override while an LLM review is in flight', async () => {
+    mount({
+      'GET /api/admin/store/submissions/sub1/detail': () =>
+        json({ ...DETAIL, sub: { ...SUB, status: 'pending_llm' }, guardrails_llm_ready: true }),
+    })
+    await screen.findByText('weekly-report v3')
+    expect(screen.queryByRole('button', { name: 'Retry review' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Override & approve' })).not.toBeInTheDocument()
+  })
+
+  it('offers Override and Retry review when a submission is held with no LLM provider', async () => {
     mount({
       'GET /api/admin/store/submissions/sub1/detail': () =>
         json({ ...DETAIL, sub: { ...SUB, status: 'pending_llm' }, guardrails_llm_ready: false }),
     })
     await screen.findByText('weekly-report v3')
-    expect(screen.queryByRole('button', { name: 'Retry review' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry review' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Override & approve' })).toBeInTheDocument()
+  })
+
+  it('caps the override reason at the length the server accepts', async () => {
+    mount()
+    await screen.findByText('weekly-report v3')
+    expect(screen.getByPlaceholderText(/Reason for overriding/)).toHaveAttribute(
+      'maxlength',
+      '2000',
+    )
   })
 
   it('links Download bundle to the ZIP endpoint while the bundle is on disk', async () => {

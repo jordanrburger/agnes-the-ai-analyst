@@ -5,7 +5,10 @@ import { ToastStack, useToasts } from '../../../../components/Toaster'
 import { ConfirmAction, DetailPage, RowActions, type RowAction } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { submissionDetailApi } from '../../../../features/store-submission-detail/api'
-import { OverrideReason } from '../../../../features/store-submission-detail/OverrideReason'
+import {
+  OverrideReason,
+  isValidOverrideReason,
+} from '../../../../features/store-submission-detail/OverrideReason'
 import { PendingBanner } from '../../../../features/store-submission-detail/notes'
 import { mainSections } from '../../../../features/store-submission-detail/sections'
 import { storeDisplayName } from '../../../../features/store-submissions/columns'
@@ -18,17 +21,24 @@ export const Route = createFileRoute('/admin/store/submissions/$submission_id')(
   component: StoreSubmissionDetailRoute,
 })
 
-function canOverride(sub: StoreSubmissionAdminItem): boolean {
+function heldWithoutProvider(d: StoreSubmissionDetailResponse): boolean {
+  return d.sub.status === 'pending_llm' && !d.guardrails_llm_ready
+}
+function canOverride(d: StoreSubmissionDetailResponse): boolean {
   return (
-    ['blocked_inline', 'blocked_llm', 'review_error'].includes(sub.status) && Boolean(sub.entity_id)
+    (['blocked_inline', 'blocked_llm', 'review_error'].includes(d.sub.status) ||
+      heldWithoutProvider(d)) &&
+    Boolean(d.sub.entity_id)
   )
 }
 function canRescan(sub: StoreSubmissionAdminItem): boolean {
   return Boolean(sub.entity_id)
 }
-function canRetry(sub: StoreSubmissionAdminItem): boolean {
+function canRetry(d: StoreSubmissionDetailResponse): boolean {
   return (
-    ['review_error', 'blocked_llm', 'unpublished'].includes(sub.status) && Boolean(sub.entity_id)
+    (['review_error', 'blocked_llm', 'unpublished'].includes(d.sub.status) ||
+      heldWithoutProvider(d)) &&
+    Boolean(d.sub.entity_id)
   )
 }
 function canDownloadBundle(sub: StoreSubmissionAdminItem): boolean {
@@ -43,7 +53,7 @@ function headerActions(
   confirm: (target: ConfirmTarget) => void,
 ): RowAction[] {
   const actions: RowAction[] = []
-  if (canOverride(d.sub)) {
+  if (canOverride(d)) {
     actions.push({
       label: 'Override & approve',
       tone: 'primary',
@@ -51,7 +61,7 @@ function headerActions(
       onClick: () => openOverride(true),
     })
   }
-  if (canRetry(d.sub)) {
+  if (canRetry(d)) {
     actions.push({
       label: 'Retry review',
       title: 'Retry the automated LLM review',
@@ -190,7 +200,7 @@ function StoreSubmissionDetailRoute() {
           setOverrideReason('')
         }}
         onConfirm={() =>
-          overrideReason.trim().length >= 4 && override.mutate(overrideReason.trim())
+          isValidOverrideReason(overrideReason) && override.mutate(overrideReason.trim())
         }
       />
       <ConfirmAction
