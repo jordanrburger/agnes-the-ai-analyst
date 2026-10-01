@@ -54,6 +54,14 @@ def _make_owner_and_group(owner_id="owner1", owner_email="owner@test.com", group
     }
 
 
+def _make_outsider(user_id="outsider1", email="outsider@test.com") -> str:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id=user_id, email=email, name="Outsider")
+    return create_access_token(user_id, email)
+
+
 def _create_agent(client, token, name="My Agent") -> str:
     r = client.post("/api/v1/agents", json={"name": name}, headers=_auth(token))
     assert r.status_code == 201, r.text
@@ -137,6 +145,7 @@ def test_admin_approving_an_everyone_request_writes_an_everyone_scoped_grant(tmp
 
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
+    outsider_token = _make_outsider()
     agent_id = _create_agent(client, env["owner_token"])
     client.put(
         f"/api/sharing/agent/{agent_id}",
@@ -146,6 +155,7 @@ def test_admin_approving_an_everyone_request_writes_an_everyone_scoped_grant(tmp
     request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
         "id"
     ]
+    assert client.get(f"/api/v1/agents/{agent_id}", headers=_auth(outsider_token)).status_code == 404
 
     r = client.patch(
         f"/api/admin/share-requests/{request_id}",
@@ -166,6 +176,44 @@ def test_admin_approving_an_everyone_request_writes_an_everyone_scoped_grant(tmp
     assert got.json()["group_ids"] == ["everyone"]
     assert got.json()["visibility"] == "workspace"
     assert got.json()["pending_group_ids"] == []
+    assert client.get(f"/api/v1/agents/{agent_id}", headers=_auth(outsider_token)).status_code == 200
+
+
+def test_approving_an_everyone_request_widens_a_plain_grant_already_on_the_carrier_group(
+    tmp_path, monkeypatch, pg_engine
+):
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    outsider_token = _make_outsider()
+    agent_id = _create_agent(client, env["owner_token"])
+    client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
+        "id"
+    ]
+    resource_grants_repo().create(carrier_group_id(), "agent", agent_id, assigned_by="admin1")
+
+    r = client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "approve"},
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == 200, r.text
+
+    grants = [
+        g
+        for g in resource_grants_repo().list_all(resource_type="agent")
+        if g["resource_id"] == agent_id and g["group_id"] == carrier_group_id()
+    ]
+    assert len(grants) == 1
+    assert grants[0]["scope"] == EVERYONE
+    assert client.get(f"/api/v1/agents/{agent_id}", headers=_auth(outsider_token)).status_code == 200
 
 
 def test_double_submitted_put_does_not_duplicate_the_pending_request(tmp_path, monkeypatch, pg_engine):

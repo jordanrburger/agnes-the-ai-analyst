@@ -351,11 +351,10 @@ class ResourceGrantsPgRepository:
         *,
         conn: Optional[Connection] = None,
     ) -> bool:
-        """Create a grant if it does not already exist. Returns True iff the
-        grant row exists after the call (whether newly inserted or pre-existing).
-
-        Uses INSERT … ON CONFLICT DO NOTHING so repeated calls on every boot
-        are idempotent and cheap.
+        """Create a grant if it does not already exist, and widen a
+        membership-only row on the same key to ``scope`` when one is given.
+        Returns True iff the grant row exists after the call (whether newly
+        inserted or pre-existing).
 
         ``source`` names the SURFACE that wrote this grant
         (``src.grant_sources``) — ``assigned_by`` answers who, which is a
@@ -399,7 +398,9 @@ class ResourceGrantsPgRepository:
         statement = sa.text(
             f"INSERT INTO resource_grants ({', '.join(cols)}) "
             f"VALUES ({', '.join(vals)}) "
-            f"ON CONFLICT (group_id, resource_type, resource_id) DO NOTHING"
+            f"ON CONFLICT (group_id, resource_type, resource_id) DO UPDATE "
+            f"SET scope = EXCLUDED.scope "
+            f"WHERE resource_grants.scope IS NULL AND EXCLUDED.scope IS NOT NULL"
         )
         if conn is not None:
             conn.execute(statement, params)
