@@ -86,7 +86,7 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
 
   return (
     <Modal open={open} onOpenChange={(next) => !next && onClose()}>
-      <Modal.Content size="large">
+      <Modal.Content size={state.kind === 'rows' && state.rows.length > 0 ? 'large' : 'medium'}>
         <Modal.Header>Sample data — {tableName}</Modal.Header>
         <Modal.Body>
           <PreviewBody state={state} />
