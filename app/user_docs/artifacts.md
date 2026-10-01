@@ -101,6 +101,9 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+The side panel lists comments newest first, so a comment you just posted
+appears right below the box you wrote it in.
+
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 

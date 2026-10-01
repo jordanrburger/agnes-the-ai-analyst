@@ -19872,6 +19872,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipes/{slug}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Recipe Detail
+         * @description Recipe detail for the /catalog/r/{slug} page — the recipe plus its related tables resolved to id and name.
+         */
+        get: operations["get_recipe_detail_api_recipes__slug__detail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/scripts": {
         parameters: {
             query?: never;
@@ -34896,6 +34916,40 @@ export interface components {
              * @default false
              */
             confirm_reattach: boolean;
+        };
+        /** RecipeDetail */
+        RecipeDetail: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Related Tables
+             * @default []
+             */
+            related_tables: components["schemas"]["RecipeRelatedTable"][];
+            /** Slug */
+            slug: string;
+            /** Sql Template */
+            sql_template?: string | null;
+            /**
+             * Status
+             * @default prod
+             */
+            status: string;
+            /** Title */
+            title: string;
+        };
+        /** RecipeRelatedTable */
+        RecipeRelatedTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * RefreshGroupsResponse
@@ -75227,6 +75281,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_recipe_detail_api_recipes__slug__detail_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeDetail"];
                 };
             };
             /** @description Not authenticated */

@@ -4574,6 +4574,7 @@ KNOWN_UNTESTED = {
     "GET /api/metrics/{metric_id}",
     # Recipes (user-facing)
     "GET /api/recipes/{slug}",
+    "GET /api/recipes/{slug}/detail",
     # Scripts (run/deploy actions beyond list)
     "DELETE /api/scripts/{script_id}",
     "POST /api/scripts/deploy",

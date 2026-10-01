@@ -604,7 +604,7 @@
     show($("rv-nomatch"), threads.length > 0 && shown.length === 0);
     show($("rv-filters"), threads.length > 0 || filtersActive());
     show($("rv-clear-filters"), filtersActive());
-    shown.forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    shown.slice().reverse().forEach(function (thread) { list.appendChild(threadCard(thread)); });
     renderPeople();
     renderChips();
     show($("rv-closed"), !canComment);

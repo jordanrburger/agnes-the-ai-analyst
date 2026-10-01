@@ -154,7 +154,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
-_AGNES_OWNED_STATIC_PREFIX = "artifacts/"
+_VENDORED_STATIC_PREFIX = "vendor/"
 
 #: The bundled design-system fonts directory and the name pattern served out
 #: of it: the generated ``fonts.css`` stylesheet, plus ``<family>/<file>.woff2``
@@ -1321,7 +1321,7 @@ def static_asset(name: str, request: Request) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(path, media_type=media_type, stat_result=path.stat())
     apply_static_headers(response)
-    if relative.startswith(_AGNES_OWNED_STATIC_PREFIX):
+    if not relative.startswith(_VENDORED_STATIC_PREFIX):
         response.headers["cache-control"] = "no-cache"
         etag = response.headers.get("etag")
         if etag and etag in request.headers.get("if-none-match", ""):

@@ -5740,6 +5740,12 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 
 - /api/recipes
 - /api/recipes/{slug}
+- /api/recipes/{slug}/detail — typed JSON sibling of the `/catalog/r/{slug}`
+  Jinja/SPA page (#3132); same RBAC as `GET /api/recipes/{slug}` (admin sees
+  every recipe incl. drafts, non-admin needs a `resource_grants` row on a
+  `prod` recipe), 404 on no access or an unknown slug. Adds the recipe's
+  related tables resolved to id + name. `exempt:ui_support` audit posture —
+  web-page-only, no CLI/MCP surface.
 
 ### `/api/scripts` — Scheduled scripts
 
