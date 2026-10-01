@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Did tonight's semaphore and baseline arrive, and if not, where did the chain stop?
-
-The semaphore lives only inside the agnes night run, so a failed freeze, fleet cut or rc-qa
-apply would otherwise leave no trace in the morning. The watchdog reads the runs of every step
-in rc_chain.yaml for the night (agnes with the job's own token, keboola/agnes-fleet with
-RC_CHAIN_TO_FLEET) and names the first step that has no run that did its work, with a link.
-
-- The night is fine when a run of the last step (rc-nightly) has a successful semaphore job.
-- Otherwise the steps are walked in order; each one only counts runs created after the run of
-  the step before it. An optional step with no run at all (the rc-qa apply on a night with no
-  merge) is passed over.
-- The baseline is checked on its own: it does not start the chain.
-"""
 
 from __future__ import annotations
 
@@ -50,7 +37,6 @@ def _load(name: str, filename: str) -> ModuleType:
 runs = _load("rc_watchdog_runs", "runs.py")
 slack = _load("rc_watchdog_slack_message", "slack_message.py")
 
-# A step's runs for the night, newest first, or why they could not be read.
 Fetched = list["runs.RunInfo"] | str
 
 

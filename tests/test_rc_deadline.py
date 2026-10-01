@@ -49,7 +49,6 @@ def test_early_start_is_capped_at_the_suite_timeout():
 
 
 def test_late_start_is_cut_to_the_deadline_minus_the_reserve():
-    # 04:00 Prague: 90 minutes to 05:30, 15 kept for the semaphore.
     result = _budget(datetime(2026, 10, 2, 4, 0, tzinfo=PRAGUE))
     assert (result.run, result.minutes) == (True, 75)
     assert "deadline" in result.reason

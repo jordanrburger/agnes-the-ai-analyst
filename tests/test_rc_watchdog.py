@@ -145,7 +145,6 @@ def test_no_apply_and_no_night_run_points_at_the_night_run_and_explains():
 
 
 def test_a_step_only_counts_runs_after_the_step_before():
-    # An rc-cut run from before tonight's freeze (a manual run, say) is not tonight's cut.
     report = _report(_fetched(**{"rc-cut": [_info(3, 22, 0, day=1)], "rc-nightly": []}))
     assert report.stop.step.id == "rc-cut"
     assert report.stop.status == wd.MISSING

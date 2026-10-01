@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Build and send a Slack incoming-webhook message for the nightly RC chain.
-
-The webhook URL is a credential: it is read from an environment variable whose name is passed
-in, never from the command line, and no error message carries it.
-"""
 
 from __future__ import annotations
 
@@ -19,7 +14,6 @@ from typing import Any
 
 EXIT_OK = 0
 EXIT_FAILED = 1
-# Slack refuses a section text above 3000 characters and a message above 50 blocks.
 SECTION_LIMIT = 3000
 BLOCK_LIMIT = 50
 
@@ -43,7 +37,6 @@ def _fit(text: str) -> str:
 
 
 def message(fallback: str, sections: Sequence[str]) -> dict[str, Any]:
-    """`sections` are already Slack mrkdwn; plain text goes through escape() first."""
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": _fit(text)}} for text in sections if text]
     return {"text": fallback, "blocks": blocks[:BLOCK_LIMIT]}
 

@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""How many minutes the night's tests may run so the semaphore still goes out by the deadline.
-
-A night is named by the date of its morning (the clock rule: the Prague date of now + 3 h), so
-the deadline of night 2026-10-02 at 05:30 is 2026-10-02 05:30 Prague time. The budget is the
-time left until the deadline minus what the jobs after the tests need, capped at the suite's
-own timeout. Below a minimum the tests are not started at all, and the semaphore says so.
-"""
 
 from __future__ import annotations
 

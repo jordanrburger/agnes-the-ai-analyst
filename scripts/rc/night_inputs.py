@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Check the inputs fleet dispatches the night run with, before anything uses them.
-
-Every input reaches a shell only through the environment, but a malformed one would still
-check out the wrong commit or compare against the wrong build, so each is held to its format.
-"""
 
 from __future__ import annotations
 
@@ -17,8 +12,7 @@ EXIT_OK = 0
 EXIT_INVALID = 1
 
 NIGHT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-# A release build's immutable tag: `<channel>-YYYY.MM.N`, as release.yml claims it.
-TAG_RE = re.compile(r"^[a-z]+-\d{4}\.\d{2}\.\d+$")
+RELEASE_BUILD_TAG_RE = re.compile(r"^[a-z]+-\d{4}\.\d{2}\.\d+$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -37,7 +31,7 @@ def problems(
     *, night: str, candidate_tag: str | None, candidate_digest: str | None, candidate_commit: str | None
 ) -> list[str]:
     found = [problem for problem in [night_problem(night)] if problem]
-    if candidate_tag is not None and not TAG_RE.match(candidate_tag):
+    if candidate_tag is not None and not RELEASE_BUILD_TAG_RE.match(candidate_tag):
         found.append(f"candidate_tag {candidate_tag!r} must be a build tag such as stable-2026.10.3")
     if candidate_digest is not None and not DIGEST_RE.match(candidate_digest):
         found.append("candidate_digest must be sha256: followed by 64 lowercase hex characters")

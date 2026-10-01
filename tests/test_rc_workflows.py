@@ -1,11 +1,3 @@
-"""The nightly RC workflows wire scripts/rc/ as rc_chain.yaml and the clock rule say.
-
-The logic lives in scripts/rc/ and has its own tests; these hold the wiring the scripts cannot
-see: job names the watchdog matches on, cron lines that cover the Prague window in both
-seasons without the full hour, the dispatch contract fleet calls, the `always()` semaphore,
-and inputs reaching shells only through the environment.
-"""
-
 from __future__ import annotations
 
 import re
@@ -25,7 +17,6 @@ NAMES = ("rc-baseline.yml", "rc-nightly.yml", "rc-watchdog.yml")
 
 def _workflow(name: str) -> dict:
     data = yaml.safe_load((WORKFLOWS / name).read_text())
-    # PyYAML reads the bare key `on` as True.
     data["on"] = data.pop(True)
     return data
 

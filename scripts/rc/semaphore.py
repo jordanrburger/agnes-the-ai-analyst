@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""The night's semaphore without an LLM: RED, AMBER or GREEN from the test results alone.
-
-Inputs are the artifacts of the night run's tests job (junit, what each stage did, the
-candidate's known_issues.yaml) and, when tonight's baseline run succeeded, its artifacts. The
-failure classes are the design's, as far as they can be told apart without reading the
-evidence:
-
-- known: listed in known_issues.yaml (or an xfail). Left out of the colour.
-- product regression (RED): fails on rc-qa, passes on the baseline, and the test file is the
-  same in the baseline's and the candidate's test commits.
-- already in production (AMBER): fails on both, same test file.
-- not compared (AMBER): the test file differs between the two test commits, the baseline did
-  not run the test or skipped it, or there was no baseline tonight. Telling a broken new
-  feature (RED) from an outdated test (AMBER) needs the investigator; until then these are
-  AMBER and listed with the reason.
-
-A step that did not finish (no results, the wrong build on rc-qa, the deadline) makes the
-night at least AMBER and is named. GREEN means every test ran and nothing new failed.
-"""
 
 from __future__ import annotations
 
@@ -55,7 +36,6 @@ TEST_MODULE_PREFIX = "test_"
 TEST_MODULE_SUFFIX = ".py"
 NOT_TEST_CODE = ("tests/remote/known_issues.yaml",)
 FINISHED_JOB_RESULTS = ("success", "failure")
-# pytest exit codes: 0 all passed, 1 some failed; anything else means the run did not complete.
 PYTEST_FINISHED = ("0", "1")
 PYTEST_EXIT = {"2": "interrupted", "3": "internal error", "4": "usage error", "5": "no tests collected"}
 STAGES = (

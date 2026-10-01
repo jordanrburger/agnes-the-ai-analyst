@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Record what an instance runs, from its public /api/version, and optionally require a build.
-
-/api/version names the immutable build tag the instance runs (`build_tag`, e.g.
-`stable-2026.10.3`) but no image digest: an image cannot carry its own digest. A stable tag is
-immutable, so the night run checks that rc-qa's `build_tag` is the candidate tag fleet handed
-over with the digest, and records the digest next to what the instance answered.
-"""
 
 from __future__ import annotations
 

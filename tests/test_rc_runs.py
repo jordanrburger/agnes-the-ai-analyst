@@ -33,12 +33,12 @@ CHAIN = REPO_ROOT / "scripts" / "rc" / "rc_chain.yaml"
 @pytest.mark.parametrize(
     ("moment", "night"),
     [
-        ("2026-10-01T18:59:00Z", date(2026, 10, 1)),  # 20:59 Prague (CEST)
-        ("2026-10-01T19:00:00Z", date(2026, 10, 2)),  # 21:00 Prague: tomorrow's night starts
-        ("2026-10-01T20:07:00Z", date(2026, 10, 2)),  # the 22:07 baseline
-        ("2026-10-02T03:47:00Z", date(2026, 10, 2)),  # the 05:47 watchdog
-        ("2026-12-01T20:00:00Z", date(2026, 12, 2)),  # 21:00 Prague (CET)
-        ("2026-12-01T19:59:00Z", date(2026, 12, 1)),
+        pytest.param("2026-10-01T18:59:00Z", date(2026, 10, 1), id="20:59 Prague CEST"),
+        pytest.param("2026-10-01T19:00:00Z", date(2026, 10, 2), id="21:00 Prague starts the next night"),
+        pytest.param("2026-10-01T20:07:00Z", date(2026, 10, 2), id="the 22:07 baseline"),
+        pytest.param("2026-10-02T03:47:00Z", date(2026, 10, 2), id="the 05:47 watchdog"),
+        pytest.param("2026-12-01T20:00:00Z", date(2026, 12, 2), id="21:00 Prague CET"),
+        pytest.param("2026-12-01T19:59:00Z", date(2026, 12, 1), id="20:59 Prague CET"),
     ],
 )
 def test_night_at_is_the_prague_date_three_hours_later(moment, night):
@@ -166,9 +166,9 @@ def test_night_runs_keeps_tonight_only_and_reads_jobs_of_successful_runs():
     github = FakeGitHub(
         {
             "rc-baseline.yml": [
-                _run(1, "2026-10-01T18:00:00Z"),  # yesterday's night
-                _run(2, "2026-10-01T20:07:00Z"),  # did the work
-                _run(3, "2026-10-01T20:27:00Z"),  # only the gate
+                _run(1, "2026-10-01T18:00:00Z"),
+                _run(2, "2026-10-01T20:07:00Z"),
+                _run(3, "2026-10-01T20:27:00Z"),
                 _run(4, "2026-10-01T22:07:00Z", conclusion="failure"),
             ]
         },

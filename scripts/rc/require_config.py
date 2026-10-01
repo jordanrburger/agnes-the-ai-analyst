@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Fail a workflow step, naming every missing repository secret and variable at once.
-
-The workflow passes each value through the environment under its own name, so this script
-never sees a value on its command line and never prints one: it answers only whether each
-name is set (and, for a URL variable, whether it is an https:// URL).
-"""
 
 from __future__ import annotations
 

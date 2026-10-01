@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Which workflow runs belong to a night, and which of them did the step's work.
-
-Shared by the semaphore (to find tonight's baseline run and the last green digest) and the
-watchdog (to find where the chain stopped). The chain itself is described in rc_chain.yaml.
-
-A night is named by the date of its morning: the night of a moment is the date, in the
-configured time zone, of that moment plus the configured offset (Prague, 3 h: everything from
-21:00 on 1 October to 20:59 on 2 October is night 2026-10-02). A run that carries
-`night=YYYY-MM-DD` in its run name belongs to that night whatever its clock time, so a run
-dispatched late, or by hand, is still counted for the night it was started for.
-"""
 
 from __future__ import annotations
 
@@ -241,7 +230,6 @@ def night_runs(
     tz: ZoneInfo,
     offset_hours: int,
 ) -> list[RunInfo]:
-    """Every run of the step's workflow that belongs to the night, newest first."""
     runs: list[RunInfo] = []
     for run in github.workflow_runs(repo, step.workflow, night_start(night, tz, offset_hours)):
         if night_of_run(run, tz, offset_hours) != night:
