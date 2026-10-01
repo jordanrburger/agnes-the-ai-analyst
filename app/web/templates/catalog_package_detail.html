@@ -425,7 +425,15 @@
    and the word inside always spells the state out, so the colour never
    carries it alone. #}
 {{ detail.side_open('Availability', icon='stack') }}
-  {% if effective_requirement == 'required' %}
+  {% if not deliverable %}
+    {{ detail.side_panel_open() }}
+      {{ detail.status('Coming soon') }}
+      <p class="detail-side__note">
+        This package cannot be downloaded yet. It becomes available once an
+        admin publishes it.
+      </p>
+    {{ detail.side_panel_close() }}
+  {% elif effective_requirement == 'required' %}
     {{ detail.side_panel_open('ok') }}
       {{ detail.status(words.tier_automatic ~ ' — always downloaded', 'ok') }}
       <p class="detail-side__note">

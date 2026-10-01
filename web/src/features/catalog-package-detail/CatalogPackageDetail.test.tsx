@@ -220,6 +220,8 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
     )
     await screen.findByRole('heading', { name: 'Revenue Core' })
     expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
+    expect(screen.getByText('Coming soon.')).toBeInTheDocument()
+    expect(screen.queryByText('Not downloaded.')).not.toBeInTheDocument()
   })
 
   it('shows no download button and an Automatic note when required', async () => {

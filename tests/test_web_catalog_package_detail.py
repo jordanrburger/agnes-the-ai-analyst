@@ -143,6 +143,8 @@ def test_coming_soon_package_offers_no_download(seeded_app):
     resp = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert 'id="pkg-add-btn"' not in resp.text
+    assert "Coming soon" in resp.text
+    assert "Download it to query the tables locally" not in resp.text
 
 
 def test_prod_package_offers_download(seeded_app):

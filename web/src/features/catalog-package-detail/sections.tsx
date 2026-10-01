@@ -195,22 +195,26 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
   sections.push({
     id: 'pkg-availability',
     title: 'Availability',
-    body:
-      pkg.effective_requirement === 'required' ? (
-        <Note tone="neutral">
-          <b>Automatic — always downloaded.</b> Set to Automatic for your groups, so{' '}
-          <code>agnes pull</code> always keeps a local copy.
-        </Note>
-      ) : pkg.materialized ? (
-        <Note tone="neutral">
-          <b>Downloaded locally.</b> <code>agnes pull</code> keeps these tables on your laptop.
-        </Note>
-      ) : (
-        <Note tone="warn">
-          <b>Not downloaded.</b> You have access to this package. Download it to query the tables
-          locally.
-        </Note>
-      ),
+    body: !pkg.deliverable ? (
+      <Note tone="neutral">
+        <b>Coming soon.</b> This package cannot be downloaded yet. It becomes available once an
+        admin publishes it.
+      </Note>
+    ) : pkg.effective_requirement === 'required' ? (
+      <Note tone="neutral">
+        <b>Automatic — always downloaded.</b> Set to Automatic for your groups, so{' '}
+        <code>agnes pull</code> always keeps a local copy.
+      </Note>
+    ) : pkg.materialized ? (
+      <Note tone="neutral">
+        <b>Downloaded locally.</b> <code>agnes pull</code> keeps these tables on your laptop.
+      </Note>
+    ) : (
+      <Note tone="warn">
+        <b>Not downloaded.</b> You have access to this package. Download it to query the tables
+        locally.
+      </Note>
+    ),
   })
 
   if (isAdmin) {
