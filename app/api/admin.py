@@ -9882,6 +9882,18 @@ def _record_access_policy_revision(
         )
 
 
+def _collection_owned_table(table_id: str, existing: dict) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "reason": "collection_owned_table",
+            "table_id": table_id,
+            "collection_id": existing.get("bucket"),
+            "fix": "delete the file from its collection to remove the table it was ingested into",
+        },
+    )
+
+
 @router.put("/registry/{table_id}")
 async def update_table(
     table_id: str,
@@ -9923,6 +9935,8 @@ async def update_table(
         existing = repo.get(table_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
+        if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
+            raise _collection_owned_table(table_id, existing)
 
         # v79 — validate connection_id FK (+ source_type coherence) before
         # persisting, mirroring register_table. Judged against the row's
@@ -12600,15 +12614,7 @@ async def unregister_table(
         name = existing.get("name") or table_id
 
         if source_type == "collection":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "reason": "collection_owned_table",
-                    "table_id": table_id,
-                    "collection_id": existing.get("bucket"),
-                    "fix": "delete the file from its collection to remove the table it was ingested into",
-                },
-            )
+            raise _collection_owned_table(table_id, existing)
 
         # #1979 (PR #2023 review, finding 3) — purge the table's access-policy
         # revision bodies BEFORE dropping the registry row, not after. Table ids

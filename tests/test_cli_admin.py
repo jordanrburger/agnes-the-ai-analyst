@@ -396,6 +396,20 @@ class TestUnregisterTable:
         assert "delete the file from its collection" in result.output
         assert "{" not in result.output
 
+    def test_update_refusal_prints_the_servers_fix(self):
+        detail = {
+            "reason": "collection_owned_table",
+            "table_id": "orders",
+            "collection_id": "col-1",
+            "fix": "delete the file from its collection to remove the table it was ingested into",
+        }
+        with patch("cli.commands.admin.api_put", return_value=_resp(409, {"detail": detail})):
+            result = runner.invoke(app, ["admin", "update-table", "orders", "--source-type", "local"])
+        assert result.exit_code == 1
+        assert "collection_owned_table" in result.output
+        assert "delete the file from its collection" in result.output
+        assert "{" not in result.output
+
     def test_unregister_prompts_without_yes(self):
         """Without --yes, the CLI confirms before destructive action."""
         with patch("cli.commands.admin.api_delete", return_value=_resp(204)) as d:

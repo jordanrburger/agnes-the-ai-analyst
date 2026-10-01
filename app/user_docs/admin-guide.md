@@ -74,6 +74,10 @@ three kinds of table:
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
+A table that came from a spreadsheet or CSV uploaded to a collection belongs
+to that file. It cannot be unregistered or moved to another source on Tables;
+to remove it, delete the file from its collection and the table goes with it.
+
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not

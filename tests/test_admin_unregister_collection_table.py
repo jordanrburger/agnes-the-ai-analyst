@@ -83,3 +83,32 @@ def test_deleting_the_file_removes_the_table_from_registry_and_query_layer(seede
     never_existed = _count(seeded_app, "collection_never_registered")
     assert gone.status_code == never_existed.status_code
     assert gone.status_code != 200
+
+
+def test_relabeling_a_collection_tables_source_type_is_refused(seeded_app, indexed_collection_table):
+    table_id = indexed_collection_table["table_id"]
+    headers = _auth(seeded_app["admin_token"])
+
+    relabel = seeded_app["client"].put(
+        f"/api/admin/registry/{table_id}", json={"source_type": "local"}, headers=headers
+    )
+    assert relabel.status_code == 409, relabel.text
+    assert relabel.json()["detail"]["reason"] == "collection_owned_table"
+    assert relabel.json()["detail"]["collection_id"] == indexed_collection_table["corpus_id"]
+
+    assert table_registry_repo().get(table_id)["source_type"] == "collection"
+    assert seeded_app["client"].delete(f"/api/admin/registry/{table_id}", headers=headers).status_code == 409
+    assert _count(seeded_app, table_id).status_code == 200
+
+
+def test_other_edits_on_a_collection_table_still_apply(seeded_app, indexed_collection_table):
+    table_id = indexed_collection_table["table_id"]
+    headers = _auth(seeded_app["admin_token"])
+
+    edit = seeded_app["client"].put(
+        f"/api/admin/registry/{table_id}",
+        json={"description": "Sales uploaded by finance", "source_type": "collection"},
+        headers=headers,
+    )
+    assert edit.status_code == 200, edit.text
+    assert table_registry_repo().get(table_id)["description"] == "Sales uploaded by finance"
