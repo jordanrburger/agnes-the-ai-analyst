@@ -32,9 +32,7 @@ def _seed_recipe(slug: str, related_table_ids=None, status: str = "prod") -> str
 def test_detail_resolves_related_tables(seeded_app_both):
     tid = _seed_table("detail_probe_orders")
     _seed_recipe("detail-parity-probe", related_table_ids=[tid, "no-such-table"])
-    r = seeded_app_both["client"].get(
-        "/api/recipes/detail-parity-probe/detail", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/recipes/detail-parity-probe/detail", headers=_auth(seeded_app_both))
     assert r.status_code == 200, f"[{seeded_app_both['backend']}] {r.text}"
     body = r.json()
     assert body["slug"] == "detail-parity-probe"
