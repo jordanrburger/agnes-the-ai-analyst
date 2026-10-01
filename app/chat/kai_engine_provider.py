@@ -191,10 +191,8 @@ def _retry_after_seconds(resp: httpx.Response, body: Any) -> int | None:
     if 0 <= seconds < 86400:
         return max(1, math.ceil(seconds))
     message = body.get("message") if isinstance(body, dict) else None
-    match = _RETRY_SECONDS_IN_TEXT.search(str(message or ""))
-    if match:
-        return int(match.group(2) or match.group(1))
-    return None
+    named = [int(m.group(2) or m.group(1)) for m in _RETRY_SECONDS_IN_TEXT.finditer(str(message or ""))]
+    return max(named) if named else None
 
 
 def _rate_limited_message(retry_after: int | None) -> str:
@@ -1387,6 +1385,7 @@ class KaiEngineHandle:
             attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
                 self._attachment_parts, text
             )
+            await self._forget_stale_run_budget_refusal()
             while True:
                 token = await self._bearer()
                 body = {
@@ -1500,6 +1499,11 @@ class KaiEngineHandle:
             self._emit_turn_failure(state, f"engine turn failed: {exc}")
             return
         self._finish_turn(state)
+
+    async def _forget_stale_run_budget_refusal(self) -> None:
+        from app.api.broker_agent_policy import consume_run_budget_refusal
+
+        await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
 
     @staticmethod
     def _engine_error_message(resp: httpx.Response) -> str:

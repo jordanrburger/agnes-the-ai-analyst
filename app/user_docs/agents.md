@@ -138,6 +138,10 @@ with one next step:
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
+A run that reaches its run budget stops there: the conversation says the
+run budget was reached, and the run is recorded as failed for that reason, so
+it is never filed as a generic engine error. Raising the budget is the fix.
+
 A later successful run clears a schedule's earlier failures on its own.
 **Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt
 with them; the runs stay in the schedule's history.

@@ -107,6 +107,13 @@ are typing is also kept if you reload the page in the same browser tab, until
 the message has actually gone out; opening a link that starts the chat with a
 question puts that question in the box instead.
 
+### If you send messages very quickly
+
+Sending several messages within a few seconds trips a short burst limit.
+{{ brand }} asks you to wait, says how many seconds, and keeps the
+conversation as it was; the message you sent was not lost, send it again after
+the wait.
+
 ### If you hit your conversation limit
 
 Each instance limits how many conversations you can have running at the same

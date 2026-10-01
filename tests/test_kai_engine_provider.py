@@ -179,6 +179,8 @@ class FakeEngine(httpx.AsyncBaseTransport):
         if request.method == "POST" and path == "/api/chat":
             self.chat_requests.append({"body": json.loads(body), "auth": request.headers.get("authorization", "")})
             spec = self.turns.pop(0) if self.turns else {"pre": [{"type": "finish"}]}
+            if spec.get("on_turn"):
+                spec["on_turn"]()
             status = spec.get("status", 200)
             if status != 200:
                 return httpx.Response(
@@ -1444,18 +1446,18 @@ def test_an_engine_error_after_the_broker_refused_the_run_budget_is_named():
 
     async def _run():
         engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
         engine.turns = [
             {
+                "on_turn": lambda: mark_run_budget_refused(chat_id),
                 "pre": [
                     {"type": "error", "errorText": "Something went wrong while generating a response. (KAI-1)"},
                     {"type": "finish"},
-                ]
+                ],
             }
         ]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        chat_id = str(uuid.uuid4())
         handle = await _spawn(provider, chat_id)
-        mark_run_budget_refused(chat_id)
         await _send(handle, {"type": "user_msg", "text": "go"})
         frames = await _drain_until_done(handle)
         await handle.kill()
@@ -1472,12 +1474,11 @@ def test_the_budget_marker_is_spent_by_the_turn_it_named():
 
     async def _run():
         engine = FakeEngine()
-        failing = {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]}
-        engine.turns = [failing, failing]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         chat_id = str(uuid.uuid4())
+        failing = {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]}
+        engine.turns = [{**failing, "on_turn": lambda: mark_run_budget_refused(chat_id)}, failing]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider, chat_id)
-        mark_run_budget_refused(chat_id)
         kinds = []
         for _ in range(2):
             await _send(handle, {"type": "user_msg", "text": "go"})
@@ -1487,6 +1488,36 @@ def test_the_budget_marker_is_spent_by_the_turn_it_named():
         assert kinds == [["run_budget_exhausted"], ["engine_error"]]
 
     asyncio.run(_run())
+
+
+def test_a_marker_a_quiet_turn_left_behind_does_not_name_the_next_turns_error():
+    from app.api.broker_agent_policy import mark_run_budget_refused
+
+    async def _run():
+        engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
+        engine.turns = [
+            {"on_turn": lambda: mark_run_budget_refused(chat_id), "pre": [{"type": "finish"}]},
+            {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, chat_id)
+        await _send(handle, {"type": "user_msg", "text": "quiet"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "fails"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert [f["kind"] for f in frames if f["type"] == "error"] == ["engine_error"]
+
+    asyncio.run(_run())
+
+
+def test_the_longest_delay_in_the_body_wins():
+    from app.chat.kai_engine_provider import _retry_after_seconds
+
+    resp = httpx.Response(429, request=httpx.Request("POST", "http://engine:3000/api/chat"))
+    body = {"type": "rate_limit", "message": "Slow down: 5 seconds between messages, retry in 18-20 seconds."}
+    assert _retry_after_seconds(resp, body) == 20
 
 
 def test_session_token_is_reminted_when_expiring():
