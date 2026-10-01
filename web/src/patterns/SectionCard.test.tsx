@@ -15,7 +15,7 @@ describe('SectionCard', () => {
       </SectionCard>,
     )
     const card = document.getElementById('facts')
-    expect(card).toHaveClass('section-card')
+    expect(card).toHaveClass('pattern-section')
     expect(screen.getByRole('heading', { level: 3, name: 'Facts' })).toBeInTheDocument()
     expect(screen.getByText('Three of them')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()

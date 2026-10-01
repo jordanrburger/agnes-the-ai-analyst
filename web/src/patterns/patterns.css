@@ -144,27 +144,27 @@
   gap: 14px;
 }
 
-.section-card__heading {
+.pattern-section__heading {
   flex: 1;
   min-width: 0;
 }
 
-.section-card__meta {
+.pattern-section__meta {
   margin-top: 2px;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--ds-text-secondary);
 }
 
-.section-card__actions {
+.pattern-section__actions {
   flex-shrink: 0;
 }
 
-.section-card[data-tone='danger'] {
+.pattern-section[data-tone='danger'] {
   border-color: var(--ds-accent-danger-line);
 }
 
-.section-card[data-tone='danger'] h3 {
+.pattern-section[data-tone='danger'] h3 {
   color: var(--ds-accent-danger-ink);
 }
 
