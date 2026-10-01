@@ -1,14 +1,10 @@
-import { KindGlyph, type Column } from '../../patterns'
+import { Badge } from '@keboola/design'
+import { KindGlyph, RowActions, type Column } from '../../patterns'
 import type { ShareRequestItem, VerificationRequestItem } from './types'
 
 export const SHARE_REQUEST_COLUMNS: Column<ShareRequestItem>[] = [
   { id: 'agent', header: 'Agent', cell: (r) => r.resource_name },
-  {
-    id: 'requested_by',
-    header: 'Requested by',
-    className: 'mod-owner',
-    cell: (r) => r.requested_by_email,
-  },
+  { id: 'requested_by', header: 'Requested by', cell: (r) => r.requested_by_email },
   {
     id: 'share_with',
     header: 'Share with',
@@ -21,7 +17,7 @@ export const SHARE_REQUEST_COLUMNS: Column<ShareRequestItem>[] = [
       </>
     ),
   },
-  { id: 'requested', header: 'Requested', className: 'mod-owner', cell: (r) => r.created_at },
+  { id: 'requested', header: 'Requested', cell: (r) => r.created_at },
 ]
 
 export function shareRequestRowActions(
@@ -31,51 +27,38 @@ export function shareRequestRowActions(
   approving: boolean,
   rejecting: boolean,
 ) {
+  const busy = approving || rejecting
   return (
-    <div className="mod-share-actions">
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        disabled={approving || rejecting}
-        onClick={() => onApprove(r)}
-      >
-        Approve
-      </button>
-      <button
-        type="button"
-        className="btn btn-danger btn-sm"
-        disabled={approving || rejecting}
-        onClick={() => onReject(r)}
-      >
-        Reject
-      </button>
-    </div>
+    <RowActions
+      actions={[
+        { label: 'Approve', disabled: busy, onClick: () => onApprove(r) },
+        { label: 'Reject', tone: 'danger', disabled: busy, onClick: () => onReject(r) },
+      ]}
+    />
   )
 }
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 export const VERIFICATION_REQUEST_COLUMNS: Column<VerificationRequestItem>[] = [
   { id: 'name', header: 'Name', cell: (e) => e.title || e.name },
   {
     id: 'type',
     header: 'Type',
-    cell: (e) => <span className="mod-type">{e.type}</span>,
+    cell: (e) => (
+      <Badge variant="pill" color="gray-inverse">
+        {capitalize(e.type)}
+      </Badge>
+    ),
   },
-  {
-    id: 'owner',
-    header: 'Owner',
-    className: 'mod-owner',
-    cell: (e) => e.owner_username || '—',
-  },
-  { id: 'submitted', header: 'Submitted', className: 'mod-owner', cell: (e) => e.created_at },
+  { id: 'owner', header: 'Owner', cell: (e) => e.owner_username || '—' },
+  { id: 'submitted', header: 'Submitted', cell: (e) => e.created_at },
 ]
 
 export function verificationRequestRowActions(e: VerificationRequestItem) {
   return (
-    <a
-      className="btn btn-secondary btn-sm"
-      href={`/marketplace/flea/${e.id}?from=admin-moderation`}
-    >
-      Review &rarr;
-    </a>
+    <RowActions
+      actions={[{ label: 'Review →', href: `/marketplace/flea/${e.id}?from=admin-moderation` }]}
+    />
   )
 }

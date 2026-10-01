@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useAppToast } from '../../../components/Toaster'
 import { ApiError } from '../../../api/errors'
-import { IndexBody, IndexPage, type ViewState } from '../../../patterns'
+import { IndexPage, IndexSection, StateView } from '../../../patterns'
 import { storeModerationApi } from '../../../features/store-moderation/api'
 import {
   SHARE_REQUEST_COLUMNS,
@@ -73,33 +73,19 @@ function StoreModerationRoute() {
 
   const shareRequestsUnavailable =
     shareRequests.error instanceof ApiError && shareRequests.error.status === 501
-
-  const shareState: ViewState | 'ready' = shareRequests.isPending
-    ? 'loading'
-    : shareRequestsUnavailable
-      ? 'blocked'
-      : shareRequests.isError
-        ? 'failed'
-        : (shareRequests.data?.data.length ?? 0) === 0
-          ? 'empty'
-          : 'ready'
+  const shareQuery = shareRequestsUnavailable
+    ? { data: [], isPending: false, isError: false }
+    : { ...shareRequests, data: shareRequests.data?.data }
 
   const verificationDisabled = verificationRequests.data?.enabled === false
-  const verificationState: ViewState | 'ready' = verificationRequests.isPending
-    ? 'loading'
-    : verificationRequests.isError
-      ? 'failed'
-      : verificationDisabled
-        ? 'blocked'
-        : (verificationRequests.data?.items.length ?? 0) === 0
-          ? 'empty'
-          : 'ready'
-
   const verificationItems = verificationRequests.data?.items
+  const verificationQuery = verificationDisabled
+    ? { data: [], isPending: false, isError: false }
+    : { ...verificationRequests, data: verificationItems }
   const verificationTotal = verificationRequests.data?.total ?? 0
   const verificationMore =
     verificationItems && verificationTotal > verificationItems.length ? (
-      <p className="mod-more">
+      <p>
         Showing the first {verificationItems.length} of {verificationTotal} requests — resolve some
         to reveal the rest.
       </p>
@@ -114,14 +100,13 @@ function StoreModerationRoute() {
           'Verification requests, submission review, and marketplace curation in one place.',
       }}
       intro={
-        <div className="mod-summary">
+        <div>
           <a
             className="ds-card"
             href="/admin/store/submissions?status=blocked_inline,blocked_llm,review_error"
           >
             <h3 className="ds-card__title">Submission review queue</h3>{' '}
-            <span className="mod-count">{submissionsTotal.data ?? 0}</span> submission(s) need
-            review.
+            <strong>{submissionsTotal.data ?? 0}</strong> submission(s) need review.
           </a>
           <a className="ds-card" href="/admin/marketplaces">
             <h3 className="ds-card__title">Curated marketplaces</h3> Register marketplace repos,
@@ -131,70 +116,70 @@ function StoreModerationRoute() {
       }
       sections={
         <>
-          <section className="index-section">
-            <div className="apg-sechead">
-              <h2 className="mod-section-title">Pending agent shares</h2>
-            </div>
-            {shareState === 'blocked' ? (
-              <div className="empty-state">
-                The agent-sharing approval queue requires a Postgres app-state backend. Not
-                available on this instance.
-              </div>
-            ) : (
-              <IndexBody
-                columns={SHARE_REQUEST_COLUMNS}
-                rows={shareRequests.data?.data}
-                rowKey={(r) => r.id}
-                state={shareState}
-                tableClassName="ds-table"
-                rowActions={(r) =>
-                  shareRequestRowActions(
-                    r,
-                    approve.mutate,
-                    reject.mutate,
-                    writing.includes(approveTarget(r.id)),
-                    writing.includes(rejectTarget(r.id)),
-                  )
-                }
-                messages={{
-                  loading: 'Loading…',
-                  empty: 'No agent shares waiting on approval.',
-                  failed: shareRequests.error
-                    ? 'Failed to load: ' + shareRequests.error.message
-                    : undefined,
-                }}
-              />
-            )}
-          </section>
-          <section className="index-section">
-            <div className="apg-sechead">
-              <h2 className="mod-section-title">Verification requests</h2>
-            </div>
-            {verificationState === 'blocked' ? (
-              <div className="empty-state">
-                Verification is not enabled on this instance. Turn it on with{' '}
-                <code>store.verification_enabled</code> to let authors request an organization
-                review.
-              </div>
-            ) : (
-              <IndexBody
-                columns={VERIFICATION_REQUEST_COLUMNS}
-                rows={verificationItems}
-                rowKey={(e) => e.id}
-                state={verificationState}
-                tableClassName="ds-table"
-                rowActions={verificationRequestRowActions}
-                footer={verificationMore}
-                messages={{
-                  loading: 'Loading…',
-                  empty: 'No verification requests waiting.',
-                  failed: verificationRequests.error
-                    ? 'Failed to load: ' + verificationRequests.error.message
-                    : undefined,
-                }}
-              />
-            )}
-          </section>
+          <IndexSection
+            title="Pending agent shares"
+            query={shareQuery}
+            empty={
+              shareRequestsUnavailable ? (
+                <StateView
+                  state="blocked"
+                  message="The agent-sharing approval queue requires a Postgres app-state backend. Not available on this instance."
+                />
+              ) : undefined
+            }
+            body={{
+              columns: SHARE_REQUEST_COLUMNS,
+              rowKey: (r) => r.id,
+              tableClassName: 'ds-table',
+              rowActions: (r) =>
+                shareRequestRowActions(
+                  r,
+                  approve.mutate,
+                  reject.mutate,
+                  writing.includes(approveTarget(r.id)),
+                  writing.includes(rejectTarget(r.id)),
+                ),
+              messages: {
+                loading: 'Loading…',
+                empty: 'No agent shares waiting on approval.',
+                failed: shareRequests.error
+                  ? 'Failed to load: ' + shareRequests.error.message
+                  : undefined,
+              },
+            }}
+          />
+          <IndexSection
+            title="Verification requests"
+            query={verificationQuery}
+            empty={
+              verificationDisabled ? (
+                <StateView
+                  state="blocked"
+                  message={
+                    <>
+                      Verification is not enabled on this instance. Turn it on with{' '}
+                      <code>store.verification_enabled</code> to let authors request an organization
+                      review.
+                    </>
+                  }
+                />
+              ) : undefined
+            }
+            body={{
+              columns: VERIFICATION_REQUEST_COLUMNS,
+              rowKey: (e) => e.id,
+              tableClassName: 'ds-table',
+              rowActions: verificationRequestRowActions,
+              footer: verificationMore,
+              messages: {
+                loading: 'Loading…',
+                empty: 'No verification requests waiting.',
+                failed: verificationRequests.error
+                  ? 'Failed to load: ' + verificationRequests.error.message
+                  : undefined,
+              },
+            }}
+          />
         </>
       }
     />
