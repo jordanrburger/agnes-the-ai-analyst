@@ -118,8 +118,12 @@ and grants, all prefixed `rcqa-<run_id>-`. To keep them for the charter agents:
 
 ```bash
 set -a; . <env-file>; set +a
-AGNES_RC_RUN_ID=<run_id> AGNES_RC_KEEP_SEED=1 pytest tests/remote/test_smoke.py -m remote -p no:cacheprovider -q
+AGNES_RC_RUN_ID=<run_id> AGNES_RC_KEEP_SEED=1 pytest tests/remote/test_seed.py -m remote -p no:cacheprovider -q
 ```
+
+`test_seed.py` requests the personas and the seeded tables, so this run
+creates them and, with `AGNES_RC_KEEP_SEED=1`, leaves them in place; it creates
+no agent. Use a fresh `<run_id>`: the seed refuses a run whose personas exist.
 
 Read `tests/remote/_seed.py` for the exact names it creates. Persona
 credentials the agents need (passwords, PATs, session JWTs) are minted by the
@@ -241,11 +245,20 @@ This goes into a normal PR against `main` with a `changelog.d/` fragment
 ## 11. Cleanup
 
 Each agent deletes what it created and lists what it could not in
-`cleanup.md`. The lead then removes the seed on both instances (re-run
-`pytest tests/remote/test_smoke.py -m remote` with the same `AGNES_RC_RUN_ID`
-and without `AGNES_RC_KEEP_SEED`: the seed is idempotent and the teardown
-deletes everything under the run's prefix; list the prefix afterwards to prove
-it), revokes every persona PAT it minted, restores flags to
+`cleanup.md`. Only its owner can delete an Agnes agent profile, so a charter
+agent that created one deletes it while the owner's session is still valid.
+The lead then removes
+everything under the run's prefix on both instances:
+
+```bash
+set -a; . <env-file>; set +a
+AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge
+```
+
+It deletes the data packages, collections, PATs, users (hard delete) and
+groups (with their grants) whose name or email starts with `rcqa-<run_id>-`,
+lists the prefix again and exits 1 when anything is left. The lead then
+restores flags to
 `server-config.before.json`, deletes `$RUN/state.json` and
 `$RUN/state.baseline-instance.json`, and records the result
 in `$RUN/triage/final_cleanup.md`.

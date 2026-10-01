@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+from tests.remote._client import RemoteClient, brief, json_or_none
+from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
+from tests.remote._seed import CLEANUP_OK_STATUSES
+
+EXIT_CLEAN = 0
+EXIT_LEFTOVERS = 1
+EXIT_UNUSABLE = 2
+PACKAGES_PATH = "/api/admin/data-packages"
+COLLECTIONS_PATH = "/api/collections"
+ADMIN_TOKENS_PATH = "/auth/admin/tokens"
+USERS_PATH = "/api/users"
+GROUPS_PATH = "/api/admin/groups"
+LIST_LIMIT = 5000
+
+
+class PurgeError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Resource:
+    label: str
+    delete_path: str
+
+
+@dataclass
+class PurgeResult:
+    removed: list[str] = field(default_factory=list)
+    failures: list[str] = field(default_factory=list)
+    leftovers: list[str] = field(default_factory=list)
+
+
+def _rows(admin: RemoteClient, path: str, params: dict[str, object] | None = None, key: str | None = None) -> list:
+    response = admin.get(path, params=params)
+    if response.status_code != 200:
+        raise PurgeError(f"cannot list {path}: {brief(response)}")
+    body = json_or_none(response)
+    if key is not None:
+        body = body.get(key) if isinstance(body, dict) else None
+    if not isinstance(body, list):
+        raise PurgeError(f"cannot list {path}: unexpected response shape")
+    return [row for row in body if isinstance(row, dict)]
+
+
+def _starts(value: object, prefix: str) -> bool:
+    return isinstance(value, str) and value.lower().startswith(prefix.lower())
+
+
+def _packages(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"data package {row['name']} ({row['id']})", f"{PACKAGES_PATH}/{row['id']}")
+        for row in _rows(admin, PACKAGES_PATH, {"limit": LIST_LIMIT})
+        if _starts(row.get("name"), prefix)
+    ]
+
+
+def _collections(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"collection {row['name']} ({row['id']})", f"{COLLECTIONS_PATH}/{row['id']}")
+        for row in _rows(admin, COLLECTIONS_PATH, key="items")
+        if _starts(row.get("name"), prefix)
+    ]
+
+
+def _tokens(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"PAT {row['name']} ({row['id']})", f"{ADMIN_TOKENS_PATH}/{row['id']}")
+        for row in _rows(admin, ADMIN_TOKENS_PATH, {"limit": LIST_LIMIT})
+        if not row.get("revoked_at") and (_starts(row.get("user_email"), prefix) or _starts(row.get("name"), prefix))
+    ]
+
+
+def _users(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"user {row['email']} ({row['id']})", f"{USERS_PATH}/{row['id']}?hard=true")
+        for row in _rows(admin, USERS_PATH, {"search": prefix, "limit": LIST_LIMIT})
+        if _starts(row.get("email"), prefix)
+    ]
+
+
+def _groups(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [
+        Resource(f"group {row['name']} ({row['id']})", f"{GROUPS_PATH}/{row['id']}")
+        for row in _rows(admin, GROUPS_PATH)
+        if _starts(row.get("name"), prefix)
+    ]
+
+
+KINDS: tuple[Callable[[RemoteClient, str], list[Resource]], ...] = (
+    _packages,
+    _collections,
+    _tokens,
+    _users,
+    _groups,
+)
+
+
+def find(admin: RemoteClient, prefix: str) -> list[Resource]:
+    return [resource for kind in KINDS for resource in kind(admin, prefix)]
+
+
+def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
+    if not prefix.startswith("rcqa-") or prefix == "rcqa-":
+        raise PurgeError(f"refusing to purge with prefix {prefix!r}")
+    result = PurgeResult()
+    for kind in KINDS:
+        for resource in kind(admin, prefix):
+            response = admin.delete(resource.delete_path)
+            if response.status_code in CLEANUP_OK_STATUSES:
+                result.removed.append(resource.label)
+            else:
+                result.failures.append(f"{resource.label}: {brief(response)}")
+    result.leftovers = [resource.label for resource in find(admin, prefix)]
+    return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Remove everything a release regression run left on an instance: data packages, collections, "
+            "PATs, users (hard delete) and groups (with their grants) whose name or email starts with "
+            f"rcqa-<{ENV_RUN_ID}>-. Agents are owner-only and are not removed. Reads AGNES_RC_URL, "
+            f"AGNES_RC_TOKEN and {ENV_RUN_ID} like tests/remote. Exit 0 when nothing with the prefix is left, "
+            "1 when something is, 2 when the instance cannot be listed."
+        )
+    )
+    parser.parse_args(argv)
+    if not os.environ.get(ENV_RUN_ID, "").strip():
+        print(f"purge: {ENV_RUN_ID} must name the run to remove", file=sys.stderr)
+        return EXIT_UNUSABLE
+    cfg = load_config()
+    if not cfg.configured or cfg.base_url is None:
+        print(f"purge: {MISSING_ENV_REASON}", file=sys.stderr)
+        return EXIT_UNUSABLE
+    with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
+        try:
+            result = purge(admin, cfg.prefix)
+        except PurgeError as exc:
+            print(f"purge: {exc}", file=sys.stderr)
+            return EXIT_UNUSABLE
+    for label in result.removed:
+        print(f"removed {label}")
+    for line in result.failures:
+        print(f"NOT removed {line}")
+    for label in result.leftovers:
+        print(f"still present {label}")
+    print(f"purge {cfg.prefix}: {len(result.removed)} removed, {len(result.leftovers)} left")
+    return EXIT_LEFTOVERS if result.leftovers or result.failures else EXIT_CLEAN
+
+
+if __name__ == "__main__":
+    sys.exit(main())
