@@ -50,12 +50,11 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
 from app.chat.workdir import _safe_email_dir, user_uploads_dir
 from app.corpus_ingest import create_single_file_artefact
 from app.instance_config import get_instance_brand_short
-from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src.chat_upload_types import (
     SNIFFABLE_EXTENSIONS,
@@ -71,11 +70,6 @@ from src.sql_ident import quote_ident
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
-
-# Same resource gate as the rest of the chat API (app/api/chat.py): the caller
-# must have the "Cloud chat" feature grant (or be an Admin).  A user denied
-# chat access must not be able to write into a chat workspace via uploads.
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 # ---------------------------------------------------------------------------
 # Constants

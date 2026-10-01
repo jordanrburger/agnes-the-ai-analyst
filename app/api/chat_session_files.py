@@ -81,7 +81,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from app.api.artifacts_models import ArtifactOut
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.chat.artifact_harvest import sanitize_filename
 from app.chat.kai_engine_files import (
     ENGINE_SANDBOX_PROVIDERS,
@@ -93,7 +93,6 @@ from app.chat.kai_engine_files import (
 )
 from app.chat.sandbox_uploads import visible_upload_names
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir, user_uploads_dir
-from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src import deck_preview
 from src.audit_helpers import log_safe
@@ -174,10 +173,6 @@ def _first_engine_listing_failure(chat_id: str) -> bool:
         _ENGINE_LISTING_FAILURE_LOGGED.popitem(last=False)
     return first
 
-
-# Same resource gate as the rest of the chat API (app/api/chat.py): the caller
-# must have the "Cloud chat" feature grant (or be an Admin).
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 # ---------------------------------------------------------------------------
 # Constants

@@ -907,11 +907,14 @@ class TestChatCitationSmoke:
         assert body["kind"] == "metric"
         assert body["href"], "the page stays reachable even when the ref resolves to nothing"
 
-    def test_citation_for_a_glossary_term_serves_any_authenticated_caller(self, seeded_app_both):
+    def test_citation_for_a_glossary_term_serves_any_caller_holding_chat(self, seeded_app_both):
         """The glossary is deliberately not narrowed per caller, on either
         backend — business vocabulary, not data."""
-        from src.repositories import glossary_repo
+        from src.repositories import glossary_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
 
+        group = user_groups_repo().create(name="smoke-chat", description="chat", created_by="test")
+        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+        resource_grants_repo().create(group["id"], "chat", "chat", assigned_by="test")
         glossary_repo().create(id="smoke_term", term="Smoke term", definition="A term for the smoke test.")
         r = seeded_app_both["client"].get(
             "/api/chat/citation",
@@ -922,6 +925,14 @@ class TestChatCitationSmoke:
         body = r.json()
         assert body["status"] == "ok"
         assert body["title"] == "Smoke term"
+
+    def test_citation_refuses_a_caller_without_chat(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/chat/citation",
+            params={"kind": "glossary", "ref": "Smoke term"},
+            headers=_analyst_headers(seeded_app_both),
+        )
+        assert r.status_code == 403
 
     def test_citation_rejects_a_kind_outside_the_vocabulary(self, seeded_app_both):
         r = seeded_app_both["client"].get(
