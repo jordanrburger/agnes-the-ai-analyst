@@ -41,7 +41,6 @@ IN_SYNC = "in sync"
 CHANGE = "change"
 SKIP = "skip"
 BLOCKED = "blocked"
-RESTART = "restart pending"
 
 
 def _load_scanner() -> ModuleType:
@@ -122,6 +121,7 @@ class Item:
     desired: Any = None
     current: str = ""
     reason: str = ""
+    effect: str = ""
 
 
 def dotted(path: ConfigPath) -> str:
@@ -341,6 +341,7 @@ def plan_switch(entry: SwitchEntry, snapshot: Snapshot) -> Item:
     row = snapshot.flags.get(entry.name)
     if row is None:
         return Item(action=SKIP, reason="this instance has no such switch (older release?)", **base)
+    base["effect"] = str(row.get("effect"))
     is_select = row.get("value_label") is not None
     if is_select is isinstance(entry.value, bool):
         kind = "select" if is_select else "boolean"
@@ -370,10 +371,6 @@ def plan_switch(entry: SwitchEntry, snapshot: Snapshot) -> Item:
         return Item(action=CHANGE, current=current, **base)
     if same(effective, entry.value):
         return Item(action=IN_SYNC, current=current, **base)
-    if row.get("effect") != "live":
-        return Item(
-            action=RESTART, current=current, reason=f"effect {row.get('effect')!r}: applies after a restart", **base
-        )
     return Item(
         action=BLOCKED, current=current, reason="the overlay holds the value but the switch resolves otherwise", **base
     )
@@ -444,7 +441,7 @@ def _say(out: TextIO, line: str) -> None:
 
 
 def render_plan(items: Sequence[Item], out: TextIO, *, verbose: bool) -> None:
-    marks = {CHANGE: "~", SKIP: "-", BLOCKED: "!", RESTART: "*", IN_SYNC: "="}
+    marks = {CHANGE: "~", SKIP: "-", BLOCKED: "!", IN_SYNC: "="}
     for item in items:
         if item.action == IN_SYNC and not verbose:
             continue
@@ -456,17 +453,24 @@ def render_plan(items: Sequence[Item], out: TextIO, *, verbose: bool) -> None:
         if item.reason:
             line += f" [{item.reason}]"
         _say(out, line)
-    counts = {
-        action: sum(1 for i in items if i.action == action) for action in (CHANGE, IN_SYNC, SKIP, BLOCKED, RESTART)
-    }
+    counts = {action: sum(1 for i in items if i.action == action) for action in (CHANGE, IN_SYNC, SKIP, BLOCKED)}
     _say(out, "Plan: " + ", ".join(f"{n} {action}" for action, n in counts.items()))
 
 
-def _exit_code(items: Sequence[Item]) -> int:
+def restart_pending(result: Mapping[str, Any], written: Sequence[Item]) -> bool:
+    if result.get("restart_required") is not False:
+        return True
+    effects = result.get("sections_effect")
+    if isinstance(effects, dict) and any(effect != "live" for effect in effects.values()):
+        return True
+    return any(item.kind == "switch" and item.effect != "live" for item in written)
+
+
+def _exit_code(items: Sequence[Item], *, restart: bool) -> int:
     actions = {item.action for item in items}
     if BLOCKED in actions or CHANGE in actions:
         return EXIT_DRIFT
-    if RESTART in actions:
+    if restart:
         return EXIT_RESTART
     return EXIT_OK
 
@@ -485,10 +489,12 @@ def run(profile: Profile, client: httpx.Client, *, apply: bool, verbose: bool, o
         _say(out, f"Plan only: {changes} change(s) would be written. Re-run with --apply to write them.")
         return EXIT_OK
     payload = write_payload(items)
+    restart = False
     if payload["sections"]:
         result = post_changes(client, payload)
         targets = result.get("restart_targets") or []
         _say(out, f"Applied: restart_required={result.get('restart_required')} restart_targets={targets}")
+        restart = restart_pending(result, [item for item in items if item.action == CHANGE])
     else:
         _say(out, "Nothing to write.")
     after = build_plan(profile, fetch_snapshot(client))
@@ -496,7 +502,9 @@ def run(profile: Profile, client: httpx.Client, *, apply: bool, verbose: bool, o
     if pending:
         _say(out, "After apply:")
         render_plan(after, out, verbose=False)
-    return _exit_code(after)
+    if restart:
+        _say(out, "Restart pending: the written values apply after the named processes restart.")
+    return _exit_code(after, restart=restart)
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -507,7 +515,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             "from arguments) and never prints the token. Without --apply it only prints the plan. With --apply it "
             "writes the differences through POST /api/admin/server-config, never a null and never a danger-zone "
             "edit, then re-reads the instance to verify. Exit 0 in sync (or plan computed), 1 drift that the "
-            "profile cannot fix, 2 bad profile or configuration, 3 written but a restart is pending."
+            "profile cannot fix, 2 bad profile or configuration, 3 written but a restart is pending. The server "
+            "reports a value as effective as soon as it is written, so only the run that writes it can report the "
+            "pending restart; a later run exits 0 even when that restart has not happened yet."
         )
     )
     parser.add_argument(

@@ -17,6 +17,7 @@ REGRESSION_PROFILE = REPO_ROOT / "tests" / "remote" / "profiles" / "regression.y
 BASE_URL = "https://instance.example.com"
 TOKEN = "agnes_pat_DoNotPrintThisValue0123456789abcdef"
 ENV = {"AGNES_RC_URL": BASE_URL, "AGNES_RC_TOKEN": TOKEN}
+SECTION_EFFECTS = {"chat": "restart", "auth": "restart", "server": "restart"}
 
 
 def _load(name: str, rel: str):
@@ -55,7 +56,7 @@ class FakeInstance:
         switch_paths: dict[str, tuple[str, ...]] | None = None,
         post_status: int = 200,
         post_detail: str = "",
-        live: bool = True,
+        section_effects: dict[str, str] | None = None,
     ) -> None:
         self.flags = flags or []
         self.static = static or {}
@@ -64,7 +65,7 @@ class FakeInstance:
         self.switch_paths = switch_paths or {}
         self.post_status = post_status
         self.post_detail = post_detail
-        self.live = live
+        self.section_effects = SECTION_EFFECTS if section_effects is None else section_effects
         self.posts: list[dict[str, Any]] = []
         self.auth_headers: set[str] = set()
 
@@ -74,7 +75,7 @@ class FakeInstance:
         for row in self.flags:
             row = dict(row)
             path = self.switch_paths.get(row["name"])
-            if path and self.live and row.get("source") != "env" and row.get("editable") is True:
+            if path and row.get("source") != "env" and row.get("editable") is True:
                 present, value = ap._leaf(merged, path)
                 if present and value is not None:
                     key = "value_label" if row.get("value_label") is not None else "effective"
@@ -82,6 +83,14 @@ class FakeInstance:
                     row["source"] = "config"
             rows.append(row)
         return rows
+
+    def _section_effect(self, section: str, patch: dict[str, Any]) -> str:
+        effects = [self.section_effects.get(section, "live")]
+        for row in self.flags:
+            path = self.switch_paths.get(row["name"])
+            if path and path[0] == section and ap._leaf({section: patch}, path)[0]:
+                effects.append(row.get("effect", "live"))
+        return max(effects, key=["live", "restart", "deploy"].index)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.auth_headers.add(request.headers.get("authorization", ""))
@@ -108,7 +117,17 @@ class FakeInstance:
             if self.post_status != 200:
                 return httpx.Response(self.post_status, json={"detail": self.post_detail})
             self.overlay = _merge(self.overlay, body["sections"])
-            return httpx.Response(200, json={"status": "ok", "restart_required": not self.live, "restart_targets": []})
+            effects = {section: self._section_effect(section, patch) for section, patch in body["sections"].items()}
+            restart_required = any(effect != "live" for effect in effects.values())
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "restart_required": restart_required,
+                    "sections_effect": effects,
+                    "restart_targets": ["api"] if restart_required else [],
+                },
+            )
         return httpx.Response(404, json={"detail": "not found"})
 
     @property
@@ -312,16 +331,92 @@ def test_a_missing_required_group_is_reported_not_created(tmp_path):
     assert "! group Everyone [missing" in out
 
 
-def test_a_write_that_needs_a_restart_exits_with_restart_pending(tmp_path):
-    instance = FakeInstance(
-        flags=[_flag("chat", False, effect="restart")], switch_paths={"chat": ("chat", "enabled")}, live=False
+CHAT_SWITCH = {"chat": {"path": "chat.enabled", "value": True}}
+CHAT_PATH = {"chat": ("chat", "enabled")}
+
+
+def _chat_instance(**kwargs: Any) -> FakeInstance:
+    return FakeInstance(flags=[_flag("chat", False, effect="restart")], switch_paths=CHAT_PATH, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"switches": CHAT_SWITCH}, {"settings": {"chat.concurrency_per_user": 3}}],
+    ids=["chat-switch", "chat-setting"],
+)
+def test_a_write_that_needs_a_restart_exits_with_restart_pending(tmp_path, body):
+    instance = _chat_instance()
+    code, out = _run(instance, _profile(tmp_path, body), "--apply")
+    assert code == ap.EXIT_RESTART, out
+    assert len(instance.posts) == 1
+    assert "restart_required=True restart_targets=['api']" in out
+    assert "Restart pending" in out
+    assert "After apply" not in out
+
+
+def test_the_fake_reports_a_written_restart_switch_as_effective_like_the_server(tmp_path):
+    instance = _chat_instance()
+    _run(instance, _profile(tmp_path, {"switches": CHAT_SWITCH}), "--apply")
+    second, out = _run(instance, _profile(tmp_path, {"switches": CHAT_SWITCH}), "--apply", "--verbose")
+    assert second == ap.EXIT_OK
+    assert "= switch chat (chat.enabled): effective true, source config, overlay true" in out
+    assert len(instance.posts) == 1
+
+
+def test_a_restart_switch_counts_as_pending_even_when_the_server_reports_live(tmp_path):
+    instance = _chat_instance()
+    original = instance.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = original(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"status": "ok", "restart_required": False, "sections_effect": {}})
+        return response
+
+    out = io.StringIO()
+    code = ap.main(
+        ["--profile", str(_profile(tmp_path, {"switches": CHAT_SWITCH})), "--apply"],
+        environ=ENV,
+        transport=httpx.MockTransport(handler),
+        out=out,
     )
-    code, out = _run(
-        instance, _profile(tmp_path, {"switches": {"chat": {"path": "chat.enabled", "value": True}}}), "--apply"
+    assert code == ap.EXIT_RESTART, out.getvalue()
+
+
+def test_a_response_without_restart_required_counts_as_pending(tmp_path):
+    instance = _news_instance()
+    original = instance.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = original(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"status": "ok"})
+        return response
+
+    out = io.StringIO()
+    code = ap.main(
+        ["--profile", str(_profile(tmp_path, {"switches": NEWS})), "--apply"],
+        environ=ENV,
+        transport=httpx.MockTransport(handler),
+        out=out,
     )
-    assert code == ap.EXIT_RESTART
-    assert "restart_required=True" in out
-    assert "applies after a restart" in out
+    assert code == ap.EXIT_RESTART, out.getvalue()
+
+
+def test_drift_after_a_restart_bound_write_still_exits_with_drift(tmp_path):
+    instance = FakeInstance(flags=[_flag("chat", False, effect="restart")], switch_paths=CHAT_PATH, groups=("Admin",))
+    profile = _profile(tmp_path, {"switches": CHAT_SWITCH, "required_groups": ["Everyone"]})
+    code, out = _run(instance, profile, "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert "Restart pending" in out
+
+
+def test_a_live_write_exits_in_sync(tmp_path):
+    instance = _news_instance()
+    code, out = _run(instance, _profile(tmp_path, {"switches": NEWS, "settings": {"ai.model": "m1"}}), "--apply")
+    assert code == ap.EXIT_OK, out
+    assert "restart_required=False" in out
+    assert "Restart pending" not in out
 
 
 def test_a_setting_the_deployment_overrides_is_blocked(tmp_path):
