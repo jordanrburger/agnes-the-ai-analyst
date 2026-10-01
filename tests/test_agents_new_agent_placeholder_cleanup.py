@@ -250,12 +250,15 @@ def test_the_pending_create_carries_the_slug_the_post_sends(markup):
         < body.index("markCreatePending(payload.slug);")
         < body.index("fetch('/api/v1/agents'")
     )
-    answered_at = body.index("markCreateAnswered(payload.slug);")
-    assert body.index("fetch('/api/v1/agents'") < answered_at < body.index("if (!r.ok) {")
+    assert "markCreateAnswered" not in body.split("if (!r.ok) {", 1)[0].split("fetch('/api/v1/agents'", 1)[1]
     refused = body.split("if (!r.ok) {", 1)[1].split("throw new Error(why)", 1)[0]
-    assert "clearCreatePending();" in refused
+    assert (
+        refused.index("r.json()")
+        < refused.index("markCreateAnswered(payload.slug);")
+        < refused.index("clearCreatePending();")
+    )
     opened = body.split("openBuilder(created.id, { isNew: true });", 1)[1].split("})", 1)[0]
-    assert "clearCreatePending();" in opened
+    assert opened.index("markCreateAnswered(payload.slug);") < opened.index("clearCreatePending();")
     network_failure = body.split(".catch(function (err) {", 1)[1]
     assert "clearCreatePending" not in network_failure, "a request cut off by the unload must stay recorded"
     assert "markCreateAnswered" not in network_failure

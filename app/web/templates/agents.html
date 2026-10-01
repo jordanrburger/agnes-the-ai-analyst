@@ -4053,13 +4053,13 @@
       credentials: 'same-origin',
       body: JSON.stringify(payload)
     }).then(function (r) {
-      markCreateAnswered(payload.slug);
       if (!r.ok) {
-        clearCreatePending();
         // Say WHY: the server's `detail` (a quota, a missing grant, an
         // invalid template) is the sentence the owner can act on — a bare
         // status code is not.
         return r.json().catch(function () { return {}; }).then(function (body) {
+          markCreateAnswered(payload.slug);
+          clearCreatePending();
           var d = body && body.detail;
           var why = typeof d === 'string' ? d : (d && (d.message || d.error)) || ('HTTP ' + r.status);
           throw new Error(why);
@@ -4072,6 +4072,7 @@
          owner saves it, and leaving the builder deletes it again. */
       agents.push(created);
       openBuilder(created.id, { isNew: true });
+      markCreateAnswered(payload.slug);
       clearCreatePending();
     }).catch(function (err) {
       console.error('agents: create failed', err);
