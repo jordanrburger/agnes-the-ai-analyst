@@ -446,6 +446,83 @@ def test_admin_tail_rejection_writes_denied_row(api_client: TestClient, logged_i
     assert rows[0]["result"] == "denied"
 
 
+class _FakeTailRepo:
+    def __init__(self, sessions: dict[str, str]):
+        self._sessions = sessions
+
+    def get_session(self, chat_id: str):
+        from types import SimpleNamespace
+
+        email = self._sessions.get(chat_id)
+        return None if email is None else SimpleNamespace(id=chat_id, user_email=email)
+
+
+_TAIL_EMAIL = "alice+tail@test.com"
+
+
+def _tail_client(tmp_path, monkeypatch, sessions: dict[str, str]) -> TestClient:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    app, _ = _make_app(as_admin=True)
+    app.state.chat_repo = _FakeTailRepo(sessions)
+    app.state.chat_data_dir = data_dir
+    return TestClient(app)
+
+
+def _first_tail_frame(client: TestClient, chat_id: str) -> dict:
+    ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
+    with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
+        return ws.receive_json()
+
+
+def test_admin_tail_answers_no_log_for_an_id_that_is_not_a_safe_path_segment(tmp_path, monkeypatch):
+    client = _tail_client(tmp_path, monkeypatch, {"x.y": _TAIL_EMAIL})
+    raw_log = tmp_path / "data" / "users" / _TAIL_EMAIL / "sessions" / "x.y" / "run.log"
+    raw_log.parent.mkdir(parents=True)
+    raw_log.write_text("")
+    opened = []
+    real_open = __import__("pathlib").Path.open
+
+    def _spy_open(self, *args, **kwargs):
+        opened.append(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr("pathlib.Path.open", _spy_open)
+    assert _first_tail_frame(client, "x.y") == {"type": "no_log"}
+    assert raw_log not in opened
+
+
+def test_admin_tail_streams_the_log_under_the_safe_email_directory(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from app.chat.workdir import _safe_email_dir
+
+    chat_id = "chat_0123456789ab"
+    client = _tail_client(tmp_path, monkeypatch, {chat_id: _TAIL_EMAIL})
+    log = tmp_path / "data" / "users" / _safe_email_dir(_TAIL_EMAIL) / "sessions" / chat_id / "run.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("")
+    stop = threading.Event()
+
+    def _append():
+        while not stop.is_set():
+            with log.open("a") as f:
+                f.write("hello from the runner\n")
+            time.sleep(0.1)
+
+    writer = threading.Thread(target=_append, daemon=True)
+    ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
+    try:
+        with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
+            writer.start()
+            frame = ws.receive_json()
+    finally:
+        stop.set()
+    assert frame == {"type": "line", "text": "hello from the runner"}
+
+
 def test_session_list_model_keeps_the_untyped_wire_shape():
     from app.api.admin_chat import AdminChatSessionList
 
