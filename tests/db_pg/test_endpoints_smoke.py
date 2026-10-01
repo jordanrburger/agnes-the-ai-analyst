@@ -5774,6 +5774,7 @@ class TestSemanticLayerSmoke:
         "POST /api/admin/run-semantic-sources-refresh",
         "GET /api/semantic-models/search",
         "GET /api/semantic-models/{slug}.yaml",
+        "GET /api/semantic-models/{slug}/objects/{object_id}",
         "POST /api/semantic-models/validate-query",
         "GET /api/semantic-models/context",
         "GET /api/semantic-models/schema",
@@ -5863,6 +5864,11 @@ class TestSemanticLayerSmoke:
         assert exported.text == _SEMANTIC_DOC
 
         assert c.get("/api/semantic-models/search?q=smoke", headers=h).status_code == 200
+
+        obj = c.get("/api/semantic-models/smoke_model/objects/dataset:orders", headers=h)
+        assert obj.status_code == 200, obj.text
+        assert obj.json()["object_name"] == "orders"
+        assert obj.json()["dataset"]["source"] == "db.public.orders"
 
         validated = c.post(
             "/api/semantic-models/validate-query",
