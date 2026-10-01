@@ -192,6 +192,10 @@ agnes admin artifacts store-credentials status   # source: vault | legacy_env | 
 agnes admin artifacts store-credentials clear
 ```
 
+The same pair is managed in the **Store credentials** card of
+`/admin/server-config` (Services group): it shows the active source and the
+latest store probe, and its fields are write-only.
+
 (`PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`, admin only;
 a value is never returned or audited.) The next store call uses the new pair,
 with no restart. Which pair the store uses:
