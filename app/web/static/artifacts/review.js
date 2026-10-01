@@ -378,6 +378,11 @@
     show($("rv-closed"), !canComment);
   }
 
+  function hasTextSelection() {
+    var selection = window.getSelection ? window.getSelection() : null;
+    return !!selection && !selection.isCollapsed && String(selection).length > 0;
+  }
+
   function threadCard(thread) {
     var item = el("li", "rv-thread");
     item.id = "rv-thread-" + thread.id;
@@ -432,6 +437,7 @@
        the error line; these buttons only follow what it told us. */
     item.appendChild(threadActions(thread));
     item.addEventListener("click", function (event) {
+      if (hasTextSelection()) { return; }
       var control = event.target && event.target.closest && event.target.closest("textarea, input, button, a");
       activeId = thread.id;
       renderThreads();
