@@ -24,8 +24,16 @@ function canRescan(sub: StoreSubmissionAdminItem): boolean {
 }
 function canRetry(sub: StoreSubmissionAdminItem): boolean {
   return (
-    ['review_error', 'blocked_llm', 'unpublished'].includes(sub.status) && Boolean(sub.entity_id)
+    ['review_error', 'blocked_llm', 'pending_llm', 'unpublished'].includes(sub.status) &&
+    Boolean(sub.entity_id)
   )
+}
+function canDownloadBundle(sub: StoreSubmissionAdminItem): boolean {
+  return Boolean(sub.entity_id) && !sub.bundle_purged_at
+}
+
+function itemDeleteBody(kind: string): string {
+  return `This upload is the whole ${kind}, so deleting it removes the ${kind} itself: its one submitted version, the bundle on disk, its votes and lint findings. It was never published and nobody has it installed, so no user loses anything. The submission record stays, under the Deleted filter. Nothing else can be undone.`
 }
 
 function StoreSubmissionDetailRoute() {
@@ -139,18 +147,29 @@ function StoreSubmissionDetailRoute() {
                 Rescan
               </button>
             )}
+            {canDownloadBundle(d.sub) && (
+              <a
+                className="btn btn-secondary btn-sm"
+                href={`/api/admin/store/submissions/${encodeURIComponent(d.sub.id)}/bundle.zip`}
+                title="Download the on-disk bundle as a ZIP for forensic inspection. Audit-logged."
+              >
+                Download bundle
+              </a>
+            )}
             {(d.submission_delete_scope === 'item' || d.submission_delete_scope === 'record') && (
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
                 title={
                   d.submission_delete_scope === 'item'
-                    ? `Delete this ${d.sub.type || 'item'} and every version`
-                    : 'Delete this submission record'
+                    ? 'This upload is the whole item, and nobody has it installed — deleting it removes the item and its bundle on disk.'
+                    : 'Remove this queue row. The bundle is already gone, so there is nothing else to delete.'
                 }
                 onClick={() => setConfirmTarget('delete')}
               >
-                {d.submission_delete_scope === 'item' ? 'Delete item' : 'Delete record'}
+                {d.submission_delete_scope === 'item'
+                  ? 'Delete this upload and its item'
+                  : 'Delete submission record'}
               </button>
             )}
           </>
@@ -213,15 +232,17 @@ function StoreSubmissionDetailRoute() {
           open={confirmTarget === 'delete'}
           title={
             query.data.submission_delete_scope === 'item'
-              ? 'Delete this item?'
-              : 'Delete this record?'
+              ? `Delete "${storeDisplayName(query.data.sub.name) || 'this item'}" for everyone?`
+              : 'Delete this submission record?'
           }
           body={
             query.data.submission_delete_scope === 'item'
-              ? `This permanently removes the ${query.data.sub.type || 'item'} from the store, every version's bundle, and uninstalls it everywhere. This cannot be undone.`
-              : 'This submission row carries no live item — deleting it only clears the verdict and audit record. No bundle or installs are affected.'
+              ? itemDeleteBody(query.data.sub.type || 'item')
+              : 'The bundle is already gone, so only this queue row is removed. This cannot be undone.'
           }
-          confirmLabel="Delete"
+          confirmLabel={
+            query.data.submission_delete_scope === 'item' ? 'Delete for everyone' : 'Delete record'
+          }
           busyLabel="Deleting…"
           busy={remove.isPending}
           tone="danger"

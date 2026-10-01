@@ -89,7 +89,7 @@
       "chrome": "admin",
       "admin": true,
       "entity": "store_submission",
-      "stylesheets": ["css/admin_store_submission_detail.css"]
+      "stylesheets": ["css/section_card.css", "css/admin_store_submission_detail.css"]
     },
     {
       "path": "/admin/tokens",

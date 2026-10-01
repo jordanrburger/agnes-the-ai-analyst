@@ -115,8 +115,8 @@ describe('StoreSubmissionDetailPage', () => {
     mount()
     await screen.findByText('weekly-report v3')
     expect(screen.getByRole('button', { name: 'Override & approve' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Delete item' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Delete record' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete this upload and its item' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete submission record' })).toBeNull()
     expect(screen.getByText(/No delete here/)).toBeInTheDocument()
   })
 
@@ -128,7 +128,9 @@ describe('StoreSubmissionDetailPage', () => {
     await screen.findByText('weekly-report v3')
     expect(screen.queryByRole('button', { name: 'Override & approve' })).toBeNull()
     expect(screen.getByText(/Already approved/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete item' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Delete this upload and its item' }),
+    ).toBeInTheDocument()
   })
 
   it('submits an override with the typed reason', async () => {
@@ -153,6 +155,59 @@ describe('StoreSubmissionDetailPage', () => {
         ),
       ).toBe(true),
     )
+  })
+
+  it('offers Retry review for a pending_llm submission', async () => {
+    mount({
+      'GET /api/admin/store/submissions/sub1/detail': () =>
+        json({ ...DETAIL, sub: { ...SUB, status: 'pending_llm' }, guardrails_llm_ready: false }),
+    })
+    await screen.findByText('weekly-report v3')
+    expect(screen.getByRole('button', { name: 'Retry review' })).toBeInTheDocument()
+  })
+
+  it('links Download bundle to the ZIP endpoint while the bundle is on disk', async () => {
+    mount()
+    await screen.findByText('weekly-report v3')
+    expect(screen.getByRole('link', { name: 'Download bundle' })).toHaveAttribute(
+      'href',
+      '/api/admin/store/submissions/sub1/bundle.zip',
+    )
+  })
+
+  it('hides Download bundle once the bundle is purged', async () => {
+    mount({
+      'GET /api/admin/store/submissions/sub1/detail': () =>
+        json({ ...DETAIL, sub: { ...SUB, bundle_purged_at: '2026-09-30T00:00:00Z' } }),
+    })
+    await screen.findByText('weekly-report v3')
+    expect(screen.queryByRole('link', { name: 'Download bundle' })).toBeNull()
+  })
+
+  it('describes an item-scope delete as removing the one unused upload', async () => {
+    mount({
+      'GET /api/admin/store/submissions/sub1/detail': () =>
+        json({ ...DETAIL, submission_delete_scope: 'item' }),
+    })
+    await screen.findByText('weekly-report v3')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete this upload and its item' }))
+    expect(await screen.findByText('Delete "weekly-report" for everyone?')).toBeInTheDocument()
+    expect(screen.getByText(/nobody has it installed/)).toBeInTheDocument()
+    expect(screen.queryByText(/uninstalls/)).toBeNull()
+    expect(screen.queryByText(/every version/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Delete for everyone' })).toBeInTheDocument()
+  })
+
+  it('describes a record-scope delete as removing only the queue row', async () => {
+    mount({
+      'GET /api/admin/store/submissions/sub1/detail': () =>
+        json({ ...DETAIL, sub: { ...SUB, entity_id: null }, submission_delete_scope: 'record' }),
+    })
+    await screen.findByText('weekly-report v3')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete submission record' }))
+    expect(await screen.findByText('Delete this submission record?')).toBeInTheDocument()
+    expect(screen.getByText(/only this queue row is removed/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete record' })).toBeInTheDocument()
   })
 
   it('shows a not-found state for a 404', async () => {
