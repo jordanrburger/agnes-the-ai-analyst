@@ -1876,7 +1876,7 @@ def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_he
     assert 'id="pd-save-readers"' in readers
 
 
-def test_other_links_offer_the_presentation_link(web_client, owner_headers, fake_service):
+def test_share_links_offer_the_presentation_link(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Linked deck")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     links = text.split('id="pd-links"', 1)[1].split("</section>", 1)[0]

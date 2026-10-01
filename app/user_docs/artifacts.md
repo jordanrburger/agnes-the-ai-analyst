@@ -201,8 +201,10 @@ keywords, the decisions recorded on it, the owner and your own tags, puts the be
 short excerpt with your words highlighted. You only ever find artifacts you
 can open.
 
-Artifacts can point at each other. The **Links** card on an artifact's page
-has three lists:
+Artifacts can point at each other. The **Knowledge map** card on an artifact's
+page shows those relations two ways, switched with the **Map | List** control
+(Map is the default, and your last choice is remembered in this browser). The
+List view has three lists:
 
 - **Related** — artifacts an Editor linked by hand. Editors can search for an
   artifact they can open and add it, or remove a link; it shows on both
@@ -214,8 +216,7 @@ has three lists:
 You only see links to artifacts you can open; the others are left out
 entirely.
 
-The **Context** card on the same page draws the same connections as a map. Open it
-to see this artifact in the middle with the artifacts it is connected to
+The Map view draws the same connections, plus the artifact's decisions. It shows this artifact in the middle with the artifacts it is connected to
 around it: thin solid lines are related links, solid arrows are references, dotted
 lines are decisions and dashed arrows mean one decision supersedes another. A draft
 is drawn lighter than a final one. The side panel always shows the selected node
@@ -228,6 +229,12 @@ and rings around the centre; large maps start as rings. Decisions recorded on th
 appear as diamonds coloured by outcome (faded once superseded), linked to the
 artifact; selecting one offers *Show in Decisions*. With no connections the
 card says so.
+
+The **Links to share** card lists where the artifact can be opened: the reader
+link, the review link, the presentation link and the raw link, each with a
+copy and an open button. The arrow beside **Copy link** in the page header
+copies any of the four. In the command line the Knowledge map is
+`agnes artifact connections`.
 
 ## Following and presenting
 
