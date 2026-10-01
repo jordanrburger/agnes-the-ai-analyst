@@ -979,7 +979,7 @@ _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "download_mode"}
 )
 
 
@@ -1123,6 +1123,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
         if "events" in telemetry and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
+        raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -2856,6 +2858,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+        "download_mode": {
+            "kind": "select",
+            "default": "redirect",
+            "options": ["redirect", "stream"],
+            "hint": (
+                "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
+                "short-lived link on the object store; stream serves the file through Agnes, "
+                "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
         },
         "chat": {
             "kind": "object",

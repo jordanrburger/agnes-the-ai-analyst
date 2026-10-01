@@ -347,9 +347,15 @@ class S3ObjectStore:
                 raise KeyError(key) from exc
             raise
         body = resp["Body"]
-        for chunk in body.iter_chunks(chunk_size):
-            if chunk:
-                yield chunk
+        try:
+            for chunk in body.iter_chunks(chunk_size):
+                if chunk:
+                    yield chunk
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
 
 
 def _no_flexible_checksums_config() -> Config:

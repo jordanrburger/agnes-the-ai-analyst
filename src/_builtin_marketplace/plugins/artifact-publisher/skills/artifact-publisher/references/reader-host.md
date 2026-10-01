@@ -20,7 +20,7 @@ especially one you cannot reach through the management API (see below).
 | Route | Returns |
 |---|---|
 | `GET /p/{share_id}` | The head version as the reader sees it: your HTML streamed with Agnes's reader menu and live-data helper appended |
-| `GET /p/{share_id}/raw` | The stored HTML exactly, nothing appended (`?download=1` downloads it) |
+| `GET /p/{share_id}/raw` | The stored HTML exactly, nothing appended (`?download=1` downloads it as an attachment: a redirect to a short-lived store URL, or streamed through Agnes when the instance sets `artifacts.download_mode: stream`) |
 | `GET /p/{share_id}/v/{n}` | One version (`?raw=1` without the reader menu) |
 | `GET /p/{share_id}/export/markdown` | The head as Markdown (`?v=N` for another version) — see below |
 | `GET /p/{share_id}/source` | The retained source: the author's Markdown, or, for HTML published without `markdown_source`, the HTML as escaped plain text |

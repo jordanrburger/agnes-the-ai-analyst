@@ -62,7 +62,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "download_mode"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"

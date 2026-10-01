@@ -298,6 +298,30 @@ def test_s3_object_store_open_stream_closes_the_body_when_abandoned(monkeypatch)
     body.close.assert_called_once()
 
 
+def test_s3_object_store_iter_bytes_closes_the_body_when_abandoned(monkeypatch):
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks = lambda size: iter([b"aaa", b"bbb"])
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    stream = store.iter_bytes("report.csv")
+    assert next(stream) == b"aaa"
+    stream.close()
+    body.close.assert_called_once()
+
+
+def test_s3_object_store_iter_bytes_closes_the_body_when_exhausted(monkeypatch):
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks = lambda size: iter([b"aaa", b"bbb"])
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    assert list(store.iter_bytes("report.csv")) == [b"aaa", b"bbb"]
+    body.close.assert_called_once()
+
+
 def test_s3_object_store_open_stream_returns_none_on_404(monkeypatch):
     from botocore.exceptions import ClientError
 
