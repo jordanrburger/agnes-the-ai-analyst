@@ -3953,6 +3953,51 @@
     return String(p.id || '').replace(/^flea-/, '');
   }
 
+  var CREATE_PENDING_KEY = 'agnes.agents.pendingCreate';
+  var CREATE_ORPHAN_WINDOW_MS = 5000;
+  var CLOCK_TOLERANCE_MS = 2000;
+
+  function markCreatePending() {
+    try { sessionStorage.setItem(CREATE_PENDING_KEY, JSON.stringify({ startedAt: Date.now() })); } catch (_) {}
+  }
+  function clearCreatePending() {
+    try { sessionStorage.removeItem(CREATE_PENDING_KEY); } catch (_) {}
+  }
+  function readCreatePending() {
+    try {
+      var pending = JSON.parse(sessionStorage.getItem(CREATE_PENDING_KEY) || 'null');
+      return pending && isFinite(pending.startedAt) ? pending : null;
+    } catch (_) { return null; }
+  }
+  function parseServerTime(value) {
+    var iso = String(value).replace(' ', 'T');
+    if (!/(Z|[+-]\d\d:?\d\d)$/.test(iso)) iso += 'Z';
+    return Date.parse(iso);
+  }
+  function orphanedDrafts(rows, pending, serverNow, clientNow) {
+    var elapsed = clientNow - pending.startedAt;
+    return rows.filter(function (a) {
+      if (!a.mine || a.status !== 'draft' || a.name !== 'Untitled' || a.created_at !== a.updated_at) return false;
+      var age = serverNow - parseServerTime(a.created_at);
+      return age >= elapsed - CREATE_ORPHAN_WINDOW_MS && age <= elapsed + CLOCK_TOLERANCE_MS;
+    });
+  }
+  function discardAbandonedCreate(servedAt, receivedAt) {
+    var pending = readCreatePending();
+    if (!pending) return Promise.resolve();
+    var orphans = isFinite(servedAt) ? orphanedDrafts(agents, pending, servedAt, receivedAt) : [];
+    if (!orphans.length && receivedAt - pending.startedAt > CREATE_ORPHAN_WINDOW_MS) clearCreatePending();
+    return Promise.all(orphans.map(function (a) {
+      return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { method: 'DELETE', credentials: 'same-origin' })
+        .then(function (r) {
+          if (!r.ok && r.status !== 404) return;
+          agents = agents.filter(function (x) { return x.id !== a.id; });
+          clearCreatePending();
+        })
+        .catch(function () {});
+    }));
+  }
+
   function createAgent(btn, templateId) {
     if (btn) btn.disabled = true;
     var payload = makeAgent();
@@ -3979,6 +4024,7 @@
     // nobody has configured, and the header's own "Save as draft" /
     // "Mark ready" pair would contradict the row's real state.
     if (!payload.status) payload.status = 'draft';
+    markCreatePending();
     return fetch('/api/v1/agents', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3986,6 +4032,7 @@
       body: JSON.stringify(payload)
     }).then(function (r) {
       if (!r.ok) {
+        clearCreatePending();
         // Say WHY: the server's `detail` (a quota, a missing grant, an
         // invalid template) is the sentence the owner can act on — a bare
         // status code is not.
@@ -4002,6 +4049,7 @@
          owner saves it, and leaving the builder deletes it again. */
       agents.push(created);
       openBuilder(created.id, { isNew: true });
+      clearCreatePending();
     }).catch(function (err) {
       console.error('agents: create failed', err);
       // Sticky (timeout 0): the click produced nothing else on screen, so a
@@ -4846,9 +4894,19 @@
 
   /* Boot: hydrate the working copy from the registry, then render. A failed
      load renders the empty list rather than a blank page, and says so. */
+  var listServedAt = NaN;
+  var listReceivedAt = 0;
   fetch('/api/v1/agents', { credentials: 'same-origin' })
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function (d) { agents = (d && d.data) || []; })
+    .then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      listServedAt = Date.parse(r.headers.get('Date') || '');
+      listReceivedAt = Date.now();
+      return r.json();
+    })
+    .then(function (d) {
+      agents = (d && d.data) || [];
+      return discardAbandonedCreate(listServedAt, listReceivedAt);
+    })
     .catch(function (e) {
       console.error('agents: load failed', e);
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not load your agents.' });
