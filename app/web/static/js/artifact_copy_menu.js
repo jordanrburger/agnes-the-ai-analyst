@@ -20,8 +20,15 @@
     if (returnFocus) caret.focus();
   }
 
+  function place() {
+    var box = document.getElementById("pd-copy-split").getBoundingClientRect();
+    menu.style.top = box.bottom + 4 + "px";
+    menu.style.left = Math.max(8, box.right - menu.offsetWidth) + "px";
+  }
+
   function open() {
     menu.hidden = false;
+    place();
     caret.setAttribute("aria-expanded", "true");
     var first = items()[0];
     if (first) first.focus();
@@ -65,6 +72,13 @@
       open();
     }
   });
+
+  window.addEventListener("resize", function () {
+    close(false);
+  });
+  window.addEventListener("scroll", function () {
+    close(false);
+  }, true);
 
   document.addEventListener("click", function (evt) {
     if (!isOpen()) return;

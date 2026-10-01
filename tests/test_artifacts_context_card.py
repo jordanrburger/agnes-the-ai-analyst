@@ -71,3 +71,12 @@ def test_header_copy_link_is_a_split_button_and_links_to_share_replaces_other_li
     assert "Links to share" in text and "Other links" not in text
     assert card.count("pd-share__row") == 4
     assert "js/artifact_copy_menu.js" in text
+
+
+def test_copy_menu_escapes_the_clipping_hero_and_picker_filters_after_a_wide_fetch():
+    css = Path("app/web/static/css/artifact_context.css").read_text(encoding="utf-8")
+    menu = Path("app/web/static/js/artifact_copy_menu.js").read_text(encoding="utf-8")
+    links = Path("app/web/static/js/artifact_links.js").read_text(encoding="utf-8")
+    assert "position: fixed" in css.split(".pd-split__menu {", 1)[1].split("}", 1)[0]
+    assert "getBoundingClientRect" in menu
+    assert "limit=25" in links and ".slice(0, 8)" in links

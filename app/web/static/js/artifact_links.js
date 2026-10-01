@@ -151,7 +151,7 @@
     results.textContent = "";
     var shown = rows.filter(function (r) {
       return r.id !== id && relatedIds.indexOf(r.id) < 0;
-    });
+    }).slice(0, 8);
     if (!shown.length) {
       var none = el("li", "pd-links-result pd-links-result--none", "No matching artifact");
       none.setAttribute("role", "presentation");
@@ -192,7 +192,7 @@
         return;
       }
       timer = setTimeout(function () {
-        fetch("/api/artifacts?limit=8&q=" + encodeURIComponent(q), { credentials: "same-origin" })
+        fetch("/api/artifacts?limit=25&q=" + encodeURIComponent(q), { credentials: "same-origin" })
           .then(function (res) {
             return res.ok ? res.json() : { data: [] };
           })
