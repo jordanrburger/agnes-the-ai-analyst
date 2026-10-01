@@ -132,6 +132,29 @@ def test_registry_refuses_a_root_that_is_a_file(tmp_path):
         BACKENDS["local"].validate({"backend": "local", "root": "", "prefix": "p"})
 
 
+def test_registry_reports_a_root_it_cannot_create_as_unavailable(tmp_path, monkeypatch):
+    from src.artifacts import store as artifacts_store
+    from src.artifacts.store_probe import probe_store
+
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    root = blocker / "blobs"
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "local", "root": str(root), "prefix": "p"},
+    )
+    artifacts_store.reset_artifacts_object_store_cache()
+    try:
+        with pytest.raises(artifacts_store.ArtifactsStoreUnavailable, match="artifacts.object_store.root"):
+            artifacts_store.artifacts_object_store()
+        probed = probe_store()
+    finally:
+        artifacts_store.reset_artifacts_object_store_cache()
+
+    assert probed["error"] == "misconfigured"
+    assert probed["error_class"] == "ArtifactsStoreUnavailable"
+
+
 def test_local_config_needs_no_bucket_and_defaults_under_data_dir(tmp_path, monkeypatch):
     from app import instance_config as ic
 
