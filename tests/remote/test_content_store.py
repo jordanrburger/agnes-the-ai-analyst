@@ -58,7 +58,7 @@ def _submission_state(client: RemoteClient, entity_id: str) -> str:
 def _wait_for_review(client: RemoteClient, entity_id: str, remote_config) -> str:
     state = content.poll(
         lambda: (s := _submission_state(client, entity_id)) not in PENDING_REVIEW and s,
-        timeout_s=content.review_timeout_s(),
+        timeout_s=remote_config.store_review_s,
         interval_s=remote_config.poll_interval_s,
     )
     return state or _submission_state(client, entity_id)
@@ -68,7 +68,7 @@ def _require_approved(client: RemoteClient, entity_id: str, remote_config, step:
     state = _wait_for_review(client, entity_id, remote_config)
     if state in PENDING_REVIEW:
         pytest.skip(
-            f"store {step}: the LLM guardrail review did not finish within {content.review_timeout_s():.0f}s "
+            f"store {step}: the LLM guardrail review did not finish within {remote_config.store_review_s:.0f}s "
             f"(state {state}); the post-review assertions were not run"
         )
     if state != "approved":

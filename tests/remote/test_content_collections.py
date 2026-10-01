@@ -5,9 +5,13 @@ import time
 
 import pytest
 
+from src.sql_ident import quote_ident
 from tests.remote import _content_collections as cc
 from tests.remote import _corpus
+from tests.remote import _corpus_agnes_data as data
+from tests.remote._admin import delete_action
 from tests.remote._client import brief, json_or_none
+from tests.remote._config import ENV_VOLUME, VOLUME_HEAVY, get_config
 from tests.remote._mcp import open_session
 from tests.remote._seed import GROUP_A
 from tests.remote.test_cli import AgnesCli
@@ -36,7 +40,7 @@ BULK_SEED = 4101
 BULK_ZIP_SEED = 4202
 BULK_DELETE_SEED = 4303
 SIZED_SEED = 4404
-NEAR_LIMIT_FORMATS = cc.VOLUME_PROFILES[cc.VOLUME_HEAVY]["sized"]
+NEAR_LIMIT_FORMATS = cc.VOLUME_PROFILES[VOLUME_HEAVY]["sized"]
 ORDERS_ENTRY = next(e for e in cc.collection_tabular() if e["path"] == "tabular/orders_2k.csv")
 
 
@@ -138,7 +142,7 @@ def test_raw_returns_the_exact_bytes(corpus, admin, entry):
     _settled_row(corpus, entry)
     response = cc.raw(admin, corpus.collection_id, corpus.file_id(entry))
     assert response.status_code == 200, f"{cc.entry_id(entry)}: /raw must serve the file; {brief(response)}"
-    assert cc.sha256(response.content) == entry["sha256"], (
+    assert _corpus.sha256(response.content) == entry["sha256"], (
         f"{cc.entry_id(entry)}: /raw bytes differ from the uploaded file ({len(response.content)} bytes)"
     )
 
@@ -150,7 +154,7 @@ def test_original_bytes_can_be_downloaded(corpus, admin, entry):
     assert response.status_code == 200, (
         f"{cc.entry_id(entry)}: the original upload must be downloadable (N04); {brief(response)}"
     )
-    assert cc.sha256(response.content) == entry["sha256"], f"{cc.entry_id(entry)}: downloaded bytes differ"
+    assert _corpus.sha256(response.content) == entry["sha256"], f"{cc.entry_id(entry)}: downloaded bytes differ"
 
 
 @pytest.mark.parametrize("entry", ZIP_ENTRIES, ids=cc.entry_id)
@@ -318,12 +322,12 @@ def test_delete_tabular_file_removes_its_derived_table(admin, seeder, remote_con
     row = _one_file(admin, collection_id, local.name, local.read_bytes())
     table_id = cc.detail(row).get(cc.DERIVED_TABLE_KEY)
     assert table_id, "the CSV must produce a derived table"
-    counted = cc.wait_query(admin, f"SELECT COUNT(*) FROM {table_id}")
+    counted = cc.wait_query(admin, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert cc.scalar(counted) == str(ORDERS_ENTRY["rows"]), f"derived table row count; {brief(counted)}"
     response = admin.delete(f"/api/collections/{collection_id}/files/{row['file_id']}")
     assert response.status_code == 204, f"file delete; {brief(response)}"
     assert cc.wait_table_gone(admin, table_id), "the derived table must leave the registry after the file delete"
-    after = cc.query(admin, f"SELECT COUNT(*) FROM {table_id}")
+    after = cc.query(admin, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert after.status_code != 200, f"the derived table must no longer answer queries; {brief(after)}"
 
 
@@ -355,7 +359,7 @@ def _bulk_upload(admin, collection_id: str, paths) -> dict[str, dict]:
     settled = cc.wait_settled(admin, collection_id, [r["file_id"] for r in rows])
     not_indexed = [cc.status_line(r) for r in settled.values() if r["processing_status"] != "indexed"]
     assert len(settled) == len(paths) and not not_indexed, (
-        f"all {len(paths)} files must be indexed within {cc.ingest_timeout_s()}s "
+        f"all {len(paths)} files must be indexed within {get_config().ingest_timeout_s}s "
         f"({time.monotonic() - started:.0f}s): {len(settled)} listed, not indexed {not_indexed[:3]}"
     )
     return {r["filename"]: r for r in settled.values()}
@@ -421,15 +425,14 @@ def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_c
     assert not cc.token_searchable(admin, sample, collection_id)[0], "a deleted bulk token must not be searchable"
 
 
-def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_config, tmp_path):
+def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_config, tmp_path_factory):
     size = cc.profile()["sample_size"]
-    tables = _corpus.sample_tables(tmp_path, size, fmt="csv")
-    collection_id = cc.create_collection(admin, seeder, remote_config, f"sample-{size}", cleanup=admin)
-    rows = _bulk_upload(admin, collection_id, list(tables.values()))
+    loaded = data.load_sample(admin, seeder, remote_config, tmp_path_factory.mktemp("collections_sample"), size)
+    not_indexed = sorted(k for k, t in loaded.tables.items() if t.status != "indexed" or not t.table_id)
+    assert not not_indexed, f"sample size {size}: tables not indexed into a derived table: {not_indexed}"
     wrong = []
-    for name, path in tables.items():
-        table_id = cc.detail(rows[path.name]).get(cc.DERIVED_TABLE_KEY)
-        response = cc.wait_query(admin, f"SELECT COUNT(*) FROM {table_id}")
+    for name, table in loaded.tables.items():
+        response = cc.wait_query(admin, f"SELECT COUNT(*) FROM {quote_ident(table.table_id)}")
         expected = str(_corpus.expected_rows(size, name))
         if cc.scalar(response) != expected:
             wrong.append(f"{name}: {cc.scalar(response)} != {expected} ({brief(response)})")
@@ -439,7 +442,7 @@ def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_confi
 @pytest.mark.parametrize("ext", NEAR_LIMIT_FORMATS)
 def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ext):
     if ext not in cc.profile()["sized"]:
-        pytest.skip(f"near-limit files run only with {cc.ENV_VOLUME}={cc.VOLUME_HEAVY}")
+        pytest.skip(f"near-limit files run only with {ENV_VOLUME}={VOLUME_HEAVY}")
     nbytes = int(cc.UPLOAD_LIMIT_BYTES * cc.NEAR_LIMIT_FRACTION)
     local = _corpus.sized_file(tmp_path, ext, nbytes, seed=SIZED_SEED)
     collection_id = cc.create_collection(admin, seeder, remote_config, f"sized-{ext}", cleanup=admin)
@@ -447,13 +450,14 @@ def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ex
     if ext in cc.RAW_FORMATS:
         response = cc.raw(admin, collection_id, row["file_id"])
         assert response.status_code == 200, f"/raw of a near-limit {ext}; {brief(response)}"
-        assert cc.sha256(response.content) == cc.sha256(local.read_bytes()), f"near-limit {ext} bytes differ"
+        assert _corpus.sha256(response.content) == _corpus.sha256(local.read_bytes()), f"near-limit {ext} bytes differ"
     if ext == "txt":
         token = f"SIZED-{SIZED_SEED}X{nbytes}"
         assert cc.token_searchable(admin, token, collection_id)[0], "the near-limit text token must be searchable"
     if ext == "csv":
         expected = str(local.read_bytes().count(b"\n") - 1)
-        response = cc.wait_query(admin, f"SELECT COUNT(*) FROM {cc.detail(row).get(cc.DERIVED_TABLE_KEY)}")
+        table_id = cc.detail(row).get(cc.DERIVED_TABLE_KEY)
+        response = cc.wait_query(admin, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
         assert cc.scalar(response) == expected, f"near-limit csv row count; {brief(response)}"
 
 
@@ -612,7 +616,7 @@ def test_cli_library_upload(cli, analyst_a, admin, seeder, remote_config):
     collection_id = (body.get("row") or {}).get("id")
     assert collection_id, "agnes library upload must return the new row id"
     seeder.register_cleanup(
-        f"library collection ({collection_id})", lambda: admin.delete(f"/api/collections/{collection_id}")
+        f"library collection ({collection_id})", delete_action(admin, f"/api/collections/{collection_id}")
     )
     files = cc.list_files(analyst_a, collection_id)
     settled = cc.wait_settled(analyst_a, collection_id, [r["file_id"] for r in files])

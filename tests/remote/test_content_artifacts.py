@@ -90,9 +90,8 @@ def test_artifact_publish_version_pin_trash_restore_purge(
     assert gone.status_code == 404, f"artifacts: a purged artifact must be gone; {brief(gone)}"
 
 
-@pytest.fixture
-def design_system(analyst_a_session, seeder, remote_config) -> dict:
-    create, bundle = content.design_system_payload(DESIGN_ENTRY, prefix=remote_config.prefix)
+def _design_system(analyst_a_session, seeder, remote_config, variant: str) -> dict:
+    create, bundle = content.design_system_payload(DESIGN_ENTRY, prefix=remote_config.prefix, variant=variant)
     response = analyst_a_session.post(DESIGN_SYSTEMS, json=create)
     assert response.status_code == 201, f"design systems: create {create['slug']}; {brief(response)}"
     body = _body(response)
@@ -102,8 +101,9 @@ def design_system(analyst_a_session, seeder, remote_config) -> dict:
     return {"create": create, "bundle": bundle, "body": body}
 
 
-def test_design_system_version_fork_delete(design_system, analyst_a_session, seeder, remote_config):
+def test_design_system_version_fork_delete(analyst_a_session, seeder, remote_config):
     client = analyst_a_session
+    design_system = _design_system(client, seeder, remote_config, "fork")
     slug = design_system["create"]["slug"]
     version = client.post(f"{DESIGN_SYSTEMS}/{slug}/versions", json={"bundle": design_system["bundle"]})
     assert version.status_code == 201, f"design systems: the corpus bundle must be accepted; {brief(version)}"
@@ -126,7 +126,8 @@ def test_design_system_version_fork_delete(design_system, analyst_a_session, see
         assert client.get(f"{DESIGN_SYSTEMS}/{ref}").status_code == 404, f"design systems: {ref} must be gone"
 
 
-def test_artifact_uses_the_corpus_design_system(design_system, analyst_a_session, seeder, remote_config):
+def test_artifact_uses_the_corpus_design_system(analyst_a_session, seeder, remote_config):
+    design_system = _design_system(analyst_a_session, seeder, remote_config, "bind")
     slug = design_system["create"]["slug"]
     version = analyst_a_session.post(f"{DESIGN_SYSTEMS}/{slug}/versions", json={"bundle": design_system["bundle"]})
     assert version.status_code == 201, f"design systems: the corpus bundle must be accepted; {brief(version)}"
