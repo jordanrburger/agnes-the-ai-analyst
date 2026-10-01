@@ -1279,7 +1279,10 @@ EN_MD: list[MdDoc] = [
                 md_code(
                     "sql",
                     "SELECT region, COUNT(*) AS late_orders\nFROM orders\n"
-                    "WHERE shipped_at > placed_at + INTERVAL 72 HOUR\nGROUP BY region\nORDER BY late_orders DESC;",
+                    "WHERE shipped_at > placed_at + INTERVAL 72 HOUR\n"
+                    "  AND placed_at >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL 1 MONTH\n"
+                    "  AND placed_at < DATE_TRUNC('month', CURRENT_DATE)\n"
+                    "GROUP BY region\nORDER BY late_orders DESC;",
                 ),
             ),
         ],
@@ -2997,17 +3000,16 @@ def build_renewal_eml() -> None:
         ]
     )
     html_body = "".join(f"<p>{html_escape(p)}</p>" for p in body.split("\n\n"))
-    attachment = (
-        "\n".join(
-            [
-                "option,products,annual_price_eur,term_years,note",
-                "A,Kestrel Forecast,410000,3,",
-                f"B,Kestrel Forecast and Kestrel Pulse,92000,3,{facts[2].text}",
-                "C,Forecast + Pulse + managed Ingest,538000,3,Includes 20 managed feeds",
-            ]
-        )
-        + "\n"
+    sheet = io.StringIO()
+    csv.writer(sheet, lineterminator="\n").writerows(
+        [
+            ["option", "products", "annual_price_eur", "term_years", "note"],
+            ["A", "Kestrel Forecast", 410000, 3, ""],
+            ["B", "Kestrel Forecast and Kestrel Pulse", 92000, 3, facts[2].text],
+            ["C", "Forecast + Pulse + managed Ingest", 538000, 3, "Includes 20 managed feeds"],
+        ]
     )
+    attachment = sheet.getvalue()
     msg = EmailMessage(policy=email_default_policy)
     msg["From"] = "Jonah Achterberg <jonah.achterberg@example.com>"
     msg["To"] = "Dana Whitfield <dana.whitfield@example.com>"
@@ -3176,6 +3178,8 @@ def build_tickets_json() -> None:
             description = planted[index][0].text
             customer = planted[index][1]
         resolved = opened + timedelta(hours=rng.randint(1, 96)) if rng.random() < 0.85 else None
+        if resolved:
+            minutes = min(minutes, int((resolved - opened).total_seconds() // 60))
         records.append(
             {
                 "ticket_id": f"SUP-{58000 + index}",
