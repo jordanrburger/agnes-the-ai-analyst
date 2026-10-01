@@ -1,27 +1,9 @@
 name: RC baseline
 
-# The 22:00 step of the nightly RC chain: the full `tests/remote` suite against qa-baseline,
-# which runs the release customers run (the `daily` channel). Tests come from `main` as it is
-# at that moment. The night run (rc-nightly.yml) compares its failures with this run's results,
-# for the tests whose file is the same in both test commits, so this run keeps its junit, the
-# instance's /api/version answer and the test commit as the artifact `rc-baseline`.
-#
-#   gate   the clock rule: several crons spread over the window, none on the full hour, and
-#          scripts/rc/clock_gate.py lets through only a run inside the Prague window on a night
-#          whose baseline has not run yet. A manual run names its night and skips the gate.
-#   tests  as qa-baseline's dedicated admin user. Failing tests do not fail the job: they are
-#          the information the night run reads. The job fails only when the suite did not
-#          finish or its report matched the secret scanner.
-#
-# Nothing waits on this run and nothing it answers blocks a release.
-
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('RC baseline night={0}', inputs.night) || 'RC baseline (scheduled)' }}
 
 on:
   schedule:
-    # Prague 22:00-23:59 is 20:00-21:59 UTC in summer (CEST) and 21:00-22:59 UTC in winter
-    # (CET). Every 20 minutes from 20:07 to 22:47 UTC covers both offsets, never on the full
-    # hour; the gate drops the runs outside the window and those after tonight's baseline.
     - cron: "7,27,47 20-22 * * *"
   workflow_dispatch:
     inputs:
@@ -33,17 +15,13 @@ on:
 permissions:
   contents: read
 
-# One suite at a time against the one instance: a later run waits instead of cancelling it.
 concurrency:
   group: rc-baseline
   cancel-in-progress: false
 
 env:
   RC_WINDOW: "22:00-23:59"
-  # The suite's own timeout; the job's timeout-minutes below adds the setup on top.
   RC_TEST_TIMEOUT_MINUTES: "120"
-  # The full suite: every remote test, the LLM tests and the browser tests included. The night
-  # run uses the same selection, so the two reports are comparable.
   RC_PYTEST_MARKERS: remote
   RC_LLM: "1"
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -94,7 +72,6 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # RC_TEST_TIMEOUT_MINUTES for the suite plus the install and the browsers.
     timeout-minutes: 150
     permissions:
       contents: read
@@ -138,7 +115,6 @@ jobs:
 
       - name: Run tests/remote
         id: pytest
-        # The steps below keep whatever the suite answered; the last one decides the job.
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         env:
@@ -159,8 +135,6 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          # The scanner prints a file, a line and a pattern name on a hit, never the match. A
-          # report that matched is deleted, so neither the artifact nor the night run reads it.
           if [ ! -f "${RESULTS}/junit.xml" ]; then
             echo "::warning::the suite wrote no junit.xml"
             echo "status=missing" >> "${GITHUB_OUTPUT}"
@@ -195,7 +169,6 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rc-baseline
-          # junit.xml exists here only when it passed the scan.
           path: |
             ${{ env.RESULTS }}/junit.xml
             ${{ env.RESULTS }}/summary.md
@@ -211,8 +184,6 @@ jobs:
           SCAN: ${{ steps.scan.outputs.status }}
         run: |
           set -euo pipefail
-          # pytest exits 1 when tests failed: that is a finished run, and its failures are the
-          # information the night run compares with. Anything else did not finish.
           if [ "${EXIT:-}" != "0" ] && [ "${EXIT:-}" != "1" ]; then
             echo "::error::tests/remote did not finish (pytest exit '${EXIT:-none}': timed out, interrupted or never started)"
             exit 1

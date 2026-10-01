@@ -1,20 +1,3 @@
-# The nightly RC chain, read by scripts/rc/runs.py (to find tonight's baseline run) and
-# scripts/rc/watchdog.py (to say where the chain stopped). Workflows chain each other with
-# workflow_dispatch; this file only names them and says what counts as "the step did its work".
-#
-# repo     `agnes` (this repository) or `fleet` (keboola/agnes-fleet); the workflows pass the
-#          real names.
-# workflow the workflow file name.
-# job      the job (its `name:`) that must have concluded success. Without one, any job other
-#          than the `gate_jobs` must have: a clock-gated run that found the step already done
-#          tonight succeeds while doing nothing, and must not count.
-# event    only runs started by this event count.
-# optional a night with no merge has no rc-qa apply: fleet's cut starts the night run itself.
-#
-# A run belongs to the night named `night=YYYY-MM-DD` in its run name, or else to the night of
-# the moment it was created (the Prague date of that moment + 3 h). Each chain step only counts
-# runs created after the step before it.
-
 gate_jobs:
   - Clock gate
 

@@ -1,24 +1,9 @@
 name: RC watchdog
 
-# The 05:45 step of the nightly RC chain. The semaphore lives only inside the agnes night run
-# (rc-nightly.yml), so a failed freeze, fleet cut or rc-qa apply would leave no trace by the
-# morning. This run checks that tonight has a night run with a successful semaphore and a
-# baseline run that did its work; when either is missing it tells Slack where the chain
-# stopped, with links: rc-baseline and rc-freeze here, rc-cut and the rc-qa apply in
-# keboola/agnes-fleet (read with RC_CHAIN_TO_FLEET), then rc-nightly. scripts/rc/rc_chain.yaml
-# names the steps and scripts/rc/watchdog.py walks them.
-#
-# Clock rule: several crons spread over the window, none on the full hour, and
-# scripts/rc/clock_gate.py lets through only one run inside the Prague window per night. A
-# manual run names its night and skips the gate.
-
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('RC watchdog night={0}', inputs.night) || 'RC watchdog (scheduled)' }}
 
 on:
   schedule:
-    # Prague 05:45-06:30 is 03:45-04:30 UTC in summer (CEST) and 04:45-05:30 UTC in winter
-    # (CET). 03:47, 04:07, 04:27, 04:47, 05:07 and 05:27 UTC put three runs inside the window
-    # in either season, never on the full hour; the gate drops the rest.
     - cron: "47 3,4 * * *"
     - cron: "7,27 4,5 * * *"
   workflow_dispatch:
@@ -43,7 +28,6 @@ env:
   FLEET_REPO: keboola/agnes-fleet
   RC_GITHUB_TIMEOUT_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
-  # The version uv.lock pins; the watchdog needs nothing else from the project.
   RC_PYYAML_VERSION: "6.0.3"
 
 jobs:

@@ -1,24 +1,5 @@
 name: RC nightly
 
-# The night run of the nightly RC chain, on rc-qa. keboola/agnes-fleet dispatches it with the
-# candidate once rc-qa runs it (after its rc-qa apply, or straight from the candidate cut on a
-# night with no merge). It informs and never blocks: the 06:00 promotion does not wait for it.
-#
-#   tests      the candidate's own tests: `tests/remote` checked out at the commit the candidate
-#              was built from, so tests merged after the freeze cannot fail as false
-#              regressions. First requires rc-qa's /api/version to name the candidate build,
-#              then runs the full suite for at most RC_TEST_TIMEOUT_MINUTES and never past the
-#              deadline minus what the semaphore needs. Failing tests do not fail the job.
-#   semaphore  always, last, whatever the jobs before it answered: RED / AMBER / GREEN from the
-#              junit, the candidate's known_issues.yaml and tonight's rc-baseline run
-#              (scripts/rc/semaphore.py says how), naming any step that did not finish. Goes to
-#              this run's summary, Slack and the Keboola test-telemetry staging store by the
-#              deadline, and keeps the last green digest as the artifact `rc-last-green`.
-#
-# Later jobs go between the two: the investigator and exploratory testing will each have
-# `needs: tests`, run side by side with their own timeouts, and be added to the semaphore's
-# `needs:` list, which already runs on `always()`.
-
 run-name: RC nightly night=${{ inputs.night }} ${{ inputs.candidate_tag }}
 
 on:
@@ -44,7 +25,6 @@ on:
 permissions:
   contents: read
 
-# One night run at a time against the one instance; a later dispatch waits.
 concurrency:
   group: rc-nightly
   cancel-in-progress: false
@@ -54,18 +34,14 @@ env:
   CANDIDATE_TAG: ${{ inputs.candidate_tag }}
   CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
   CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
-  # The night: a night is named by the date of its morning (the Prague date of now + 3 h).
   RC_TZ: Europe/Prague
   RC_NIGHT_OFFSET_HOURS: "3"
   RC_CHAIN: scripts/rc/rc_chain.yaml
-  # The semaphore is out by RC_DEADLINE; the tests stop RC_SEMAPHORE_RESERVE_MINUTES before it,
-  # and are not started with less than RC_MIN_TEST_MINUTES left.
   RC_DEADLINE: "05:30"
   RC_TEST_TIMEOUT_MINUTES: "120"
   RC_SEMAPHORE_RESERVE_MINUTES: "15"
   RC_MIN_TEST_MINUTES: "10"
   RC_MAX_LEAD_HOURS: "12"
-  # The same selection as rc-baseline.yml, so the two reports are comparable.
   RC_PYTEST_MARKERS: remote
   RC_LLM: "1"
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -78,7 +54,6 @@ env:
   RC_SUMMARY_MAX_MESSAGE_CHARS: "160"
   RC_ARTIFACT_RETENTION_DAYS: "30"
   RC_LAST_GREEN_RETENTION_DAYS: "90"
-  # The version uv.lock pins; the semaphore needs nothing else from the project.
   RC_PYYAML_VERSION: "6.0.3"
   RESULTS: rc-results
 
@@ -86,8 +61,6 @@ jobs:
   tests:
     name: Run tests/remote on rc-qa
     runs-on: ubuntu-latest
-    # RC_TEST_TIMEOUT_MINUTES for the suite plus the install and the browsers; the suite's own
-    # step timeout is cut shorter when the deadline is closer.
     timeout-minutes: 150
     permissions:
       contents: read
@@ -156,7 +129,6 @@ jobs:
       - name: Run tests/remote
         id: pytest
         if: steps.budget.outputs.run == 'true'
-        # The steps below keep whatever the suite answered; the last one decides the job.
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(steps.budget.outputs.minutes) }}
         working-directory: candidate
@@ -178,8 +150,6 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          # The scanner prints a file, a line and a pattern name on a hit, never the match. A
-          # report that matched is deleted, so neither the artifact nor the semaphore reads it.
           if [ ! -f "${RESULTS}/junit.xml" ]; then
             echo "status=missing" >> "${GITHUB_OUTPUT}"
           elif python3 scripts/rc/scan_secrets.py "${RESULTS}/junit.xml"; then
@@ -203,7 +173,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${RESULTS}"
-          # The semaphore names the first of these that did not succeed (scripts/rc/semaphore.py).
           jq -n --arg config "${CONFIG}" --arg version_check "${VERSION_CHECK}" --arg install "${INSTALL}" \
             --arg budget_run "${BUDGET_RUN}" --arg budget_reason "${BUDGET_REASON}" \
             --arg pytest_exit "${PYTEST_EXIT}" --arg scan "${SCAN}" \
@@ -218,7 +187,6 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rc-nightly-tests
-          # junit.xml exists here only when it passed the scan.
           path: |
             ${{ env.RESULTS }}/junit.xml
             ${{ env.RESULTS }}/outcome.json
@@ -235,7 +203,6 @@ jobs:
           SCAN: ${{ steps.scan.outputs.status }}
         run: |
           set -euo pipefail
-          # pytest exits 1 when tests failed: a finished run, which the semaphore colours.
           if [ "${EXIT:-}" != "0" ] && [ "${EXIT:-}" != "1" ]; then
             echo "::error::tests/remote did not finish (pytest exit '${EXIT:-none}'); the semaphore names the step"
             exit 1
@@ -244,9 +211,6 @@ jobs:
             echo "::error::the junit report is ${SCAN}"
             exit 1
           fi
-
-  # Investigator and exploratory testing slot: their jobs go here, each with `needs: tests`,
-  # and join the semaphore's `needs:` below. Neither gets a write token or the admin PAT.
 
   semaphore:
     name: Semaphore
@@ -264,8 +228,6 @@ jobs:
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        # Credentials stay for the one `git fetch` of the two test commits below; the token is
-        # this job's read-only one.
 
       - name: Check the semaphore's configuration
         id: config
@@ -317,7 +279,6 @@ jobs:
             echo "::error::the baseline artifact names no test commit"
             exit 1
           fi
-          # Two trees need no history between them: one shallow fetch of each commit is enough.
           git fetch --no-tags --depth=1 origin "${baseline_commit}" "${CANDIDATE_COMMIT}"
           git diff --name-only "${baseline_commit}" "${CANDIDATE_COMMIT}" -- tests/remote > changed-test-files.txt
           echo "$(wc -l < changed-test-files.txt) test files differ between the baseline and the candidate"
@@ -392,8 +353,6 @@ jobs:
         if: always() && steps.colour.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          # This night's candidate when it is GREEN, otherwise the one carried forward; absent
-          # until the first green night.
           name: rc-last-green
           path: semaphore/last-green.json
           retention-days: ${{ env.RC_LAST_GREEN_RETENTION_DAYS }}
@@ -401,10 +360,6 @@ jobs:
 
       - name: Report the night to test telemetry
         if: always()
-        # main of keboola/test-telemetry-action, which has no release tag yet (the same pin as
-        # the fleet's former rc-regression.yml); re-pin to its first tag. The staging store
-        # until the semaphore's rows are trusted (store/README.md, "Targets"). Every step of the
-        # action is continue-on-error.
         uses: keboola/test-telemetry-action@d9665156e4b9e1dcb6c6fed0aecf780837ad4621 # v0.0.0
         with:
           report-path: tests-artifact/junit.xml
@@ -413,9 +368,7 @@ jobs:
           suite: rc-nightly
           service: agnes-rc-regression
           env: rc-qa
-          # junit.xml reaches this job only after it passed the secret scanner.
           artifacts-safe: ${{ hashFiles('tests-artifact/junit.xml') != '' }}
-          # The run's verdict is the semaphore's colour: GREEN info, AMBER warning, RED error.
           status: ${{ steps.colour.outputs.telemetry_status || 'error' }}
           keboola-runs-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL }}
           keboola-results-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL }}
