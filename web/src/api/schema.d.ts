@@ -30067,6 +30067,333 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /**
+         * DataAppDeployOut
+         * @description Body of `POST /api/data-apps/{slug}/deploy`.
+         */
+        DataAppDeployOut: {
+            /** Deploy Check */
+            deploy_check?: {
+                [key: string]: unknown;
+            } | null;
+            /** Deployed Sha */
+            deployed_sha: string;
+            /**
+             * State
+             * @constant
+             */
+            state: "running";
+            /** Tables */
+            tables: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DataAppDetailOut
+         * @description Body of `GET /api/data-apps/{slug}` — adds the owner/Admin-only
+         *     inlined drafts list and the resource's sharing visibility (the Jinja
+         *     detail page resolved both itself; this is the first JSON caller).
+         */
+        DataAppDetailOut: {
+            /** Cpu Limit */
+            cpu_limit?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Data Package Ids
+             * @default []
+             */
+            data_package_ids: string[];
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Description Override */
+            description_override?: string | null;
+            /** Draft Branch */
+            draft_branch?: string | null;
+            /** Drafts */
+            drafts?: components["schemas"]["DataAppDraftOut"][] | null;
+            /** Effective Description */
+            effective_description: string;
+            /** Env */
+            env?: string | null;
+            /** External Url */
+            external_url?: string | null;
+            /** Id */
+            id: string;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Is Draft */
+            is_draft?: boolean | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hosted" | "linked";
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Parent App Id */
+            parent_app_id?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Repo Branch */
+            repo_branch?: string | null;
+            /** Repo Mode */
+            repo_mode: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Runtime Tag */
+            runtime_tag?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: string | null;
+            /** Slug */
+            slug: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** State */
+            state: string;
+            /** State Detail */
+            state_detail?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "shared" | "workspace";
+        };
+        /**
+         * DataAppDraftOut
+         * @description One entry of a prod app's inlined ``drafts`` list — see
+         *     `get_data_app`.
+         */
+        DataAppDraftOut: {
+            /** Branch */
+            branch?: string | null;
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataAppLogsOut
+         * @description Body of `GET /api/data-apps/{slug}/logs`.
+         */
+        DataAppLogsOut: {
+            /** Logs */
+            logs: string;
+        };
+        /**
+         * DataAppOut
+         * @description Body of one row in `GET /api/data-apps` — adds the owner's email the
+         *     route resolves alongside `_serialize()` (the Jinja `/apps` list page
+         *     resolved the same lookup itself; this is the first JSON caller).
+         */
+        DataAppOut: {
+            /** Cpu Limit */
+            cpu_limit?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Data Package Ids
+             * @default []
+             */
+            data_package_ids: string[];
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Description Override */
+            description_override?: string | null;
+            /** Draft Branch */
+            draft_branch?: string | null;
+            /** Effective Description */
+            effective_description: string;
+            /** Env */
+            env?: string | null;
+            /** External Url */
+            external_url?: string | null;
+            /** Id */
+            id: string;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Is Draft */
+            is_draft?: boolean | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hosted" | "linked";
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Parent App Id */
+            parent_app_id?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Repo Branch */
+            repo_branch?: string | null;
+            /** Repo Mode */
+            repo_mode: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Runtime Tag */
+            runtime_tag?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: string | null;
+            /** Slug */
+            slug: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** State */
+            state: string;
+            /** State Detail */
+            state_detail?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataAppPatchOut
+         * @description Body of `PATCH /api/data-apps/{slug}` — the bare `_serialize()`
+         *     shape (no `owner_email`/`visibility`: patch never adds them), plus the
+         *     optional `redeploy` sub-object a `data_identity` flip can trigger.
+         */
+        DataAppPatchOut: {
+            /** Cpu Limit */
+            cpu_limit?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Data Package Ids
+             * @default []
+             */
+            data_package_ids: string[];
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Description Override */
+            description_override?: string | null;
+            /** Draft Branch */
+            draft_branch?: string | null;
+            /** Effective Description */
+            effective_description: string;
+            /** Env */
+            env?: string | null;
+            /** External Url */
+            external_url?: string | null;
+            /** Id */
+            id: string;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Is Draft */
+            is_draft?: boolean | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hosted" | "linked";
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Name */
+            name: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Parent App Id */
+            parent_app_id?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Redeploy */
+            redeploy?: {
+                [key: string]: unknown;
+            } | null;
+            /** Repo Branch */
+            repo_branch?: string | null;
+            /** Repo Mode */
+            repo_mode: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Runtime Tag */
+            runtime_tag?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: string | null;
+            /** Slug */
+            slug: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** State */
+            state: string;
+            /** State Detail */
+            state_detail?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataAppStopOut
+         * @description Body of `POST /api/data-apps/{slug}/stop`.
+         */
+        DataAppStopOut: {
+            /**
+             * State
+             * @constant
+             */
+            state: "stopped";
+        };
         /** DataPackageDetail */
         DataPackageDetail: {
             /** Badges */
@@ -65378,7 +65705,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppOut"][];
                 };
             };
             /** @description Not authenticated */
@@ -65611,7 +65938,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppDetailOut"];
                 };
             };
             /** @description Not authenticated */
@@ -65707,7 +66034,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppPatchOut"];
                 };
             };
             /** @description Not authenticated */
@@ -65758,7 +66085,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppDeployOut"];
                 };
             };
             /** @description Not authenticated */
@@ -65951,7 +66278,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppLogsOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66141,7 +66468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppStopOut"];
                 };
             };
             /** @description Not authenticated */
