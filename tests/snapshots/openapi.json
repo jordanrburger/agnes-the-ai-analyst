@@ -203,6 +203,345 @@
         "title": "AdminActionRequest",
         "type": "object"
       },
+      "AdminAgentReach": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "all",
+              "narrowed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "knowledge": {
+            "title": "Knowledge",
+            "type": "integer"
+          },
+          "plugins": {
+            "title": "Plugins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "knowledge",
+          "plugins"
+        ],
+        "title": "AdminAgentReach",
+        "type": "object"
+      },
+      "AdminAgentRow": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "live_tokens": {
+            "title": "Live Tokens",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_state": {
+            "enum": [
+              "unknown",
+              "missing",
+              "system",
+              "active",
+              "deactivated"
+            ],
+            "title": "Owner State",
+            "type": "string"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/AdminAgentReach"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "shares": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAgentShare"
+            },
+            "title": "Shares",
+            "type": "array"
+          },
+          "shares_known": {
+            "title": "Shares Known",
+            "type": "boolean"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tokens_known": {
+            "title": "Tokens Known",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "status",
+          "is_default",
+          "owner_state",
+          "reach",
+          "shares",
+          "shares_known",
+          "live_tokens",
+          "tokens_known"
+        ],
+        "title": "AdminAgentRow",
+        "type": "object"
+      },
+      "AdminAgentShare": {
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "requirement": {
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requirement"
+        ],
+        "title": "AdminAgentShare",
+        "type": "object"
+      },
+      "AdminAgentTokensRevoked": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "revoked"
+        ],
+        "title": "AdminAgentTokensRevoked",
+        "type": "object"
+      },
+      "AdminAgentsInventory": {
+        "properties": {
+          "leaver_count": {
+            "title": "Leaver Count",
+            "type": "integer"
+          },
+          "leaver_tokens": {
+            "title": "Leaver Tokens",
+            "type": "integer"
+          },
+          "owners": {
+            "title": "Owners",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAgentRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "total",
+          "leaver_count",
+          "leaver_tokens",
+          "owners"
+        ],
+        "title": "AdminAgentsInventory",
+        "type": "object"
+      },
+      "AdminChatSession": {
+        "properties": {
+          "crash_count": {
+            "title": "Crash Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_activity": {
+            "title": "Last Activity",
+            "type": "string"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "user_email": {
+            "title": "User Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_email",
+          "state",
+          "pid",
+          "started_at",
+          "last_activity",
+          "crash_count"
+        ],
+        "title": "AdminChatSession",
+        "type": "object"
+      },
+      "AdminChatSessionList": {
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/AdminChatSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "const": "chat_disabled",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "title": "AdminChatSessionList",
+        "type": "object"
+      },
+      "AdminChatTailTicket": {
+        "properties": {
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "ws_url"
+        ],
+        "title": "AdminChatTailTicket",
+        "type": "object"
+      },
       "AdminDisableResponse": {
         "description": "Return shape of the enable/disable plugin endpoints.",
         "properties": {
@@ -14707,6 +15046,24 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DismissResponse": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "dismissed"
+        ],
+        "title": "DismissResponse",
+        "type": "object"
+      },
       "DisplayNameRequest": {
         "properties": {
           "name": {
@@ -20136,6 +20493,465 @@
           "action"
         ],
         "title": "MemoryActionRequest",
+        "type": "object"
+      },
+      "MemoryDomainDetailResponse": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "in_stack_is_local": {
+            "title": "In Stack Is Local",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryDomainItemSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "requirement",
+          "in_stack",
+          "in_stack_is_local",
+          "required_count",
+          "items"
+        ],
+        "title": "MemoryDomainDetailResponse",
+        "type": "object"
+      },
+      "MemoryDomainItemSummary": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "contributors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemContributor"
+            },
+            "title": "Contributors",
+            "type": "array"
+          },
+          "dismissed_by_me": {
+            "default": false,
+            "title": "Dismissed By Me",
+            "type": "boolean"
+          },
+          "downvotes": {
+            "default": 0,
+            "title": "Downvotes",
+            "type": "integer"
+          },
+          "follow_ups": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemFollowUp"
+            },
+            "title": "Follow Ups",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_required": {
+            "title": "Is Required",
+            "type": "boolean"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "upvotes": {
+            "default": 0,
+            "title": "Upvotes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "is_required"
+        ],
+        "title": "MemoryDomainItemSummary",
+        "type": "object"
+      },
+      "MemoryItemContributor": {
+        "properties": {
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "initials"
+        ],
+        "title": "MemoryItemContributor",
+        "type": "object"
+      },
+      "MemoryItemFollowUp": {
+        "properties": {
+          "applies_to": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MemoryItemFollowUp",
+        "type": "object"
+      },
+      "MemoryOverviewEntry": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "in_stack_is_local": {
+            "title": "In Stack Is Local",
+            "type": "boolean"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "requirement",
+          "in_stack",
+          "in_stack_is_local",
+          "items_count",
+          "required_count"
+        ],
+        "title": "MemoryOverviewEntry",
+        "type": "object"
+      },
+      "MemoryOverviewResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOverviewEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "pending_review_count": {
+            "title": "Pending Review Count",
+            "type": "integer"
+          },
+          "stack_entries": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOverviewEntry"
+            },
+            "title": "Stack Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries",
+          "stack_entries",
+          "pending_review_count"
+        ],
+        "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemoryStatsResponse": {
+        "properties": {
+          "by_audience": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Audience",
+            "type": "object"
+          },
+          "by_domain": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Domain",
+            "type": "object"
+          },
+          "by_source_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Source Type",
+            "type": "object"
+          },
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "by_tag": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Tag",
+            "type": "object"
+          },
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_status",
+          "categories",
+          "by_domain",
+          "by_source_type",
+          "by_tag",
+          "by_audience"
+        ],
+        "title": "MemoryStatsResponse",
         "type": "object"
       },
       "MetricCreate": {
@@ -25925,6 +26741,251 @@
         "title": "SemanticSourceCreate",
         "type": "object"
       },
+      "SemanticSourceProjectionReport": {
+        "description": "``ProjectionReport``'s shape (``src/semantic/projection.py``).",
+        "properties": {
+          "columns_written": {
+            "default": 0,
+            "title": "Columns Written",
+            "type": "integer"
+          },
+          "glossary_pruned": {
+            "default": 0,
+            "title": "Glossary Pruned",
+            "type": "integer"
+          },
+          "glossary_written": {
+            "default": 0,
+            "title": "Glossary Written",
+            "type": "integer"
+          },
+          "metrics_pruned": {
+            "default": 0,
+            "title": "Metrics Pruned",
+            "type": "integer"
+          },
+          "metrics_written": {
+            "default": 0,
+            "title": "Metrics Written",
+            "type": "integer"
+          },
+          "name_collisions": {
+            "default": 0,
+            "title": "Name Collisions",
+            "type": "integer"
+          },
+          "skipped": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "warehouse_only": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Warehouse Only",
+            "type": "array"
+          }
+        },
+        "title": "SemanticSourceProjectionReport",
+        "type": "object"
+      },
+      "SemanticSourceSummary": {
+        "description": "``_annotated``'s shape, exactly \u2014 the repository row plus the two\nderived fields (``owned_model_count``, ``scan_scope``), used as the\n``response_model`` for every semantic-sources read/write below.",
+        "properties": {
+          "adapter": {
+            "title": "Adapter",
+            "type": "string"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": true,
+            "title": "Enabled"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync At"
+          },
+          "last_sync_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Error"
+          },
+          "last_sync_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owned_model_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Model Count"
+          },
+          "owned_model_source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Model Source Ref"
+          },
+          "scan_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Scope"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "adapter"
+        ],
+        "title": "SemanticSourceSummary",
+        "type": "object"
+      },
+      "SemanticSourceSyncReport": {
+        "description": "``ImportReport``'s shape (``src/semantic/importer.py``), used as the\n``response_model`` for the manual sync endpoint.",
+        "properties": {
+          "detached_excluded": {
+            "default": false,
+            "title": "Detached Excluded",
+            "type": "boolean"
+          },
+          "invalid": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Invalid",
+            "type": "array"
+          },
+          "models_pruned": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Models Pruned",
+            "type": "array"
+          },
+          "models_unchanged": {
+            "default": 0,
+            "title": "Models Unchanged",
+            "type": "integer"
+          },
+          "models_written": {
+            "default": 0,
+            "title": "Models Written",
+            "type": "integer"
+          },
+          "projection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticSourceProjectionReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SemanticSourceSyncReport",
+        "type": "object"
+      },
       "SemanticSourceUpdate": {
         "properties": {
           "adapter": {
@@ -27515,6 +28576,98 @@
         "title": "SsoSecretBody",
         "type": "object"
       },
+      "StackItem": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "materialized": {
+            "title": "Materialized",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "requirement",
+          "in_stack",
+          "materialized"
+        ],
+        "title": "StackItem",
+        "type": "object"
+      },
+      "StackItemsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StackItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StackItemsResponse",
+        "type": "object"
+      },
       "StatsRebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -28550,6 +29703,29 @@
         "title": "StoredExecutionProfile",
         "type": "object"
       },
+      "StudioDomainSummary": {
+        "properties": {
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "subtitle"
+        ],
+        "title": "StudioDomainSummary",
+        "type": "object"
+      },
       "SubscribeRequest": {
         "properties": {
           "resource_id": {
@@ -28566,6 +29742,19 @@
           "resource_id"
         ],
         "title": "SubscribeRequest",
+        "type": "object"
+      },
+      "SubscribeResponse": {
+        "properties": {
+          "subscribed": {
+            "title": "Subscribed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subscribed"
+        ],
+        "title": "SubscribeResponse",
         "type": "object"
       },
       "SubscriptionTeardownResult": {
@@ -28672,6 +29861,19 @@
           "name"
         ],
         "title": "SuggestRequest",
+        "type": "object"
+      },
+      "SuggestionCreatedResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SuggestionCreatedResponse",
         "type": "object"
       },
       "SummariesModelInfo": {
@@ -32680,6 +33882,24 @@
         "title": "VisibilityUpdate",
         "type": "object"
       },
+      "VoteCountsResponse": {
+        "properties": {
+          "downvotes": {
+            "title": "Downvotes",
+            "type": "integer"
+          },
+          "upvotes": {
+            "title": "Upvotes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "upvotes",
+          "downvotes"
+        ],
+        "title": "VoteCountsResponse",
+        "type": "object"
+      },
       "VoteRequest": {
         "properties": {
           "vote": {
@@ -34515,7 +35735,14 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdminChatSessionList"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -34839,9 +36066,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Tail Ticket Admin Chat  Chat Id  Tail Ticket Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AdminChatTailTicket"
                 }
               }
             },
@@ -39034,6 +40259,62 @@
         ]
       }
     },
+    "/api/admin/agents": {
+      "get": {
+        "description": "Every agent on the instance, whoever owns it, with its owner's state,\nreach, sharing and live token count \u2014 the inventory /admin/agents renders.",
+        "operationId": "admin_list_agents_api_admin_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAgentsInventory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Agents",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
     "/api/admin/agents/prompt-bindings": {
       "get": {
         "description": "Every live agent on the instance with its prompt-binding state \u2014 the\nadmin inventory behind the /admin/prompts \"Agent prompts\" card.\n\nRegistered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not\nrequired (the literal segment differs in POSITION, not just value, so no\nambiguity exists), but the read is deliberately batched: ONE\n``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.\n``list_for_admin`` already excludes soft-deleted and ``scratch`` preview\nrows, which are exactly the rows that must not be bindable.\n\n``iwt_configured`` lets the page disable binding controls wholesale\nrather than letting every row fail its own 409.",
@@ -39377,9 +40658,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Admin Revoke Agent Tokens Api Admin Agents  Agent Id  Revoke Tokens Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AdminAgentTokensRevoked"
                 }
               }
             },
@@ -54365,7 +55644,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SemanticSourceSummary"
+                  },
+                  "title": "Response List Semantic Sources Api Admin Semantic Sources Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -54426,7 +55711,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -54544,7 +55831,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -54614,7 +55903,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -54676,7 +55967,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSyncReport"
+                }
               }
             },
             "description": "Successful Response"
@@ -85047,7 +86340,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionCreatedResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -86712,7 +88007,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDomainDetailResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -86974,6 +88271,62 @@
         ]
       }
     },
+    "/api/memory/overview": {
+      "get": {
+        "description": "Browse/Yours memory-domain overview behind the `/corporate-memory`\nSPA page (issue #3132): the same domain lists and admin pending-review\ncount the Jinja page computes, as JSON.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
+        "operationId": "memory_overview_api_memory_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Overview",
+        "tags": [
+          "stack-views"
+        ]
+      }
+    },
     "/api/memory/stats": {
       "get": {
         "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
@@ -87000,7 +88353,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -87303,7 +88658,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DismissResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -87511,7 +88868,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/VoteCountsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89625,7 +90984,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StackItemsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89861,7 +91222,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StackItemsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89925,7 +91288,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SubscribeResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -92059,6 +93424,65 @@
         "summary": "List Owners",
         "tags": [
           "store"
+        ]
+      }
+    },
+    "/api/studio/domains": {
+      "get": {
+        "operationId": "list_studio_domains_api_studio_domains_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StudioDomainSummary"
+                  },
+                  "title": "Response List Studio Domains Api Studio Domains Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Studio Domains",
+        "tags": [
+          "authoring-suggestions"
         ]
       }
     },

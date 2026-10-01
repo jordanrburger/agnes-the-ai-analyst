@@ -1289,6 +1289,8 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 `AGNES_STUDIO_ENABLED`), and these endpoints answer `403` while it is off. See
 [feature-flags.md](feature-flags.md).
 
+- /api/studio/domains — read-only summary (slug/title/subtitle) backing the
+  `/admin/studio` landing page's card grid
 - /api/studio/suggestions
 - /api/studio/suggestions/mine
 - /api/admin/authoring-suggestions
@@ -1414,7 +1416,13 @@ cursor on `(last_message_at, id)`, `limit` at most 500, `X-Next-Cursor` header +
 
 ### `/api/admin/agents` — Agent governance (admin)
 
-The two admin actions behind `/admin/agents`, the cross-owner agent inventory.
+The read model and the two admin actions behind `/admin/agents`, the
+cross-owner agent inventory. `GET /api/admin/agents` returns every agent on
+the instance whoever owns it — owner and owner state (`active`,
+`deactivated`, `missing`, `system`, `unknown`), reach relative to the owner,
+the groups it is shared with and its live agent-token count — plus the
+leaver counts the page's warning strip shows; audited as
+`admin.agents_browse`.
 `/api/v1/agents` is owner-scoped by design (an admin may read a foreign agent
 there but every mutation answers 403 `agent_not_owned`); these are the admin's
 own verbs, each audited under its own action (`agent.admin_tokens_revoke`,
@@ -1424,6 +1432,7 @@ by an admin — soft-delete, token revocation, cascade, grant cleanup — and
 refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
 the owner route does.
 
+- /api/admin/agents
 - /api/admin/agents/{agent_id}
 - /api/admin/agents/{agent_id}/revoke-tokens
 
@@ -5694,6 +5703,7 @@ which instance it is talking to.
 - /api/memory/items/{item_id}/mark-unmandatory
 - /api/memory/my-contributions
 - /api/memory/my-votes
+- /api/memory/overview
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
