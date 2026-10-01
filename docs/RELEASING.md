@@ -381,11 +381,13 @@ The semver tag + GitHub Release are created automatically as well:
 the repair is the manual dispatch the cut PR's body also carries:
 
 ```bash
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z \
+  -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
 
-(`target` defaults to `main`'s current HEAD, which is correct immediately
-after merging the cut PR, as long as nothing else merged in between.)
+(Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
+which is wrong whenever anything merged after the cut, including a PR the
+merge queue landed in the same push; validation then refuses it.)
 `tag-release.yml` validates the tag against `pyproject.toml` and the
 `CHANGELOG.md` section at the target commit before creating anything
 server-side; re-dispatching is safe (see the workflow's own comments for the

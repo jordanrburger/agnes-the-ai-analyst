@@ -25,10 +25,7 @@ name: Tag release
 # nobody was going to run it: the tag, the GitHub Release and the MCP-registry
 # publish simply did not happen. The `push` trigger below watches
 # pyproject.toml and the `detect` job runs the rest only when that push
-# actually CHANGED the version — i.e. only on a cut. It tags the commit that
-# moved the version (scripts/ci/find_version_bump.py), not main's HEAD, so a PR
-# merging after the cut, in the same push or seconds later, cannot make it tag
-# the wrong commit.
+# actually CHANGED the version — i.e. only on a cut.
 
 on:
   workflow_dispatch:
@@ -52,10 +49,9 @@ permissions:
 
 jobs:
   # What to tag, and whether to tag at all. A dispatch says so explicitly; a
-  # push has to prove the version moved in one of the commits it brought to
-  # main, because pyproject.toml changes for plenty of reasons that are not a
-  # release (a dependency bump, a tool table edit), and the merge queue can land
-  # the cut together with later pull requests in one push.
+  # push has to prove the version moved in one of its commits, because
+  # pyproject.toml changes for plenty of reasons that are not a release (a
+  # dependency bump, a tool table edit).
   detect:
     runs-on: ubuntu-latest
     outputs:
