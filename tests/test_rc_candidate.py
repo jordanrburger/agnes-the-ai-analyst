@@ -350,6 +350,20 @@ def test_freeze_refuses_when_the_git_tag_is_another_commit():
         _freeze(registry, github)
 
 
+@pytest.mark.parametrize("night", ["2026-10-02", "2026-10-01", "2026-09-15"])
+def test_freeze_takes_tonight_or_an_earlier_night(night):
+    registry, _ = _registry()
+    assert _freeze(registry, _tags(), night=night).night == night
+
+
+@pytest.mark.parametrize("night", ["2026-10-03", "2026-10-05"])
+def test_freeze_refuses_a_night_that_has_not_started_before_reading_anything(night):
+    registry, runner = _registry()
+    with pytest.raises(candidate.CandidateError, match="has not started yet"):
+        _freeze(registry, _tags(), night=night)
+    assert runner.commands == []
+
+
 def test_freeze_refuses_a_bad_night_before_reading_anything():
     registry, runner = _registry()
     with pytest.raises(candidate.CandidateError, match="YYYY-MM-DD"):
@@ -368,6 +382,9 @@ class _Response(io.BytesIO):
         return False
 
 
+CLI_NIGHT = "2026-09-15"
+
+
 def _cli_env(tmp_path: Path) -> dict[str, str]:
     return {
         "GH_TOKEN": "t0ken-value",
@@ -381,7 +398,7 @@ def _cli_args(tmp_path: Path, *extra: str) -> list[str]:
     return [
         "freeze",
         "--night",
-        "2026-10-02",
+        CLI_NIGHT,
         "--image",
         IMAGE,
         "--channel",
@@ -423,7 +440,7 @@ def test_cli_writes_candidate_json_outputs_and_summary(tmp_path, served, capsys)
     data = json.loads((tmp_path / "rc-freeze" / "candidate.json").read_text())
     assert set(data) == {"night", "candidate_tag", "candidate_digest", "candidate_commit", "frozen_at"}
     assert (data["night"], data["candidate_tag"], data["candidate_digest"], data["candidate_commit"]) == (
-        "2026-10-02",
+        CLI_NIGHT,
         TAG,
         DIGEST,
         COMMIT,
@@ -431,7 +448,7 @@ def test_cli_writes_candidate_json_outputs_and_summary(tmp_path, served, capsys)
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", data["frozen_at"])
     outputs = (tmp_path / "output").read_text().splitlines()
     assert outputs[:4] == [
-        "night=2026-10-02",
+        f"night={CLI_NIGHT}",
         f"candidate_tag={TAG}",
         f"candidate_digest={DIGEST}",
         f"candidate_commit={COMMIT}",

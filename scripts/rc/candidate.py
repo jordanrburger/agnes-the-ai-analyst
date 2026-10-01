@@ -35,7 +35,9 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from clock_gate import NIGHT_OFFSET_HOURS, NIGHT_TZ
 from gh_api import GitHub, GitHubError, Opener
+from nights import night_at
 
 EXIT_OK = 0
 EXIT_INVALID = 1
@@ -240,6 +242,9 @@ def freeze(
     found = problems(night=night)
     if found:
         raise CandidateError("; ".join(found))
+    tonight = night_at(now, NIGHT_TZ, NIGHT_OFFSET_HOURS)
+    if date.fromisoformat(night) > tonight:
+        raise CandidateError(f"night {night} has not started yet (it is night {tonight}); not freezing")
     digest = registry.digest(f"{image}:{channel}")
     tag, commit = build_identity(registry.image(f"{image}@{digest}"))
     tag_digest = registry.digest(f"{image}:{tag}")

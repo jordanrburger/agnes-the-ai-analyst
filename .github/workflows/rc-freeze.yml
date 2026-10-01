@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       night:
-        description: "The night this candidate is for, YYYY-MM-DD (the date of its morning)"
+        description: "The night this candidate is for, YYYY-MM-DD (the date of its morning): tonight or an earlier night"
         type: string
         required: true
 
