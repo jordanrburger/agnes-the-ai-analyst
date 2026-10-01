@@ -60,6 +60,12 @@ export function CreateSourcePanel({
     setAdapter('snowflake_semantic')
   }
 
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) reset()
+  }
+
   const cancel = () => {
     reset()
     onOpenChange(false)

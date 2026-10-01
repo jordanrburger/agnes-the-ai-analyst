@@ -185,11 +185,26 @@ describe('SemanticSourcesPage', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Add semantic source' })).not.toBeInTheDocument(),
     )
-    await userEvent.click(screen.getByRole('button', { name: '+ Add semantic source' }))
+    const add = screen.getByRole('button', { name: '+ Add semantic source' })
+    await waitFor(() => expect(add).toHaveFocus())
+    await userEvent.click(add)
     const reopened = await screen.findByRole('dialog', { name: 'Add semantic source' })
     expect(within(reopened).getByLabelText('Name')).toHaveValue('')
     expect(within(reopened).getByLabelText('Repository URL')).toHaveValue('')
     expect(within(reopened).getByLabelText('Glob')).toHaveValue('')
+  })
+
+  it('returns focus to the add button when the panel is cancelled', async () => {
+    mount()
+    await screen.findByText('Finance models')
+    const add = screen.getByRole('button', { name: '+ Add semantic source' })
+    await userEvent.click(add)
+    const dialog = screen.getByRole('dialog', { name: 'Add semantic source' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Add semantic source' })).not.toBeInTheDocument(),
+    )
+    await waitFor(() => expect(add).toHaveFocus())
   })
 
   it('rejects a git source missing the repo URL without calling the server', async () => {
