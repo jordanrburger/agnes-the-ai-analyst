@@ -340,7 +340,10 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   head "diverged" rather than "ahead" — been analysed by Devin without a new
   issue posted at it (Devin's own "Devin Review" commit status on the head is the
   witness — only a status the Devin app itself created counts, never one merely
-  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
+  named like it). A finding answered without a push (the description, a question,
+  a won't-fix) counts too once Devin's review of the current head has a resolved
+  thread for every finding it counted, so no empty commit is needed. A head Devin
+  never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
   approved by `release-cut-approve.yml` instead (its commits are
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
   a person only while that workflow has no token. A blocked PR names that
