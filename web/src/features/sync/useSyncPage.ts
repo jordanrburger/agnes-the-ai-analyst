@@ -168,8 +168,8 @@ export function useSyncPage(api: ApiClient) {
 
   return {
     rows,
-    isPending: rows === undefined,
-    isError: loadError !== undefined,
+    isPending: rows === undefined && loadError === undefined,
+    isError: rows === undefined && loadError !== undefined,
     error: loadError,
     lastRefresh,
     badge,

@@ -245,6 +245,34 @@ describe('AdminSyncPage', () => {
     mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load tables: HTTP 500')
   })
+
+  it('shows the failed state instead of loading when the first registry read fails', async () => {
+    mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
+    await waitFor(() =>
+      expect(screen.getAllByText('Failed to load tables: HTTP 500')).toHaveLength(2),
+    )
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+  })
+
+  it('keeps the loaded rows visible when a later poll fails during a sync', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let registryCalls = 0
+    mount({
+      'GET /api/sync/status': () => json({ locked: true }),
+      'GET /api/admin/registry': () => {
+        registryCalls += 1
+        return registryCalls === 1
+          ? json({ tables: TABLES, count: TABLES.length, packaged_read_ok: true })
+          : json({ detail: 'boom' }, 500)
+      },
+    })
+    await screen.findByText('orders')
+    await vi.advanceTimersByTimeAsync(3000)
+    await screen.findByText('Failed to load tables: HTTP 500')
+    expect(screen.getAllByText('Failed to load tables: HTTP 500')).toHaveLength(1)
+    expect(screen.getByText('orders')).toBeInTheDocument()
+    expect(screen.getByText('kpis_remote')).toBeInTheDocument()
+  })
   it('stops polling once the page unmounts, even with a status request in flight', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let release: (() => void) | undefined
