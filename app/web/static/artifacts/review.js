@@ -70,6 +70,19 @@
   var lastInsidePeopleClick = null;
   var pinnedOnOpen = [];
   var MENTION_DEBOUNCE_MS = 200;
+  var MOBILE_QUERY = "(max-width: 55rem)";
+  var VIEW_LABELS = {
+    "comments": "Comments",
+    "composing-passage": "Comment on selection",
+    "composing-document": "Comment on the whole document"
+  };
+  var mview = "reading";
+  var pendingSelection = null;
+  var backThreadId = null;
+  var openerNode = null;
+  var viewportFrame = null;
+  var actionPressedAt = 0;
+  var ACTION_PRESS_GRACE_MS = 1500;
 
   function $(id) { return document.getElementById(id); }
   function show(node, on) { if (node) { node.hidden = !on; } }
@@ -369,7 +382,8 @@
     return {
       exact: exact,
       prefix: typeof data.prefix === "string" ? data.prefix.slice(0, 200) : "",
-      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : ""
+      suffix: typeof data.suffix === "string" ? data.suffix.slice(0, 200) : "",
+      pending: data.pending === true
     };
   }
 
@@ -594,6 +608,85 @@
     renderPeople();
     renderChips();
     show($("rv-closed"), !canComment);
+    updateBar();
+  }
+
+  function isMobile() {
+    return !!(window.matchMedia && window.matchMedia(MOBILE_QUERY).matches);
+  }
+
+  function applyViewport() {
+    viewportFrame = null;
+    var root = $("rv-root");
+    var vv = window.visualViewport;
+    if (!vv || !root || !root.style || !root.style.setProperty) { return; }
+    root.style.setProperty("--rv-vh", vv.height + "px");
+    root.style.setProperty("--rv-vtop", vv.offsetTop + "px");
+    root.style.setProperty("--rv-vbottom", Math.max(0, window.innerHeight - vv.offsetTop - vv.height) + "px");
+    var active = document.activeElement;
+    var side = $("rv-side");
+    if (mview === "comments" && active && active.tagName === "TEXTAREA" && side && side.contains && side.contains(active) && active.scrollIntoView) {
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function scheduleViewport() {
+    if (viewportFrame !== null) { return; }
+    if (!window.requestAnimationFrame) { applyViewport(); return; }
+    viewportFrame = window.requestAnimationFrame(applyViewport);
+  }
+
+  function updateBar() {
+    var count = threads.length;
+    var countButton = $("rv-mcount");
+    if (countButton) {
+      countButton.textContent = count ? count + (count === 1 ? " thread" : " threads") : "No comments yet";
+    }
+    var reading = mview === "reading";
+    var action = $("rv-maction");
+    if (action) {
+      action.textContent = (pendingSelection || selection) ? "Comment on selection" : "Add comment";
+      show(action, canComment && reading);
+    }
+    show($("rv-mback"), backThreadId !== null && reading);
+  }
+
+  function setMView(next, opener) {
+    var overlay = next !== "reading";
+    if (mview === "reading" && overlay) { openerNode = opener || $("rv-mcount"); }
+    mview = next;
+    if (overlay) { backThreadId = null; }
+    var root = $("rv-root");
+    if (root) { root.setAttribute("data-mview", next); }
+    var side = $("rv-side");
+    var label = overlay ? VIEW_LABELS[next] : VIEW_LABELS.comments;
+    if (side && overlay) { side.hidden = false; }
+    if (side) {
+      side.setAttribute("role", overlay ? "dialog" : "complementary");
+      side.setAttribute("aria-modal", overlay ? "true" : "false");
+      side.setAttribute("aria-label", label);
+    }
+    $("rv-mtitle").textContent = label;
+    if (overlay) { scheduleViewport(); }
+    updateBar();
+  }
+
+  function dismissView() {
+    if (mview === "reading") { return; }
+    if (mview === "composing-passage" && !$("rv-comment").value.trim()) {
+      releaseComposer();
+      selection = null;
+      show($("rv-composer"), false);
+    }
+    setMView("reading");
+    var target = openerNode;
+    if (!target || target.hidden) { target = $("rv-mcount"); }
+    openerNode = null;
+    if (target && target.focus) { target.focus(); }
+  }
+
+  function leaveComposing() {
+    if (mview === "composing-passage" || mview === "composing-document") { setMView("reading"); }
   }
 
   function selectionWithin(node) {
@@ -662,7 +755,14 @@
       var control = event.target && event.target.closest && event.target.closest("textarea, input, button, a");
       activeId = thread.id;
       renderThreads();
-      if (!control && !isDocument && anchored[String(thread.id)]) { revealInFrame(thread.id); }
+      if (!control && !isDocument && anchored[String(thread.id)]) {
+        if (isMobile()) {
+          setMView("reading");
+          backThreadId = thread.id;
+          updateBar();
+        }
+        revealInFrame(thread.id);
+      }
     });
     return item;
   }
@@ -790,12 +890,12 @@
     return wrap;
   }
 
-  function focusThread(tid) {
+  function focusThread(tid, opener) {
     activeId = tid;
     renderThreads();
+    if (isMobile()) { setMView("comments", opener); } else { show($("rv-side"), true); }
     var node = $("rv-thread-" + tid);
     if (node && node.scrollIntoView) { node.scrollIntoView({ block: "center" }); }
-    show($("rv-side"), true);
   }
 
   function revealInFrame(tid) {
@@ -811,14 +911,33 @@
     $("rv-post").disabled = false;
   }
 
-  function openComposer(data) {
+  function fillComposer(data) {
     releaseComposer();
     selection = data;
     $("rv-quote").textContent = data.exact;
     setError($("rv-composer-error"), "");
     show($("rv-composer"), true);
+    updateBar();
+  }
+
+  function openComposer(data) {
+    fillComposer(data);
     show($("rv-side"), true);
     $("rv-comment").focus();
+  }
+
+  function startMobileComment() {
+    if (!canComment) { return; }
+    var action = $("rv-maction");
+    if (pendingSelection || selection) {
+      if (pendingSelection) { fillComposer(pendingSelection); }
+      pendingSelection = null;
+      setMView("composing-passage", action);
+      $("rv-comment").focus();
+      return;
+    }
+    setMView("composing-document", action);
+    $("rv-doc-comment").focus();
   }
 
   function closeComposer() {
@@ -827,6 +946,8 @@
     passageMentions.reset();
     $("rv-comment").value = "";
     show($("rv-composer"), false);
+    leaveComposing();
+    updateBar();
   }
 
   function submitComment() {
@@ -891,6 +1012,7 @@
       setError(errBox, "");
       box.value = "";
       documentMentions.reset();
+      leaveComposing();
       return loadThreads();
     }).catch(function (err) {
       setError(errBox, err.message);
@@ -966,6 +1088,7 @@
     }
     var composer = $("rv-composer");
     if (composer && !composer.hidden) { return false; }
+    if (pendingSelection) { return false; }
     return true;
   }
 
@@ -976,6 +1099,8 @@
       docScrollY = null;
       docLoadedAt = Date.now();
     }
+    pendingSelection = null;
+    updateBar();
     show($("rv-live"), false);
   }
 
@@ -1016,8 +1141,18 @@
       return;
     }
     if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
+    if (data.type === "pub-select-clear") {
+      if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
+      if (isMobile() && mview !== "composing-passage") { pendingSelection = null; updateBar(); }
+      return;
+    }
     if (data.type === "pub-select") {
       var picked = readSelection(data);
+      if (isMobile()) {
+        if (picked && canComment && mview !== "composing-passage") { pendingSelection = picked; updateBar(); }
+        return;
+      }
+      if (picked && picked.pending) { return; }
       /* A reader who may not comment gets no composer at all: opening one
          and refusing only on "Comment" asked for text that could never be
          sent. The "closed" note in its place says why. */
@@ -1036,9 +1171,38 @@
   $("rv-doc-post").addEventListener("click", submitDocumentComment);
   $("rv-cancel").addEventListener("click", closeComposer);
   $("rv-toggle").addEventListener("click", function () {
+    if (isMobile()) {
+      if (mview === "comments") { dismissView(); } else { setMView("comments", $("rv-toggle")); }
+      return;
+    }
     var side = $("rv-side");
     show(side, side.hidden);
   });
+  $("rv-mcount").addEventListener("click", function () { setMView("comments", $("rv-mcount")); });
+  $("rv-maction").addEventListener("pointerdown", function () { actionPressedAt = Date.now(); });
+  $("rv-maction").addEventListener("touchstart", function () { actionPressedAt = Date.now(); });
+  $("rv-maction").addEventListener("click", startMobileComment);
+  $("rv-mback").addEventListener("click", function () {
+    var tid = backThreadId;
+    if (tid === null) { return; }
+    focusThread(tid, $("rv-mback"));
+  });
+  $("rv-mclose").addEventListener("click", dismissView);
+  $("rv-backdrop").addEventListener("click", dismissView);
+  window.addEventListener("keydown", function (event) {
+    if (event && event.key === "Escape") { dismissView(); }
+  });
+  if (window.visualViewport && window.visualViewport.addEventListener) {
+    window.visualViewport.addEventListener("resize", scheduleViewport);
+    window.visualViewport.addEventListener("scroll", scheduleViewport);
+  }
+  var mobileQuery = window.matchMedia ? window.matchMedia(MOBILE_QUERY) : null;
+  if (mobileQuery && mobileQuery.addEventListener) {
+    mobileQuery.addEventListener("change", function () {
+      if (!mobileQuery.matches) { setMView("reading"); }
+    });
+  }
+  setMView("reading");
   $("rv-live-go").addEventListener("click", reloadFrame);
   $("rv-status-filter").addEventListener("change", function () {
     statusFilter = $("rv-status-filter").value || "all";

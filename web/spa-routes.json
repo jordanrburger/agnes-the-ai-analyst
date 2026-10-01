@@ -113,6 +113,15 @@
       "chrome": "app",
       "admin": false,
       "entity": "table"
+    },
+    {
+      "path": "/catalog/p/{slug}",
+      "spa": false,
+      "title": "Data package",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_package_by_slug",
+      "detail_back": "data_package"
     }
   ]
 }
