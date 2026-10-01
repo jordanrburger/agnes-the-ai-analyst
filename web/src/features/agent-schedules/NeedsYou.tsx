@@ -30,8 +30,28 @@ function sortByRecency(rows: ScheduleRow[]): ScheduleRow[] {
   })
 }
 
-const editPromptHref = (s: ScheduleRow) =>
-  `/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}&focus=prompt`
+const VERB: Record<string, string> = {
+  failed: 'Failed',
+  needs_input: 'Asked you something',
+  needs_attention: 'A tool call was refused',
+}
+
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function whatHappened(a: NonNullable<ScheduleRow['attention_summary']>): string {
+  if (a.count === 1) {
+    const verb = VERB[a.last_status ?? ''] ?? 'Needs you'
+    return a.last_at ? `${verb} ${formatTime(a.last_at)}` : verb
+  }
+  const since = a.first_at ? ` since ${formatTime(a.first_at)}` : ''
+  return a.all_failed ? `Failed ${a.count} times${since}` : `${a.count} runs need you${since}`
+}
+
+function editPromptHref(s: ScheduleRow): string {
+  return `/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules&schedule=${encodeURIComponent(s.id)}&focus=prompt`
+}
 
 function fixActions(
   schedule: ScheduleRow,
@@ -39,26 +59,53 @@ function fixActions(
   onRetry: (schedule: ScheduleRow) => void,
   onOpenRuns: (schedule: ScheduleRow) => void,
 ): RowAction[] {
-  const fix = schedule.attention_summary?.fix
+  const summary = schedule.attention_summary
+  const fix = summary?.fix
+  if (summary?.last_status === 'needs_input') {
+    const answer: RowAction[] =
+      fix?.kind === 'conversation' && fix.href ? [{ label: 'Answer in chat', href: fix.href }] : []
+    return [...answer, { label: 'Edit the prompt', href: editPromptHref(schedule) }]
+  }
   if (!fix) return []
-  if (fix.kind === 'conversation') {
-    const actions: RowAction[] = []
-    if (fix.href) actions.push({ label: 'Answer in chat', href: fix.href })
-    if (schedule.agent_slug) {
-      actions.push({ label: 'Edit the prompt', href: editPromptHref(schedule) })
-    }
-    return actions
-  }
+  const short = fix.label.split(' — ')[0] ?? fix.label
   if (fix.kind === 'agent') return [{ label: 'See runs', onClick: () => onOpenRuns(schedule) }]
-  if (fix.kind === 'retry') return [{ label: 'Try again', onClick: () => onRetry(schedule) }]
-  if (fix.kind === 'admin') {
-    return isAdmin ? [{ label: fix.label, href: '/admin/server-config#cfg-s-chat' }] : []
+  if (fix.kind === 'retry') {
+    if (!schedule.agent_slug) return []
+    const once = !schedule.enabled || schedule.agent_is_draft
+    return [
+      {
+        label: once ? `${short} once` : short,
+        title: fix.label,
+        onClick: () => onRetry(schedule),
+      },
+    ]
   }
-  return fix.href ? [{ label: fix.label, href: fix.href }] : []
+  if (fix.href) return [{ label: short, href: fix.href, title: fix.label }]
+  if (isAdmin) {
+    return [
+      {
+        label: /daily AI budget/.test(fix.label)
+          ? 'Raise the daily budget'
+          : 'Open server settings',
+        href: '/admin/server-config#cfg-s-chat',
+        title: fix.label,
+      },
+    ]
+  }
+  return []
 }
 
 function needsAnAdmin(schedule: ScheduleRow, isAdmin: boolean): boolean {
-  return schedule.attention_summary?.fix?.kind === 'admin' && !isAdmin
+  const summary = schedule.attention_summary
+  const fix = summary?.fix
+  return (
+    !isAdmin &&
+    summary?.last_status !== 'needs_input' &&
+    fix != null &&
+    fix.kind !== 'agent' &&
+    fix.kind !== 'retry' &&
+    !fix.href
+  )
 }
 
 export function NeedsYou({
@@ -78,49 +125,58 @@ export function NeedsYou({
   return (
     <SectionCard
       id="act-needs"
-      title={`${attention.length} schedule${attention.length === 1 ? '' : 's'} need you`}
+      title={`${attention.length} ${attention.length === 1 ? 'schedule needs' : 'schedules need'} you`}
+      meta="These ran while nobody was watching. Fix the cause and try again, or dismiss what you’ve already handled."
       actions={
-        <Button
-          type="button"
-          size="small"
-          variant="outline"
-          data-needs-dismiss-all
-          onClick={onDismissAll}
-        >
+        <Button size="small" variant="outline" data-needs-dismiss-all onClick={onDismissAll}>
           Dismiss all
         </Button>
       }
     >
       <ul>
-        {visible.map((s) => (
-          <li key={s.id}>
-            <Button type="button" variant="inline" data-needs-open onClick={() => onOpenRuns(s)}>
-              {s.name}
-            </Button>
-            <span>{s.agent_name || s.agent_slug}</span>
-            {!s.enabled ? <span>Paused</span> : null}
-            {s.agent_is_draft ? <span>Draft agent</span> : null}
-            <div>{s.attention_summary?.last_message}</div>
-            <div data-needs-fix>
-              {needsAnAdmin(s, isAdmin) ? <span>Needs an admin</span> : null}
-              <RowActions
-                actions={[
-                  ...fixActions(s, isAdmin, onRetry, onOpenRuns),
-                  { label: 'Dismiss', onClick: () => onDismiss(s) },
-                ]}
-              />
-            </div>
-          </li>
-        ))}
+        {visible.map((s) => {
+          const a = s.attention_summary
+          return (
+            <li key={s.id}>
+              <div>
+                <Button
+                  variant="inline"
+                  data-needs-open
+                  title="Show this schedule’s runs"
+                  onClick={() => onOpenRuns(s)}
+                >
+                  {s.name}
+                </Button>{' '}
+                <span>{s.agent_name || s.agent_slug}</span>
+                {!s.enabled ? (
+                  <span> · Paused</span>
+                ) : s.agent_is_draft ? (
+                  <span> · Draft agent</span>
+                ) : null}
+              </div>
+              {a ? (
+                <div>
+                  {whatHappened(a)}
+                  {a.last_message ? <div title={a.last_message}>{a.last_message}</div> : null}
+                </div>
+              ) : null}
+              <div data-needs-fix>
+                {needsAnAdmin(s, isAdmin) ? (
+                  <span title={s.attention_summary?.fix?.label}>Needs an admin</span>
+                ) : null}
+                <RowActions
+                  actions={[
+                    ...fixActions(s, isAdmin, onRetry, onOpenRuns),
+                    { label: 'Dismiss', onClick: () => onDismiss(s) },
+                  ]}
+                />
+              </div>
+            </li>
+          )
+        })}
       </ul>
       {overflow > 0 ? (
-        <Button
-          type="button"
-          size="small"
-          variant="inline"
-          data-needs-overflow
-          onClick={() => setShowAll(true)}
-        >
+        <Button size="small" variant="inline" data-needs-overflow onClick={() => setShowAll(true)}>
           Show {overflow} more
         </Button>
       ) : null}
