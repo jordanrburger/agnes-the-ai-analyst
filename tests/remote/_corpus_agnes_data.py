@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import json
 import mimetypes
-import os
 import re
 import time
 import weakref
-from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
@@ -16,18 +14,18 @@ from typing import Any
 import httpx
 import yaml
 
+from src.sql_ident import quote_ident
 from tests.remote import _corpus
+from tests.remote._admin import delete_action
 from tests.remote._client import RemoteClient, brief, json_or_none
-from tests.remote._config import RemoteConfig
-from tests.remote._seed import CLEANUP_OK_STATUSES, GROUP_A, TERMINAL_FILE_STATUSES, Seeder, SeedError
+from tests.remote._config import VOLUME_HEAVY, RemoteConfig, get_config
+from tests.remote._content_collections import create_collection
+from tests.remote._seed import GROUP_A, TERMINAL_FILE_STATUSES, Seeder, SeedError
 
 AGNES_VENDOR = "AGNES"
 MANUAL_SOURCE = "manual"
 SQL_KEY = "sql"
 SQL_VARIANT_PREFIX = "sql_by_"
-VOLUME_ENV = "AGNES_RC_VOLUME"
-VOLUME_STANDARD = "standard"
-VOLUME_HEAVY = "heavy"
 STANDARD_SIZES = ("xs", "s")
 HEAVY_SIZES = ("m",)
 METRIC_SIZE = "s"
@@ -38,30 +36,8 @@ GRANTED_PERSONA = "analyst_a"
 PACKAGE_RESOURCE = "data_package"
 
 
-def _seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    value = float(raw) if raw else default
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
-    return value
-
-
-INGEST_TIMEOUT_S = _seconds("AGNES_RC_INGEST_TIMEOUT_S", 900.0)
-UPLOAD_TIMEOUT_S = _seconds("AGNES_RC_UPLOAD_TIMEOUT_S", 600.0)
-QUERY_TIMEOUT_S = _seconds("AGNES_RC_QUERY_TIMEOUT_S", 180.0)
-SYNC_TIMEOUT_S = _seconds("AGNES_RC_SEMANTIC_SYNC_TIMEOUT_S", 180.0)
-VIEW_WAIT_S = _seconds("AGNES_RC_VIEW_WAIT_S", 90.0)
-
-
-def volume() -> str:
-    value = os.environ.get(VOLUME_ENV, "").strip() or VOLUME_STANDARD
-    if value not in (VOLUME_STANDARD, VOLUME_HEAVY):
-        raise ValueError(f"{VOLUME_ENV} must be {VOLUME_STANDARD!r} or {VOLUME_HEAVY!r}, got {value!r}")
-    return value
-
-
 def sample_sizes() -> tuple[str, ...]:
-    return STANDARD_SIZES + (HEAVY_SIZES if volume() == VOLUME_HEAVY else ())
+    return STANDARD_SIZES + (HEAVY_SIZES if get_config().volume == VOLUME_HEAVY else ())
 
 
 def agnes_entries(kind: str | None = None) -> list[dict]:
@@ -73,10 +49,6 @@ def metric_expect(entry: dict, size: str) -> str:
     if size not in expect:
         raise KeyError(f"{entry.get('id')!r} has no expectation for size {size!r}")
     return str(expect[size])
-
-
-def quote_ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
 
 
 def table_pattern(table: str) -> re.Pattern[str]:
@@ -202,18 +174,18 @@ def memory_facts() -> dict:
 
 
 def memory_domain_slug(prefix: str, slug: str) -> str:
-    return f"{prefix}-{slug}"
+    return f"{prefix}{slug}"
 
 
 def memory_category(prefix: str, category: str) -> str:
-    return f"{prefix}_{category}"
+    return f"{prefix}{category}"
 
 
 def memory_domains(prefix: str) -> list[dict]:
     return [
         {
             "slug": memory_domain_slug(prefix, d["slug"]),
-            "name": f"{prefix} {d['name']}",
+            "name": f"{prefix}{d['name']}",
             "description": d.get("description"),
         }
         for d in memory_facts()["domains"]
@@ -224,7 +196,7 @@ def memory_items(prefix: str) -> list[dict]:
     return [
         {
             "key": item["key"],
-            "title": f"{prefix} {item['title']}",
+            "title": f"{prefix}{item['title']}",
             "content": item["content"],
             "category": memory_category(prefix, item["category"]),
             "domain": memory_domain_slug(prefix, item["domain"]),
@@ -255,10 +227,6 @@ def name_prefix(cfg: RemoteConfig) -> str:
     return re.sub(r"[^a-z0-9]+", "_", cfg.prefix.lower()).strip("_")
 
 
-def slug_tag(cfg: RemoteConfig) -> str:
-    return cfg.slug_prefix.rstrip("-")
-
-
 def same_value(actual: Any, expect: str) -> bool:
     if isinstance(actual, bool):
         return str(actual).lower() == expect.lower()
@@ -268,17 +236,8 @@ def same_value(actual: Any, expect: str) -> bool:
         return str(actual) == expect
 
 
-def delete_action(client: RemoteClient, path: str) -> Callable[[], None]:
-    def run() -> None:
-        response = client.delete(path)
-        if response.status_code not in CLEANUP_OK_STATUSES:
-            raise SeedError(brief(response))
-
-    return run
-
-
 def query(client: RemoteClient, sql: str) -> httpx.Response:
-    return client.post("/api/query", json={"sql": sql}, timeout=QUERY_TIMEOUT_S)
+    return client.post("/api/query", json={"sql": sql}, timeout=get_config().query_timeout_s)
 
 
 def first_value(response: httpx.Response) -> Any:
@@ -338,24 +297,6 @@ def _cache(store: weakref.WeakKeyDictionary, seeder: Seeder) -> dict:
     return store.setdefault(seeder, {})
 
 
-def create_collection(admin: RemoteClient, seeder: Seeder, cfg: RemoteConfig, suffix: str) -> str:
-    response = admin.post(
-        "/api/collections",
-        json={
-            "name": f"{cfg.prefix}{suffix}",
-            "slug": f"{cfg.slug_prefix}{suffix}",
-            "description": "RC corpus content test collection, safe to delete",
-        },
-    )
-    if response.status_code != 201:
-        raise SeedError(f"create collection {suffix}: {brief(response)}")
-    collection_id = (json_or_none(response) or {})["id"]
-    seeder.register_cleanup(
-        f"collection {suffix} ({collection_id})", delete_action(admin, f"/api/collections/{collection_id}")
-    )
-    return collection_id
-
-
 def upload(admin: RemoteClient, collection_id: str, files: list[tuple[str, Path]]) -> httpx.Response:
     with ExitStack() as stack:
         parts = [
@@ -369,7 +310,7 @@ def upload(admin: RemoteClient, collection_id: str, files: list[tuple[str, Path]
             )
             for name, path in files
         ]
-        return admin.post(f"/api/collections/{collection_id}/files", files=parts, timeout=UPLOAD_TIMEOUT_S)
+        return admin.post(f"/api/collections/{collection_id}/files", files=parts, timeout=get_config().upload_timeout_s)
 
 
 def wait_for_ingest(
@@ -407,7 +348,7 @@ def load_tables(
     loaded_sets = _cache(_LOADED, seeder)
     if key in loaded_sets:
         return loaded_sets[key]
-    collection_id = create_collection(admin, seeder, cfg, key)
+    collection_id = create_collection(admin, seeder, cfg, key, cleanup=admin)
     ordered = list(files.items())
     response = upload(admin, collection_id, [spec for _, spec in ordered])
     if response.status_code not in (201, 422):
@@ -416,7 +357,7 @@ def load_tables(
         admin,
         collection_id,
         [name for _, (name, _) in ordered],
-        timeout_s=INGEST_TIMEOUT_S,
+        timeout_s=cfg.ingest_timeout_s,
         interval_s=cfg.poll_interval_s,
     )
     registry = registry_by_id(admin)
@@ -439,7 +380,7 @@ def load_tables(
     ready = wait_for_views(
         admin,
         [t.table_id for t in tables.values() if t.table_id],
-        timeout_s=VIEW_WAIT_S,
+        timeout_s=cfg.view_wait_s,
         interval_s=cfg.poll_interval_s,
     )
     tables = {k: replace(t, view_ready=t.table_id in ready) for k, t in tables.items()}
@@ -480,13 +421,17 @@ def repair_views(admin: RemoteClient, cfg: RemoteConfig, loaded: LoadedSet) -> l
         if response.status_code not in (200, 202):
             raise SeedError(f"reingest {table.logical}: {brief(response)}")
         rows = wait_for_ingest(
-            admin, loaded.collection_id, [table.filename], timeout_s=INGEST_TIMEOUT_S, interval_s=cfg.poll_interval_s
+            admin,
+            loaded.collection_id,
+            [table.filename],
+            timeout_s=cfg.ingest_timeout_s,
+            interval_s=cfg.poll_interval_s,
         )
         table_id = detail_of(rows[table.filename]).get("derived_table_id") or table.table_id
         if table_id != table.table_id:
             reg = registry_by_id(admin).get(str(table_id)) or {}
             table = replace(table, table_id=table_id, registry_name=reg.get("name"), bucket=reg.get("bucket"))
-        ready = wait_for_views(admin, [table_id], timeout_s=VIEW_WAIT_S, interval_s=cfg.poll_interval_s)
+        ready = wait_for_views(admin, [table_id], timeout_s=cfg.view_wait_s, interval_s=cfg.poll_interval_s)
         loaded.tables[table.logical] = replace(table, view_ready=bool(ready))
         if ready:
             repaired.append(table.logical)

@@ -71,12 +71,21 @@ def test_personas_without_a_token_are_skipped(seeder, monkeypatch):
     assert len(client.listed) == 1
 
 
-@pytest.mark.parametrize("status", [404, 501, 503])
+@pytest.mark.parametrize("status", [403, 404, 501, 503])
 def test_chat_unavailable_is_not_a_failure(seeder, monkeypatch, status):
     client = FakeClient([_page([], None, status=status)])
     _wire(seeder, monkeypatch, client)
     assert seeder.purge_persona_chats() == []
     assert client.deleted == []
+
+
+def test_a_persona_without_chat_access_is_skipped_and_the_others_are_purged(seeder, monkeypatch):
+    seeder._personas["viewer"].pat = "pat-v"
+    clients = {"analyst_a": FakeClient([_page(["c1"], None)]), "viewer": FakeClient([_page([], None, status=403)])}
+    monkeypatch.setattr(seeder, "client", lambda key, credential="pat": clients[key])
+    assert seeder.purge_persona_chats() == []
+    assert clients["analyst_a"].deleted == [f"{CHAT_SESSIONS}/c1/permanent"]
+    assert clients["viewer"].deleted == []
 
 
 def test_a_failed_listing_or_delete_is_reported(seeder, monkeypatch):

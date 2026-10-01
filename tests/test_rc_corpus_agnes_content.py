@@ -6,6 +6,7 @@ import zipfile
 import pytest
 
 from tests.remote import _corpus_agnes_content as content
+from tests.remote import _purge
 
 PREFIX = "rcqa-t4-unit-"
 
@@ -209,14 +210,23 @@ def test_entity_bundle_files_splits_plugin_and_assets(tmp_path):
     assert assets == {"photo.png": b"png", "docs/guide.md": b"md"}
 
 
-def test_env_seconds_reads_and_validates(monkeypatch):
-    monkeypatch.setenv(content.ENV_REVIEW_S, "12")
-    assert content.review_timeout_s() == 12.0
-    monkeypatch.setenv(content.ENV_REVIEW_S, "0")
-    with pytest.raises(ValueError):
-        content.review_timeout_s()
-    monkeypatch.delenv(content.ENV_REVIEW_S)
-    assert content.review_timeout_s() == content.DEFAULT_REVIEW_S
+def test_design_system_variants_get_distinct_valid_slugs():
+    entry = content.agnes_entry("design_system")
+    slugs = {content.design_system_payload(entry, prefix=PREFIX, variant=v)[0]["slug"] for v in ("fork", "bind")}
+    assert slugs == {f"rcqa-t4-unit-fork-{entry['slug']}", f"rcqa-t4-unit-bind-{entry['slug']}"}
+    assert all(content.DESIGN_SLUG_RE.match(slug) for slug in slugs)
+
+
+def test_content_names_carry_the_prefix_the_purge_finds():
+    names = [content.store_name(e, prefix=PREFIX) for e in content.store_entries()]
+    names += [
+        content.agent_payload(e, prefix=PREFIX, resolve=_resolve)[0]["slug"]
+        for e in content.agnes_entries("agent_profile")
+    ]
+    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["slug"]]
+    names += [content.artifact_payload(e, prefix=PREFIX)["title"] for e in content.agnes_entries("artifact")]
+    missed = [n for n in names if not _purge._prefixed(PREFIX, n)]
+    assert not missed, f"the orphan purge would not find {missed[:3]}"
 
 
 def test_poll_stops_at_the_deadline():

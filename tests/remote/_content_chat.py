@@ -1,49 +1,26 @@
 from __future__ import annotations
 
-import hashlib
-import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
+from tests.remote._admin import delete_action
 from tests.remote._chat import create_chat
 from tests.remote._client import RemoteClient, brief, json_or_none
+from tests.remote._config import VOLUME_HEAVY, VOLUME_STANDARD, get_config
+from tests.remote._content_collections import awaiting_vision
 from tests.remote._corpus import corpus_path, entries
-from tests.remote._seed import CLEANUP_OK_STATUSES, Seeder, SeedError
+from tests.remote._seed import Seeder
 
-ENV_INGEST_TIMEOUT_S = "AGNES_RC_INGEST_TIMEOUT_S"
-ENV_VOLUME = "AGNES_RC_VOLUME"
-DEFAULT_INGEST_TIMEOUT_S = 240.0
-VOLUME_STANDARD = "standard"
-VOLUME_HEAVY = "heavy"
 CHAT_UPLOAD_CAP_BYTES = 20 * 1024 * 1024
 SIZED_BYTES = {VOLUME_STANDARD: 2 * 1024 * 1024, VOLUME_HEAVY: int(CHAT_UPLOAD_CAP_BYTES * 0.96)}
 SIZED_FORMATS = ("csv", "pdf")
 SIZED_SEED = 7302
 TERMINAL_STATUSES = frozenset({"indexed", "needs_review", "rejected"})
-AWAITING_VISION = "awaiting vision"
 UPLOADS_PATH = "/api/chat/uploads"
 REGISTRATION_FAILED = "registering it as a table failed"
-
-
-def _seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    value = float(raw) if raw else default
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
-    return value
-
-
-INGEST_TIMEOUT_S = _seconds(ENV_INGEST_TIMEOUT_S, DEFAULT_INGEST_TIMEOUT_S)
-
-
-def volume() -> str:
-    value = os.environ.get(ENV_VOLUME, "").strip() or VOLUME_STANDARD
-    if value not in SIZED_BYTES:
-        raise ValueError(f"{ENV_VOLUME} must be one of {sorted(SIZED_BYTES)}, got {value!r}")
-    return value
 
 
 @dataclass(frozen=True)
@@ -117,21 +94,12 @@ CHAT_ONLY_CASES: tuple[ChatCase, ...] = tuple(c for c in CHAT_CASES if c.entry.g
 LIBRARY_CASES: tuple[ChatCase, ...] = tuple(c for c in CHAT_CASES if c.library_copy_expected)
 
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def table_name_for(prefix: str, fmt: str) -> str:
     return f"{prefix}{fmt}".replace("-", "_").lower()
 
 
 def track_chat(seeder: Seeder, client: RemoteClient, chat_id: str) -> None:
-    def run() -> None:
-        response = client.delete(f"/api/chat/sessions/{chat_id}/permanent")
-        if response.status_code not in CLEANUP_OK_STATUSES:
-            raise SeedError(brief(response))
-
-    seeder.register_cleanup(f"chat ({chat_id})", run)
+    seeder.register_cleanup(f"chat ({chat_id})", delete_action(client, f"/api/chat/sessions/{chat_id}/permanent"))
 
 
 def new_chat(seeder: Seeder, client: RemoteClient) -> str:
@@ -189,12 +157,9 @@ def collection_by_slug(client: RemoteClient, slug: str) -> dict | None:
 
 
 def track_collection(seeder: Seeder, client: RemoteClient, collection_id: str) -> None:
-    def run() -> None:
-        response = client.delete(f"/api/collections/{collection_id}")
-        if response.status_code not in CLEANUP_OK_STATUSES:
-            raise SeedError(brief(response))
-
-    seeder.register_cleanup(f"library copy ({collection_id})", run)
+    seeder.register_cleanup(
+        f"library copy ({collection_id})", delete_action(client, f"/api/collections/{collection_id}")
+    )
 
 
 def collection_files(client: RemoteClient, collection_id: str) -> list[dict]:
@@ -203,17 +168,8 @@ def collection_files(client: RemoteClient, collection_id: str) -> list[dict]:
     return [row for row in (json_or_none(response) or {}).get("files") or [] if isinstance(row, dict)]
 
 
-def _detail(row: dict) -> dict:
-    detail = row.get("processing_detail") or {}
-    return detail if isinstance(detail, dict) else {}
-
-
-def awaiting_vision(row: dict) -> bool:
-    return row.get("processing_status") == "pending" and AWAITING_VISION in str(_detail(row).get("note") or "")
-
-
 def wait_for_ingest(client: RemoteClient, collection_id: str, poll_s: float) -> dict:
-    deadline = time.monotonic() + INGEST_TIMEOUT_S
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         rows = collection_files(client, collection_id)
         row = rows[0] if rows else {}

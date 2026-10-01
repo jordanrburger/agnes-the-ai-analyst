@@ -27,7 +27,7 @@ DEPARTMENTS = ("Engineering", "Finance", "HR", "Sales", "Legal")
 TERMINAL_FILE_STATUSES = ("indexed", "rejected", "needs_review")
 CLEANUP_OK_STATUSES = (200, 202, 204, 404)
 CHAT_SESSIONS = "/api/chat/sessions"
-CHAT_UNAVAILABLE_STATUSES = (404, 501, 503)
+CHAT_UNAVAILABLE_STATUSES = (403, 404, 501, 503)
 
 
 class SeedError(RuntimeError):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import asyncio
 import io
 import json
@@ -13,11 +14,14 @@ import httpx
 import pytest
 import yaml
 
+from tests.remote import _config, _purge
 from tests.remote import _corpus_agnes_data as data
 
 REPO = Path(__file__).resolve().parents[1]
 PREFIX = "rcqa_unit_run"
-SLUG_PREFIX = "rcqa-unit-run"
+MEMORY_PREFIX = "rcqa-unit-run-"
+REMOTE_DIR = REPO / "tests" / "remote"
+COLLECTION_CREATORS = {"create_collection": 3, "_create_collection": 0, "load_tables": 3}
 CORPUS_ID = "col_unit01"
 SIZES = ("xs", "s")
 METRICS = data.agnes_entries("metric")
@@ -235,15 +239,15 @@ def test_rendered_semantic_document_projects_against_collection_rows(entry, e2e_
 
 def test_memory_domains_and_items_are_prefixed():
     facts = data.memory_facts()
-    domains = data.memory_domains(SLUG_PREFIX)
-    assert [d["slug"] for d in domains] == [f"{SLUG_PREFIX}-{d['slug']}" for d in facts["domains"]]
-    assert all(d["name"].startswith(SLUG_PREFIX) for d in domains)
-    items = data.memory_items(SLUG_PREFIX)
+    domains = data.memory_domains(MEMORY_PREFIX)
+    assert [d["slug"] for d in domains] == [f"{MEMORY_PREFIX}{d['slug']}" for d in facts["domains"]]
+    assert all(d["name"].startswith(MEMORY_PREFIX) for d in domains)
+    items = data.memory_items(MEMORY_PREFIX)
     assert [i["key"] for i in items] == [i["key"] for i in facts["items"]]
     slugs = {d["slug"] for d in domains}
     for item, source in zip(items, facts["items"], strict=True):
-        assert item["title"] == f"{SLUG_PREFIX} {source['title']}"
-        assert item["category"] == f"{SLUG_PREFIX}_{source['category']}"
+        assert item["title"] == f"{MEMORY_PREFIX}{source['title']}"
+        assert item["category"] == f"{MEMORY_PREFIX}{source['category']}"
         assert item["domain"] in slugs
         assert item["content"] == source["content"]
 
@@ -251,7 +255,7 @@ def test_memory_domains_and_items_are_prefixed():
 def test_memory_requests_match_create_model():
     from app.api.memory import CreateKnowledgeRequest
 
-    for item in data.memory_items(SLUG_PREFIX):
+    for item in data.memory_items(MEMORY_PREFIX):
         request = CreateKnowledgeRequest(**data.memory_request(item))
         assert request.domain_slug == item["domain"]
         assert request.category == item["category"]
@@ -262,7 +266,7 @@ def test_memory_dedup_with_prefixed_categories_matches_declared_pairs():
 
     catalog: dict[str, dict] = {}
     found: dict[str, str] = {}
-    for item in data.memory_items(SLUG_PREFIX):
+    for item in data.memory_items(MEMORY_PREFIX):
         hit = _find_duplicate_in_category(item["content"], item["category"], catalog)
         if hit is None:
             catalog[item["key"]] = item
@@ -274,15 +278,102 @@ def test_memory_dedup_with_prefixed_categories_matches_declared_pairs():
     assert [list(p) for p in data.memory_contradictions()] == entry["contradictions"]
 
 
-def test_volume_defaults_to_standard(monkeypatch):
-    monkeypatch.delenv(data.VOLUME_ENV, raising=False)
-    assert data.volume() == "standard"
+def _fresh_config(monkeypatch, **env: str) -> _config.RemoteConfig:
+    monkeypatch.setattr(_config, "_CONFIG", None)
+    for name in (_config.ENV_VOLUME, "AGNES_RC_INGEST_TIMEOUT_S", _config.ENV_RUN_ID):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    return _config.get_config()
+
+
+def test_volume_comes_from_config(monkeypatch):
+    assert _fresh_config(monkeypatch).volume == _config.VOLUME_STANDARD
     assert data.sample_sizes() == ("xs", "s")
-    monkeypatch.setenv(data.VOLUME_ENV, "heavy")
+    assert _fresh_config(monkeypatch, AGNES_RC_VOLUME="heavy").volume == _config.VOLUME_HEAVY
     assert data.sample_sizes() == ("xs", "s", "m")
-    monkeypatch.setenv(data.VOLUME_ENV, "huge")
-    with pytest.raises(ValueError):
-        data.volume()
+    with pytest.raises(ValueError, match="AGNES_RC_VOLUME"):
+        _fresh_config(monkeypatch, AGNES_RC_VOLUME="huge")
+
+
+def test_ingest_timeout_has_one_default_and_one_reader(monkeypatch):
+    default = _config.NUMERIC_DEFAULTS["AGNES_RC_INGEST_TIMEOUT_S"]
+    assert _fresh_config(monkeypatch).ingest_timeout_s == default
+    assert _fresh_config(monkeypatch, AGNES_RC_INGEST_TIMEOUT_S="42").ingest_timeout_s == 42.0
+    readers = sorted(p.name for p in REMOTE_DIR.glob("*.py") if "AGNES_RC_INGEST_TIMEOUT_S" in p.read_text())
+    assert readers == ["_config.py"]
+
+
+def _suffix_template(node: ast.expr, constants: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+    if isinstance(node, ast.Name):
+        return constants.get(node.id)
+    return None
+
+
+def _assigned(nodes: list[ast.AST], inherited: dict[str, str]) -> dict[str, str]:
+    seen: dict[str, set[str | None]] = {}
+    for n in (child for node in nodes for child in ast.walk(node)):
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name):
+                    seen.setdefault(t.id, set()).add(_suffix_template(n.value, {}))
+    local = {name: values.pop() for name, values in seen.items() if len(values) == 1 and None not in values}
+    return {**inherited, **local}
+
+
+class _SuffixFinder(ast.NodeVisitor):
+    def __init__(self, filename: str, module: dict[str, str]) -> None:
+        self.filename = filename
+        self.scopes = [module]
+        self.found: list[tuple[str, str]] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self.scopes.append(_assigned(node.body, self.scopes[-1]))
+        self.generic_visit(node)
+        self.scopes.pop()
+
+    def visit_Call(self, node: ast.Call) -> None:
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+        index = COLLECTION_CREATORS.get(name)
+        if index is not None and len(node.args) > index:
+            template = _suffix_template(node.args[index], self.scopes[-1])
+            if template is not None:
+                self.found.append((template, f"{self.filename}:{node.lineno}"))
+        self.generic_visit(node)
+
+
+def collection_suffixes() -> list[tuple[str, str]]:
+    found = []
+    for path in sorted(REMOTE_DIR.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        finder = _SuffixFinder(path.name, _assigned([n for n in tree.body if isinstance(n, ast.Assign)], {}))
+        finder.visit(tree)
+        found += finder.found
+    return found
+
+
+def test_collection_suffixes_are_unique_across_the_suite():
+    found = collection_suffixes()
+    assert ("sample-{}", "_corpus_agnes_data.py") in {(t, w.split(":")[0]) for t, w in found}
+    by_template: dict[str, list[str]] = {}
+    for template, where in found:
+        by_template.setdefault(template, []).append(where)
+    clashes = {t: w for t, w in by_template.items() if len(w) > 1}
+    assert not clashes, f"two call sites create the same collection slug, the second answers 409: {clashes}"
+
+
+def test_corpus_names_carry_a_prefix_the_purge_finds(monkeypatch):
+    cfg = _fresh_config(monkeypatch, AGNES_RC_RUN_ID="run1")
+    names = [data.metric_name(e, data.name_prefix(cfg)) for e in METRICS]
+    names += [data.semantic_slug(e, data.name_prefix(cfg)) for e in MODELS]
+    names += [d["slug"] for d in data.memory_domains(cfg.slug_prefix)]
+    names += [i["title"] for i in data.memory_items(cfg.slug_prefix)]
+    missed = [n for n in names if not _purge._prefixed(cfg.prefix, n)]
+    assert not missed, f"the orphan purge would not find {missed[:3]}"
 
 
 class _RecordingClient:
@@ -386,7 +477,7 @@ def _load_setup(monkeypatch) -> list[str]:
     created: list[str] = []
     monkeypatch.setattr(data, "_LOADED", weakref.WeakKeyDictionary())
 
-    def create_collection(admin, seeder, cfg, key):
+    def create_collection(admin, seeder, cfg, key, *, cleanup):
         created.append(key)
         return f"col{len(created)}"
 
@@ -405,7 +496,7 @@ def _load_setup(monkeypatch) -> list[str]:
 
 
 def _cfg():
-    return type("Cfg", (), {"poll_interval_s": 0.0})()
+    return type("Cfg", (), {"poll_interval_s": 0.0, "ingest_timeout_s": 1.0, "view_wait_s": 1.0})()
 
 
 def test_load_tables_keeps_the_file_id_of_the_listing(monkeypatch, tmp_path):

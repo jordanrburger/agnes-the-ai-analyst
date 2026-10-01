@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import io
 import json
-import os
 import re
 import time
 import zipfile
@@ -12,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from tests.remote._corpus import ZIP_DATE, corpus_path, entries
+from tests.remote._corpus import ZIP_DATE, corpus_path, entries, sha256
 
 SECTION = "agnes"
 STORE_KINDS = ("store_skill", "store_agent", "store_plugin")
@@ -28,30 +26,8 @@ DOC_ASSETS = ("agnes/store/assets/guide.pdf", "agnes/store/assets/guide.md")
 PHOTO_ASSET = "agnes/store/assets/cover.png"
 TXT_DOC_NAME = "guide-notes.txt"
 ARTIFACT_VISIBILITY = "instance"
-ENV_REVIEW_S = "AGNES_RC_STORE_REVIEW_S"
-ENV_INGEST_S = "AGNES_RC_INGEST_TIMEOUT_S"
-DEFAULT_REVIEW_S = 240.0
-DEFAULT_INGEST_S = 300.0
 
 Resolver = Callable[[str, str], str]
-
-
-def env_seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    value = float(raw)
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
-    return value
-
-
-def review_timeout_s() -> float:
-    return env_seconds(ENV_REVIEW_S, DEFAULT_REVIEW_S)
-
-
-def ingest_timeout_s() -> float:
-    return env_seconds(ENV_INGEST_S, DEFAULT_INGEST_S)
 
 
 def poll(check: Callable[[], Any], *, timeout_s: float, interval_s: float) -> Any:
@@ -78,10 +54,6 @@ def agnes_entry(kind: str, **match: Any) -> dict:
 
 def store_entries() -> list[dict]:
     return [e for kind in STORE_KINDS for e in agnes_entries(kind)]
-
-
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def slug_base(prefix: str) -> str:
@@ -216,9 +188,9 @@ def agent_payload(entry: dict, *, prefix: str, resolve: Resolver) -> tuple[dict,
     return create, copy.deepcopy(profile["update"])
 
 
-def design_system_payload(entry: dict, *, prefix: str) -> tuple[dict, dict]:
+def design_system_payload(entry: dict, *, prefix: str, variant: str | None = None) -> tuple[dict, dict]:
     doc = json.loads(corpus_path(entry["path"]).read_text(encoding="utf-8"))
-    slug = prefixed_slug(prefix, doc["slug"])
+    slug = prefixed_slug(prefix, f"{variant}-{doc['slug']}" if variant else doc["slug"])
     if len(slug) > DESIGN_SLUG_MAX or not DESIGN_SLUG_RE.match(slug):
         raise ValueError(f"design-system slug {slug!r} must match {DESIGN_SLUG_RE.pattern}")
     create = {"slug": slug, "name": prefixed_label(prefix, doc["name"]), "description": doc["description"]}

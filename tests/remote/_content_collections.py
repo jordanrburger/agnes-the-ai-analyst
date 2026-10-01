@@ -1,29 +1,21 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import time
+import weakref
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
 
+from src.sql_ident import quote_ident
 from tests.remote import _corpus
+from tests.remote._admin import delete_action
 from tests.remote._client import RemoteClient, brief, json_or_none
-from tests.remote._config import RemoteConfig, get_config
-from tests.remote._seed import CLEANUP_OK_STATUSES, Seeder, SeedError
+from tests.remote._config import VOLUME_HEAVY, VOLUME_STANDARD, RemoteConfig, get_config
+from tests.remote._seed import Seeder, SeedError
 
-ENV_INGEST_TIMEOUT_S = "AGNES_RC_INGEST_TIMEOUT_S"
-ENV_QUERY_WAIT_S = "AGNES_RC_QUERY_WAIT_S"
-ENV_KNOWLEDGE_WAIT_S = "AGNES_RC_KNOWLEDGE_WAIT_S"
-ENV_VOLUME = "AGNES_RC_VOLUME"
-DEFAULT_INGEST_TIMEOUT_S = 300.0
-DEFAULT_QUERY_WAIT_S = 330.0
-DEFAULT_KNOWLEDGE_WAIT_S = 900.0
-VOLUME_STANDARD = "standard"
-VOLUME_HEAVY = "heavy"
 UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 NEAR_LIMIT_FRACTION = 0.96
 VOLUME_PROFILES: dict[str, dict] = {
@@ -58,37 +50,8 @@ GROUP_GRANTEE = "A"
 DERIVED_TABLE_KEY = "derived_table_id"
 
 
-def _seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    value = float(raw)
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
-    return value
-
-
-def volume() -> str:
-    value = os.environ.get(ENV_VOLUME, "").strip() or VOLUME_STANDARD
-    if value not in VOLUME_PROFILES:
-        raise ValueError(f"{ENV_VOLUME} must be one of {sorted(VOLUME_PROFILES)}, got {value!r}")
-    return value
-
-
 def profile() -> dict:
-    return VOLUME_PROFILES[volume()]
-
-
-def ingest_timeout_s() -> float:
-    return _seconds(ENV_INGEST_TIMEOUT_S, DEFAULT_INGEST_TIMEOUT_S)
-
-
-def query_wait_s() -> float:
-    return _seconds(ENV_QUERY_WAIT_S, DEFAULT_QUERY_WAIT_S)
-
-
-def knowledge_wait_s() -> float:
-    return _seconds(ENV_KNOWLEDGE_WAIT_S, DEFAULT_KNOWLEDGE_WAIT_S)
+    return VOLUME_PROFILES[get_config().volume]
 
 
 def entry_id(entry: dict) -> str:
@@ -135,10 +98,6 @@ def pair_id(pair: tuple[dict, dict]) -> str:
     return f"{entry_id(entry)}::{planted['token']}"
 
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def detail(row: dict) -> dict:
     value = row.get("processing_detail")
     if isinstance(value, str):
@@ -165,18 +124,15 @@ def status_line(row: dict | None) -> str:
     return f"status={row.get('processing_status')!r} reason={reason!r}"
 
 
-def _delete_action(client: RemoteClient, path: str) -> Callable[[], None]:
-    def run() -> None:
-        response = client.delete(path)
-        if response.status_code not in CLEANUP_OK_STATUSES:
-            raise SeedError(brief(response))
-
-    return run
+_SUFFIXES: weakref.WeakKeyDictionary[Seeder, set[str]] = weakref.WeakKeyDictionary()
 
 
 def create_collection(
     client: RemoteClient, seeder: Seeder, cfg: RemoteConfig, suffix: str, *, cleanup: RemoteClient
 ) -> str:
+    taken = _SUFFIXES.setdefault(seeder, set())
+    if suffix in taken:
+        raise SeedError(f"collection suffix {suffix!r} is already used in this run; its slug would answer 409")
     response = client.post(
         "/api/collections",
         json={
@@ -185,10 +141,12 @@ def create_collection(
             "description": "RC regression content-lifecycle collection, safe to delete",
         },
     )
-    assert response.status_code == 201, f"setup: create collection {suffix} as {client.label}; {brief(response)}"
+    if response.status_code != 201:
+        raise SeedError(f"create collection {suffix} as {client.label}: {brief(response)}")
+    taken.add(suffix)
     collection_id = (json_or_none(response) or {})["id"]
     seeder.register_cleanup(
-        f"collection {suffix} ({collection_id})", _delete_action(cleanup, f"/api/collections/{collection_id}")
+        f"collection {suffix} ({collection_id})", delete_action(cleanup, f"/api/collections/{collection_id}")
     )
     return collection_id
 
@@ -199,7 +157,7 @@ def grant(admin: RemoteClient, seeder: Seeder, group_id: str, resource_type: str
     )
     assert response.status_code == 201, f"setup: grant {resource_type} to group; {brief(response)}"
     grant_id = (json_or_none(response) or {})["id"]
-    seeder.register_cleanup(f"grant ({grant_id})", _delete_action(admin, f"/api/admin/grants/{grant_id}"))
+    seeder.register_cleanup(f"grant ({grant_id})", delete_action(admin, f"/api/admin/grants/{grant_id}"))
     return grant_id
 
 
@@ -244,7 +202,7 @@ def list_files(client: RemoteClient, collection_id: str) -> list[dict]:
 def wait_settled(client: RemoteClient, collection_id: str, file_ids: Iterable[str]) -> dict[str, dict]:
     wanted = set(file_ids)
     interval = client_interval()
-    deadline = time.monotonic() + ingest_timeout_s()
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         rows = {r["file_id"]: r for r in list_files(client, collection_id) if r.get("file_id") in wanted}
         if all(fid in rows and is_settled(rows[fid]) for fid in wanted) or time.monotonic() > deadline:
@@ -254,7 +212,7 @@ def wait_settled(client: RemoteClient, collection_id: str, file_ids: Iterable[st
 
 def wait_file(client: RemoteClient, collection_id: str, file_id: str, done: Callable[[dict], bool]) -> dict | None:
     interval = client_interval()
-    deadline = time.monotonic() + ingest_timeout_s()
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         row = next((r for r in list_files(client, collection_id) if r.get("file_id") == file_id), None)
         if (row is not None and done(row)) or time.monotonic() > deadline:
@@ -296,7 +254,7 @@ def token_searchable(client: RemoteClient, token: str, corpus_id: str) -> tuple[
 
 def wait_searchable(client: RemoteClient, token: str, corpus_id: str, *, present: bool) -> bool:
     interval = client_interval()
-    deadline = time.monotonic() + ingest_timeout_s()
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         found, _ = token_searchable(client, token, corpus_id)
         if found is present or time.monotonic() > deadline:
@@ -342,7 +300,7 @@ def scalar(response: httpx.Response) -> str | None:
 
 def wait_query(client: RemoteClient, sql: str) -> httpx.Response:
     interval = client_interval()
-    deadline = time.monotonic() + query_wait_s()
+    deadline = time.monotonic() + get_config().query_wait_s
     while True:
         response = query(client, sql)
         if response.status_code == 200 or response.status_code in (401, 403) or time.monotonic() > deadline:
@@ -351,7 +309,7 @@ def wait_query(client: RemoteClient, sql: str) -> httpx.Response:
 
 
 def check_sql(check: dict, table_id: str) -> str:
-    return str(check["sql"]).replace("{table}", table_id)
+    return str(check["sql"]).replace("{table}", quote_ident(table_id))
 
 
 def registry_ids(admin: RemoteClient) -> set[str]:
@@ -364,7 +322,7 @@ def registry_ids(admin: RemoteClient) -> set[str]:
 
 def wait_table_gone(admin: RemoteClient, table_id: str) -> bool:
     interval = client_interval()
-    deadline = time.monotonic() + ingest_timeout_s()
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         gone = table_id not in registry_ids(admin)
         if gone or time.monotonic() > deadline:
