@@ -52,6 +52,7 @@ from app.instance_config import (
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import (
     _build_context,
+    _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
     _set_web_csrf_cookie,
@@ -112,11 +113,24 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
+    detail_back: str | None = None
     legacy: bool = True
 
 
 _ROUTE_KEYS: Final = frozenset(
-    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs", "legacy"}
+    {
+        "path",
+        "spa",
+        "title",
+        "chrome",
+        "guard",
+        "admin",
+        "stylesheets",
+        "entity",
+        "section_tabs",
+        "detail_back",
+        "legacy",
+    }
 )
 
 # A `{name}` path parameter: FastAPI's own spelling, so the template a route
@@ -206,6 +220,9 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
             raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
+        detail_back = raw.get("detail_back")
+        if detail_back is not None and type(detail_back) is not str:
+            raise ValueError(f"spa-routes.json: {where}: detail_back must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
@@ -219,6 +236,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
+            detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
         )
         if not route.path.startswith("/"):
@@ -493,6 +511,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         # this entry's own path. Opt-in, because a page below its section's
         # lenses (a package's detail) leaves the strip out on purpose.
         entry["section_tabs"] = resolve_section_tabs(route.path)
+    if route.detail_back:
+        entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     return entry
 
 

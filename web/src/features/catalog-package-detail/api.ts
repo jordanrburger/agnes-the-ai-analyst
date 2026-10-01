@@ -4,8 +4,12 @@ import type { DataPackageDetail } from './types'
 
 export function packageDetailApi(api: ApiClient) {
   return {
-    get: (slug: string): Promise<DataPackageDetail> =>
-      unwrap(api.GET('/api/data-packages/{slug}/detail', { params: { path: { slug } } })),
+    get: (slug: string, source?: string): Promise<DataPackageDetail> =>
+      unwrap(
+        api.GET('/api/data-packages/{slug}/detail', {
+          params: { path: { slug }, query: { source } },
+        }),
+      ),
     subscribe: (resourceId: string): Promise<unknown> =>
       unwrap(
         api.POST('/api/stack/subscribe', {

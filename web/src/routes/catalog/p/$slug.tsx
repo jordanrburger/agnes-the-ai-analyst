@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
+import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { ToastStack, useToasts } from '../../../components/Toaster'
@@ -8,12 +9,25 @@ import { packageDetailApi } from '../../../features/catalog-package-detail/api'
 import { asideSections, mainSections } from '../../../features/catalog-package-detail/sections'
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
 
+type PackageDetailSearch = { from?: string; source?: string }
+
+function validateSearch(raw: Record<string, unknown>): PackageDetailSearch {
+  const search: PackageDetailSearch = {}
+  if (typeof raw.from === 'string' && raw.from !== '') search.from = raw.from
+  if (typeof raw.source === 'string' && raw.source !== '') search.source = raw.source
+  return search
+}
+
+const FALLBACK_BACK = { href: '/library?section=data_package', label: 'All data packages' }
+
 export const Route = createFileRoute('/catalog/p/$slug')({
+  validateSearch,
   component: CatalogPackageDetailRoute,
 })
 
 function CatalogPackageDetailRoute() {
   const { slug } = Route.useParams()
+  const { from, source } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -22,8 +36,16 @@ function CatalogPackageDetailRoute() {
   const queryKey = ['catalog-package-detail', slug]
   const query = useQuery({
     queryKey,
-    queryFn: () => client.get(slug),
+    queryFn: () => client.get(slug, source),
   })
+  const sectionBack = detailBackFor(bootstrap, `/catalog/p/${slug}`) ?? FALLBACK_BACK
+  const backFor = (pkg: DataPackageDetail) =>
+    bootstrap.user.is_admin && from === 'admin'
+      ? {
+          href: `/admin/data-packages/${encodeURIComponent(pkg.id)}`,
+          label: `Back to Admin: ${pkg.name}`,
+        }
+      : sectionBack
 
   useEffect(() => {
     if (query.data) {
@@ -57,7 +79,7 @@ function CatalogPackageDetailRoute() {
       header={(pkg) => ({
         title: pkg.name,
         subtitle: pkg.description || undefined,
-        back: { href: '/library?section=data_package', label: 'All data packages' },
+        back: backFor(pkg),
         actions: (
           <>
             {pkg.effective_requirement !== 'required' &&

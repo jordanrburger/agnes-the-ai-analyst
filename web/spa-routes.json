@@ -106,6 +106,7 @@
       "chrome": "app",
       "admin": false,
       "entity": "data_package_by_slug",
+      "detail_back": "data_package",
       "stylesheets": ["css/section_card.css", "css/catalog_package_detail.css"]
     }
   ]

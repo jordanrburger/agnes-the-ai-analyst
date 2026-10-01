@@ -82,7 +82,12 @@ const failWith =
   () =>
     json({ detail: 'boom' }, status)
 
-function mount(path: string, respond: Handler, isAdmin = false) {
+function mount(
+  path: string,
+  respond: Handler,
+  isAdmin = false,
+  detailBack?: { href: string; label: string },
+) {
   handlers.set('GET /api/data-packages/revenue-core/detail', respond)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -93,7 +98,9 @@ function mount(path: string, respond: Handler, isAdmin = false) {
     csrf_token: 'csrf-test',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
-    routes: [{ path: PATH, spa: true }],
+    routes: [
+      { path: '/catalog/p/{slug}', spa: true, literal_siblings: [], detail_back: detailBack },
+    ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
@@ -139,6 +146,39 @@ describe('CatalogPackageDetail — header', () => {
     const back = document.querySelector('.page-header__back')
     expect(back).toHaveAttribute('href', '/library?section=data_package')
     expect(back).toHaveTextContent('All data packages')
+  })
+
+  it('follows the back destination the server resolved for the route', async () => {
+    mount(PATH, ok(pkg()), false, { href: '/data-packages', label: 'All data packages' })
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(document.querySelector('.page-header__back')).toHaveAttribute('href', '/data-packages')
+  })
+
+  it('sends an admin who came from the admin page back to that package', async () => {
+    mount(`${PATH}?from=admin`, ok(pkg()), true)
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    const back = document.querySelector('.page-header__back')
+    expect(back).toHaveAttribute('href', '/admin/data-packages/pkg1')
+    expect(back).toHaveTextContent('Back to Admin: Revenue Core')
+  })
+
+  it('ignores from=admin for a viewer who is not an admin', async () => {
+    mount(`${PATH}?from=admin`, ok(pkg()), false)
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(document.querySelector('.page-header__back')).toHaveAttribute(
+      'href',
+      '/library?section=data_package',
+    )
+  })
+
+  it('forwards the source search parameter to the detail read', async () => {
+    let seen: string | null = null
+    mount(`${PATH}?source=browse`, (req) => {
+      seen = new URL(req.url).searchParams.get('source')
+      return json(pkg())
+    })
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(seen).toBe('browse')
   })
 
   it('links "Ask Agnes" to a pre-filled chat question naming the package', async () => {
