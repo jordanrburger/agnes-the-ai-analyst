@@ -44,6 +44,7 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
+    caller_safe_upstream_error,
     check_mutating,
     connection_scope_ids,
     credential_agent_id,
@@ -55,7 +56,7 @@ from app.api.mcp_policy import (
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, credential_origin, exc_summary
+from connectors.mcp.client import call_tool_async, credential_origin
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -372,17 +373,6 @@ async def invoke_passthrough_tool(
     try:
         enforce_source_url_runtime_policy(source)
     except SourceUrlRefused as exc:
-        # The operator-routing facts (reason / admin report / switch) go to an
-        # ADMIN caller and to the log; a non-admin gets the friendly sentence
-        # only. ``exc.reason`` embeds the source's literal network address
-        # (``address_in_blocked_range: 169.254.169.254``), and the sibling
-        # analyst-reachable url-policy gate deliberately withholds exactly
-        # that (``app/api/mcp_user_secrets.py``, per the rbac reviewer on
-        # #1204): this must not become the first place a non-admin learns a
-        # source's address. The pre-existing 502 branch below does surface the
-        # upstream url, but that is a different question (an upstream that
-        # answered) and is not a reason to widen this one (Devin Review on
-        # PR #1301).
         logger.warning(
             "mcp passthrough refused for source %s: url failed the runtime policy (%s)",
             source.get("id"),
@@ -433,16 +423,10 @@ async def invoke_passthrough_tool(
         # exc_summary unwraps the SDK's anyio ExceptionGroup so the caller
         # (often a chat agent) sees the upstream's actionable message, not
         # "unhandled errors in a TaskGroup (1 sub-exception)".
-        #
-        # Exposure decision (deliberate): the leaf message can carry the
-        # upstream URL / JSON-RPC error.message, and every RBAC-authorized
-        # caller of this tool sees it — that's the point (an actionable
-        # remedy beats an opaque wrapper). Agnes's own stored credential is
-        # never part of str(exc): auth rides only in the Authorization
-        # header (connectors/mcp/client._build_http_headers), which no
-        # exception type in this chain stringifies. Keep it that way — do
-        # not add query-string or URL-embedded auth to the client.
-        raise HTTPException(status_code=502, detail=f"upstream call failed: {exc_summary(exc)}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=caller_safe_upstream_error(exc, source, is_admin=authority.is_admin),
+        ) from exc
 
     redacted_text, redacted_data = redact_response(
         text=result.text,
