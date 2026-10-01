@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { useAppToast } from '../../components/Toaster'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { CreateSourcePanel } from '../../features/semantic-sources/CreateSourcePanel'
 import { semanticSourcesApi } from '../../features/semantic-sources/api'
@@ -39,7 +39,7 @@ function SemanticSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => semanticSourcesApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -144,7 +144,9 @@ function SemanticSourcesRoute() {
           loading: 'Loading semantic sources…',
           empty: (
             <>
-              <div className="big">No semantic sources registered</div>
+              <div>
+                <strong>No semantic sources registered</strong>
+              </div>
               <div>
                 Click <strong>Add semantic source</strong> to pull semantic-layer documents from a
                 git repo, an upload, or a data-source connection (Snowflake, Databricks, Keboola).
@@ -175,7 +177,6 @@ function SemanticSourcesRoute() {
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

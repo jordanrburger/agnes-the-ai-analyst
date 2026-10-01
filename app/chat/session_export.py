@@ -64,7 +64,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.chat.types import ChatMessage
+from app.chat.types import ChatMessage, validate_chat_session_id
 from app.instance_config import feature_enabled
 from src.audit_helpers import log_safe
 from src.service_accounts import is_system_identity
@@ -89,6 +89,10 @@ _EXPORT_PAGE_SIZE = 500
 
 def _session_data_dir() -> Path:
     return Path(os.environ.get("SESSION_DATA_DIR", _DEFAULT_SESSION_DATA_DIR))
+
+
+def chat_transcript_path(owner_dir: Path, chat_id: str) -> Path:
+    return owner_dir / f"chat-{validate_chat_session_id(chat_id)}.jsonl"
 
 
 def _list_all_chat_messages(chat_id: str, repo: Any) -> list[ChatMessage]:
@@ -545,7 +549,10 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         return None
 
     target_dir = _session_data_dir() / owner["id"]
-    target = target_dir / f"chat-{chat_id}.jsonl"
+    try:
+        target = chat_transcript_path(target_dir, chat_id)
+    except ValueError:
+        return None
     content = "".join(json.dumps(turn, default=str) + "\n" for turn in turns)
     # Built from the content as well as the messages, so the sidecar is
     # pinned to THIS transcript and an overlapping writer cannot leave its
@@ -830,7 +837,10 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
     if not owner:
         return freshness
 
-    existing = _session_data_dir() / owner["id"] / f"chat-{chat_id}.jsonl"
+    try:
+        existing = chat_transcript_path(_session_data_dir() / owner["id"], chat_id)
+    except ValueError:
+        return freshness
     # `session` was read before the owner lookup and this file check, so a
     # "not stale" verdict against it only means "not stale as of a snapshot
     # that is already several I/O calls old" — confirm against a current

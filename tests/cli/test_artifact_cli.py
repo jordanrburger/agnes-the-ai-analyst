@@ -278,6 +278,21 @@ def test_comment_replies_to_thread(runner, api):
     assert api.calls[-1][2]["json"] == {"body": "+1"}
 
 
+def test_comment_sends_mentions_on_a_thread_and_a_reply(runner, api):
+    api.route("POST", "/api/artifacts/p1/comments", httpx.Response(201, json={"id": "pct_1", "kind": "document"}))
+    api.route("POST", "/api/artifacts/p1/comments/pct_1/replies", httpx.Response(201, json={"id": "pcr_1"}))
+    opened = runner.invoke(
+        app, ["artifact", "comment", "p1", "--body", "hi @Bob", "--mention", "bob@example.com", "--mention", "c@example.com"]
+    )
+    assert opened.exit_code == 0, opened.output
+    assert api.calls[-1][2]["json"]["mentions"] == ["bob@example.com", "c@example.com"]
+    replied = runner.invoke(
+        app, ["artifact", "comment", "p1", "--thread", "pct_1", "--body", "hi", "--mention", "bob@example.com"]
+    )
+    assert replied.exit_code == 0, replied.output
+    assert api.calls[-1][2]["json"] == {"body": "hi", "mentions": ["bob@example.com"]}
+
+
 def test_comment_delete_thread(runner, api):
     api.route("DELETE", "/api/artifacts/p1/comments/pct_1", httpx.Response(204))
     result = runner.invoke(app, ["artifact", "comment", "p1", "--thread", "pct_1", "--delete"])

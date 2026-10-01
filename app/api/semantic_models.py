@@ -40,6 +40,11 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
+from app.services.semantic_object_detail import (
+    SemanticObjectDetail,
+    SemanticObjectNotFound,
+    build_semantic_object_detail,
+)
 from src.audit_helpers import client_kind_from_user
 from src.repositories import (
     RequiresPostgresBackend,
@@ -227,7 +232,7 @@ class SemanticSourceSummary(BaseModel):
     name: str
     adapter: str
     config: dict | None = None
-    enabled: bool = True
+    enabled: bool | None = True
     last_sync_at: datetime | None = None
     last_sync_status: str | None = None
     last_sync_error: str | None = None
@@ -1208,7 +1213,7 @@ async def create_semantic_source(body: SemanticSourceCreate, user: dict = Depend
     return _annotated([created])[0]
 
 
-@router.get("/api/admin/semantic-sources/{source_id}")
+@router.get("/api/admin/semantic-sources/{source_id}", response_model=SemanticSourceSummary)
 async def get_semantic_source(source_id: str, user: dict = Depends(require_admin)):
     """One source, same shape as the list row — ``owned_model_count``,
     ``scan_scope`` and all."""
@@ -1345,6 +1350,21 @@ async def export_semantic_model(
     if updated_at:
         headers["X-Semantic-Model-Updated-At"] = updated_at.isoformat()
     return Response(content=row["document"], media_type="text/yaml", headers=headers)
+
+
+@router.get("/api/semantic-models/{slug}/objects/{object_id:path}", response_model=SemanticObjectDetail)
+async def get_semantic_object(
+    slug: str,
+    object_id: str,
+    model_id: str = Query(""),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One semantic-layer object, the same computation the Jinja route renders, as JSON."""
+    try:
+        return build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
+    except SemanticObjectNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 # ---------------------------------------------------------------------------

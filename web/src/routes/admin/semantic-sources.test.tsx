@@ -12,6 +12,9 @@ const PILOT = '/admin/semantic-sources'
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
 const calls: { method: string; path: string; body: unknown }[] = []
+const toasts: { msg: string; kind?: string }[] = []
+
+const toasted = (msg: string) => waitFor(() => expect(toasts.map((t) => t.msg)).toContain(msg))
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -23,6 +26,10 @@ function json(body: unknown, status = 200) {
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
+  toasts.length = 0
+  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
+    toasts.push(opts)
+  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -106,15 +113,11 @@ describe('SemanticSourcesPage', () => {
   it('renders one row per source with kind, adapter, status and models', async () => {
     mount()
     await screen.findByText('Finance models')
-    expect(screen.getByText('git')).toHaveClass('ss-kind-pill', 'ss-kind-git')
-    expect(screen.getByText('connection')).toHaveClass('ss-kind-pill', 'ss-kind-connection')
-    expect(screen.getAllByText('native')[0]).toHaveClass('ss-adapter')
-    expect(screen.getByText('snowflake_semantic')).toHaveClass('ss-adapter')
-    expect(within(rowOf('Finance models')).getByText('Enabled')).toHaveClass('ss-status-pill')
-    expect(within(rowOf('Snowflake native')).getByText('Disabled')).toHaveClass(
-      'ss-status-pill',
-      'ss-status-disabled',
-    )
+    expect(screen.getByText('git')).toBeInTheDocument()
+    expect(screen.getByText('connection')).toBeInTheDocument()
+    expect(screen.getByText('snowflake_semantic')).toBeInTheDocument()
+    expect(within(rowOf('Finance models')).getByText('Enabled')).toBeInTheDocument()
+    expect(within(rowOf('Snowflake native')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '3 models' })).toHaveAttribute(
       'href',
       '/semantic-layer?tab=models&source_ref=s1',
@@ -136,7 +139,7 @@ describe('SemanticSourcesPage', () => {
   it('shows never-synced and unknown-model states', async () => {
     mount()
     await screen.findByText('never synced')
-    expect(screen.getByText('0 models')).toHaveClass('ss-models', 'ss-models-neutral')
+    expect(screen.getByText('0 models')).toBeInTheDocument()
   })
 
   it('opens the add-source panel and creates a git source', async () => {
@@ -153,7 +156,7 @@ describe('SemanticSourcesPage', () => {
     )
     await userEvent.type(within(dialog).getByLabelText('Glob'), 'semantic/**/*.yaml')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
-    await screen.findByText('Semantic source added')
+    await toasted('Semantic source added')
     const post = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/semantic-sources')
     expect(post?.body).toEqual({
       name: 'New source',
@@ -171,7 +174,7 @@ describe('SemanticSourcesPage', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add semantic source' })
     await userEvent.type(within(dialog).getByLabelText('Name'), 'New source')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
-    await screen.findByText('Repository URL is required for a git source')
+    await toasted('Repository URL is required for a git source')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
@@ -182,7 +185,7 @@ describe('SemanticSourcesPage', () => {
     })
     await screen.findByText('Finance models')
     await userEvent.click(within(rowOf('Finance models')).getByRole('button', { name: 'Sync now' }))
-    await screen.findByText('Synced — written 2, unchanged 1')
+    await toasted('Synced — written 2, unchanged 1')
   })
 
   it('toggles a source', async () => {
@@ -191,7 +194,7 @@ describe('SemanticSourcesPage', () => {
     })
     await screen.findByText('Finance models')
     await userEvent.click(within(rowOf('Finance models')).getByRole('button', { name: 'Disable' }))
-    await screen.findByText('Source disabled')
+    await toasted('Source disabled')
     const put = calls.find((c) => c.method === 'PUT' && c.path === '/api/admin/semantic-sources/s1')
     expect(put?.body).toEqual({ enabled: false })
   })
@@ -204,7 +207,7 @@ describe('SemanticSourcesPage', () => {
     await userEvent.click(within(rowOf('Finance models')).getByRole('button', { name: 'Delete' }))
     const dialog = screen.getByRole('dialog', { name: 'Delete semantic source?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
-    await screen.findByText('Semantic source deleted')
+    await toasted('Semantic source deleted')
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/semantic-sources/s1'),
     ).toBe(true)
@@ -226,12 +229,13 @@ describe('SemanticSourcesPage', () => {
     await waitFor(() => expect(confirm).toBeDisabled())
 
     finishDelete?.(new Response(null, { status: 204 }))
-    await screen.findByText('Semantic source deleted')
+    await toasted('Semantic source deleted')
   })
 
   it('shows the failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/semantic-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load sources: boom')).toHaveClass('toast', 'error')
+    await toasted('Failed to load sources: boom')
+    expect(toasts.at(-1)?.kind).toBe('error')
   })
 })

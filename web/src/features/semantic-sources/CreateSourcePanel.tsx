@@ -127,7 +127,7 @@ export function CreateSourcePanel({
         </>
       }
     >
-      <div className="ss-create-field">
+      <div>
         <Label htmlFor="new-name">Name</Label>
         <TextInput
           id="new-name"
@@ -138,7 +138,7 @@ export function CreateSourcePanel({
         />
       </div>
 
-      <div className="ss-create-field">
+      <div>
         <Label htmlFor="new-kind">Kind</Label>
         <Select
           id="new-kind"
@@ -150,7 +150,7 @@ export function CreateSourcePanel({
 
       {kind === 'git' && (
         <>
-          <div className="ss-create-field">
+          <div>
             <Label htmlFor="new-repo-url">Repository URL</Label>
             <TextInput
               id="new-repo-url"
@@ -160,9 +160,9 @@ export function CreateSourcePanel({
               autoComplete="off"
             />
           </div>
-          <div className="ss-create-field">
+          <div>
             <Label htmlFor="new-ref">
-              Ref <span className="optional">(default: main)</span>
+              Ref <span>(default: main)</span>
             </Label>
             <TextInput
               id="new-ref"
@@ -172,7 +172,7 @@ export function CreateSourcePanel({
               autoComplete="off"
             />
           </div>
-          <div className="ss-create-field">
+          <div>
             <Label htmlFor="new-glob">Glob</Label>
             <TextInput
               id="new-glob"
@@ -182,9 +182,9 @@ export function CreateSourcePanel({
               autoComplete="off"
             />
           </div>
-          <div className="ss-create-field">
+          <div>
             <Label htmlFor="new-token-env">
-              Token env var <span className="optional">(optional, private repos)</span>
+              Token env var <span>(optional, private repos)</span>
             </Label>
             <TextInput
               id="new-token-env"
@@ -198,7 +198,7 @@ export function CreateSourcePanel({
       )}
 
       {kind === 'upload' && (
-        <div className="ss-create-field">
+        <div>
           <Label htmlFor="new-document">Ossie document (YAML)</Label>
           <Textarea
             id="new-document"
@@ -213,7 +213,7 @@ export function CreateSourcePanel({
       )}
 
       {kind === 'connection' && (
-        <div className="ss-create-field">
+        <div>
           <Label htmlFor="new-adapter">Adapter</Label>
           <Select
             id="new-adapter"
@@ -221,7 +221,7 @@ export function CreateSourcePanel({
             value={adapter}
             onValueChange={(value) => setAdapter(value as SemanticSourceAdapter)}
           />
-          <div className="help">
+          <div>
             Reads the instance&apos;s already-configured connection for that source type — no
             separate credentials here.
           </div>

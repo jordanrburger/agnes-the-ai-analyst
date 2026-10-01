@@ -22,7 +22,7 @@ from typing import Any, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface, validate_chat_session_id
 
 
 def _gen_id(prefix: str) -> str:
@@ -135,7 +135,7 @@ class ChatSessionPgRepository:
         as JSON, never interpreted here. The DuckDB sibling REFUSES it
         (``RequiresPostgresBackend``) rather than dropping it: a companion
         without its binding would spawn as a plain chat."""
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(

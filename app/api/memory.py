@@ -191,6 +191,26 @@ class VoteRequest(BaseModel):
     vote: int
 
 
+class VoteCountsResponse(BaseModel):
+    upvotes: int
+    downvotes: int
+
+
+class DismissResponse(BaseModel):
+    id: str
+    dismissed: bool
+
+
+class MemoryStatsResponse(BaseModel):
+    total: int
+    by_status: dict[str, int]
+    categories: list[str]
+    by_domain: dict[str, int]
+    by_source_type: dict[str, int]
+    by_tag: dict[str, int]
+    by_audience: dict[str, int]
+
+
 class PersonalFlagRequest(BaseModel):
     is_personal: bool
 
@@ -468,7 +488,7 @@ async def list_knowledge(
     return payload
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=MemoryStatsResponse)
 async def get_stats(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -642,7 +662,7 @@ async def create_knowledge(
     return {"id": item_id, "status": initial_status}
 
 
-@router.post("/{item_id}/vote")
+@router.post("/{item_id}/vote", response_model=VoteCountsResponse)
 async def vote_knowledge(
     item_id: str,
     request: VoteRequest,
@@ -705,7 +725,7 @@ async def toggle_personal_flag(
     return {"id": item_id, "is_personal": request.is_personal}
 
 
-@router.post("/{item_id}/dismiss")
+@router.post("/{item_id}/dismiss", response_model=DismissResponse)
 async def dismiss_item(
     item_id: str,
     user: dict = Depends(get_current_user),
