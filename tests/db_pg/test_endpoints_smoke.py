@@ -228,6 +228,39 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestJiraSecretsSmoke:
+    """The Jira connector's vault-backed secrets. Status + shape on both
+    backends: ``system_secrets`` is a frozen pre-A3 pair."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/jira-secrets",
+        "PUT /api/admin/jira-secrets/{name}",
+        "DELETE /api/admin/jira-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/jira-secrets/api_token"
+            assert c.put(path, json={"value": "jira-token-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/jira-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["api_token"]["source"] == "vault"
+            assert {row["name"] for row in r.json()["settings"]} >= {"domain", "email"}
+            assert "jira-token-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,
@@ -5115,6 +5148,10 @@ KNOWN_UNTESTED = {
     "POST /api/artifacts/{artifact_id}/code-review/rerun",
     "POST /api/admin/artifacts/{artifact_id}/code-review",
     "GET /api/artifacts/{artifact_id}/reads",
+    "GET /api/artifacts/{artifact_id}/links",
+    "GET /api/artifacts/{artifact_id}/context",
+    "POST /api/artifacts/{artifact_id}/related",
+    "DELETE /api/artifacts/{artifact_id}/related/{target_id}",
     "GET /api/artifacts/{artifact_id}/webhooks",
     "POST /api/artifacts/{artifact_id}/webhooks",
     "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}",
@@ -5150,11 +5187,18 @@ KNOWN_UNTESTED = {
     # and the e2e side-by-side test in tests/e2e/artifacts/.
     "POST /api/artifacts/{artifact_id}/embed-codes",
     "GET /api/artifacts/{artifact_id}/comments",
+    "GET /api/artifacts/{artifact_id}/comments/mentionable",
     "POST /api/artifacts/{artifact_id}/comments",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}",
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}",
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}",
+    "GET /api/artifacts/{artifact_id}/decisions",
+    "POST /api/artifacts/{artifact_id}/decisions",
+    "GET /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions",
     "GET /api/admin/artifacts/usage",
     "POST /api/admin/artifacts/gc",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership",

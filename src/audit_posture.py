@@ -313,6 +313,9 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_slack_secrets -------------------------------------------
     "DELETE /api/admin/slack-secrets/{name}": "slack.secret.clear",
     "PUT /api/admin/slack-secrets/{name}": "slack.secret.set",
+    # -- app.api.admin_jira_secrets --------------------------------------------
+    "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
+    "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
     # -- app.api.admin_support_secrets -----------------------------------------
     "DELETE /api/admin/support-secrets/{name}": "support.secret.clear",
     "PUT /api/admin/support-secrets/{name}": "support.secret.set",
@@ -874,6 +877,8 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/versions": "artifact.version.submit",
     "DELETE /api/artifacts/{artifact_id}/versions/{number}": "artifact.version.delete",
     "PUT /api/artifacts/{artifact_id}/head": "artifact.head.pin",
+    "POST /api/artifacts/{artifact_id}/related": "artifact.related.add",
+    "DELETE /api/artifacts/{artifact_id}/related/{target_id}": "artifact.related.remove",
     # Compare modal, side by side: mints single-use 120 s codes the reader
     # host redeems instead of its session cookie (a cross-site frame never
     # carries it). A credential issuance, so it is a real action -- the
@@ -919,6 +924,10 @@ POSTURE: dict[str, str] = {
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
+    "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
+    "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
+    "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": "artifact.decision.suggest",
     "POST /api/design-systems": "design_system.create",
     "PUT /api/design-systems/{ref}": "design_system.update",
     "DELETE /api/design-systems/{ref}": "design_system.delete",
@@ -1221,6 +1230,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
+    # -- app.api.admin_jira_secrets --
+    "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     # -- app.api.admin_source_connections --
@@ -1912,6 +1923,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
+    "GET /_legacy/me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
@@ -1953,7 +1965,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
     "GET /api/artifacts/by-share/{share_id}": "artifact.read",
     # Readers' watches: the caller's own channels and watches. The admin-only
@@ -1970,6 +1985,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data-settings": "artifact.read",
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/links": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
@@ -2015,6 +2032,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
     "GET /_pub/p/{share_id}/comments": "exempt:noise",
+    "GET /_pub/p/{share_id}/comments/mentionable": "exempt:ui_support",
     # Live data (wave 2). A signed-in reader pulling an artifact's catalog
     # rows IS a data read with a named identity, so it gets the real read
     # action rather than the page view's `exempt:noise` -- the same rule that
@@ -2271,6 +2289,7 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
+    "artifact-mention-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
     "artifact-watch-deliver": "job.run",
     "artifact-watch-relay": "job.run",
@@ -2278,6 +2297,7 @@ JOB_POSTURE: dict[str, str] = {
     # Its LLM call lands in the `llm_calls` ledger; the audit trail needs
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
+    "artifacts-index": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
     # see "Names a more specific action" above); the model call lands in the
@@ -2604,8 +2624,16 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
+    "artifact_links": "artifact.read",
+    "artifact_link_add": "artifact.related.add",
+    "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
+    "artifact_decisions": "artifact.read",
+    "artifact_decision_add": "artifact.decision.create",
+    "artifact_decision_update": "artifact.decision.update",
+    "artifact_decision_delete": "artifact.decision.delete",
+    "artifact_decision_suggest": "artifact.decision.suggest",
     "admin_artifacts_audience": "artifact.audience.update",
     "admin_artifacts_code_review": "artifact.code_review.override",
     # UI parity (wave 3, item 3) -- each tool self-calls the one REST route

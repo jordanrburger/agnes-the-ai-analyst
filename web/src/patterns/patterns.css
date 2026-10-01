@@ -302,3 +302,44 @@
 .page-header--plain .page-header__actions {
   margin-top: 16px;
 }
+
+.form-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-page .dsec {
+  margin: 0;
+}
+
+.form-page__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.form-page__danger {
+  border-color: var(--ds-accent-danger-line);
+}
+
+.form-page__danger .dsec-head h3 {
+  color: var(--ds-accent-danger-ink);
+}
+
+.form-page__danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.form-page__danger-row + .form-page__danger-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-border);
+}
+
+.form-page__danger-text p {
+  margin: 4px 0 0;
+  color: var(--ds-text-muted);
+}

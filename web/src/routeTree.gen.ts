@@ -14,6 +14,7 @@ import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowle
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
+import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
@@ -43,6 +44,11 @@ const AdminTokensRoute = AdminTokensRouteImport.update({
 const AgentsSchedulesRoute = AgentsSchedulesRouteImport.update({
   id: '/agents/schedules',
   path: '/agents/schedules',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
+  id: '/me/memory-mining',
+  path: '/me/memory-mining',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDataPackagesIndexRoute = AdminDataPackagesIndexRouteImport.update({
@@ -78,6 +84,7 @@ export interface FileRoutesByFullPath {
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
+  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
@@ -90,6 +97,7 @@ export interface FileRoutesByTo {
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
+  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
@@ -103,6 +111,7 @@ export interface FileRoutesById {
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
+  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
@@ -117,6 +126,7 @@ export interface FileRouteTypes {
     | '/admin/mcp-sources'
     | '/admin/tokens'
     | '/agents/schedules'
+    | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
@@ -129,6 +139,7 @@ export interface FileRouteTypes {
     | '/admin/mcp-sources'
     | '/admin/tokens'
     | '/agents/schedules'
+    | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
@@ -141,6 +152,7 @@ export interface FileRouteTypes {
     | '/admin/mcp-sources'
     | '/admin/tokens'
     | '/agents/schedules'
+    | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/store/submissions'
@@ -154,6 +166,7 @@ export interface RootRouteChildren {
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminTokensRoute: typeof AdminTokensRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
+  MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStoreSubmissionsRoute: typeof AdminStoreSubmissionsRoute
@@ -196,6 +209,13 @@ declare module '@tanstack/react-router' {
       path: '/agents/schedules'
       fullPath: '/agents/schedules'
       preLoaderRoute: typeof AgentsSchedulesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/me/memory-mining': {
+      id: '/me/memory-mining'
+      path: '/me/memory-mining'
+      fullPath: '/me/memory-mining'
+      preLoaderRoute: typeof MeMemoryMiningRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/data-packages/': {
@@ -242,6 +262,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminTokensRoute: AdminTokensRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
+  MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStoreSubmissionsRoute: AdminStoreSubmissionsRoute,

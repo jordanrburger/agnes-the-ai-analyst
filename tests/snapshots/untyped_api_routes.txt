@@ -222,7 +222,6 @@ GET /api/store/entities/{entity_id}/docs/{filename}
 GET /api/store/entities/{entity_id}/files
 GET /api/store/entities/{entity_id}/photo
 GET /api/store/entities/{entity_id}/status
-GET /api/studio/memory-mining/consent
 GET /api/studio/suggestions/mine
 GET /api/sync/manifest
 GET /api/sync/settings
@@ -465,7 +464,6 @@ POST /api/stack/subscribe
 POST /api/store/entities/builder/preview-agent
 POST /api/store/entities/builder/turn
 POST /api/store/entities/from-components
-POST /api/studio/memory-mining/consent
 POST /api/studio/suggestions
 POST /api/support/changes
 POST /api/sync/pull-confirm

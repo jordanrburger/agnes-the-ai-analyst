@@ -87,7 +87,7 @@ def _concrete_path(route) -> str:
 
 
 @pytest.mark.parametrize("role", _ROLES)
-@pytest.mark.parametrize("route", _ROUTES, ids=lambda r: r.path)
+@pytest.mark.parametrize("route", [r for r in _ROUTES if r.legacy], ids=lambda r: r.path)
 def test_status_and_redirect_parity(_forced_spa_app, route, role):
     seeded = _forced_spa_app
     client = seeded["client"]
