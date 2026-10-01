@@ -15130,13 +15130,15 @@ export interface paths {
         };
         /**
          * Raw File
-         * @description Stream a browser-renderable file inline (images + PDF only).
+         * @description Serve a file's original stored bytes.
          *
-         *     Serves ONLY the closed ``_PREVIEW_INLINE_MEDIA`` set, with the media type
-         *     taken from that map rather than from anything the uploader controls, plus
-         *     ``nosniff`` so a mislabelled body can't be re-interpreted as HTML. Any
-         *     other extension is 415 with a pointer at the text preview — this endpoint
-         *     is a viewer, not a download route.
+         *     Images and PDF are returned inline so the preview modal can draw them;
+         *     every other format, and any file requested with ``download=true``, is
+         *     returned as an attachment. Both carry ``nosniff``, and the media type
+         *     comes from the extension with active content (HTML, SVG, XML) pinned to
+         *     ``application/octet-stream``, never from anything the uploader controls.
+         *     Same access check as the preview: an unreadable file, or a tiered
+         *     collection's text for a caller below its top class, is a 404.
          */
         get: operations["raw_file_api_collections__collection_id__files__file_id__raw_get"];
         put?: never;
@@ -65654,7 +65656,9 @@ export interface operations {
     };
     raw_file_api_collections__collection_id__files__file_id__raw_get: {
         parameters: {
-            query?: never;
+            query?: {
+                download?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

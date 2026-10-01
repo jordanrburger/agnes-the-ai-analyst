@@ -4582,11 +4582,17 @@ The two **preview** endpoints back the Library's file-preview modal.
 `…/preview` answers "what should the viewer show?" — `kind` is `image` /
 `pdf` (fetch `raw_url`), `text` (source for textual uploads, otherwise the
 text ingestion extracted, capped to a glance and flagged `truncated`), or
-`none` with a `reason`. `…/raw` streams the bytes for a **closed** set of
-browser-renderable types (PNG/JPEG/GIF/WebP/PDF) with the media type pinned
-server-side plus `nosniff`; anything else — notably an uploaded `.html` — is
-`415` and previews as source text instead, so an upload can never execute
-inline on this origin. Both read-gate on the parent collection's access OR a
+`none` with a `reason`. `…/raw` serves the file's original stored bytes. The **closed** set of
+browser-renderable types (PNG/JPEG/GIF/WebP/PDF) is returned inline so the
+modal can draw it; every other format (docx, xlsx, pptx, csv, zip, eml, an
+uploaded `.html`, …) and any request with `?download=true` is returned as
+`Content-Disposition: attachment` with a sanitized filename. The media type is
+pinned server-side from the extension (active content such as HTML, SVG and XML
+is `application/octet-stream`) plus `nosniff`, so an upload can never execute
+inline on this origin. A row with no stored blob is `404 file_blob_missing`.
+CLI: `agnes collections download <collection> <file> [--out PATH] [--force]`;
+no MCP tool (a byte stream has no JSON analogue — agents read the extracted
+text through `…/preview`). Both read-gate on the parent collection's access OR a
 grant on the `corpus_file` itself, so a file shared out of a folder stays
 viewable by the person it was shared with.
 
