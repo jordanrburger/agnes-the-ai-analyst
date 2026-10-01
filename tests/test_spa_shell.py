@@ -162,18 +162,29 @@ def test_anchor_puts_param_route_after_literal_siblings() -> None:
 
 
 def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/other-things/gone")
     assert r.status_code == 404
     assert r.json()["detail"] == "thing_not_found"
 
 
 def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/things/pkg_1")
     assert r.status_code == 200
+
+
+def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api import mcp_passthrough
+
+    user = {"id": "analyst1", "email": "analyst1@example.com"}
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: {"id": source_id})
+    assert spa._mcp_source_exists("src_visible", user) is True
+
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: None)
+    assert spa._mcp_source_exists("src_hidden", user) is False
 
 
 # ---------------------------------------------------------------- brand tokens

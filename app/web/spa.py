@@ -131,20 +131,20 @@ class EntityLookup:
     must answer the same 404 the Jinja twin gives, not a 200 shell that renders
     an error client-side."""
 
-    exists: Callable[[str], bool]
+    exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
 
 
-def _data_package_exists(package_id: str) -> bool:
+def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
-def _mcp_source_exists(source_id: str) -> bool:
-    from src.repositories import mcp_sources_repo
+def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from app.api.mcp_passthrough import source_detail_payload
 
-    return mcp_sources_repo().get(source_id) is not None
+    return source_detail_payload(source_id, user) is not None
 
 
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
@@ -585,7 +585,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value):
+            if not lookup.exists(value, user):
                 raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 
