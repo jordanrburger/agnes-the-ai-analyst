@@ -124,6 +124,7 @@ def test_reader_host_serves_the_instance_favicon(reader_client, monkeypatch):
     assert response.headers["content-type"] == "image/png"
     orb = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "img" / "agnes-orb.png"
     assert response.content == orb.read_bytes()
+    assert response.headers["cache-control"] == "public, max-age=300"
 
 
 def test_reader_host_favicon_follows_an_external_instance_favicon(reader_client, monkeypatch):

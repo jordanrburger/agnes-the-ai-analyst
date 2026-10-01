@@ -98,6 +98,9 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+Click a passage comment in the side panel to scroll the document to the
+quoted passage; its highlight flashes briefly so you can spot it.
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one

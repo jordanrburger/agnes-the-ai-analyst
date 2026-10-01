@@ -964,6 +964,7 @@ def test_clicking_a_thread_scrolls_the_document_to_its_passage():
     shell = _code(STATIC / "review.js")
     card = shell[shell.index("function threadCard(") : shell.index("function threadActions(")]
     assert "revealInFrame(thread.id)" in card
+    assert 'closest("textarea, input, button, a")' in card
     assert '{ type: "pub-reveal", tid: String(tid) }' in shell
     helper = _code(STATIC / "review-helper.js")
     assert 'data.type === "pub-reveal" && typeof data.tid === "string"' in helper

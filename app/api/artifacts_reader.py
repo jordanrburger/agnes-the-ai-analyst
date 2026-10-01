@@ -1376,6 +1376,7 @@ def favicon() -> Response:
     media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
     response = FileResponse(path, media_type=media_type)
     apply_static_headers(response)
+    response.headers["cache-control"] = "public, max-age=300"
     return response
 
 

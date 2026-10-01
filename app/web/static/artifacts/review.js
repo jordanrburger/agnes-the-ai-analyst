@@ -367,10 +367,11 @@
        any thread, an author withdraws or deletes their own) and says so in
        the error line; these buttons only follow what it told us. */
     item.appendChild(threadActions(thread));
-    item.addEventListener("click", function () {
+    item.addEventListener("click", function (event) {
+      var control = event.target && event.target.closest && event.target.closest("textarea, input, button, a");
       activeId = thread.id;
       renderThreads();
-      if (!isDocument && anchored[String(thread.id)]) { revealInFrame(thread.id); }
+      if (!control && !isDocument && anchored[String(thread.id)]) { revealInFrame(thread.id); }
     });
     return item;
   }
