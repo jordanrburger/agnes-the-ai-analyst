@@ -160,6 +160,82 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
 .rv-mention.is-selected, .rv-mention:hover { background: var(--accent-soft); }
 .rv-orphan { font-family: var(--font-mono); font-size: .7rem; color: var(--attention); }
 
+.rv-sr {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.rv-filterbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; justify-content: space-between; }
+.rv-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.rv-filters[hidden], .rv-people-pop[hidden], .rv-chips:empty { display: none; }
+.rv-select { width: auto; padding: .25rem .4rem; font-size: .78rem; }
+.rv-people { position: static; }
+.rv-people-pop {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: calc(100% + .25rem);
+  width: min(18rem, 80vw);
+  padding: .5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 6px 22px rgba(13, 22, 34, .18);
+}
+.rv-people-list { list-style: none; margin: .4rem 0 0; padding: 0; max-height: 14rem; overflow-y: auto; }
+.rv-side .rv-people-label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+  padding: .3rem .25rem;
+  font-family: var(--font-sans);
+  font-size: .84rem;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+  cursor: pointer;
+  border-radius: 6px;
+}
+.rv-people-label:hover { background: var(--accent-soft); }
+.rv-people-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rv-chips { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem; margin: .4rem 0 0; padding: 0; }
+.rv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .1rem .2rem .1rem .55rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: .78rem;
+  color: var(--ink);
+}
+.rv-chip.is-stale { border-style: dashed; opacity: .75; }
+.rv-chip-x {
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0 .3rem;
+}
+button.rv-who-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+button.rv-who-btn:hover, button.rv-who-btn[aria-pressed="true"] { color: var(--accent); }
+.rv-who.is-match { color: var(--accent); font-weight: 700; }
+.rv-replies li.is-match { border-left: 3px solid var(--accent); padding-left: .4rem; background: var(--accent-soft); }
+
 /* "A newer version was published" banner: an offer, never an automatic swap
    while somebody is mid-sentence (see `safeToSwap` in review.js). */
 .rv-live {
