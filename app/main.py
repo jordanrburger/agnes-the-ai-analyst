@@ -2666,6 +2666,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.head_as_get import HeadAsGetMiddleware
+
+    app.add_middleware(HeadAsGetMiddleware)
+
     @app.middleware("http")
     async def _admin_elevation(request, call_next):
         # Admin elevation consent gate (app/auth/elevation.py): stamp the
