@@ -35,10 +35,28 @@ def night_of_run(run: dict[str, Any], tz: ZoneInfo, offset_hours: int) -> date:
 
 
 def did_work(
-    run: dict[str, Any], jobs: Sequence[dict[str, Any]], gate_jobs: Sequence[str], job: str | None = None
+    run: dict[str, Any],
+    jobs: Sequence[dict[str, Any]],
+    gate_jobs: Sequence[str],
+    job: str | None = None,
+    step: str | None = None,
 ) -> bool:
-    if run.get("status") != "completed" or run.get("conclusion") != "success":
+    if run.get("status") != "completed":
         return False
-    if job is not None:
-        return any(item.get("name") == job and item.get("conclusion") == "success" for item in jobs)
-    return any(item.get("name") not in gate_jobs and item.get("conclusion") == "success" for item in jobs)
+    if job is None:
+        if step is not None:
+            raise ValueError("a step is matched only inside a named job")
+        if run.get("conclusion") != "success":
+            return False
+        return any(item.get("name") not in gate_jobs and item.get("conclusion") == "success" for item in jobs)
+    for item in jobs:
+        if item.get("name") != job:
+            continue
+        if step is None:
+            if item.get("conclusion") == "success":
+                return True
+        elif any(
+            entry.get("name") == step and entry.get("conclusion") == "success" for entry in item.get("steps") or []
+        ):
+            return True
+    return False

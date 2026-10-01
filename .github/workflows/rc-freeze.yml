@@ -37,6 +37,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      RC_WORK_JOB: Freeze tonight's candidate
+      RC_WORK_STEP: Start the fleet candidate cut
     outputs:
       run: ${{ steps.clock.outputs.run || steps.manual.outputs.run }}
       night: ${{ steps.clock.outputs.night || steps.manual.outputs.night }}
@@ -50,7 +53,9 @@ jobs:
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/rc/clock_gate.py --window "${RC_WINDOW}" --workflow rc-freeze.yml
+        run: >-
+          python3 scripts/rc/clock_gate.py --window "${RC_WINDOW}" --workflow rc-freeze.yml
+          --work-job "${RC_WORK_JOB}" --work-step "${RC_WORK_STEP}"
 
       - name: Take the night from the dispatch
         id: manual
@@ -115,7 +120,7 @@ jobs:
           retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: error
 
-      - name: Start the fleet candidate cut, last so nothing can fail after it
+      - name: Start the fleet candidate cut
         env:
           GH_TOKEN: ${{ secrets.RC_CHAIN_TO_FLEET }}
           CANDIDATE_NIGHT: ${{ steps.candidate.outputs.night }}
@@ -126,7 +131,10 @@ jobs:
           set -euo pipefail
           python3 scripts/rc/candidate.py check --night "${CANDIDATE_NIGHT}" --tag "${CANDIDATE_TAG}" \
             --digest "${CANDIDATE_DIGEST}" --commit "${CANDIDATE_COMMIT}"
-          gh workflow run "${RC_CUT_WORKFLOW}" --repo "${FLEET_REPO}" \
+          if ! gh workflow run "${RC_CUT_WORKFLOW}" --repo "${FLEET_REPO}" \
             -f night="${CANDIDATE_NIGHT}" -f candidate_tag="${CANDIDATE_TAG}" \
-            -f candidate_digest="${CANDIDATE_DIGEST}" -f candidate_commit="${CANDIDATE_COMMIT}"
+            -f candidate_digest="${CANDIDATE_DIGEST}" -f candidate_commit="${CANDIDATE_COMMIT}"; then
+            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: it has to exist on that repository's default branch and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}"
+            exit 1
+          fi
           echo "- started \`${RC_CUT_WORKFLOW}\` in \`${FLEET_REPO}\`" >> "${GITHUB_STEP_SUMMARY}"

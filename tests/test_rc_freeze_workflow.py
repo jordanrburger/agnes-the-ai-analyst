@@ -85,8 +85,25 @@ def test_the_gate_job_is_the_one_the_watchdog_skips_and_asks_about_this_workflow
     assert JOBS["gate"]["name"] in gate.GATE_JOBS
     clock = next(step for step in JOBS["gate"]["steps"] if step.get("id") == "clock")
     assert clock["if"] == "github.event_name == 'schedule'"
-    assert clock["run"] == f'python3 scripts/rc/clock_gate.py --window "${{RC_WINDOW}}" --workflow {WORKFLOW_FILE}'
+    assert clock["run"] == (
+        f'python3 scripts/rc/clock_gate.py --window "${{RC_WINDOW}}" --workflow {WORKFLOW_FILE} '
+        '--work-job "${RC_WORK_JOB}" --work-step "${RC_WORK_STEP}"'
+    )
     assert clock["env"] == {"GH_TOKEN": "${{ github.token }}"}
+
+
+def test_a_freeze_counts_as_done_once_it_started_the_fleet_cut():
+    env = JOBS["gate"]["env"]
+    assert env["RC_WORK_JOB"] == JOBS["freeze"]["name"]
+    assert env["RC_WORK_STEP"] == _freeze_steps()[-1]["name"]
+
+
+def test_a_failed_dispatch_names_the_fleet_workflow_and_fails():
+    script = _freeze_steps()[-1]["run"]
+    assert script.index('if ! gh workflow run "${RC_CUT_WORKFLOW}"') < script.index(
+        "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}"
+    )
+    assert "exit 1" in script.split("::error::could not start", 1)[1]
 
 
 def test_a_manual_run_names_its_night_and_checks_it():

@@ -81,3 +81,32 @@ def test_did_work_with_a_named_job_needs_that_job():
     jobs = [{"name": "Clock gate", "conclusion": "success"}, {"name": "Other", "conclusion": "success"}]
     assert nights.did_work(DONE, jobs, GATE, job="Semaphore") is False
     assert nights.did_work(DONE, [*jobs, {"name": "Semaphore", "conclusion": "success"}], GATE, job="Semaphore")
+
+
+def test_did_work_with_a_named_job_ignores_how_the_run_ended_but_needs_it_finished():
+    jobs = [{"name": "Promote", "conclusion": "success"}, {"name": "Announce", "conclusion": "failure"}]
+    failed = {"status": "completed", "conclusion": "failure"}
+    assert nights.did_work(failed, jobs, GATE, job="Promote") is True
+    assert nights.did_work({"status": "in_progress", "conclusion": None}, jobs, GATE, job="Promote") is False
+    assert nights.did_work(failed, jobs, GATE) is False
+
+
+@pytest.mark.parametrize(
+    ("steps", "worked"),
+    [
+        ([{"name": "Dispatch", "conclusion": "success"}, {"name": "Post", "conclusion": "failure"}], True),
+        ([{"name": "Dispatch", "conclusion": "failure"}], False),
+        ([{"name": "Other", "conclusion": "success"}], False),
+        ([], False),
+    ],
+)
+def test_did_work_with_a_named_step_needs_that_step_of_that_job(steps, worked):
+    failed = {"status": "completed", "conclusion": "failure"}
+    jobs = [{"name": "Freeze", "conclusion": "failure", "steps": steps}]
+    assert nights.did_work(failed, jobs, GATE, job="Freeze", step="Dispatch") is worked
+    assert nights.did_work(failed, jobs, GATE, job="Elsewhere", step="Dispatch") is False
+
+
+def test_did_work_refuses_a_step_without_its_job():
+    with pytest.raises(ValueError, match="named job"):
+        nights.did_work(DONE, [], GATE, step="Dispatch")

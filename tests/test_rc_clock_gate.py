@@ -21,19 +21,29 @@ WINDOW = gate.parse_window("00:30-02:59")
 WORKFLOW = "rc-freeze.yml"
 REPO = "keboola/agnes-the-ai-analyst"
 CURRENT = 500
+BRANCH = "main"
 
 
 def _at(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
-def _run(run_id: int, created: str, *, status="completed", conclusion="success", title="RC freeze (scheduled)"):
+def _run(
+    run_id: int,
+    created: str,
+    *,
+    status="completed",
+    conclusion="success",
+    title="RC freeze (scheduled)",
+    branch=BRANCH,
+):
     return {
         "id": run_id,
         "created_at": created,
         "status": status,
         "conclusion": conclusion,
         "display_title": title,
+        "head_branch": branch,
         "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
     }
 
@@ -63,8 +73,10 @@ class FakeGitHub:
         return self.jobs[int(path.split("/")[-2])]
 
 
-def _decide(github, now: str):
-    return gate.decide(github, repo=REPO, workflow=WORKFLOW, window=WINDOW, now=_at(now), current_run_id=CURRENT)
+def _decide(github, now: str, **work):
+    return gate.decide(
+        github, repo=REPO, workflow=WORKFLOW, window=WINDOW, now=_at(now), current_run_id=CURRENT, branch=BRANCH, **work
+    )
 
 
 @pytest.mark.parametrize("text", ["0:30-02:59", "24:00-01:00", "00:60-01:00", "00:30", "00:30-00:30", " 00:30-02:59"])
@@ -131,6 +143,92 @@ def test_runs_are_listed_from_the_start_of_the_night_before():
     assert path == f"/repos/{REPO}/actions/workflows/{WORKFLOW}/runs"
     nine_pm_prague_two_evenings_before = ">=2026-09-30T19:00:00Z"
     assert params["created"] == nine_pm_prague_two_evenings_before
+    assert params["branch"] == BRANCH
+
+
+def test_a_run_on_another_branch_does_not_stop_tonights_step():
+    feature = _run(10, "2026-10-01T20:00:05Z", title="RC freeze night=2026-10-02", branch="my-branch")
+    assert _decide(FakeGitHub([feature], {10: WORKED}), "2026-10-01T22:33:00+00:00").run is True
+    unfinished = _run(10, "2026-10-01T22:33:05Z", status="in_progress", conclusion=None, branch="my-branch")
+    assert _decide(FakeGitHub([unfinished]), "2026-10-01T22:53:00+00:00").run is True
+
+
+PROMOTE_JOB = "Promote"
+PROMOTED_THEN_ANNOUNCE_FAILED = [
+    {"name": "Clock gate", "conclusion": "success"},
+    {"name": "Read tonight's candidate", "conclusion": "success"},
+    {"name": PROMOTE_JOB, "conclusion": "success"},
+    {"name": "Announce and start fleet", "conclusion": "failure"},
+]
+
+
+def test_with_a_work_job_a_red_run_whose_job_succeeded_counts():
+    github = FakeGitHub([_run(10, "2026-10-02T04:07:05Z", conclusion="failure")], {10: PROMOTED_THEN_ANNOUNCE_FAILED})
+    decision = gate.decide(
+        github,
+        repo=REPO,
+        workflow="promote-daily.yml",
+        window=gate.parse_window("06:00-06:44"),
+        now=_at("2026-10-02T04:19:00+00:00"),
+        current_run_id=CURRENT,
+        branch=BRANCH,
+        work_job=PROMOTE_JOB,
+    )
+    assert decision.run is False
+    assert "already did the work for night 2026-10-02" in decision.reason
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        pytest.param(
+            [{"name": "Clock gate", "conclusion": "success"}, {"name": PROMOTE_JOB, "conclusion": "failure"}],
+            id="the work job failed",
+        ),
+        pytest.param(
+            [{"name": "Clock gate", "conclusion": "success"}, {"name": PROMOTE_JOB, "conclusion": "skipped"}],
+            id="the work job was skipped",
+        ),
+        pytest.param(
+            [{"name": "Clock gate", "conclusion": "success"}, {"name": "Other", "conclusion": "success"}],
+            id="another job succeeded",
+        ),
+    ],
+)
+def test_with_a_work_job_only_that_job_succeeding_counts(jobs):
+    github = FakeGitHub([_run(10, "2026-10-01T22:33:05Z", conclusion="failure")], {10: jobs})
+    assert _decide(github, "2026-10-01T22:53:00+00:00", work_job=PROMOTE_JOB).run is True
+
+
+FREEZE_JOB = "Freeze tonight's candidate"
+DISPATCH_STEP = "Start the fleet candidate cut"
+
+
+def _freeze_job(dispatch: str | None, job: str = "failure") -> list[dict]:
+    steps = [{"name": "Resolve the build behind the channel tag", "conclusion": "success"}]
+    if dispatch is not None:
+        steps.append({"name": DISPATCH_STEP, "conclusion": dispatch})
+    return [{"name": "Clock gate", "conclusion": "success"}, {"name": FREEZE_JOB, "conclusion": job, "steps": steps}]
+
+
+def test_with_a_work_step_a_run_that_dispatched_and_then_failed_counts():
+    github = FakeGitHub([_run(10, "2026-10-01T22:33:05Z", conclusion="failure")], {10: _freeze_job("success")})
+    decision = _decide(github, "2026-10-01T22:53:00+00:00", work_job=FREEZE_JOB, work_step=DISPATCH_STEP)
+    assert decision.run is False
+    assert "already did the work" in decision.reason
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        pytest.param(_freeze_job("failure"), id="the dispatch failed"),
+        pytest.param(_freeze_job("skipped"), id="the dispatch was skipped"),
+        pytest.param(_freeze_job(None), id="the job never reached the dispatch"),
+    ],
+)
+def test_with_a_work_step_a_run_that_did_not_dispatch_does_not_count(jobs):
+    github = FakeGitHub([_run(10, "2026-10-01T22:33:05Z", conclusion="failure")], {10: jobs})
+    assert _decide(github, "2026-10-01T22:53:00+00:00", work_job=FREEZE_JOB, work_step=DISPATCH_STEP).run is True
 
 
 def test_dst_fall_back_night_runs_once_across_both_02_hours():
@@ -211,6 +309,7 @@ def _env(tmp_path: Path) -> dict[str, str]:
         "GH_TOKEN": "t0ken-value",
         "GITHUB_API_URL": "https://api.github.com",
         "GITHUB_REPOSITORY": REPO,
+        "GITHUB_REF_NAME": BRANCH,
         "GITHUB_RUN_ID": str(CURRENT),
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
@@ -332,7 +431,7 @@ def test_cli_pages_through_every_run(tmp_path, monkeypatch):
     assert sum("/runs?" in url for url in seen) == 2
 
 
-@pytest.mark.parametrize("missing", ["GH_TOKEN", "GITHUB_OUTPUT", "GITHUB_RUN_ID"])
+@pytest.mark.parametrize("missing", ["GH_TOKEN", "GITHUB_OUTPUT", "GITHUB_RUN_ID", "GITHUB_REF_NAME"])
 def test_cli_fails_fast_without_its_environment(tmp_path, capsys, missing):
     env = _env(tmp_path)
     del env[missing]
@@ -351,8 +450,27 @@ def test_cli_fails_fast_without_its_environment(tmp_path, capsys, missing):
         ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "yesterday"],
         ["--window", "0030-0259", "--workflow", WORKFLOW],
         ["--window", "00:30-02:59", "--workflow", "../other.yml"],
+        pytest.param(
+            ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--work-step", DISPATCH_STEP],
+            id="--work-step without --work-job",
+        ),
+        pytest.param(["--window", "00:30-02:59", "--workflow", WORKFLOW, "--work-job", " "], id="blank --work-job"),
     ],
 )
 def test_cli_refuses_bad_arguments(tmp_path, args):
     assert gate.main(args, _env(tmp_path)) == gate.EXIT_ERROR
     assert _read(tmp_path / "output") == ""
+
+
+def test_cli_passes_the_work_job_and_step_to_the_gate(tmp_path, monkeypatch):
+    def answers(path, query):
+        if path.endswith("/runs"):
+            assert query["branch"] == [BRANCH]
+            return {"workflow_runs": [_run(10, "2026-10-01T22:33:05Z", conclusion="failure")]}
+        return {"jobs": _freeze_job("success")}
+
+    _serve(monkeypatch, answers)
+    args = ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:53:00Z"]
+    code = gate.main([*args, "--work-job", FREEZE_JOB, "--work-step", DISPATCH_STEP], _env(tmp_path))
+    assert code == 0
+    assert _read(tmp_path / "output") == "night=2026-10-02\nrun=false\n"
