@@ -36007,7 +36007,7 @@
     },
     "/api/admin/artifacts/store-credentials": {
       "delete": {
-        "description": "Drop both vault rows. The store falls back to the legacy environment\nsource, or to the S3 client's own credential chain.",
+        "description": "Drop both vault rows in one transaction. The store falls back to the\nlegacy environment source, or to the S3 client's own credential chain.",
         "operationId": "clear_store_credentials_api_admin_artifacts_store_credentials_delete",
         "parameters": [
           {
@@ -36108,7 +36108,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the artifact object store's key pair in the vault.\nWrite-only: both values are required, never echoed back and never\naudited. The vault pair wins over the legacy environment source and the\nnext store call uses it, with no restart.",
+        "description": "Store (or rotate) the artifact object store's key pair in the vault, both\nrows in one transaction. Write-only: both values are required, never\nechoed back and never audited. The vault pair wins over the legacy\nenvironment source and the next store call uses it, with no restart. A\nfailed write leaves the previous pair untouched and answers 500\n`store_credentials_write_failed`.",
         "operationId": "set_store_credentials_api_admin_artifacts_store_credentials_put",
         "parameters": [
           {

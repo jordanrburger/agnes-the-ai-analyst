@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -8,14 +10,30 @@ from app.instance_config import (
     ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME,
     ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME,
     artifacts_object_store_credential_source,
+    reset_artifacts_object_store_credentials_cache,
 )
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.repositories import system_secrets_repo
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/admin/artifacts/store-credentials", tags=["artifacts"])
 
 _RESOURCE = "artifacts/object_store_credentials"
+_PAIR = (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
+
+
+def _write_failed(exc: Exception) -> HTTPException:
+    logger.warning("artifacts store credentials: vault write failed (%s)", type(exc).__name__)
+    return HTTPException(status_code=500, detail={"error": "store_credentials_write_failed"})
+
+
+def _credentials_changed() -> None:
+    from src.artifacts.store import reset_artifacts_object_store_cache
+
+    reset_artifacts_object_store_credentials_cache()
+    reset_artifacts_object_store_cache()
 
 
 class StoreCredentialsBody(BaseModel):
@@ -57,32 +75,49 @@ async def get_store_credentials(user: dict = Depends(require_admin)) -> StoreCre
 async def set_store_credentials(
     body: StoreCredentialsBody, user: dict = Depends(require_admin)
 ) -> StoreCredentialsStatus:
-    """Store (or rotate) the artifact object store's key pair in the vault.
-    Write-only: both values are required, never echoed back and never
-    audited. The vault pair wins over the legacy environment source and the
-    next store call uses it, with no restart."""
+    """Store (or rotate) the artifact object store's key pair in the vault, both
+    rows in one transaction. Write-only: both values are required, never
+    echoed back and never audited. The vault pair wins over the legacy
+    environment source and the next store call uses it, with no restart. A
+    failed write leaves the previous pair untouched and answers 500
+    `store_credentials_write_failed`."""
     access_key = body.access_key.strip()
     secret_key = body.secret_key.strip()
     if not access_key or not secret_key:
         raise HTTPException(status_code=400, detail="access_key and secret_key are both required")
-    repo = system_secrets_repo()
     try:
-        repo.upsert(ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, access_key)
-        repo.upsert(ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME, secret_key)
+        existed = system_secrets_repo().upsert_many(
+            {ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: access_key, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: secret_key}
+        )
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
-    log_safe(user_id=user["id"], action="artifact.store_credentials.set", resource=_RESOURCE, params={})
+    except Exception as exc:
+        raise _write_failed(exc) from exc
+    _credentials_changed()
+    log_safe(
+        user_id=user["id"],
+        action="artifact.store_credentials.set",
+        resource=_RESOURCE,
+        params={"rotated": bool(existed)},
+    )
     return _status()
 
 
 @router.delete("", status_code=204)
 async def clear_store_credentials(user: dict = Depends(require_admin)) -> None:
-    """Drop both vault rows. The store falls back to the legacy environment
-    source, or to the S3 client's own credential chain."""
-    repo = system_secrets_repo()
-    repo.delete(ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME)
-    repo.delete(ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
-    log_safe(user_id=user["id"], action="artifact.store_credentials.clear", resource=_RESOURCE, params={})
+    """Drop both vault rows in one transaction. The store falls back to the
+    legacy environment source, or to the S3 client's own credential chain."""
+    try:
+        existed = system_secrets_repo().delete_many(list(_PAIR))
+    except Exception as exc:
+        raise _write_failed(exc) from exc
+    _credentials_changed()
+    log_safe(
+        user_id=user["id"],
+        action="artifact.store_credentials.clear",
+        resource=_RESOURCE,
+        params={"existed": bool(existed)},
+    )

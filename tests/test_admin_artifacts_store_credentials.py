@@ -104,6 +104,66 @@ def test_audit_rows_never_carry_a_value(seeded_app):
         assert _ACCESS not in str(rows[0]) and _SECRET not in str(rows[0])
 
 
+class _FailingSecrets:
+    def __init__(self, real):
+        self._real = real
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def upsert_many(self, values):
+        raise RuntimeError("database went away")
+
+    def delete_many(self, names):
+        raise RuntimeError("database went away")
+
+
+def test_a_failed_write_answers_500_and_leaves_the_previous_pair(seeded_app, monkeypatch):
+    import app.api.artifacts_store_credentials_admin as endpoint
+    from src.repositories import system_secrets_repo
+
+    c, h = seeded_app["client"], _auth(seeded_app["admin_token"])
+    assert c.put(_PATH, headers=h, json={"access_key": _ACCESS, "secret_key": _SECRET}).status_code == 200
+    real = system_secrets_repo()
+    monkeypatch.setattr(endpoint, "system_secrets_repo", lambda: _FailingSecrets(real))
+    r = c.put(_PATH, headers=h, json={"access_key": "new-access", "secret_key": "new-secret"})
+    assert r.status_code == 500
+    assert r.json()["detail"] == {"error": "store_credentials_write_failed"}
+    assert "new-secret" not in r.text
+    assert c.delete(_PATH, headers=h).status_code == 500
+    assert (real.get(ic.ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME), real.get(ic.ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)) == (
+        _ACCESS,
+        _SECRET,
+    )
+
+
+def test_audit_records_rotation_and_whether_a_clear_removed_anything(seeded_app):
+    from src.repositories import audit_repo
+
+    c, h = seeded_app["client"], _auth(seeded_app["admin_token"])
+    c.put(_PATH, headers=h, json={"access_key": _ACCESS, "secret_key": _SECRET})
+    c.put(_PATH, headers=h, json={"access_key": "rotated-access", "secret_key": "rotated-secret"})
+    c.delete(_PATH, headers=h)
+    c.delete(_PATH, headers=h)
+    sets, _ = audit_repo().query(action="artifact.store_credentials.set", limit=20)
+    clears, _ = audit_repo().query(action="artifact.store_credentials.clear", limit=20)
+    assert sorted(str(r).count("'rotated': True") + str(r).count('"rotated": true') for r in sets) == [0, 1]
+    assert sorted(str(r).count("'existed': True") + str(r).count('"existed": true') for r in clears) == [0, 1]
+
+
+@pytest.mark.parametrize(("backend", "source"), [("gcs", "adc"), ("local", "none"), ("nope", "not_configured")])
+def test_status_source_follows_the_active_backend(seeded_app, monkeypatch, backend, source):
+    from src.artifacts import store
+
+    def unresolvable():
+        raise store.ArtifactsStoreUnavailable("not configured in this test")
+
+    monkeypatch.setattr(ic, "artifacts_object_store_backend", lambda: backend)
+    monkeypatch.setattr(store, "resolve_store", unresolvable)
+    r = seeded_app["client"].get(_PATH, headers=_auth(seeded_app["admin_token"]))
+    assert r.json()["source"] == source
+
+
 def _yaml(values: dict):
     def _get_value(*keys, default=None):
         node = values

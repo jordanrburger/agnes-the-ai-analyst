@@ -2529,17 +2529,19 @@ export interface paths {
         get: operations["get_store_credentials_api_admin_artifacts_store_credentials_get"];
         /**
          * Set Store Credentials
-         * @description Store (or rotate) the artifact object store's key pair in the vault.
-         *     Write-only: both values are required, never echoed back and never
-         *     audited. The vault pair wins over the legacy environment source and the
-         *     next store call uses it, with no restart.
+         * @description Store (or rotate) the artifact object store's key pair in the vault, both
+         *     rows in one transaction. Write-only: both values are required, never
+         *     echoed back and never audited. The vault pair wins over the legacy
+         *     environment source and the next store call uses it, with no restart. A
+         *     failed write leaves the previous pair untouched and answers 500
+         *     `store_credentials_write_failed`.
          */
         put: operations["set_store_credentials_api_admin_artifacts_store_credentials_put"];
         post?: never;
         /**
          * Clear Store Credentials
-         * @description Drop both vault rows. The store falls back to the legacy environment
-         *     source, or to the S3 client's own credential chain.
+         * @description Drop both vault rows in one transaction. The store falls back to the
+         *     legacy environment source, or to the S3 client's own credential chain.
          */
         delete: operations["clear_store_credentials_api_admin_artifacts_store_credentials_delete"];
         options?: never;
