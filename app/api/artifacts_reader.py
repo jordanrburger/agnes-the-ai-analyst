@@ -823,9 +823,20 @@ def _author_label(row: dict, names: dict[str, str]) -> str:
     return "former guest"
 
 
-def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str | None = None) -> list[dict]:
+def _thread_payload(
+    threads: list[dict],
+    names: dict[str, str],
+    viewer_id: str | None = None,
+    artifact_id: str = "",
+) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
-    ``mine`` says which ones the caller wrote."""
+    ``mine`` says which ones the caller wrote and ``author_key`` is a
+    per-artifact pseudonym that groups one person's comments."""
+    from src.artifacts.secrets import comment_author_key
+
+    def key_of(row: dict) -> str | None:
+        return comment_author_key(artifact_id, row.get("author_user_id"))
+
     out = []
     for thread in threads:
         out.append(
@@ -841,6 +852,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
+                "author_key": key_of(thread),
                 "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
@@ -849,6 +861,8 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
+                        "author_key": key_of(reply),
+                        "mine": bool(viewer_id) and reply.get("author_user_id") == viewer_id,
                         "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
@@ -2396,11 +2410,13 @@ def live(ctx: ReaderContext = _META) -> Response:
     from src.repositories import artifacts_repo
 
     versions = artifacts_repo().list_versions(ctx.artifact_id)
+    visible = _visible_threads(ctx)
     payload = {
         "head_version": ctx.artifact.get("head_version"),
         "updated_at": str(ctx.artifact.get("updated_at") or ""),
         "versions_count": len(versions),
-        "comment_threads": len(_visible_threads(ctx)),
+        "comment_threads": len(visible),
+        "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
         "status": ctx.artifact["status"],
     }
     response = JSONResponse(payload)
@@ -2598,7 +2614,9 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id")),
+            "threads": _thread_payload(
+                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id
+            ),
         }
     )
     apply_chrome_headers(response)

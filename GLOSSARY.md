@@ -233,6 +233,10 @@ _Avoid_: Resolution, verdict, ruling, version note (a note describes a version; 
 What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
 _Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
 
+**People filter**:
+The control on an Artifact's review page that narrows the comment threads to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
+_Avoid_: Author filter (a person who only replied also matches), user filter
+
 **Mention**:
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping

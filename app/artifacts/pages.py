@@ -1267,9 +1267,33 @@ older version may no longer match this text.</p>
 </div>
 <div class="rv-threadsec">
 <h2>threads</h2>
-<div class="rv-thread-top"><span class="rv-when" id="rv-count"></span></div>
+<div class="rv-filterbar">
+<span class="rv-when" id="rv-count"></span>
+<div class="rv-filters" id="rv-filters" hidden>
+<label class="rv-sr" for="rv-status-filter">Filter by status</label>
+<select class="rv-field rv-select" id="rv-status-filter">
+<option value="all">All statuses</option>
+<option value="open">Open</option>
+<option value="addressed">Addressed</option>
+<option value="dismissed">Dismissed</option>
+</select>
+<div class="rv-people" id="rv-people">
+<button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
+  aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>
+<div class="rv-people-pop" id="rv-people-pop" role="group" aria-label="Filter by person" hidden>
+<label class="rv-sr" for="rv-people-search">Search people</label>
+<input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
+  placeholder="Search people">
+<ul class="rv-people-list" id="rv-people-list"></ul>
+</div>
+</div>
+<button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
+</div>
+</div>
+<ul class="rv-chips" id="rv-chips" aria-label="Active people filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
+<p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>
 <ul class="rv-threads" id="rv-threads"></ul>
 </div>
 </aside>

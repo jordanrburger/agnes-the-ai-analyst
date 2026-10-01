@@ -107,6 +107,15 @@ appears right below the box you wrote it in.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
+When a thread list has comments from at least two people, the review page
+offers a **People** filter. Pick one or more people to see only the threads
+they wrote or replied to (a mention does not count), search the list by name,
+or choose **Me** for your own threads. You can combine it with the status
+filter. Clicking an author's name in a thread or reply filters to that person
+too. The threads that match stay whole, with the matching replies marked, and
+the highlights in the document follow the filter. Remove a person with the
+chip above the list, or use **Clear filters**.
+
 On a phone the document fills the screen with a bar at the bottom. Tap the
 thread count to read the comments full screen, and **Add comment** to write
 one on the whole document. Select text in the document and the action becomes

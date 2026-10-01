@@ -43,6 +43,8 @@ global.document = {
   currentScript: script,
   getElementById: (id) => { if (!nodes[id]) { const n = new El('div'); n.id = id; } return nodes[id]; },
   createElement: (t) => new El(t),
+  listeners: {},
+  addEventListener(n, f) { (this.listeners[n] ||= []).push(f); },
 };
 const frame = document.getElementById('rv-frame');
 const revealed = [];

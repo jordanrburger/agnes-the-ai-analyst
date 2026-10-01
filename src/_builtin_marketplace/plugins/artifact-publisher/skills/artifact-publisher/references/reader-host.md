@@ -25,7 +25,7 @@ especially one you cannot reach through the management API (see below).
 | `GET /p/{share_id}/export/markdown` | The head as Markdown (`?v=N` for another version) — see below |
 | `GET /p/{share_id}/source` | The retained source: the author's Markdown, or, for HTML published without `markdown_source`, the HTML as escaped plain text |
 | `GET /p/{share_id}/meta` | JSON: `title`, `status`, `visibility`, `head_version`, `head_mode`, `design_system`, `protected`, `expires_at`, `presentation`, `your_level`, `your_role` — readable even while password-locked |
-| `GET /p/{share_id}/live` | JSON change pointer (`head_version`, `updated_at`, `versions_count`, `comment_threads`, `status`) for cheap polling |
+| `GET /p/{share_id}/live` | JSON change pointer (`head_version`, `updated_at`, `versions_count`, `comment_threads`, `comment_replies`, `status`) for cheap polling |
 | `GET /p/{share_id}/versions` | Version history JSON (`?format=html` for a picker page) |
 | `GET /p/{share_id}/diff/{a}..{b}` | Diff of two versions (`?format=unified\|json\|html\|visual`; `visual` is a side-by-side page for a person) |
 | `GET /p/{share_id}/comments` | The comment threads you may see, plus `may_comment` |

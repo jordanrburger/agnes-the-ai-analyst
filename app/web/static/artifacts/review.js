@@ -61,6 +61,14 @@
   var busy = {};
   var failures = {};
   var composerSend = null;
+  var peopleFilter = [];
+  var peopleNames = {};
+  var statusFilter = "all";
+  var peopleSearch = "";
+  var peopleOpen = false;
+  var pendingFocusKey = null;
+  var lastInsidePeopleClick = null;
+  var pinnedOnOpen = [];
   var MENTION_DEBOUNCE_MS = 200;
   var MOBILE_QUERY = "(max-width: 55rem)";
   var VIEW_LABELS = {
@@ -395,13 +403,210 @@
 
   /* ------------------------------------------------------------ render */
 
+  function fold(text) {
+    return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function personKey(row) {
+    if (row && row.author_key) { return "k:" + row.author_key; }
+    return "n:" + who(row);
+  }
+
+  function threadKeys(thread) {
+    var keys = {};
+    keys[personKey(thread)] = true;
+    (thread.replies || []).forEach(function (reply) { keys[personKey(reply)] = true; });
+    return keys;
+  }
+
+  function participants() {
+    var map = {};
+    threads.forEach(function (thread) {
+      var seen = {};
+      [thread].concat(thread.replies || []).forEach(function (row) {
+        var key = personKey(row);
+        var entry = map[key] || (map[key] = { key: key, name: who(row), count: 0, mine: false });
+        if (row.mine) { entry.mine = true; }
+        if (!seen[key]) { seen[key] = true; entry.count += 1; }
+      });
+    });
+    return Object.keys(map).map(function (key) { return map[key]; });
+  }
+
+  function threadVisible(thread) {
+    if (statusFilter !== "all" && (thread.status || "open") !== statusFilter) { return false; }
+    if (!peopleFilter.length) { return true; }
+    var keys = threadKeys(thread);
+    return peopleFilter.some(function (key) { return keys[key]; });
+  }
+
+  function visibleThreads() { return threads.filter(threadVisible); }
+
+  function filtersActive() { return statusFilter !== "all" || peopleFilter.length > 0; }
+
+  function applyFilters() {
+    renderThreads();
+    sendAnchors();
+  }
+
+  function togglePerson(key) {
+    var at = peopleFilter.indexOf(key);
+    if (at === -1) { peopleFilter = peopleFilter.concat([key]); } else {
+      peopleFilter = peopleFilter.filter(function (other) { return other !== key; });
+    }
+    pendingFocusKey = key;
+    applyFilters();
+  }
+
+  function onlyPerson(key) {
+    peopleFilter = peopleFilter.length === 1 && peopleFilter[0] === key ? [] : [key];
+    applyFilters();
+  }
+
+  function toggleMe(myKeys) {
+    var all = myKeys.every(function (key) { return peopleFilter.indexOf(key) !== -1; });
+    peopleFilter = peopleFilter.filter(function (key) { return myKeys.indexOf(key) === -1; });
+    if (!all) { peopleFilter = peopleFilter.concat(myKeys); }
+    pendingFocusKey = "me";
+    applyFilters();
+  }
+
+  function clearFilters() {
+    peopleFilter = [];
+    statusFilter = "all";
+    peopleSearch = "";
+    $("rv-status-filter").value = "all";
+    $("rv-people-search").value = "";
+    applyFilters();
+  }
+
+  function openPeople() {
+    peopleOpen = true;
+    pinnedOnOpen = peopleFilter.slice();
+    $("rv-people-btn").setAttribute("aria-expanded", "true");
+    renderPeople();
+    $("rv-people-search").focus();
+  }
+
+  function closePeople(refocus) {
+    peopleOpen = false;
+    $("rv-people-btn").setAttribute("aria-expanded", "false");
+    show($("rv-people-pop"), false);
+    if (refocus) { $("rv-people-btn").focus(); }
+  }
+
+  function peopleRow(key, name, count, checked, onChange) {
+    var item = el("li", "rv-people-row");
+    var label = el("label", "rv-people-label");
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = checked;
+    box.setAttribute("data-key", key);
+    box.addEventListener("change", onChange);
+    label.appendChild(box);
+    label.appendChild(el("span", "rv-people-name", name));
+    label.appendChild(el("span", "rv-when", count));
+    item.appendChild(label);
+    return { item: item, box: box };
+  }
+
+  function renderPeople() {
+    var all = participants();
+    all.forEach(function (person) { peopleNames[person.key] = person.name; });
+    var shown = all.length >= 2 || peopleFilter.length > 0;
+    show($("rv-people-btn"), shown);
+    if (!shown && peopleOpen) { closePeople(false); }
+    show($("rv-people-pop"), shown && peopleOpen);
+    if (!peopleOpen) { return; }
+
+    var list = $("rv-people-list");
+    var focused = document.activeElement;
+    var keepKey = focused && list.contains(focused) ? focused.getAttribute("data-key") : null;
+    list.textContent = "";
+    var focusTarget = null;
+    var wantKey = pendingFocusKey || keepKey;
+    var query = fold(peopleSearch);
+    var mine = all.filter(function (person) { return person.mine; });
+    if (mine.length && !query) {
+      var myKeys = mine.map(function (person) { return person.key; });
+      var myCount = threads.filter(function (thread) {
+        var keys = threadKeys(thread);
+        return myKeys.some(function (key) { return keys[key]; });
+      }).length;
+      var meRow = peopleRow("me", "Me", myCount, myKeys.every(function (key) {
+        return peopleFilter.indexOf(key) !== -1;
+      }), function () { toggleMe(myKeys); });
+      list.appendChild(meRow.item);
+      if (wantKey === "me") { focusTarget = meRow.box; }
+    }
+    all.filter(function (person) {
+      return !query || fold(person.name).indexOf(query) !== -1;
+    }).sort(function (a, b) {
+      var sa = pinnedOnOpen.indexOf(a.key) !== -1 ? 0 : 1;
+      var sb = pinnedOnOpen.indexOf(b.key) !== -1 ? 0 : 1;
+      return sa - sb || a.name.localeCompare(b.name);
+    }).forEach(function (person) {
+      var row = peopleRow(person.key, person.name, person.count, peopleFilter.indexOf(person.key) !== -1,
+        function () { togglePerson(person.key); });
+      list.appendChild(row.item);
+      if (wantKey === person.key) { focusTarget = row.box; }
+    });
+    if (focusTarget) { focusTarget.focus(); }
+    pendingFocusKey = null;
+  }
+
+  function renderChips() {
+    var list = $("rv-chips");
+    list.textContent = "";
+    var present = {};
+    participants().forEach(function (person) { present[person.key] = true; });
+    peopleFilter.forEach(function (key) {
+      var name = peopleNames[key] || "unknown";
+      var chip = el("li", "rv-chip" + (present[key] ? "" : " is-stale"));
+      chip.appendChild(el("span", null, name));
+      var remove = el("button", "rv-chip-x", "\u00d7");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Remove filter: " + name);
+      remove.addEventListener("click", function () {
+        peopleFilter = peopleFilter.filter(function (other) { return other !== key; });
+        applyFilters();
+      });
+      chip.appendChild(remove);
+      list.appendChild(chip);
+    });
+  }
+
+  function whoNode(row) {
+    var key = personKey(row);
+    var selected = peopleFilter.indexOf(key) !== -1;
+    var only = peopleFilter.length === 1 && selected;
+    var node = el("button", "rv-who rv-who-btn" + (selected ? " is-match" : ""), who(row));
+    node.type = "button";
+    node.setAttribute("aria-pressed", only ? "true" : "false");
+    node.setAttribute("title", only ? "Show all comments" : "Show only comments by " + who(row));
+    node.addEventListener("click", function (event) {
+      event.stopPropagation();
+      onlyPerson(key);
+    });
+    return node;
+  }
+
   function renderThreads() {
     var list = $("rv-threads");
     if (!list) { return; }
     list.textContent = "";
-    $("rv-count").textContent = threads.length + (threads.length === 1 ? " thread" : " threads");
+    var shown = visibleThreads();
+    var noun = threads.length === 1 ? " thread" : " threads";
+    $("rv-count").textContent = filtersActive()
+      ? shown.length + " of " + threads.length + " threads"
+      : threads.length + noun;
     show($("rv-empty"), threads.length === 0);
-    threads.slice().reverse().forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    show($("rv-nomatch"), threads.length > 0 && shown.length === 0);
+    show($("rv-filters"), threads.length > 0 || filtersActive());
+    show($("rv-clear-filters"), filtersActive());
+    shown.slice().reverse().forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    renderPeople();
+    renderChips();
     show($("rv-closed"), !canComment);
     updateBar();
   }
@@ -498,7 +703,7 @@
     if (activeId === thread.id) { item.classList.add("is-active"); }
 
     var top = el("div", "rv-thread-top");
-    top.appendChild(el("span", "rv-who", who(thread)));
+    top.appendChild(whoNode(thread));
     top.appendChild(el("span", "rv-when", when(thread.created_at)));
     if (thread.version_number !== headVersion) {
       top.appendChild(badge("v" + thread.version_number));
@@ -527,8 +732,12 @@
         row.id = "rv-reply-" + reply.id;
         if (targetReplyId === reply.id) { row.classList.add("is-target"); }
         var head = el("div", "rv-thread-top");
-        head.appendChild(el("span", "rv-who", who(reply)));
+        head.appendChild(whoNode(reply));
         head.appendChild(el("span", "rv-when", when(reply.created_at)));
+        if (peopleFilter.indexOf(personKey(reply)) !== -1) {
+          row.classList.add("is-match");
+          head.appendChild(badge("matches filter", "live"));
+        }
         head.appendChild(copyButton(function () { return replyLink(reply.id); }));
         row.appendChild(head);
         row.appendChild(markdownBody(reply.body));
@@ -845,7 +1054,7 @@
     var frame = $("rv-frame");
     if (!frame || !frame.contentWindow) { return; }
     /* Only passage comments have a quote to highlight. */
-    var list = threads.filter(function (thread) { return thread.kind !== "document"; }).map(function (thread) {
+    var list = visibleThreads().filter(function (thread) { return thread.kind !== "document"; }).map(function (thread) {
       var selector = thread.selector || {};
       return {
         tid: thread.id,
@@ -897,7 +1106,9 @@
 
   function pollLive() {
     call("/live").then(function (data) {
-      var next = data ? String(data.head_version) + "/" + String(data.comment_threads) : "";
+      var next = data
+        ? String(data.head_version) + "/" + String(data.comment_threads) + "/" + String(data.comment_replies)
+        : "";
       if (liveSnapshot === null) { liveSnapshot = next; return; }
       if (next === liveSnapshot) { return; }
       if (selectionWithin($("rv-threads"))) { return; }
@@ -993,6 +1204,30 @@
   }
   setMView("reading");
   $("rv-live-go").addEventListener("click", reloadFrame);
+  $("rv-status-filter").addEventListener("change", function () {
+    statusFilter = $("rv-status-filter").value || "all";
+    applyFilters();
+  });
+  $("rv-clear-filters").addEventListener("click", clearFilters);
+  $("rv-people-btn").addEventListener("click", function () {
+    if (peopleOpen) { closePeople(true); } else { openPeople(); }
+  });
+  $("rv-people-search").addEventListener("input", function () {
+    peopleSearch = $("rv-people-search").value;
+    renderPeople();
+  });
+  $("rv-people").addEventListener("click", function (event) { lastInsidePeopleClick = event; });
+  $("rv-people").addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && peopleOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePeople(true);
+    }
+  });
+  document.addEventListener("click", function (event) {
+    if (!peopleOpen || event === lastInsidePeopleClick) { return; }
+    closePeople(false);
+  });
 
   /* ------------------------------------------------------------ start */
 
