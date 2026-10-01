@@ -992,10 +992,26 @@ def test_review_js_validates_messages_and_checks_the_source_window():
     assert "event.origin" not in js
 
 
-def test_review_js_never_renders_a_message_as_html():
+def test_review_js_renders_html_only_through_the_shared_sanitizer():
     js = _code(STATIC / "review.js")
-    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+    for forbidden in ("outerHTML", "insertAdjacentHTML", "document.write", "marked.parse"):
         assert forbidden not in js, f"review.js must not use {forbidden}"
+    sinks = re.findall(r"innerHTML\s*=\s*([^;]*)", js)
+    assert sinks, "comment bodies are expected to render as sanitized Markdown"
+    for sink in sinks:
+        assert sink.startswith("window.AgnesMarkdown.render("), f"unsanitized innerHTML sink: {sink}"
+
+
+def test_review_page_loads_the_markdown_sanitizer_before_review_js():
+    from app.api.artifacts_reader import _STATIC_FILES
+
+    assert _STATIC_FILES["marked.min.js"][0] == "vendor/marked.min.js"
+    assert _STATIC_FILES["markdown-safe.js"][0] == "js/components/markdown_safe.js"
+    body = pages.review_page(SHARE, "T", version=3, comments_open=True, signed_in=True, base_url=BASE_URL)
+    marked = body.index('src="/_static/marked.min.js"')
+    sanitizer = body.index('src="/_static/markdown-safe.js"')
+    review = body.index('src="/_static/review.js"')
+    assert marked < sanitizer < review
 
 
 def test_review_js_carries_no_guest_credential():

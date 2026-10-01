@@ -75,6 +75,21 @@
     return node;
   }
 
+  function openLinksOutside(fragment) {
+    fragment.querySelectorAll("a[href]").forEach(function (link) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    });
+  }
+
+  function markdownBody(text) {
+    var source = text || "";
+    if (!window.AgnesMarkdown) { return el("p", "rv-text", source); }
+    var node = el("div", "rv-text rv-md");
+    node.innerHTML = window.AgnesMarkdown.render(source, openLinksOutside, { breaks: true });
+    return node;
+  }
+
   function badge(text, kind) {
     return el("span", "badge" + (kind ? " badge--" + kind : ""), text);
   }
@@ -405,9 +420,7 @@
       }
     }
     if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
-    /* textContent, never innerHTML: a comment body is Markdown authored by
-       somebody else and this is the trusted document. */
-    item.appendChild(el("p", "rv-text", thread.body || ""));
+    item.appendChild(markdownBody(thread.body));
 
     var replies = thread.replies || [];
     if (replies.length) {
@@ -421,7 +434,7 @@
         head.appendChild(el("span", "rv-when", when(reply.created_at)));
         head.appendChild(copyButton(function () { return replyLink(reply.id); }));
         row.appendChild(head);
-        row.appendChild(el("p", "rv-text", reply.body || ""));
+        row.appendChild(markdownBody(reply.body));
         replyList.appendChild(row);
       });
       item.appendChild(replyList);
