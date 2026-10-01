@@ -29,6 +29,13 @@ SCRUBBED_ENV = (
     "AGNES_ADMIN_TOKEN",
     "AGNES_RC_TOKEN",
 )
+SIGN_IN_SCRIPT = (
+    "import sys\n"
+    "from cli.main import main\n"
+    "token = sys.stdin.readline().strip()\n"
+    "sys.argv = ['agnes', 'auth', 'import-token', '--token', token, *sys.argv[1:]]\n"
+    "main()\n"
+)
 ERROR_CODE_RX = re.compile(r"Error: ([a-z_]+) \(HTTP (\d+)\)")
 ESTIMATE_ROWS_RX = re.compile(r"estimated_result_rows:\s+(\S+)")
 ESTIMATE_BYTES_RX = re.compile(r"estimated_result_bytes:\s+(\S+)")
@@ -74,10 +81,14 @@ class AgnesCli:
         self.env = env
 
     def run(self, *args: str, cwd: Path | None = None) -> CliResult:
+        return self._execute(["-m", "cli.main", *args], cwd=cwd)
+
+    def _execute(self, argv: list[str], *, cwd: Path | None = None, stdin: str | None = None) -> CliResult:
         completed = subprocess.run(
-            [sys.executable, "-m", "cli.main", *args],
+            [sys.executable, *argv],
             cwd=cwd or self.cwd,
             env=self.env,
+            input=stdin,
             capture_output=True,
             text=True,
             timeout=self.timeout_s,
@@ -86,7 +97,9 @@ class AgnesCli:
         return CliResult(completed.returncode, completed.stdout, completed.stderr)
 
     def sign_in(self, token: str) -> None:
-        result = self.run("auth", "import-token", "--token", token, "--server", self.base_url)
+        # import-token takes the token only as --token; it goes in through stdin so it never shows in the
+        # process list. Rebinding sys.argv inside the interpreter does not change the OS command line.
+        result = self._execute(["-c", SIGN_IN_SCRIPT, "--server", self.base_url], stdin=token + "\n")
         assert result.code == 0, f"CLI: auth import-token must succeed; {result.summary()}"
 
     def token_file(self, token: str) -> Path:
