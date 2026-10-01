@@ -92,6 +92,7 @@ from app.chat.kai_engine_files import (
     open_engine_download,
 )
 from app.chat.sandbox_uploads import visible_upload_names
+from app.chat.types import validate_chat_session_id
 from app.chat.workdir import (
     UPLOADS_DIRNAME,
     WORKSPACE_LINK_ENTRIES,
@@ -636,6 +637,10 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(status_code=403, detail="co_session cannot browse session files")
+    try:
+        validate_chat_session_id(chat_id)
+    except ValueError:
+        raise HTTPException(status_code=404) from None
 
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:

@@ -1081,3 +1081,23 @@ def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
     assert client.get(f"/api/chat/sessions/{bad}/files").status_code == 404
     r = client.get(f"/api/chat/sessions/{bad}/files/download", params={"path": "outputs/report.txt"})
     assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["files", "files/download?path=outputs/report.txt", "files/preview?path=outputs/report.txt", "files/raw?path=a.txt"],
+)
+def test_an_unsafe_id_never_reaches_the_engine(data_dir: Path, monkeypatch, route: str):
+    import httpx
+
+    import app.api.chat_session_files as mod
+    from app.api import kai
+
+    def _must_not_be_called(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("an unsafe session id must not reach the engine")
+
+    monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_must_not_be_called))
+    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
+    bad = "x.y"
+    app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG, sessions={bad: TEST_USER["email"]})
+    assert TestClient(app).get(f"/api/chat/sessions/{bad}/{route}").status_code == 404
