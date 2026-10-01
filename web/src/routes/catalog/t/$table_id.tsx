@@ -17,6 +17,7 @@ function CatalogTableDetailRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = tableDetailApi(api)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const canChat = bootstrap.user.can_chat === true
 
   const query = useQuery({
     queryKey: ['catalog-table-detail', table_id],
@@ -50,16 +51,18 @@ function CatalogTableDetailRoute() {
             >
               Preview data
             </button>
-            <a
-              className="detail-ask"
-              href={`/chat?q=${encodeURIComponent(`Show me a sample of the ${table.name} table and what I can query from it.`)}`}
-            >
-              Ask Agnes
-            </a>
+            {canChat && (
+              <a
+                className="detail-ask"
+                href={`/chat?q=${encodeURIComponent(`Show me a sample of the ${table.name} table and what I can query from it.`)}`}
+              >
+                Ask Agnes
+              </a>
+            )}
           </>
         ),
       })}
-      sections={mainSections}
+      sections={(t) => mainSections(t, canChat)}
       aside={asideSections}
       loading={<StateView state="loading" message="Loading table…" />}
       failed={<StateView state="failed" message="Failed to load this table." />}

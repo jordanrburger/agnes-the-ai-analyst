@@ -12,6 +12,17 @@ type PreviewState =
   | { kind: 'error'; message: string }
   | { kind: 'rows'; rows: Record<string, unknown>[] }
 
+function errorText(body: unknown, fallback: string): string {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (detail && typeof detail === 'object') {
+    const { message, reason } = detail as { message?: unknown; reason?: unknown }
+    if (typeof message === 'string' && message) return message
+    if (typeof reason === 'string' && reason) return reason
+  }
+  return fallback
+}
+
 function PreviewTable({ rows }: { rows: Record<string, unknown>[] }) {
   if (rows.length === 0) {
     return <div className="td-preview-empty">No rows returned.</div>
@@ -51,8 +62,7 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
         if (!res.ok) {
           let message = res.statusText || `HTTP ${res.status}`
           try {
-            const err = await res.json()
-            message = err?.detail?.message || err?.detail || message
+            message = errorText(await res.json(), message)
           } catch {
             void 0
           }
@@ -74,6 +84,13 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
       cancelled = true
     }
   }, [open, tableId])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onClose])
 
   if (!open) return null
 

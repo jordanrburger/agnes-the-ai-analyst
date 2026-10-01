@@ -425,7 +425,13 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
-        "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
+        "user": {
+            "id": "8",
+            "email": "user@example.com",
+            "name": "user@example.com",
+            "is_admin": False,
+            "can_chat": False,
+        },
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes"},
         "route": "/me",
@@ -547,6 +553,15 @@ def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> No
     assert r.status_code == 200
     assert r.text.startswith("APP|Me|")
     assert '"name":"user@example.com"' in r.text
+
+
+@pytest.mark.parametrize("can_chat", [True, False])
+def test_shell_bootstrap_carries_the_chrome_can_chat(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, can_chat: bool
+) -> None:
+    monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user, "can_chat": can_chat})
+    body = shell_app.get("/me").text
+    assert f'"can_chat":{str(can_chat).lower()}' in body
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:

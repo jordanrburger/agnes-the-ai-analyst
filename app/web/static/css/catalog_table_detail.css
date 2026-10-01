@@ -51,4 +51,4 @@
 .td-preview-table th { font-weight: 600; color: var(--ds-text-secondary); position: sticky; top: 0; background: var(--ds-surface); border-bottom-color: var(--ds-border); }
 .td-preview-table td { font-family: var(--ds-font-mono, ui-monospace, monospace); font-size: 12px; }
 .td-preview-loading, .td-preview-error, .td-preview-empty { text-align: center; padding: 32px; color: var(--ds-text-secondary); font-size: 13px; }
-.td-preview-error { color: #b91c1c; }
+.td-preview-error { color: var(--ds-accent-danger-ink); }
