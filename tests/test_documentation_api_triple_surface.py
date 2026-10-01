@@ -2552,6 +2552,14 @@ _EXEMPT: dict[str, str] = {
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
     ),
+    "/api/semantic-models/{slug}/objects/{object_id}": (
+        "read model for the /semantic-layer/{slug}/{object_id} web page — "
+        "drills into ONE object of a document the caller can already pull "
+        "whole via the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
+    ),
     "/api/attachments/{source}/{attachment_id}/download": (
         "connector-catalogued attachment binary download (Jira first) — one-shot "
         "fetch by id consumed by `agnes attachment get`; binary byte-stream with "

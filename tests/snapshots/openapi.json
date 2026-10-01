@@ -25269,6 +25269,218 @@
         "title": "SecretsRequest",
         "type": "object"
       },
+      "SemanticAiContext": {
+        "properties": {
+          "anti_keywords": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Anti Keywords",
+            "type": "array"
+          },
+          "examples": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "hints": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hints",
+            "type": "array"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "keywords": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
+          "synonyms": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "title": "SemanticAiContext",
+        "type": "object"
+      },
+      "SemanticConstraintDetail": {
+        "properties": {
+          "constraint_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constraint Type"
+          },
+          "metrics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "rule",
+          "metrics"
+        ],
+        "title": "SemanticConstraintDetail",
+        "type": "object"
+      },
+      "SemanticDatasetDetail": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticFieldRow"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "fields"
+        ],
+        "title": "SemanticDatasetDetail",
+        "type": "object"
+      },
+      "SemanticFieldRow": {
+        "properties": {
+          "datatype": {
+            "title": "Datatype",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "datatype",
+          "role",
+          "description"
+        ],
+        "title": "SemanticFieldRow",
+        "type": "object"
+      },
+      "SemanticGlossaryDetail": {
+        "properties": {
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "see_also": {
+            "items": {
+              "type": "string"
+            },
+            "title": "See Also",
+            "type": "array"
+          }
+        },
+        "required": [
+          "definition",
+          "see_also"
+        ],
+        "title": "SemanticGlossaryDetail",
+        "type": "object"
+      },
+      "SemanticMetricDetail": {
+        "properties": {
+          "expressions": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticMetricExpression"
+            },
+            "title": "Expressions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expressions"
+        ],
+        "title": "SemanticMetricDetail",
+        "type": "object"
+      },
+      "SemanticMetricExpression": {
+        "properties": {
+          "dialect": {
+            "title": "Dialect",
+            "type": "string"
+          },
+          "expression": {
+            "title": "Expression",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dialect",
+          "expression"
+        ],
+        "title": "SemanticMetricExpression",
+        "type": "object"
+      },
       "SemanticModelApply": {
         "properties": {
           "description": {
@@ -25449,6 +25661,159 @@
         "title": "SemanticModelUpdate",
         "type": "object"
       },
+      "SemanticObjectDetail": {
+        "properties": {
+          "ai": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticAiContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "back_tab": {
+            "title": "Back Tab",
+            "type": "string"
+          },
+          "constraint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticConstraintDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticDatasetDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "glossary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticGlossaryDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_imported": {
+            "title": "Is Imported",
+            "type": "boolean"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticMetricDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "object_name": {
+            "title": "Object Name",
+            "type": "string"
+          },
+          "object_type": {
+            "enum": [
+              "dataset",
+              "metric",
+              "relationship",
+              "constraint",
+              "glossary"
+            ],
+            "title": "Object Type",
+            "type": "string"
+          },
+          "object_type_label": {
+            "title": "Object Type Label",
+            "type": "string"
+          },
+          "registry_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry Href"
+          },
+          "relationship": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticRelationshipDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_label": {
+            "title": "Source Label",
+            "type": "string"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "sync_mode": {
+            "title": "Sync Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "model_name",
+          "is_imported",
+          "source_label",
+          "sync_mode",
+          "object_type",
+          "object_type_label",
+          "back_tab",
+          "object_name"
+        ],
+        "title": "SemanticObjectDetail",
+        "type": "object"
+      },
       "SemanticQueryValidate": {
         "properties": {
           "expected": {
@@ -25480,6 +25845,50 @@
           "sql"
         ],
         "title": "SemanticQueryValidate",
+        "type": "object"
+      },
+      "SemanticRelationshipDetail": {
+        "properties": {
+          "from_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "From Columns",
+            "type": "array"
+          },
+          "from_linked": {
+            "title": "From Linked",
+            "type": "boolean"
+          },
+          "from_name": {
+            "title": "From Name",
+            "type": "string"
+          },
+          "to_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "To Columns",
+            "type": "array"
+          },
+          "to_linked": {
+            "title": "To Linked",
+            "type": "boolean"
+          },
+          "to_name": {
+            "title": "To Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_name",
+          "to_name",
+          "from_linked",
+          "to_linked",
+          "from_columns",
+          "to_columns"
+        ],
+        "title": "SemanticRelationshipDetail",
         "type": "object"
       },
       "SemanticSourceCreate": {
@@ -88079,6 +88488,90 @@
           }
         },
         "summary": "Export Semantic Model",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
+    "/api/semantic-models/{slug}/objects/{object_id}": {
+      "get": {
+        "description": "One semantic-layer object, the same computation the Jinja route renders, as JSON.",
+        "operationId": "get_semantic_object_api_semantic_models__slug__objects__object_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "object_id",
+            "required": true,
+            "schema": {
+              "title": "Object Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticObjectDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Object",
         "tags": [
           "semantic-models"
         ]

@@ -1657,6 +1657,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/schema": "exempt:ui_support",
     "GET /api/semantic-models/search": "exempt:ui_support",
     "GET /api/semantic-models/{slug}.yaml": "exempt:ui_support",
+    "GET /api/semantic-models/{slug}/objects/{object_id:path}": "exempt:ui_support",
     # -- app.api.settings --
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
@@ -1945,6 +1946,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /semantic-layer/new": "exempt:ui_support",
     "GET /semantic-layer/{slug}": "exempt:ui_support",
     "GET /semantic-layer/{slug}/{object_id:path}": "exempt:ui_support",
+    "GET /_legacy/semantic-layer/{slug}/{object_id:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",

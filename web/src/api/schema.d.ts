@@ -20207,6 +20207,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/semantic-models/{slug}/objects/{object_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Semantic Object
+         * @description One semantic-layer object, the same computation the Jinja route renders, as JSON.
+         */
+        get: operations["get_semantic_object_api_semantic_models__slug__objects__object_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -35177,6 +35197,89 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** SemanticAiContext */
+        SemanticAiContext: {
+            /**
+             * Anti Keywords
+             * @default []
+             */
+            anti_keywords: string[];
+            /**
+             * Examples
+             * @default []
+             */
+            examples: string[];
+            /**
+             * Hints
+             * @default []
+             */
+            hints: string[];
+            /** Instructions */
+            instructions?: string | null;
+            /**
+             * Keywords
+             * @default []
+             */
+            keywords: string[];
+            /**
+             * Synonyms
+             * @default []
+             */
+            synonyms: string[];
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+        };
+        /** SemanticConstraintDetail */
+        SemanticConstraintDetail: {
+            /** Constraint Type */
+            constraint_type?: string | null;
+            /** Metrics */
+            metrics: string[];
+            /** Rule */
+            rule: string;
+            /** Severity */
+            severity: string;
+        };
+        /** SemanticDatasetDetail */
+        SemanticDatasetDetail: {
+            /** Fields */
+            fields: components["schemas"]["SemanticFieldRow"][];
+            /** Source */
+            source?: string | null;
+        };
+        /** SemanticFieldRow */
+        SemanticFieldRow: {
+            /** Datatype */
+            datatype: string;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Role */
+            role: string;
+        };
+        /** SemanticGlossaryDetail */
+        SemanticGlossaryDetail: {
+            /** Definition */
+            definition: string;
+            /** See Also */
+            see_also: string[];
+        };
+        /** SemanticMetricDetail */
+        SemanticMetricDetail: {
+            /** Expressions */
+            expressions: components["schemas"]["SemanticMetricExpression"][];
+        };
+        /** SemanticMetricExpression */
+        SemanticMetricExpression: {
+            /** Dialect */
+            dialect: string;
+            /** Expression */
+            expression: string;
+        };
         /** SemanticModelApply */
         SemanticModelApply: {
             /** Description */
@@ -35241,6 +35344,42 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** SemanticObjectDetail */
+        SemanticObjectDetail: {
+            ai?: components["schemas"]["SemanticAiContext"] | null;
+            /** Back Tab */
+            back_tab: string;
+            constraint?: components["schemas"]["SemanticConstraintDetail"] | null;
+            dataset?: components["schemas"]["SemanticDatasetDetail"] | null;
+            /** Description */
+            description?: string | null;
+            glossary?: components["schemas"]["SemanticGlossaryDetail"] | null;
+            /** Is Imported */
+            is_imported: boolean;
+            metric?: components["schemas"]["SemanticMetricDetail"] | null;
+            /** Model Name */
+            model_name: string;
+            /** Object Name */
+            object_name: string;
+            /**
+             * Object Type
+             * @enum {string}
+             */
+            object_type: "dataset" | "metric" | "relationship" | "constraint" | "glossary";
+            /** Object Type Label */
+            object_type_label: string;
+            /** Registry Href */
+            registry_href?: string | null;
+            relationship?: components["schemas"]["SemanticRelationshipDetail"] | null;
+            /** Slug */
+            slug: string;
+            /** Source Label */
+            source_label: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** Sync Mode */
+            sync_mode: string;
+        };
         /** SemanticQueryValidate */
         SemanticQueryValidate: {
             /** Expected */
@@ -35254,6 +35393,21 @@ export interface components {
              * @default duckdb
              */
             target_engine: string;
+        };
+        /** SemanticRelationshipDetail */
+        SemanticRelationshipDetail: {
+            /** From Columns */
+            from_columns: string[];
+            /** From Linked */
+            from_linked: boolean;
+            /** From Name */
+            from_name: string;
+            /** To Columns */
+            to_columns: string[];
+            /** To Linked */
+            to_linked: boolean;
+            /** To Name */
+            to_name: string;
         };
         /** SemanticSourceCreate */
         SemanticSourceCreate: {
@@ -74919,6 +75073,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_semantic_object_api_semantic_models__slug__objects__object_id__get: {
+        parameters: {
+            query?: {
+                model_id?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticObjectDetail"];
                 };
             };
             /** @description Not authenticated */

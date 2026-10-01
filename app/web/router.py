@@ -91,6 +91,7 @@ from app.services.package_overview import (
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
 )
+from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -4770,6 +4771,11 @@ async def semantic_layer_detail(
     return response
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/semantic-layer/{{slug}}/{{object_id:path}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/semantic-layer/{slug}/{object_id:path}", response_class=HTMLResponse)
 async def semantic_layer_object(
     slug: str,
@@ -4802,96 +4808,49 @@ async def semantic_layer_object(
     silently resolve back to the NEWEST row instead, opening a different
     source's document or 404ing.
     """
-    from app.web.semantic_layer_view import (
-        OBJECT_TYPE_LABELS,
-        OBJECT_TYPE_TAB,
-        ai_groups,
-        ai_instructions_and_examples,
-        dataset_field_rows,
-        find_object,
-        is_imported,
-        metric_expressions,
-        model_of,
-        source_label,
-    )
+    try:
+        detail = build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
+    except SemanticObjectNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
-    row = _readable_model_for_link(slug, model_id, user, conn)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
-
-    object_type, _, object_name = object_id.partition(":")
-    if object_type not in OBJECT_TYPE_LABELS or not object_name:
-        raise HTTPException(status_code=404, detail=f"Unknown semantic object '{object_id}'")
-
-    model = model_of(row)
-    obj = find_object(model, object_type, object_name)
-    if obj is None:
-        raise HTTPException(status_code=404, detail=f"{object_type} '{object_name}' not found in '{slug}'")
-
-    # Relationships render the AI-context panel too (see `ai=` below), so their
-    # instructions/examples must be read alongside the five groups — otherwise a
-    # relationship carrying `ai_context.instructions` shows a panel that says
-    # "None declared." while its prose is silently dropped (Devin #1398).
-    instructions, examples = (
-        ai_instructions_and_examples(obj) if object_type in ("dataset", "metric", "relationship") else (None, [])
-    )
-
-    # The way back to the flat registry (#1707): this page renders the
-    # document object, the All-metrics tab renders the projected row (the
-    # composed SQL, synonyms, source badge). Offered only when the metric
-    # actually projected — the projector skips a metric with no usable
-    # expression or an unresolvable binding, and a link to a registry that
-    # never received the row lands on an empty filter. `?q=` is the filter
-    # prefill that page's client-side search reads; `#metrics` selects the tab.
-    registry_href = None
-    if object_type == "metric":
-        registry_href = _registry_href_for_metric(row, obj.get("name") or object_name, user, conn)
-
-    # Keyed case-insensitively to match find_object's resolution — otherwise a
-    # relationship spelling a dataset with different casing renders as unlinked
-    # text even though its target page resolves fine (Devin #1398).
-    datasets_by_name = {
-        str(d.get("name")).casefold(): d for d in model.get("datasets") or [] if isinstance(d, dict) and d.get("name")
+    obj = {
+        "description": detail.description,
+        "source": detail.dataset.source if detail.dataset else None,
+        "from": detail.relationship.from_name if detail.relationship else None,
+        "to": detail.relationship.to_name if detail.relationship else None,
+        "from_columns": detail.relationship.from_columns if detail.relationship else [],
+        "to_columns": detail.relationship.to_columns if detail.relationship else [],
+        "severity": detail.constraint.severity if detail.constraint else None,
+        "constraint_type": detail.constraint.constraint_type if detail.constraint else None,
+        "rule": detail.constraint.rule if detail.constraint else None,
+        "metrics": detail.constraint.metrics if detail.constraint else [],
+        "definition": detail.glossary.definition if detail.glossary else None,
+        "see_also": detail.glossary.see_also if detail.glossary else [],
     }
 
     ctx = _build_context(
         request,
         user=user,
-        slug=slug,
-        model_name=row.get("name") or model.get("name") or slug,
-        is_imported=is_imported(row.get("source")),
-        source_label=source_label(row.get("source")),
-        # A5 (#1707): this page renders through the shared detail scaffold, so
-        # the model's provenance sits in the right rail the way every other
-        # detail page carries its facts. `sync_mode` is a Postgres-only column
-        # (A3 ratchet) — a DuckDB-backed instance reads back as "synced", the
-        # same fail-quiet state the model detail page settles on.
-        source_ref=row.get("source_ref"),
-        sync_mode=row.get("sync_mode") or "synced",
-        object_type=object_type,
-        object_type_label=OBJECT_TYPE_LABELS[object_type],
-        back_tab=OBJECT_TYPE_TAB[object_type],
-        # The RAW `model_id` query param this route itself resolved through
-        # — same reasoning as the level-2 page's own `model_id` context key:
-        # additive only, threaded into this page's own links (the back link,
-        # "see the model", a relationship's dataset links, the provenance
-        # rail's Model link) so a reader who arrived pinned does not lose it
-        # one hop further in. Never invented from the resolved row's own id,
-        # which is always set and would otherwise pin every link even where
-        # the slug already identifies one row (Devin review, #2534).
+        slug=detail.slug,
+        model_name=detail.model_name,
+        is_imported=detail.is_imported,
+        source_label=detail.source_label,
+        source_ref=detail.source_ref,
+        sync_mode=detail.sync_mode,
+        object_type=detail.object_type,
+        object_type_label=detail.object_type_label,
+        back_tab=detail.back_tab,
         model_id=model_id,
         obj=obj,
-        object_name=obj.get("name") or obj.get("term") or object_name,
-        fields=dataset_field_rows(obj) if object_type == "dataset" else None,
-        ai=ai_groups(obj) if object_type in ("dataset", "metric", "relationship") else None,
-        ai_instructions=instructions,
-        ai_examples=examples,
-        expressions=metric_expressions(obj) if object_type == "metric" else None,
-        registry_href=registry_href,
-        from_dataset=datasets_by_name.get(str(obj.get("from") or "").casefold())
-        if object_type == "relationship"
-        else None,
-        to_dataset=datasets_by_name.get(str(obj.get("to") or "").casefold()) if object_type == "relationship" else None,
+        object_name=detail.object_name,
+        fields=[f.model_dump() for f in detail.dataset.fields] if detail.dataset else None,
+        ai=detail.ai.model_dump() if detail.ai else None,
+        ai_instructions=detail.ai.instructions if detail.ai else None,
+        ai_examples=detail.ai.examples if detail.ai else [],
+        expressions=[e.model_dump() for e in detail.metric.expressions] if detail.metric else None,
+        registry_href=detail.registry_href,
+        from_dataset=detail.relationship.from_linked if detail.relationship else None,
+        to_dataset=detail.relationship.to_linked if detail.relationship else None,
     )
     return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
 

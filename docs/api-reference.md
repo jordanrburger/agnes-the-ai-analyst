@@ -4019,6 +4019,7 @@ so comments and key order survive.
 - /api/admin/semantic-sources/{source_id}/sync
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
+- /api/semantic-models/{slug}/objects/{object_id}
 - /api/semantic-models/validate-query
 - /api/semantic-models/context
 - /api/semantic-models/schema
@@ -4059,7 +4060,11 @@ answer `501 requires_postgres_backend` on a DuckDB-backed instance. CLI:
 the linked Data Package's grant (`data_package_semantic_models`) — a model
 rides the same visibility as the package(s) it belongs to; admins always
 see everything. A model with no linked package is admin-only until an
-admin links it.
+admin links it. `GET /api/semantic-models/{slug}/objects/{object_id}` is the
+same RBAC tier, scoped to one object inside the document (`object_id` is
+`"<type>:<name>"`, matching the `/semantic-layer/{slug}/{object_id}` web
+page it backs); `model_id` optionally pins the row when a slug resolves to
+more than one the caller can read.
 
 The export response body is the stored document byte-for-byte, unchanged;
 provenance rides response HEADERS instead (issue #2153) — `ETag` is the
