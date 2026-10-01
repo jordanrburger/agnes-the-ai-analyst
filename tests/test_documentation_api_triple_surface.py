@@ -1299,6 +1299,12 @@ _EXEMPT: dict[str, str] = {
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
     ),
+    "/api/admin/agents": (
+        "admin-only read model for the /admin/agents web page — the "
+        "cross-owner inventory an admin opens when offboarding a person; the "
+        "owner-scoped listing is `agnes agent list` over /api/v1/agents, and "
+        "an agent must not enumerate other people's agents, so no MCP tool"
+    ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
         "ANOTHER person's agent when offboarding them (the owner's own delete is "
@@ -1953,9 +1959,24 @@ _EXEMPT: dict[str, str] = {
         "review queue's multi-select and adds no capability an analyst or "
         "agent would invoke directly."
     ),
+    "/api/memory/overview": (
+        "composite read behind the /corporate-memory SPA page (issue #3132): "
+        "the same Browse/Yours domain lists and admin pending-review count "
+        "the Jinja page already computes with no CLI/MCP surface, reshaped "
+        "as JSON for one page's own fetch. No scriptable analyst task beyond "
+        "what the grandfathered GET /api/stack and GET /api/stack/browse "
+        "already offer; mirrors the exempt GET /api/memory/domains/{slug} "
+        "and GET /api/data-packages/{slug} drill-downs it sits beside."
+    ),
     "/api/studio/suggestions": _AUTHORING_SUGGESTIONS_REASON,
     "/api/studio/suggestions/mine": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions": _AUTHORING_SUGGESTIONS_REASON,
+    "/api/studio/domains": (
+        "backs the /admin/studio landing page's card grid (web UI only); the "
+        "domain list is a fixed, small, in-code config (app/web/studio.py), "
+        "not a resource an analyst or agent would list or act on through the "
+        "CLI/MCP — each domain's own create endpoint carries the contract."
+    ),
     "/api/admin/authoring-suggestions/{sid}/approve": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions/{sid}/reject": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/initial-workspace/sync-if-configured": _IW_SYNC_IF_CONFIGURED_REASON,

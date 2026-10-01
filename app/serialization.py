@@ -20,7 +20,7 @@ from fastapi.encoders import ENCODERS_BY_TYPE, jsonable_encoder
 from fastapi.responses import JSONResponse
 
 
-def _encode_dt(dt: datetime) -> str:
+def encode_datetime(dt: datetime) -> str:
     """Serialize a `datetime` to ISO 8601 with an explicit UTC offset.
 
     Naive inputs are assumed to be UTC. Aware inputs preserve their offset.
@@ -30,11 +30,14 @@ def _encode_dt(dt: datetime) -> str:
     return dt.isoformat()
 
 
+_encode_dt = encode_datetime
+
+
 # Override FastAPI's global datetime encoder so `serialize_response`
 # (which runs before any JSONResponse.render) produces offset-bearing
 # strings. The previous default (`datetime.isoformat()` on the raw
 # value) emitted offset-less strings for naive datetimes.
-ENCODERS_BY_TYPE[datetime] = _encode_dt
+ENCODERS_BY_TYPE[datetime] = encode_datetime
 
 
 class AgnesJSONResponse(JSONResponse):
