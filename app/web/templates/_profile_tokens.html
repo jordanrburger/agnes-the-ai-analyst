@@ -622,7 +622,7 @@
       <button type="button" class="reveal-btn" id="reveal-hide-btn">Hide</button>
     </div>
     <div class="reveal-cli">
-      <p>Sign in with the <code>agnes</code> CLI by running this command:</p>
+      <p>Sign in with the <code>agnes</code> CLI by running this command and pasting the token when it asks:</p>
       <div class="reveal-row">
         <input id="reveal-cli-command" class="reveal-token" type="text" readonly aria-label="CLI sign-in command">
         <button type="button" class="reveal-btn" id="reveal-cli-copy-btn">Copy command</button>
@@ -1325,18 +1325,21 @@ function syncDropdownFromSelect(sel) {
   const cliIn     = document.getElementById("reveal-cli-command");
   const cliCopyBtn = document.getElementById("reveal-cli-copy-btn");
 
-  function cliSignInCommand(token) {
-    return "agnes auth import-token --server " + window.location.origin + " --token " + token;
+  function cliSignInCommand() {
+    return "agnes auth import-token --server " + window.location.origin;
   }
 
   async function copyFrom(input, doneMessage) {
+    let copied = false;
     try {
       await navigator.clipboard.writeText(input.value);
+      copied = true;
     } catch {
       input.select();
-      document.execCommand("copy");
+      copied = document.execCommand("copy") === true;
     }
-    toast(doneMessage, "success");
+    if (copied) toast(doneMessage, "success");
+    else toast("Could not copy. Select the text and copy it yourself.", "error");
   }
 
   if (!openBtn || !form) return;
@@ -1365,7 +1368,7 @@ function syncDropdownFromSelect(sel) {
       if (!r.ok) { toast("Failed: " + (await r.text()), "error"); return; }
       const data = await r.json();
       revealIn.value = data.token || "";
-      cliIn.value = data.token ? cliSignInCommand(data.token) : "";
+      cliIn.value = data.token ? cliSignInCommand() : "";
       banner.classList.add("is-open");
       section.open = true;
       closeModal("create-modal");
@@ -1373,6 +1376,7 @@ function syncDropdownFromSelect(sel) {
       await loadTokens();
       banner.scrollIntoView({ behavior: "smooth", block: "start" });
       revealIn.focus({ preventScroll: true });
+      revealIn.select();
     } finally {
       submitBtn.disabled = false;
     }
