@@ -562,6 +562,39 @@
     </div>
   </section>
 
+  <section class="cfg-section" id="jira-secrets-section">
+    <header>
+      <div>
+        <h3>Jira secrets</h3>
+        <div class="section-help">
+          The Jira connector's API token and webhook secret, stored encrypted
+          in the server vault and never returned by any endpoint. A value saved
+          here wins over the legacy <code>JIRA_API_TOKEN</code> /
+          <code>JIRA_WEBHOOK_SECRET</code> environment variables, which are only
+          read while the vault holds nothing. Read on every request, so a save
+          takes effect at once. Storing a secret requires
+          <code>AGNES_VAULT_KEY</code> on the server.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="jira-secrets-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="jira-api-token">api_token</label>
+        <input type="password" id="jira-api-token" data-secret="api_token"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="jira-webhook-secret">webhook_secret</label>
+        <input type="password" id="jira-webhook-secret" data-secret="webhook_secret"
+               placeholder="(leave blank to keep existing)" autocomplete="off">
+      </div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="jira-secrets-save-btn">Save secrets</button>
+    </div>
+  </section>
+
   <!-- Workspace usage-telemetry auth headers — bespoke panel (vault-backed,
        never instance.yaml). The `artifacts.usage_telemetry.*` config fields
        (enabled/endpoint/scope/include_identity/events) render generically
@@ -971,6 +1004,10 @@ const SECTION_META = {
   support: {
     title: "Support mirror",
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
+  },
+  jira: {
+    title: "Jira",
+    help: "The Jira connector's non-secret settings. The API token and the webhook secret are set in the Jira secrets card below, never here. Each field shows the value in force: while it is empty here, the legacy JIRA_* environment variable is used, and saving the section writes the shown values to instance.yaml. Read on every call, so a save needs no restart.",
   },
   artifacts: {
     title: "Artifacts: security check, expiry reminders & usage telemetry",
@@ -1599,10 +1636,11 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support", "artifacts"], bespoke: [
+  { label: "Services",     sections: ["chat", "support", "jira", "artifacts"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
+    { id: "jira-secrets-section", title: "Jira secrets" },
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
@@ -2941,6 +2979,105 @@ async function supportSecretsSave(btn) {
 
 document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
 supportSecretsLoad();
+
+const JIRA_SECRETS_API = "/api/admin/jira-secrets";
+const JIRA_SECRET_INPUTS = ["jira-api-token", "jira-webhook-secret"];
+
+function jiraSourceBadge(row) {
+  if (row.source === "vault" && row.usable === false) {
+    return '<span style="color: var(--ds-accent-warn-ink);">vault - unreadable with the current AGNES_VAULT_KEY, treated as unset</span>';
+  }
+  if (row.source === "vault") return '<span style="color: var(--ds-accent-success-ink);">✓ vault</span>';
+  if (row.source === "config") return '<span style="color: var(--ds-accent-success-ink);">✓ instance.yaml</span>';
+  if (row.source === "env") return '<span style="color: var(--ds-accent-warn-ink);">legacy environment variable</span>';
+  return '<span style="color: var(--ds-text-muted);">unset</span>';
+}
+
+async function jiraSecretsLoad() {
+  const el = document.getElementById("jira-secrets-status");
+  if (!el) return;
+  try {
+    const r = await fetch(JIRA_SECRETS_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    const secretRows = (s.secrets || []).map((row) => {
+      const clear = row.source === "vault"
+        ? ` <button type="button" class="btn btn-secondary btn-sm" data-jira-clear="${escHtml(row.name)}" style="margin-left: 6px;">Clear</button>`
+        : "";
+      return `<li style="padding: 2px 0;"><code>${escHtml(row.name)}</code>: ${jiraSourceBadge(row)}${clear}</li>`;
+    });
+    const settingRows = (s.settings || []).map((row) =>
+      `<li style="padding: 2px 0;"><code>jira.${escHtml(row.name)}</code>: ${jiraSourceBadge(row)}</li>`
+    );
+    el.className = "";
+    el.innerHTML = '<ul style="list-style: none; padding: 0; margin: 0;">' + secretRows.concat(settingRows).join("") + '</ul>';
+    el.querySelectorAll("[data-jira-clear]").forEach((btn) =>
+      btn.addEventListener("click", (e) => jiraSecretClear(e.currentTarget))
+    );
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load Jira secrets: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function jiraSecretClear(btn) {
+  const name = btn.dataset.jiraClear;
+  btn.disabled = true;
+  try {
+    const r = await fetch(JIRA_SECRETS_API + "/" + encodeURIComponent(name), {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Cleared " + name + ".", "success");
+  } catch (e) {
+    showBanner("Failed to clear " + name + ": " + e.message, "error");
+  } finally {
+    jiraSecretsLoad();
+  }
+}
+
+async function jiraSecretsSave(btn) {
+  const entered = JIRA_SECRET_INPUTS
+    .map((id) => document.getElementById(id))
+    .filter((inp) => inp && inp.value.trim())
+    .map((inp) => ({ inp, name: inp.dataset.secret, value: inp.value.trim() }));
+  if (entered.length === 0) {
+    showBanner("No secret entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  const saved = [];
+  try {
+    for (const { inp, name, value } of entered) {
+      const r = await fetch(JIRA_SECRETS_API + "/" + encodeURIComponent(name), {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+      if (r.status === 409) {
+        showBanner("AGNES_VAULT_KEY is not configured on the server, so Jira secrets cannot be stored.", "error");
+        return;
+      }
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
+      }
+      inp.value = "";
+      saved.push(name);
+    }
+    showBanner("Saved " + saved.join(", ") + ".", "success");
+  } catch (e) {
+    showBanner("Failed to save Jira secrets: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    jiraSecretsLoad();
+  }
+}
+
+document.getElementById("jira-secrets-save-btn").addEventListener("click", (e) => jiraSecretsSave(e.currentTarget));
+jiraSecretsLoad();
 
 // ── Restart processes (spec 2026-09-29) ───────────────────────────────
 const PROC_API = "/api/admin/processes";

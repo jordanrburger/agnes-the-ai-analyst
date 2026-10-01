@@ -90,6 +90,14 @@
       "guard": "artifacts",
       "admin": false,
       "stylesheets": ["css/artifacts_design_systems.css"]
+    },
+    {
+      "path": "/me/memory-mining",
+      "spa": false,
+      "title": "Memory mining",
+      "chrome": "app",
+      "admin": false,
+      "stylesheets": ["css/section_card.css"]
     }
   ]
 }
