@@ -97,8 +97,7 @@ class TestDiscloseImagePlaceholdersIsLinear:
         that alternative takes 1.5 s at 300,000 of these and 16 s at 1,000,000, growing
         cleanly with the square, against this implementation's 0.03 s and 0.11 s. None of
         them has a `(` right after the `]` (there is nothing after it at all), so none is a
-        match — this uses a LARGER n than the module's other timing tests specifically to
-        keep that difference in growth rate visible."""
+        match."""
         hostile, (out, count) = _disclose_scales_linearly(lambda n: "![" * n + "]", _LARGE_N)
         assert (out, count) == (hostile, 0)
 
