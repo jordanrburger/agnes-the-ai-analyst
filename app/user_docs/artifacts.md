@@ -98,6 +98,13 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+Click a passage comment in the side panel to scroll the document to the
+quoted passage; its highlight flashes briefly so you can spot it.
+
+If {{ brand }} is restarting for an update when you send a comment or reply,
+the review page says so, keeps your text and sends it on its own as soon as
+{{ brand }} is back (it keeps trying for about three minutes).
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one
@@ -197,12 +204,14 @@ itself; a hand-drawn SVG needs the key on each bar's group.
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the owner and your own tags, puts the best match first and shows a
+keywords, the decisions recorded on it, the owner and your own tags, puts the best match first and shows a
 short excerpt with your words highlighted. You only ever find artifacts you
 can open.
 
-Artifacts can point at each other. The **Links** card on an artifact's page
-has three lists:
+Artifacts can point at each other. The **Knowledge map** card on an artifact's
+page shows those relations two ways, switched with the **Map | List** control
+(Map is the default, and your last choice is remembered in this browser). The
+List view has three lists:
 
 - **Related** — artifacts an Editor linked by hand. Editors can search for an
   artifact they can open and add it, or remove a link; it shows on both
@@ -213,6 +222,28 @@ has three lists:
 
 You only see links to artifacts you can open; the others are left out
 entirely.
+
+The Map view draws the same connections, plus the artifact's decisions. It shows this artifact in the middle with the artifacts it is connected to
+around it: thin solid lines are related links, solid arrows are references, dotted
+lines are decisions and dashed arrows mean one decision supersedes another. A draft
+is drawn lighter than a final one. The side panel always shows the selected node
+(this artifact at first), its connections grouped by type and a legend. Each
+artifact in the panel is a link to that artifact's page, and a decision opens in
+the Decisions card; hover or focus a row to highlight its node, and use the
+coloured dot to select it instead. Click an artifact on the map to select it, which keeps its neighbours in
+focus and fades the rest, click the empty background to go back to this artifact,
+and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
+the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
+and rings around the centre; large maps start as rings. Decisions recorded on the artifact
+appear as diamonds coloured by outcome (faded once superseded), linked to the
+artifact; selecting one offers *Show in Decisions*; a selected artifact other than this one offers *Open artifact*. With no connections the
+card says so.
+
+The **Links to share** card lists where the artifact can be opened: the reader
+link, the review link, the presentation link and the raw link, each with a
+copy and an open button. The arrow beside **Copy link** in the page header
+copies any of the four. In the command line the Knowledge map is
+`agnes artifact connections`.
 
 ## Following and presenting
 

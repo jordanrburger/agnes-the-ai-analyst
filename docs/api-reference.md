@@ -3103,6 +3103,15 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 
 ### `/api/admin/store` — Marketplace store submissions (admin)
 
+`GET /api/admin/store/verification-requests` is the `/admin/store` moderation
+hub's "Verification requests" queue: store entities with
+`verification_state='requested'`, no visibility filter (a pending/hidden
+entity still surfaces). Separate from `GET /api/store/entities`'s own
+`verification` facet, which only distinguishes `verified`/`unverified` for
+the public browse grid and cannot select `requested` alone.
+`enabled=false` (`store.verification_enabled` off) returns an empty queue
+rather than an error — see [feature-flags.md](feature-flags.md).
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
@@ -3112,6 +3121,7 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/store/submissions/{submission_id}/override
 - /api/admin/store/submissions/{submission_id}/rescan
 - /api/admin/store/submissions/{submission_id}/retry
+- /api/admin/store/verification-requests
 
 ### `/api/admin/semantic-layer` — Keboola semantic-layer import status
 
@@ -3702,7 +3712,7 @@ from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
 CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
 browser-only routes are `embed-codes` (the compare modal's visual side-by-side and the chat's docked artifact frame) and `people` (the "Add person" sharing picker's type-ahead).
 
-- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords and the text of the head document; ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields.
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, `403 admin_required` otherwise), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance` (default `relevance` with `q`), `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
 - /api/artifacts/people — `GET` type-ahead search for the "Add person" sharing picker: `q` (2-64 characters, trimmed, else `422 invalid_query`), `limit` (default and cap 10). Any signed-in human; 30 requests/minute/user (`429 rate_limited`). Returns `{data: [{user_id, email, name}]}`, restricted to active, non-service users and excluding the caller. Browser-only alongside `embed-codes` above — CLI/MCP grant flows take an email directly.
 - /api/artifacts/by-share/{share_id} — `GET` the artifact behind a reader link (`https://<reader host>/p/{share_id}`): `{id, share_id, title, status, head_version, url}`, read-gated like `GET /api/artifacts/{id}` (`404 artifact_not_found` for an unknown share id and for one the caller cannot read alike). What the CLI and MCP tools call to accept a link wherever they take an artifact id.
@@ -3725,11 +3735,11 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/head
 - /api/artifacts/{artifact_id}/diff/{spec}
 - /api/artifacts/{artifact_id}/embed-codes — `POST {versions: [n, ...], purpose?: "embed" | "ask"}` (read level, 1-2 versions; `purpose` defaults to `embed`) → `{codes: {"<n>": code}, expires_in: 120}`. UI-only helper for the detail page's compare modal (`embed`) and the artifact docked beside a chat conversation (`ask`): each code is single-use, lives 120 s, is bound to the artifact, that version, the caller, the reader host and its purpose, is stored hashed and never logged, and is redeemed by `GET https://<reader host>/p/{share_id}/v/{n}/embed?c=<code>` instead of the reader-host session cookie (a browser does not send that cookie into a cross-site frame). An `ask` code names exactly one version (`422 ask_embed_one_version`) and is redeemed with `&ask=1`, which renders the frame like the reading page — a read-only live-data token bound to the code and the selection helper — while `ask=1` with a plain code, or an ask code without the flag, renders the plain preview; the ask gate (`409 artifact_chat_disabled`) is the instance switch `artifacts.chat.enabled` only — not the artifact's own `chat_enabled`, so any artifact the caller can read may be docked live beside a conversation. Only a live version is codeable (`404 version_not_found` otherwise); an agent principal gets `403 embed_codes_interactive_only` whatever the purpose. The reader host re-checks current access and that the artifact is not trashed; any failed redemption renders the same embed gate as a signed-out frame and sets no cookie.
-- /api/artifacts/{artifact_id}/comments — the one way someone who is not an Editor contributes (migration `0156`). `POST {body, selector?, version?, title?}` (read level): with `selector` (`{exact, prefix?, suffix?}`, `version` required) a **passage** comment, anchored and re-verified against that version's text (`422 anchor_not_found`), body ≤10 000 chars; without it a **document** comment, Markdown ≤200 KB (`413 too_large`), optional `title` ≤200 chars, about the head unless `version` names another. Open to `may_comment` — Commenters and Editors always, every reader while `comments_open` is on, never an anonymous caller (`403 insufficient_level`); `409 finalized` once final; spends the hourly comment counter (`429 quota_exceeded`). `GET [?status=open|addressed|dismissed&kind=passage|document&version=N]` returns `{data, scope: "all"|"own", counts, may_comment, may_moderate}` — `scope: "own"` (only the caller's threads) when `comments_visible` is off and the caller is not an Editor. Each thread: `id, kind, version_number, selector, title, body, author_user_id, author_name, status, addressed_in_version, status_note, status_by, status_at, created_at, replies, mine`. The CREATED thread (the `POST` response only) also carries `artifact_title` and `url` — the review page opened on that thread (`/p/<share_id>/review?v=N#rv-thread-<id>`), so a caller confirms the write by title and link, never by a bare id. Fires the `comment` webhook event.
+- /api/artifacts/{artifact_id}/comments — the one way someone who is not an Editor contributes (migration `0156`). `POST {body, selector?, version?, title?}` (read level): with `selector` (`{exact, prefix?, suffix?}`, `version` required) a **passage** comment, anchored and re-verified against that version's text (`422 anchor_not_found`), body ≤10 000 chars; without it a **document** comment, Markdown ≤200 KB (`413 too_large`), optional `title` ≤200 chars, about the head unless `version` names another. Open to `may_comment` — Commenters and Editors always, every reader while `comments_open` is on, never an anonymous caller (`403 insufficient_level`); `409 finalized` once final; spends the hourly comment counter (`429 quota_exceeded`). `GET [?status=open|addressed|dismissed&kind=passage|document&version=N]` returns `{data, scope: "all"|"own", counts, may_comment, may_moderate}` — `scope: "own"` (only the caller's threads) when `comments_visible` is off and the caller is not an Editor. Each thread: `id, kind, version_number, selector, title, body, author_user_id, author_name, status, addressed_in_version, status_note, status_by, status_at, created_at, replies, mine, url`. Every thread and every reply carries `url` — the review page opened on it (`/p/<share_id>/review#rv-thread-<id>`, `#rv-reply-<id>` for a reply), `null` when the instance has no reader host. The CREATED thread (the `POST` response only) also carries `artifact_title`, so a caller confirms the write by title and link, never by a bare id. Fires the `comment` webhook event.
 - /api/artifacts/{artifact_id}/comments/{thread_id} — `GET` one (`404` when it is someone else's hidden thread). `PATCH {status, addressed_in_version?, note?}`: an Editor sets `addressed` (needs `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN comment (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. `DELETE` — its author or an Editor. Each fires the `comment` event.
 - /api/artifacts/{artifact_id}/comments/{thread_id}/replies — `POST {body, mentions?}` (whoever may comment and may see the thread); the created reply carries `artifact_title` and `url` (its own review-page link, `#rv-reply-<id>`) like a created thread does.
 - /api/artifacts/{artifact_id}/links — `GET` the artifacts linked to this one: `{related, references, referenced_by}`, each item `{id, title, status, kind, source_version, created_at}`. Only artifacts the caller may read appear; an unreadable or trashed one is omitted entirely.
-- /api/artifacts/{artifact_id}/context — `GET` the one-hop graph `{nodes: [{id, type, title, status, is_center}], edges: [{source, target, kind}]}` over the same authorized relations.
+- /api/artifacts/{artifact_id}/context — `GET` the one-hop graph `{nodes: [{id, type, title, status, is_center}], edges: [{source, target, kind}]}` over the same authorized relations. `type` is `artifact` or `decision`; a decision node (the artifact's 25 newest) carries `outcome` and `superseded` instead of `status`, and joins by a `decision` edge (artifact to decision) or a `supersedes` edge (newer to older).
 - /api/artifacts/{artifact_id}/related — `POST {target}` (artifact id, share id or link) links another artifact as `related`; Editor of this artifact, and the caller must be able to read the target (`404` otherwise). `201 {id, title, status, created}`; `400` for a link to itself.
 - /api/artifacts/{artifact_id}/related/{target_id} — `DELETE` removes the related link between the two (`204`; `404 link_not_found`); Editor of `artifact_id`.
 - /api/artifacts/{artifact_id}/comments/mentionable — `GET ?q=&thread=` the people matching `q` (1-64 characters) who can read `thread` (or a new thread the caller would start): `{data: [{user_id, email, name}]}`. Browser-only type-ahead for the review page's `@` autocomplete.
@@ -4009,6 +4019,7 @@ so comments and key order survive.
 - /api/admin/semantic-sources/{source_id}/sync
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
+- /api/semantic-models/{slug}/objects/{object_id}
 - /api/semantic-models/validate-query
 - /api/semantic-models/context
 - /api/semantic-models/schema
@@ -4049,7 +4060,11 @@ answer `501 requires_postgres_backend` on a DuckDB-backed instance. CLI:
 the linked Data Package's grant (`data_package_semantic_models`) — a model
 rides the same visibility as the package(s) it belongs to; admins always
 see everything. A model with no linked package is admin-only until an
-admin links it.
+admin links it. `GET /api/semantic-models/{slug}/objects/{object_id}` is the
+same RBAC tier, scoped to one object inside the document (`object_id` is
+`"<type>:<name>"`, matching the `/semantic-layer/{slug}/{object_id}` web
+page it backs); `model_id` optionally pins the row when a slug resolves to
+more than one the caller can read.
 
 The export response body is the stored document byte-for-byte, unchanged;
 provenance rides response HEADERS instead (issue #2153) — `ETag` is the
@@ -4239,6 +4254,12 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/catalog/profile/{table_name}
 - /api/catalog/profile/{table_name}/refresh
 - /api/catalog/tables
+- /api/catalog/tables/{table_id} — typed JSON sibling of the `/catalog/t/{id}`
+  Jinja/SPA page (#3132); readable by an admin on a credential whose surface
+  is `all`, a grant on any parent data package, or the table being in the
+  caller's stack (a `surface='stack'` admin token is held to its stack).
+  403 `not_shared:table:<name>` on no access, 404 on an unknown id.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/chat` — Chat sessions
 
@@ -4920,11 +4941,21 @@ body.
 manifest) as plain string values; `agnes init`/`agnes update` write them
 to the workspace's `.claude/agnes/.env`. When the operator provisioned a
 shared Google Workspace OAuth client, the response backfills
-`connector-gws` params including the client-secret value (a Desktop-app
-OAuth client secret is an app identifier, not a user credential); the
-legacy `*_ENV` pointer key is still emitted alongside the value for
-backward compatibility with seed skills that read the pointer shape.
-Overlay keys win over server-resolved ones.
+`connector-gws` params including the client-secret value; the legacy
+`*_ENV` pointer key is still emitted alongside the value for backward
+compatibility with seed skills that read the pointer shape. Overlay keys
+win over server-resolved ones.
+
+Because the response carries secret values, it is served only to a
+signed-in person's own credential: an interactive browser session, or a
+personal access token the person minted for their own CLI (`agnes login` /
+`agnes init`, the setup page, `/auth/tokens`). Every other credential gets
+`403` — chat sandbox and broker tokens, agent PATs, data-app tokens, MCP
+connector tokens, Cowork PATs, the scheduler token, the
+`X-StorageApi-Token` header and PATs of service accounts. The CLI treats
+the `403` as "skip the `.env`", and the connector-gws skill falls back to
+its interactive setup. `POST /cli/auth/rescope-surface` applies the same
+rule.
 
 ### `/api/data-apps` — Hosted data apps control plane
 
@@ -5139,7 +5170,16 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 ### `/api/data-packages` — Public data packages
 
-- /api/data-packages/{slug}
+- /api/data-packages/{slug} — readable by an admin on a credential whose
+  surface is `all` or by a grant on the package; 403
+  `not_shared:data package:<name>` otherwise. A draft package answers 404 to
+  everyone else, as on `/catalog/p/{slug}`.
+- /api/data-packages/{slug}/detail — typed JSON sibling of the
+  `/catalog/p/{slug}` Jinja/SPA page (#3132), behind the same gate as
+  `GET /api/data-packages/{slug}`. `in_stack` is membership in the caller's
+  stack (`StackResolver`, so it follows `features.stack_auto_membership`);
+  `materialized` is whether `agnes pull` keeps a local copy.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/data` — Table data access
 
@@ -5551,7 +5591,17 @@ covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, 
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
 no evaluation.
 
+`GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
+read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
+description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
+`secret`) and `state` (`connected`, `expired` or `sign_in_needed`) are set only for a `per_user`
+source; `allowed` says whether the caller may run that tool (a mutating tool needs its grant).
+Listed under the same authority as `GET /api/mcp/passthrough/tools`, so a call made for an agent
+sees only what that agent may reach. `404 connection_not_found` when the source is unknown,
+disabled, or has no tool the caller may run.
+
 - /api/mcp/oauth-client/callback
+- /api/mcp/passthrough/sources/{source_id}
 - /api/mcp/passthrough/tools
 - /api/mcp/passthrough/tools/{tool_id}/call
 - /api/mcp/query-table/{table_id}
@@ -6230,7 +6280,7 @@ Every schedule row, on the per-agent routes and on `GET /api/v1/agent-schedules`
 
 `PATCH /api/v1/agents/{slug}/schedules/{schedule_id}` — any subset of `{name, schedule, prompt, enabled, response_format}` → `200` (the updated row; `response_format: null` clears it). Same validation as `POST`; renaming to a taken name (or your own current name) follows the same `schedule_name_taken`/no-op-success rule as any other unique-per-scope rename. `404 {"code": "schedule_not_found"}` for an unknown id or one belonging to a different agent/owner. A non-null `response_format` on a DuckDB-backed instance is the same typed `501` as on `POST`, and a refused `PATCH` changes nothing. A change to `schedule` (the cadence) re-anchors `last_run_at` at now, so the next run is the new cadence's next tick — never a catch-up run fired because the old anchor made a slot look missed (the rule a new schedule already follows). Re-sending the same cadence, or changing only other fields, leaves the anchor alone. The schedule keeps its id, so its run history stays attached.
 
-**`response_format`** (optional on `POST`/`PATCH`) is a structured-output request, the same `{"type": "json_schema", "schema": {...}}` object `POST /api/v1/agents/{slug}/responses` accepts. It is checked when it is saved — a `type` other than `json_schema`, a `schema` that is not itself a valid JSON Schema object, any reference keyword (`$ref`, `$dynamicRef`, `$recursiveRef` — inline the definition instead), `pattern` / `patternProperties` (a regex applied to the model's answer on every tick cannot be proven linear-time, and a pathological one would spend the tick's turn on a timed-out verdict), a schema that declares JSON Schema draft 3 anywhere in it (its `extends`, `disallow` and `type` hold subschemas the check does not read), or a schema over 20,000 characters serialised is `400 invalid_response_format` — because a schedule fires unattended and a format that can never validate would spend a turn on every tick. `run-due` appends the same JSON-schema directive to the prompt the agent receives (the run row keeps the authored `prompt`, not the directive) and the worker validates the final answer against the schema: a run that completes with an answer (`succeeded`, or `needs_attention`) stores the validated answer as its `outcome` (`GET /api/v1/agents/{slug}/runs/{run_id}`, MCP `agent_run_get`), where a LATER run can read it back through `agent_runs` / `agent_run_get`; a run whose answer does not validate fails `schema_validation_failed` and records no outcome, and one whose answer could not be checked because the evaluator itself failed fails `evaluator_unavailable` (no outcome either; the turn is not re-run). Nothing injects the previous outcome into the next run's prompt — the schedule's `prompt` has to tell the agent to look. Answering the JSON value `null` records no outcome either (`outcome` is `null` whether or not a schema was requested). An outcome is any JSON value, a string included; `NaN` / `Infinity` (and a number that overflows to one, such as `1e999`) are not JSON, and an answer nested more than 100 levels deep cannot be stored or serialised, so each makes the answer invalid. An outcome the database cannot store (a string containing a NUL character, say) never keeps a finished run open: the run closes without it. Postgres app-state only: a DuckDB-backed instance refuses a non-null `response_format` (typed `501`, above), and its reads report `response_format: null`.
+**`response_format`** (optional on `POST`/`PATCH`) is a structured-output request, the same `{"type": "json_schema", "schema": {...}}` object `POST /api/v1/agents/{slug}/responses` accepts. It is checked when it is saved — a `type` other than `json_schema`, a `schema` that is not itself a valid JSON Schema object, any reference keyword (`$ref`, `$dynamicRef`, `$recursiveRef` — inline the definition instead), `pattern` / `patternProperties` (a regex applied to the model's answer on every tick cannot be proven linear-time, and a pathological one would spend the tick's turn on a timed-out verdict), a schema that declares JSON Schema draft 3 anywhere in it (its `extends`, `disallow` and `type` hold subschemas the check does not read), or a schema over 20,000 characters serialised is `400 invalid_response_format` — because a schedule fires unattended and a format that can never validate would spend a turn on every tick. `run-due` appends a JSON-schema directive to the prompt the agent receives (the run row keeps the authored `prompt`, not the directive). Unlike the direct call's, which asks for the JSON alone, it asks the agent to write its answer as it normally would and to end it with the JSON in a ```json fenced block: a person reads that conversation afterwards, and a JSON-only answer reads as markdown escaped inside a string. The worker validates the JSON the answer carries, looked for in this order: (1) the whole answer; (2) the value that ends the answer — a value that opens a line (or, for a scalar, is the last line) and runs to the end, optionally closed by its fence, so the sentence a tool-using turn writes before its first tool call does not matter (the answer is all the text the turn wrote); the outermost such value wins, a value at the end wins over a fenced block before it, and a fenced block holds nothing but its value — a second value, a comment or any other text before it in the block makes the answer invalid; a bare OBJECT with real text after it is invalid the same way (a bare array or a scalar is not — a footnote such as `[1] see the linked review` or a numbered list item such as `1. **next**` can look like the start of one by coincidence, the way `{TODO}` can look like the start of an object, below); (3) otherwise the value in the last fenced block whose info string starts with `json` (`jsonc`, `json5`) or is empty, which may be followed by prose and must hold exactly one JSON value (an empty block holds none, so it makes the answer invalid; only a stray fence line — a bare fence that opens a block that never closes and holds nothing — is skipped). Fences are read the way markdown reads them: three backticks opening a line with no backtick after them, closed by a bare fence — a ``` that does not open its own line (in the middle of a line, or with no matching opener anywhere) closes nothing and is just more text, so a ``` inside one of a value's strings never ends it, and a value written on the fence line (```json {...} ```) is inline code, not a fenced block; `~~~` fences, longer fences and indented code blocks are not recognised. A fenced block in another language (a quoted shell snippet) is not read at all: JSON in it is never the outcome, and an unfinished JSON-looking line at its end says nothing about the outcome — unless a stray, never-closed fence made it swallow a json block, in which case what is inside is judged like anything else (the swallowed block is a block of its own, and starts at its own fence line). An answer is invalid, and no earlier block — a quoted example, say — is used in its place, when it ends inside a value that was never finished (cut off, even after a complete child, wherever the value opened; one that opened mid-line is recognised by its structure being open and waiting for a value where the outcome starts), when it ends with a value that is not valid JSON, when the last JSON-looking value in it is malformed, when the last OBJECT that did decode cleanly is followed by real text that is not just its own block's closing fence, when a trailing NUMBER ends in a bare `.`/`e`/`E` (with an optional sign) and nothing else — that can never be a complete number on its own, unlike an ordinary trailing scalar — when a string that was genuinely being read (a value that opened with a quote) hits something that does not belong in one — a raw control character such as a literal newline, or a broken escape — with text still left after it (an answer that simply ends there is cut off instead, above), when a value that opened its own line — nothing else on it, the shape a deliberate, one-key-or-element-per-line JSON attempt has and a bracket used in prose does not — breaks on content that does not belong where a value goes, wherever in the rest of the answer that break falls (unlike one merely missing, or carrying an extra, delimiter, which still lets a later value win, above; a value packed onto one line together with whatever is wrong in it keeps the same tolerance a bracket in prose already has, however far its own text got before failing), or when scanning for the trailing value runs out of its bounded budget before reaching the end of the answer (a budget cutoff is unresolved, not "nothing there" — an earlier block is not used in its place for this either). Text after a bare array or scalar (an object is different, above), a value that starts in the middle of a sentence or line (it is not read at all, so it neither is taken nor blocks a fenced block before it), a bracket in prose that is not a JSON structure (`Progress [1 of 3`), and a value nested deeper than 100 levels do not count. An answer whose only JSON is a quoted block with nothing after it does have that block taken. A run that completes with an answer (`succeeded`, or `needs_attention`) stores the validated JSON as its `outcome` (`GET /api/v1/agents/{slug}/runs/{run_id}`, MCP `agent_run_get`), where a LATER run can read it back through `agent_runs` / `agent_run_get`; a run whose answer carries no valid JSON, or JSON that does not match the schema, fails `schema_validation_failed` and records no outcome, and one whose answer could not be checked because the evaluator itself failed fails `evaluator_unavailable` (no outcome either; the turn is not re-run). Nothing injects the previous outcome into the next run's prompt — the schedule's `prompt` has to tell the agent to look. Answering the JSON value `null` records no outcome either (`outcome` is `null` whether or not a schema was requested). An outcome is any JSON value, a string included; `NaN` / `Infinity` (and a number that overflows to one, such as `1e999`) are not JSON, and an answer nested more than 100 levels deep cannot be stored or serialised, so each makes the answer invalid. An outcome the database cannot store (a string containing a NUL character, say) never keeps a finished run open: the run closes without it. Postgres app-state only: a DuckDB-backed instance refuses a non-null `response_format` (typed `501`, above), and its reads report `response_format: null`.
 
 `DELETE /api/v1/agents/{slug}/schedules/{schedule_id}` — `204`.
 

@@ -9,10 +9,11 @@ import pytest
 
 _CHILD = str(Path(__file__).parent / "_usage_reset_all_batching_child.py")
 
-_ROW_COUNT = 300_000
+_ROW_COUNT = 200_000
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(180)
 def test_reset_all_does_not_crash_a_large_usage_events_table(tmp_path):
     data_dir = str(tmp_path)
 

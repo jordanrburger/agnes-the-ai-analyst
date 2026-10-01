@@ -875,8 +875,11 @@ match still counts), and with `q` the default `sort` is `relevance` (`sort=
 relevance` without a `q` falls back to `updated`). Each row carries
 `search_snippet`: a short excerpt of the body around the match, HTML-escaped,
 the matched words wrapped in `<mark>` — `null` when the hit was in the title or
-summary. The same access filter as the list applies, so a body is never
-searchable by someone who cannot read the artifact.
+summary. The artifact's recorded decisions (title, statement, rationale,
+superseded ones too) are indexed with the body, so a topic found only in a
+decision is searchable and its snippet may quote the decision; recording,
+editing or deleting a decision re-indexes the artifact. The same access filter
+as the list applies, so a body is never searchable by someone who cannot read the artifact.
 
 The index lives in `artifact_search_index` (one row per artifact, built from
 the head version) and is filled by the `artifacts-index` worker job, never by
@@ -918,12 +921,24 @@ its index row and every link through `ON DELETE CASCADE`.
 `GET /api/artifacts/{id}/context` returns the one-hop graph over the same
 authorized relations: `{nodes: [{id, type: "artifact", title, status,
 is_center}], edges: [{source, target, kind}]}`. `type` is the extension point
-for other node kinds. The detail page shows the three lists in a **Links**
+for other node kinds. The detail page shows the three lists in the List view of its **Knowledge map**
 card, with a picker to add a related artifact for managers. MCP:
 `artifact_links`, `artifact_link_add`, `artifact_link_remove`; CLI: `agnes
 artifact connections <id>` (the older `agnes artifact links` prints the
 artifact's own URLs) and `agnes artifact link add|remove <id> <target>`.
 There is no feature switch: both are on wherever artifacts are.
+
+The Map view of the **Knowledge map** card (the default; the Map | List choice is
+kept in `localStorage` by `artifact_connections.js`) renders
+`/context` as an interactive Cytoscape.js graph. `artifact_context.js` loads
+the vendored `vendor/cytoscape.min.js` (main-host static path, no CDN) only
+once the card scrolls into view, reads colours from `--ds-*` tokens with
+`getComputedStyle`, and uses the core `cose` layout plus a concentric
+"Rings" toggle. Node shape and colour come from the `NODE_TYPES` table and
+edge style from `EDGE_KINDS` at the top of the script, so a new node `type`
+is one more entry.
+
+The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
 
 ### Summaries and keywords
 
@@ -1845,7 +1860,7 @@ open straight into it. This happens only at creation — a later version never
 changes a setting somebody may have chosen since. The **For readers** panel
 says which case applies ("Slides by the author" with the slide count, or
 "Not built as slides" when presentation mode will cut the document itself),
-using the same rule server-side (`src/artifacts/slides.py`). **Other links**
+using the same rule server-side (`src/artifacts/slides.py`). **Links to share**
 carries the `#present` link, which enters presentation mode whatever the
 setting is.
 
@@ -1941,7 +1956,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
-| Links | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
+| Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;

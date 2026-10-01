@@ -207,6 +207,14 @@ needs an interactive sign-in: the server refuses those for a personal access
 token. If one of these answers with a 403, that is why; make the change at
 [Agents](/agents) where you can, or ask your admin.
 
+**Scheduled structured output.** A schedule can be given a JSON Schema to check and store
+each run's answer against (`response_format`, set through the API — there is no UI or CLI
+control for it yet), so a later run — or you, via `agnes agent runs <slug>` — can read back
+what a previous one found. Unlike a direct API call below, which asks for JSON only, a
+scheduled run still writes its answer like an ordinary chat message, prose and all, ending
+with the JSON in a ```json block: the run's conversation stays readable, and only the JSON
+is checked and stored. See [API documentation](/documentation/api) for the schema contract.
+
 **Calling an agent as an API.** An automation (a cron job, a workflow tool,
 another system) can call an agent with
 `POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.

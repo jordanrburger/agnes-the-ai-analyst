@@ -2570,7 +2570,7 @@ class ArtifactsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM artifact_search_index WHERE artifact_id = :id"), {"id": artifact_id})
 
-    _STALE_INDEX_WHERE = "p.head_version IS NOT NULL AND (s.artifact_id IS NULL OR s.version_number <> p.head_version)"
+    _STALE_INDEX_WHERE = "p.head_version IS NOT NULL AND (s.artifact_id IS NULL OR s.version_number <> p.head_version OR s.indexed_at = 'epoch'::timestamptz)"
 
     def stale_index_ids(self, limit: int, exclude: Collection[str] = ()) -> list[str]:
         with self._engine.connect() as conn:
