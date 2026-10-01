@@ -86,3 +86,18 @@ def test_copy_menu_flips_above_when_there_is_no_room_and_focuses_without_scrolli
     menu = Path("app/web/static/js/artifact_copy_menu.js").read_text(encoding="utf-8")
     assert "window.innerHeight" in menu
     assert "preventScroll: true" in menu
+
+
+def test_map_panel_rows_link_to_artifacts_and_highlight_their_node():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert 'el("a", "pd-context__neighbour-link"' in js
+    assert 'label.href = "/artifacts/"' in js
+    assert 'toggleClass("hot"' in js and '"focusin"' in js
+    assert "Open artifact" in js
+    assert "details.open = true" in js
+
+
+def test_stale_hover_highlight_is_cleared_when_the_panel_rebuilds():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert 'cy.nodes().removeClass("hot")' in js
+    assert 'removeClass("faded picked lit hot")' in js
