@@ -28324,6 +28324,29 @@
         "title": "StoredExecutionProfile",
         "type": "object"
       },
+      "StudioDomainSummary": {
+        "properties": {
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "subtitle"
+        ],
+        "title": "StudioDomainSummary",
+        "type": "object"
+      },
       "SubscribeRequest": {
         "properties": {
           "resource_id": {
@@ -91765,6 +91788,65 @@
         "summary": "List Owners",
         "tags": [
           "store"
+        ]
+      }
+    },
+    "/api/studio/domains": {
+      "get": {
+        "operationId": "list_studio_domains_api_studio_domains_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StudioDomainSummary"
+                  },
+                  "title": "Response List Studio Domains Api Studio Domains Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Studio Domains",
+        "tags": [
+          "authoring-suggestions"
         ]
       }
     },

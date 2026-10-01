@@ -1956,6 +1956,12 @@ _EXEMPT: dict[str, str] = {
     "/api/studio/suggestions": _AUTHORING_SUGGESTIONS_REASON,
     "/api/studio/suggestions/mine": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions": _AUTHORING_SUGGESTIONS_REASON,
+    "/api/studio/domains": (
+        "backs the /admin/studio landing page's card grid (web UI only); the "
+        "domain list is a fixed, small, in-code config (app/web/studio.py), "
+        "not a resource an analyst or agent would list or act on through the "
+        "CLI/MCP — each domain's own create endpoint carries the contract."
+    ),
     "/api/admin/authoring-suggestions/{sid}/approve": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions/{sid}/reject": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/initial-workspace/sync-if-configured": _IW_SYNC_IF_CONFIGURED_REASON,
