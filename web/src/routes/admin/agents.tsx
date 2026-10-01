@@ -87,7 +87,8 @@ function AdminAgentsRoute() {
   useEffect(() => {
     setSelection((current) => {
       const leaversOnly = owner === 'left'
-      if (leaversOnly === LEAVER_FACET_KEY in current) return current
+      const leaversSelected = current[LEAVER_FACET_KEY]?.includes(LEAVER_FACET_VALUE) ?? false
+      if (leaversOnly === leaversSelected) return current
       if (leaversOnly) return { ...current, ...LEAVERS_ONLY }
       return Object.fromEntries(Object.entries(current).filter(([key]) => key !== LEAVER_FACET_KEY))
     })

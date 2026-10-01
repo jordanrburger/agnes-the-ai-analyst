@@ -155,7 +155,7 @@ describe('AdminAgentsPage', () => {
     await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
   })
 
-  it('drops the leaver filter but keeps other choices when ?owner=left is navigated away', async () => {
+  it('syncs the leaver filter with ?owner=left both ways and keeps other choices', async () => {
     const router = mount({}, '/admin/agents?owner=left')
     await screen.findByText('Churn digger')
     await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
@@ -168,6 +168,17 @@ describe('AdminAgentsPage', () => {
     await screen.findByText('Revenue helper')
     expect(screen.getByText('Churn digger')).toBeInTheDocument()
     expect(screen.queryByText('Left behind:')).toBeNull()
+    expect(screen.getByText('State:')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Left behind/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Left behind only' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Left behind only' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByText('Revenue helper')).toBeInTheDocument()
+    await router.navigate({ to: '/admin/agents', search: { owner: 'left' } })
+    await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
+    expect(screen.getByText('Churn digger')).toBeInTheDocument()
+    expect(screen.getByText('Left behind:')).toBeInTheDocument()
     expect(screen.getByText('State:')).toBeInTheDocument()
   })
 
