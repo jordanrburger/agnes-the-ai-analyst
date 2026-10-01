@@ -95,3 +95,9 @@ def test_map_panel_rows_link_to_artifacts_and_highlight_their_node():
     assert 'toggleClass("hot"' in js and '"focusin"' in js
     assert "Open artifact" in js
     assert "details.open = true" in js
+
+
+def test_stale_hover_highlight_is_cleared_when_the_panel_rebuilds():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert 'cy.nodes().removeClass("hot")' in js
+    assert 'removeClass("faded picked lit hot")' in js

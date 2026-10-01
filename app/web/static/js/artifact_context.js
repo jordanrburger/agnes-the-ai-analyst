@@ -371,6 +371,7 @@
   }
 
   function renderSide() {
+    if (cy) cy.nodes().removeClass("hot");
     panelEl.textContent = "";
     panelEl.appendChild(segmented());
     if (!cy || !picked) return;
@@ -381,7 +382,7 @@
   }
 
   function pick(node) {
-    cy.elements().removeClass("faded picked lit");
+    cy.elements().removeClass("faded picked lit hot");
     cy.elements().not(node.closedNeighborhood()).addClass("faded");
     node.addClass("picked");
     node.connectedEdges().addClass("lit");
