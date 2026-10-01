@@ -179,6 +179,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_versions": ["artifact_id", "number"],
     "artifact_grants": ["artifact_id", "group_id"],
     "artifact_counters": ["scope", "key", "bucket"],
+    "artifact_search_index": ["artifact_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it

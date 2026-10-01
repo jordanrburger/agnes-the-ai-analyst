@@ -197,7 +197,7 @@ jobs:
             echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo
             echo '```'
-            echo "gh workflow run tag-release.yml -f tag=v${VERSION}"
+            echo "gh workflow run tag-release.yml -f tag=v${VERSION} -f target=\$(gh pr view <this PR> --json mergeCommit --jq .mergeCommit.oid)"
             echo '```'
           } > /tmp/pr-body.md
 

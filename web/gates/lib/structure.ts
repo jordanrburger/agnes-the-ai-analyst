@@ -43,7 +43,7 @@ export async function extractStructure(
       // block-level newlines a connected node gets. Masking therefore hides elements
       // in the LIVE, connected root (restored immediately after) rather than removing
       // them from a clone, so innerText keeps reading real layout throughout.
-      const maskSelector = masks.join(',')
+      const maskSelector = [...masks, '[aria-hidden="true"]'].join(',')
       const masked = maskSelector ? Array.from(root.querySelectorAll(maskSelector)) : []
       const previousDisplay = masked.map((el) => (el as HTMLElement).style.display)
       masked.forEach((el) => {
@@ -72,6 +72,13 @@ export async function extractStructure(
         'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea'
       const isField = (el: Element): boolean => el.matches(FIELD_SELECTOR)
 
+      const HIDDEN_FROM_NAME = '[aria-hidden="true"]'
+      const spokenText = (el: Element): string => {
+        const copy = el.cloneNode(true) as HTMLElement
+        copy.querySelectorAll(HIDDEN_FROM_NAME).forEach((c) => c.remove())
+        return copy.textContent ?? ''
+      }
+
       const nameOf = (el: Element): string => {
         const ariaLabel = el.getAttribute('aria-label')
         if (ariaLabel) return ariaLabel.trim()
@@ -79,7 +86,10 @@ export async function extractStructure(
         if (labelledBy) {
           const text = labelledBy
             .split(/\s+/)
-            .map((id) => document.getElementById(id)?.textContent ?? '')
+            .map((id) => {
+              const target = document.getElementById(id)
+              return target ? spokenText(target) : ''
+            })
             .join(' ')
             .replace(/\s+/g, ' ')
             .trim()
@@ -93,7 +103,9 @@ export async function extractStructure(
           // wrapped. Only the label's own text names it.
           const labelText = (label: HTMLLabelElement): string => {
             const copy = label.cloneNode(true) as HTMLElement
-            copy.querySelectorAll('input, select, textarea, button').forEach((c) => c.remove())
+            copy
+              .querySelectorAll(`input, select, textarea, button, ${HIDDEN_FROM_NAME}`)
+              .forEach((c) => c.remove())
             return copy.textContent ?? ''
           }
           const label = Array.from((el as HTMLInputElement).labels ?? [])
@@ -105,7 +117,7 @@ export async function extractStructure(
           const placeholder = (el.getAttribute('placeholder') ?? '').trim()
           if (placeholder) return placeholder
         } else {
-          const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+          const text = spokenText(el).replace(/\s+/g, ' ').trim()
           if (text) return text
         }
         return (el.getAttribute('title') ?? '').trim()
