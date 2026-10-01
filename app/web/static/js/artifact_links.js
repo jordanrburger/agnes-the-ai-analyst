@@ -42,9 +42,8 @@
     var meta = el("span", "pd-links-item__meta");
     var c = chip(item.status);
     if (c) meta.appendChild(c);
-    if (groupKey !== "related" && item.source_version) {
-      meta.appendChild(el("span", "pd-links-item__version", "v" + item.source_version));
-    }
+    var showVersion = groupKey !== "related" && item.source_version;
+    meta.appendChild(el("span", "pd-links-item__version", showVersion ? "v" + item.source_version : ""));
     li.appendChild(meta);
     if (canManage && groupKey === "related") {
       var remove = el("button", "pd-links-item__remove", "×");
@@ -55,6 +54,8 @@
         unlink(item.id);
       });
       li.appendChild(remove);
+    } else {
+      li.appendChild(el("span", "pd-links-item__slot"));
     }
     return li;
   }
