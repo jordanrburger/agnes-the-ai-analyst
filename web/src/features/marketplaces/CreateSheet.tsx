@@ -67,8 +67,8 @@ export function CreateSheetBody({ submitting, onSubmit, onValidationError }: Cre
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <p style={{ color: 'var(--ds-text-muted)' }}>
+    <>
+      <p>
         Register a git repository. It will be cloned into{' '}
         <code>$DATA_DIR/marketplaces/&lt;slug&gt;/</code> and fast-forwarded every night at 03:00
         UTC.
@@ -205,6 +205,6 @@ export function CreateSheetBody({ submitting, onSubmit, onValidationError }: Cre
       <Button type="button" variant="primary" disabled={submitting} onClick={handleSubmit}>
         {submitting ? 'Registering…' : 'Register'}
       </Button>
-    </div>
+    </>
   )
 }

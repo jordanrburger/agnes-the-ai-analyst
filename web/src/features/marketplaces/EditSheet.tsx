@@ -75,7 +75,7 @@ export function EditSheetBody({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <>
       <FormGroup>
         <Label htmlFor="edit-name">Display name</Label>
         <FormGroup.TextInput
@@ -189,6 +189,6 @@ export function EditSheetBody({
       <Button type="button" variant="primary" disabled={submitting} onClick={handleSubmit}>
         {submitting ? 'Saving…' : 'Save changes'}
       </Button>
-    </div>
+    </>
   )
 }

@@ -1,5 +1,5 @@
 import { Badge, ToggleGroup } from '@keboola/design'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { syncScheduleFacts } from './format'
@@ -14,8 +14,6 @@ function safeHomepage(href: string | null | undefined): string | null {
     return null
   }
 }
-
-const MUTED: CSSProperties = { color: 'var(--ds-text-muted)' }
 
 const REACH_HELP_TEXT =
   'Whether this plugin exists on this instance. Off: hidden everywhere, even from groups granted it on Access. Available: it can be granted, and the groups granted it get it. Off is also set by the nightly sync when the marketplace marks a plugin deprecated. Who gets an available plugin is decided on Access.'
@@ -80,7 +78,7 @@ function PluginItem({
   )
 
   const controls = (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+    <span>
       <ToggleGroup
         type="single"
         value={reach}
@@ -105,7 +103,6 @@ function PluginItem({
         </ToggleGroup.Item>
       </ToggleGroup>
       <span
-        style={{ ...MUTED, cursor: 'help' }}
         tabIndex={0}
         role="img"
         aria-label="What do Off and Available mean?"
@@ -120,14 +117,14 @@ function PluginItem({
     <SectionCard id={`plugin-${plugin.name}`} title={plugin.name} meta={badges} actions={controls}>
       {plugin.description && <div>{plugin.description}</div>}
       {meta.length > 0 && (
-        <div style={{ ...MUTED, fontSize: 12 }}>
+        <small>
           {meta.map((item, i) => (
             <span key={i}>
               {i > 0 && ' · '}
               {item}
             </span>
           ))}
-        </div>
+        </small>
       )}
     </SectionCard>
   )
@@ -153,8 +150,8 @@ export function DetailsSheetBody({
     return <StateView state="failed" message={`Failed to load plugins: ${error}`} />
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <p style={MUTED}>
+    <>
+      <p>
         {facts.syncable ? `${facts.cadence} (next: ${facts.next}). ${facts.status}` : facts.cadence}
       </p>
       {!plugins || plugins.length === 0 ? (
@@ -169,6 +166,6 @@ export function DetailsSheetBody({
           />
         ))
       )}
-    </div>
+    </>
   )
 }

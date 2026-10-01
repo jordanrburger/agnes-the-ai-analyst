@@ -217,14 +217,11 @@ function MarketplacesRoute() {
           loading: 'Loading marketplaces…',
           empty: (
             <>
-              <div className="big">No marketplaces registered</div>
-              <div>
-                Click <strong>Add marketplace</strong> to register the first git repo.
-              </div>
-              <div style={{ marginTop: 8, fontSize: 12 }}>
-                They are cloned to <code>$DATA_DIR/marketplaces/&lt;slug&gt;/</code> every night at
-                03:00 UTC and can be re-synced manually.
-              </div>
+              <strong>No marketplaces registered</strong>
+              <br />
+              Click Add marketplace to register the first git repo. They are cloned to{' '}
+              <code>$DATA_DIR/marketplaces/&lt;slug&gt;/</code> every night at 03:00 UTC and can be
+              re-synced manually.
             </>
           ),
           nothingFound: `No matches for "${filter}"`,
