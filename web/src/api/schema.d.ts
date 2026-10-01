@@ -26609,6 +26609,125 @@ export interface components {
             timeout_s: number;
         };
         /**
+         * AgentRunDetailOut
+         * @description Body of `GET /api/v1/agents/{slug}/runs/{run_id}` — adds the prompt the
+         *     run was given and its recorded external outcome, neither shown on the list.
+         */
+        AgentRunDetailOut: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Asks Owner
+             * @default false
+             */
+            asks_owner: boolean;
+            /** Attention Reason */
+            attention_reason?: string | null;
+            /** Cleared By */
+            cleared_by?: ("person" | "later_success") | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            fix?: components["schemas"]["RunFixOut"] | null;
+            /** Id */
+            id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Needs Attention */
+            needs_attention: boolean;
+            /** Outcome */
+            outcome?: unknown;
+            /** Prompt */
+            prompt?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
+            /** Trigger Ref */
+            trigger_ref?: string | null;
+            /** Triggered By User Id */
+            triggered_by_user_id?: string | null;
+            usage: components["schemas"]["RunUsageOut"];
+        };
+        /**
+         * AgentRunListOut
+         * @description Body of `GET /api/v1/agents/{slug}/runs` — one page of this agent's runs.
+         */
+        AgentRunListOut: {
+            /** Data */
+            data: components["schemas"]["AgentRunOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * AgentRunOut
+         * @description Public shape of one run — mirrors :func:`_serialize_run`.
+         */
+        AgentRunOut: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Asks Owner
+             * @default false
+             */
+            asks_owner: boolean;
+            /** Attention Reason */
+            attention_reason?: string | null;
+            /** Cleared By */
+            cleared_by?: ("person" | "later_success") | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            fix?: components["schemas"]["RunFixOut"] | null;
+            /** Id */
+            id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Needs Attention */
+            needs_attention: boolean;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
+            /** Trigger Ref */
+            trigger_ref?: string | null;
+            /** Triggered By User Id */
+            triggered_by_user_id?: string | null;
+            usage: components["schemas"]["RunUsageOut"];
+        };
+        /**
          * AnalystInitialWorkspaceResponse
          * @description PAT-authed analyst view; what ``agnes init`` consumes.
          */
@@ -34026,6 +34145,40 @@ export interface components {
             artefact_slug: string;
             /** Library Url */
             library_url: string;
+        };
+        /**
+         * ScheduleOut
+         * @description Public shape of one schedule row — mirrors :func:`_serialize`.
+         */
+        ScheduleOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
+            /** Schedule */
+            schedule: string;
+            /** Schedule Label */
+            schedule_label?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /**
          * ScheduleRowOut
@@ -78266,9 +78419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AgentRunListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -78316,9 +78467,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AgentRunDetailOut"];
                 };
             };
             /** @description Not authenticated */
@@ -78366,9 +78515,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AgentRunOut"];
                 };
             };
             /** @description Not authenticated */
@@ -78616,7 +78763,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ScheduleOut"];
                 };
             };
             /** @description Not authenticated */
