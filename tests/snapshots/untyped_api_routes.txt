@@ -30,7 +30,6 @@ GET /api/admin/groups/reach
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools
-GET /api/admin/mcp-tools/{tool_id}
 GET /api/admin/memory-domain-suggestions
 GET /api/admin/memory-domain-suggestions/count-pending
 GET /api/admin/memory-domains
@@ -47,7 +46,6 @@ GET /api/admin/ontology/drafts
 GET /api/admin/ontology/drafts/{draft_id}
 GET /api/admin/recipes
 GET /api/admin/recipes/{recipe_id}
-GET /api/admin/registry
 GET /api/admin/registry/{table_id}/policy/columns
 GET /api/admin/registry/{table_id}/policy/revisions
 GET /api/admin/reports/marketplace-digest
@@ -139,9 +137,6 @@ GET /api/collections/{collection_id}
 GET /api/collections/{collection_id}/files
 GET /api/collections/{collection_id}/files/{file_id}/preview
 GET /api/collections/{collection_id}/files/{file_id}/raw
-GET /api/data-apps
-GET /api/data-apps/{slug}
-GET /api/data-apps/{slug}/logs
 GET /api/data-apps/{slug}/readiness
 GET /api/data-apps/{slug}/tables
 GET /api/data-apps/{slug}/tables/{table}
@@ -166,7 +161,6 @@ GET /api/issues/{issue_id}/attachments/{attachment_id}
 GET /api/issues/{issue_id}/screenshot
 GET /api/issues/{issue_id}/uploads/{upload_id}
 GET /api/jobs
-GET /api/jobs/{job_id}
 GET /api/knowledge/artifacts/{corpus_id}/download
 GET /api/knowledge/digests
 GET /api/knowledge/digests/{digest_id}/content
@@ -223,15 +217,12 @@ GET /api/store/entities/{entity_id}/status
 GET /api/studio/suggestions/mine
 GET /api/sync/manifest
 GET /api/sync/settings
-GET /api/sync/status
 GET /api/sync/table-subscriptions
 GET /api/telegram/status
 GET /api/v1/agent-runs/attention
 GET /api/v1/agents
 GET /api/v1/agents/{agent_id}
 GET /api/v1/agents/{agent_id}/memories
-GET /api/v1/agents/{slug}/runs
-GET /api/v1/agents/{slug}/runs/{run_id}
 GET /api/v1/agents/{slug}/schedules
 GET /api/v1/agents/{slug}/usage
 GET /api/v1/agents/{slug}/webhooks
@@ -250,11 +241,9 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/facts-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
-PATCH /api/data-apps/{slug}
 PATCH /api/me/display-name
 PATCH /api/memory/admin/{item_id}
 PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
-PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
 POST /api/admin/agents/{agent_id}/revoke-tokens
 POST /api/admin/analytics/migrate
 POST /api/admin/bigquery/test-connection
@@ -287,7 +276,6 @@ POST /api/admin/mcp-sources/{source_id}/materialize
 POST /api/admin/mcp-sources/{source_id}/oauth/register
 POST /api/admin/mcp-sources/{source_id}/test
 POST /api/admin/mcp-tools
-POST /api/admin/mcp-tools/{tool_id}/grants
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
@@ -403,11 +391,9 @@ POST /api/collections/{collection_id}/files/{file_id}/reingest
 POST /api/data-apps
 POST /api/data-apps/compact-tables
 POST /api/data-apps/reap-idle
-POST /api/data-apps/{slug}/deploy
 POST /api/data-apps/{slug}/drafts
 POST /api/data-apps/{slug}/git-credential
 POST /api/data-apps/{slug}/preview-grant
-POST /api/data-apps/{slug}/stop
 POST /api/data-apps/{slug}/tables/{table}/rows
 POST /api/graph/edges
 POST /api/graph/ingest
@@ -421,7 +407,6 @@ POST /api/jobs
 POST /api/kai/mcp
 POST /api/library/{kind}/{item_id}/membership
 POST /api/marketplaces/sync-all
-POST /api/marketplaces/{marketplace_id}/sync
 POST /api/me/elevation
 POST /api/me/onboarded
 POST /api/memory
@@ -466,7 +451,6 @@ POST /api/support/changes
 POST /api/sync/pull-confirm
 POST /api/sync/settings
 POST /api/sync/table-subscriptions
-POST /api/sync/trigger
 POST /api/telegram/unlink
 POST /api/telegram/verify
 POST /api/upload/artifacts
@@ -480,7 +464,6 @@ POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens
 POST /api/v1/agents/{slug}/delegate
 POST /api/v1/agents/{slug}/responses
-POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge
 POST /api/v1/agents/{slug}/schedules
 POST /api/v1/agents/{slug}/sessions
 POST /api/v1/agents/{slug}/webhooks
@@ -511,9 +494,6 @@ PUT /api/admin/sso/config
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
 PUT /api/chat/journey
-PUT /api/chat/sessions/{chat_id}/archived
-PUT /api/chat/sessions/{chat_id}/pin
-PUT /api/chat/sessions/{chat_id}/title
 PUT /api/data-apps/{slug}/secrets
 PUT /api/data-apps/{slug}/tables/{table}
 PUT /api/graph/corrections/{subject_kind}/{subject_id}

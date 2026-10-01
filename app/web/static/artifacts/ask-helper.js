@@ -48,9 +48,6 @@
  *   `ask-region` {capture_id, rect, text ≤ 4000, queries ≤ 10 × 64 (ranked
  *                 by how much of each bound element the box covers) +
  *                 queries_omitted, keys ≤ 20 × 200}
- * Nothing else, ever. No image of any kind is made or posted: a chart pick
- * carries the chart's series, label and value (Chart.js / ECharts hit) and
- * its binding; capturing the picture is out of scope here.
  *
  * Data binding: an element carrying `data-agnes-query="<name>"` (optionally
  * `data-agnes-key="<row key>"`) declares which live query fed it; the
@@ -83,6 +80,13 @@
   var MAX_SECTION = 200;
   var MAX_CHART_FIELD = 200;
   var MAX_CHART_VALUE = 64;
+  var MAX_IMAGE_BYTES = 1572864;
+  var MAX_SIDE = 2048;
+  var MAX_PIXELS = 4194304;
+  var MAX_REGION_IMAGES = 3;
+  var MAX_ENCODE_TRIES = 4;
+  var PNG_PREFIX = "data:image/png;base64,";
+  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
   var MIN_DRAG = 4;                          /* px; a smaller drag is a click, not a region */
   var CAPTURE_TIMEOUT_MS = 5000;             /* the parent's capture window is this plus a margin */
   var MAX_RANGE_MEASURES = 2000;             /* word rectangles measured per region capture */
@@ -247,6 +251,24 @@
     return r.width > 0 && r.height > 0 && r.left < rect.x + rect.width && r.right > rect.x && r.top < rect.y + rect.height && r.bottom > rect.y;
   }
 
+  function pngBytes(dataUrl) {
+    var i = dataUrl.indexOf(",");
+    var b64 = i < 0 ? "" : dataUrl.slice(i + 1);
+    var pad = /==$/.test(b64) ? 2 : (/=$/.test(b64) ? 1 : 0);
+    return Math.floor(b64.length * 3 / 4) - pad;
+  }
+
+  function captureScale(w, h) {
+    if (!(w > 0) || !(h > 0)) { return 0; }
+    return Math.min(1, MAX_SIDE / Math.max(w, h), Math.sqrt(MAX_PIXELS / (w * h)));
+  }
+
+  function imageFields(img) {
+    if (img && typeof img.image === "string" && img.image.indexOf(PNG_PREFIX) === 0) { return { image: img.image, image_error: null }; }
+    if (!img || !img.error) { return { image: null, image_error: null }; }
+    return { image: null, image_error: IMAGE_ERRORS.indexOf(img.error) >= 0 ? img.error : "failed" };
+  }
+
   function chartField(hit) {
     if (!hit || !hit.kind) { return null; }
     var out = { kind: hit.kind };
@@ -259,7 +281,7 @@
 
   /* The `ask-pick` message from its raw parts, every field capped. */
   function pickMessage(parts) {
-    return {
+    var message = {
       type: "ask-pick",
       capture_id: String(parts.capture_id || ""),
       text: clip(parts.text, MAX_PICK_TEXT),
@@ -268,12 +290,16 @@
       chart: chartField(parts.chart),
       section: clip(parts.section, MAX_SECTION)
     };
+    var img = imageFields(parts.image);
+    if (img.image) { message.image = img.image; }
+    else if (img.image_error) { message.image_error = img.image_error; }
+    return message;
   }
 
   /* The `ask-region` message from its raw parts, every field capped. */
   function regionMessage(parts) {
     var omitted = Number(parts.queries_omitted) || 0;
-    return {
+    var message = {
       type: "ask-region",
       capture_id: String(parts.capture_id || ""),
       rect: roundRect(parts.rect),
@@ -282,6 +308,59 @@
       queries_omitted: Math.max(0, Math.min(10000, Math.round(omitted))),
       keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY)
     };
+    var images = [], errors = [], list = parts.images || [];
+    for (var i = 0; i < list.length && i < MAX_REGION_IMAGES; i++) {
+      var f = imageFields(list[i]);
+      if (f.image) { images.push(f.image); } else if (f.image_error) { errors.push(f.image_error); }
+    }
+    if (images.length) { message.images = images; }
+    if (errors.length) { message.image_errors = errors; }
+    return message;
+  }
+
+  function isBlank(source) {
+    var c = document.createElement("canvas");
+    c.width = 32; c.height = 32;
+    var ctx = c.getContext("2d");
+    ctx.drawImage(source, 0, 0, 32, 32);
+    var px = ctx.getImageData(0, 0, 32, 32).data;
+    for (var i = 3; i < px.length; i += 4) { if (px[i] !== 0) { return false; } }
+    return true;
+  }
+
+  function encodeCanvas(source) {
+    var w = source.width, h = source.height;
+    var scale = captureScale(w, h);
+    if (!scale) { return { error: "failed" }; }
+    try { if (isBlank(source)) { return { error: "blank" }; } } catch (err) { return { error: "tainted" }; }
+    for (var tries = 0; tries < MAX_ENCODE_TRIES; tries++) {
+      var out;
+      try {
+        if (scale === 1) {
+          out = source.toDataURL("image/png");
+        } else {
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.floor(w * scale));
+          c.height = Math.max(1, Math.floor(h * scale));
+          c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
+          out = c.toDataURL("image/png");
+        }
+      } catch (err) {
+        return { error: "tainted" };
+      }
+      if (typeof out !== "string" || out.indexOf(PNG_PREFIX) !== 0) { return { error: "failed" }; }
+      var bytes = pngBytes(out);
+      if (bytes <= MAX_IMAGE_BYTES) { return { image: out }; }
+      scale = scale * Math.sqrt(MAX_IMAGE_BYTES / bytes) * 0.9;
+    }
+    return { error: "too_large" };
+  }
+
+  function imageOf(el) {
+    if (!el || !el.tagName) { return null; }
+    if (el.tagName === "CANVAS") { return encodeCanvas(el); }
+    if (el.tagName.toLowerCase() === "svg") { return { error: "svg_not_captured" }; }
+    return null;
   }
 
   /* ---------------------------------------------------------------------
@@ -548,7 +627,7 @@
       if (keys.length === 0) { keys.push(String(hit.label)); }
       text = hit.dataset + ": " + hit.label + " = " + hit.value + (text ? " | " + text : "");
     }
-    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el) }));
+    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el), image: imageOf(root) }));
   }
   document.addEventListener("click", onPick, true);
 
@@ -700,8 +779,14 @@
     for (var k = 0; k < kEls.length && keys.length < MAX_KEYS; k++) {
       if (intersects(kEls[k].getBoundingClientRect(), rect)) { keys.push(kEls[k].getAttribute("data-agnes-key")); }
     }
+    var charts = [], cEls = document.querySelectorAll("canvas, svg");
+    for (var c = 0; c < cEls.length && charts.length < MAX_REGION_IMAGES; c++) {
+      var ce = cEls[c];
+      if (ce.ownerSVGElement || (overlay && overlay.contains(ce))) { continue; }
+      if (intersects(ce.getBoundingClientRect(), rect)) { charts.push(imageOf(ce)); }
+    }
     if (mode !== "region") { return; }
-    post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: ranked.names, queries_omitted: ranked.omitted, keys: keys }));
+    post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: ranked.names, queries_omitted: ranked.omitted, keys: keys, images: charts }));
   }
 
   post({ type: "ask-ready" });

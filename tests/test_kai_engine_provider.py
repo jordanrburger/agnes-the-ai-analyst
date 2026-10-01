@@ -341,6 +341,40 @@ def test_an_upload_pasted_mid_conversation_rides_the_turn(tmp_path, monkeypatch)
     asyncio.run(_run())
 
 
+def test_queued_turns_each_receive_the_images_their_own_message_names(tmp_path, monkeypatch):
+    import os
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 100)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(2)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        first = "artifact-selection-20260930-100000-aaaaaaaa-1.png"
+        second = "artifact-selection-20260930-100001-bbbbbbbb-1.png"
+        (uploads / first).write_bytes(b"a" * 80)
+        (uploads / second).write_bytes(b"b" * 80)
+        os.utime(uploads / first, ns=(1_000_000_000, 1_000_000_000))
+        os.utime(uploads / second, ns=(2_000_000_000, 2_000_000_000))
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": f'{{"images": ["uploads/{first}"]}} first chart?'})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": f'{{"images": ["uploads/{second}"]}} second chart?'})
+        await _drain_until_done(handle)
+        await handle.kill()
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[0]["body"])] == [first]
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])] == [second]
+
+    asyncio.run(_run())
+
+
 def test_an_upload_is_not_re_sent_on_every_later_turn(tmp_path, monkeypatch):
     """Each turn pays for its own attachments in engine request body; a file
     the sandbox already holds must not be paid for again."""

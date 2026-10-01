@@ -9,7 +9,38 @@
 {% set page_hero_subtitle = "Verification requests, submission review, and marketplace curation in one place." %}
 
 {% block head_extra %}
-<link rel="stylesheet" href="{{ static_url('css/admin_moderation_hub.css') }}">
+<style>
+  .mod-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: var(--space-4);
+    margin: var(--space-5) 0 var(--space-6);
+  }
+  .mod-section-title {
+    font-size: var(--text-15);
+    font-weight: 700;
+    color: var(--ds-text-primary);
+    margin: 0 0 var(--space-3);
+  }
+  .mod-count { font-weight: 700; color: var(--ds-text-primary); }
+  .mod-owner { color: var(--ds-text-secondary); }
+  .mod-more {
+    margin-top: var(--space-3);
+    font-size: var(--text-13, 13px);
+    color: var(--ds-text-secondary);
+  }
+  .mod-type {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--ds-border);
+    font-size: var(--text-13);
+    color: var(--ds-text-secondary);
+    text-transform: capitalize;
+  }
+  .mod-share-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
+  .mod-share-err { color: var(--ds-accent-danger-ink); font-size: var(--text-13); margin-top: var(--space-2); }
+</style>
 {% endblock %}
 
 {% block page %}
