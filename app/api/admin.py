@@ -51,6 +51,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
+from src.registry_view_name import view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -10287,6 +10288,7 @@ async def update_table(
                         table_name=merged.get("name") or table_id,
                         mapping_table_names=_mapping_table_names,
                         for_remote=(merged.get("query_mode") == "remote"),
+                        view_name=view_name_for_registry_row({**merged, "id": table_id}),
                     )
                 except PolicyValidationError as e:
                     raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11092,6 +11094,7 @@ def preview_table_policy(
                 table_name=row.get("name") or table_id,
                 mapping_table_names=mapping_table_names,
                 for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name_for_registry_row(row),
             )
         except PolicyValidationError as e:
             raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e

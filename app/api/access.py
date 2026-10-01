@@ -2180,14 +2180,14 @@ def _count_through_relation(relation) -> int:
     own SELECT in an outer COUNT, bound with its own params, against the
     analytics connection every registered table's master view lives on.
     """
-    from src.access_policy import PolicyError
+    from src.access_policy import PolicyError, catalog_relation_sql
     from src.db import get_analytics_db_readonly
 
     conn = get_analytics_db_readonly()
     try:
         try:
             return conn.execute(
-                f"SELECT COUNT(*) FROM ({relation.relation_sql}) AS __agnes_effective_access_count__",
+                f"SELECT COUNT(*) FROM ({catalog_relation_sql(relation)}) AS __agnes_effective_access_count__",
                 relation.params,
             ).fetchone()[0]
         except Exception as exc:

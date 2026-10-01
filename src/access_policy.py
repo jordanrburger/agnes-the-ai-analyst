@@ -43,6 +43,7 @@ outright rather than guessed.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import re
 import uuid
@@ -52,6 +53,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from src.registry_view_name import view_name_for_registry_row
 from src.sql_ident import quote_ident
 
 # The three identity values a policy body may bind (§6.2). Duplicated here
@@ -92,6 +94,8 @@ class PoliciedRelation:
     params: dict  # bind values for the $vars actually referenced (subset of user_email/user_id/user_groups)
     policied: bool
     table_id: str
+    name: str = dataclasses.field(default="", compare=False)
+    view_name: str = dataclasses.field(default="", compare=False)
 
 
 class PolicyIdentityUnresolvable(Exception):
@@ -213,7 +217,7 @@ def assert_policied_reads_unique(conn, policied_table_ids, principal) -> None:
         if not relation.policied:
             continue
         try:
-            described = conn.execute(f"DESCRIBE ({relation.relation_sql})", relation.params).fetchall()
+            described = conn.execute(f"DESCRIBE ({catalog_relation_sql(relation)})", relation.params).fetchall()
         except Exception as exc:
             raise PolicyError(table_id) from exc
         assert_unique_output_columns([r[0] for r in described], table_id)
@@ -246,14 +250,16 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
 
     row = _resolve_table_row(table_id)
     resolved_id = row["id"]
-    base_view_sql = f"SELECT * FROM {quote_ident(row['name'])}"
+    view_name = view_name_for_registry_row(row)
+    names = {"name": row["name"], "view_name": view_name}
+    base_view_sql = f"SELECT * FROM {quote_ident(view_name)}"
     policy_sql = row.get("access_policy_sql")
 
     if not policy_sql:
-        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id)
+        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     if _is_admin_bypass(principal):
-        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id)
+        return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
     referenced, pattern_positioned = _policy_variable_usage(policy_sql, table_id=resolved_id)
@@ -291,7 +297,7 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
     else:
         relation_sql = policy_sql
 
-    return PoliciedRelation(relation_sql=relation_sql, params=params, policied=True, table_id=resolved_id)
+    return PoliciedRelation(relation_sql=relation_sql, params=params, policied=True, table_id=resolved_id, **names)
 
 
 def _transpile_policy_to_bigquery(policy_sql: str, *, table_id: str) -> str:
@@ -729,6 +735,14 @@ def _scan_unparseable_for_policied_table(sql: str, principal, resolve) -> str | 
     return None
 
 
+def catalog_relation_sql(relation: PoliciedRelation) -> str:
+    if not (relation.policied and relation.name and relation.view_name):
+        return relation.relation_sql
+    if relation.name.lower() == relation.view_name.lower():
+        return relation.relation_sql
+    return policied_from_sql(relation, table_name=relation.name, source_sql=quote_ident(relation.view_name))
+
+
 def rewrite_sql(
     sql: str,
     principal,
@@ -869,7 +883,7 @@ def rewrite_sql(
         alias_node = alias_node.copy() if alias_node is not None else exp.TableAlias(this=table.this.copy())
 
         sentinel = f"__agnes_policy_{uuid.uuid4().hex}__"
-        sentinel_relation_sql[sentinel] = relation.relation_sql
+        sentinel_relation_sql[sentinel] = catalog_relation_sql(relation)
         table.replace(exp.Subquery(this=exp.Var(this=sentinel), alias=alias_node))
 
         merged_params.update(relation.params)
@@ -982,7 +996,10 @@ def policied_from_sql(relation: PoliciedRelation, *, table_name: str, source_sql
         raise ValueError("policied_from_sql() called on a non-policied relation -- use source_sql directly instead")
 
     body = relation.relation_sql
-    source_cte = f"{quote_ident(table_name)} AS (SELECT * FROM {source_sql})"
+    cte_names = [table_name]
+    if relation.view_name and relation.view_name.lower() != table_name.lower():
+        cte_names.append(relation.view_name)
+    source_cte = ", ".join(f"{quote_ident(n)} AS (SELECT * FROM {source_sql})" for n in cte_names)
 
     try:
         with_node = _leading_with_node(sqlglot.parse_one(body, read="duckdb"))
@@ -1056,7 +1073,7 @@ def effective_schema(table_id: str, principal) -> list[dict] | None:
 
     row = _resolve_table_row(relation.table_id)
     masked_names = masked_output_columns(row.get("access_policy_sql") or "")
-    base_ref = quote_ident(row["name"])
+    base_ref = quote_ident(view_name_for_registry_row(row))
 
     conn = get_analytics_db_readonly()
     try:

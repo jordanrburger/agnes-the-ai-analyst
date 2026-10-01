@@ -58,6 +58,7 @@ from src.db import _open_duckdb, get_analytics_db_readonly
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
+from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -792,7 +793,9 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     }
     allowed_ids = set(allowed)
     registry_rows = table_registry_repo().list_all()
-    allowed_view_names = {r["name"] for r in registry_rows if r.get("name") and r.get("id") in allowed_ids}
+    allowed_view_names = {
+        view_name_for_registry_row(r) for r in registry_rows if r.get("name") and r.get("id") in allowed_ids
+    }
     for table in all_views - allowed_view_names:
         if references(table.lower()):
             raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
