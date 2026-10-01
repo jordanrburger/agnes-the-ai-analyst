@@ -11,6 +11,8 @@
 # secrets in them are literal dev placeholders.
 !.claude/launch.json
 CLAUDE.local.md
+# The release regression corpus uploads this file as a session's CLAUDE.local.md.
+!tests/remote/corpus/agnes/sessions/CLAUDE.local.md
 
 # Per-session working notes and throwaway mocks (conflict plans, HTML sketches).
 .scratch/

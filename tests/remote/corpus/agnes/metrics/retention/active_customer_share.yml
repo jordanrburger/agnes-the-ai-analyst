@@ -1,0 +1,27 @@
+name: active_customer_share
+display_name: Active Customer Share
+category: retention
+type: ratio
+unit: ratio
+grain: total
+table: customers
+expression: "AVG(is_active)"
+time_column: registration_date
+description: "Share of registered customers whose account is active."
+dimensions:
+  - segment
+  - country
+synonyms:
+  - active_rate
+  - account_activity_rate
+notes:
+  - "is_active is maintained by the Northwind Outfitters CRM, not derived from orders."
+sql: |
+  SELECT ROUND(AVG(is_active), 4) AS active_customer_share
+  FROM customers
+sql_by_segment: |
+  SELECT segment,
+         ROUND(AVG(is_active), 4) AS active_customer_share
+  FROM customers
+  GROUP BY 1
+  ORDER BY 1
