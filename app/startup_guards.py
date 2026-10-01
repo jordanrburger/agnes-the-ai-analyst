@@ -129,10 +129,29 @@ def validate_deployment() -> None:
         )
 
 
+def _artifacts_object_store_problems(settings: dict | None) -> list[str]:
+    from src.artifacts.store import BACKENDS, ArtifactsStoreUnavailable
+    from src.object_store import boto3
+
+    if settings is None:
+        return ["artifacts.object_store.bucket must be set"] + (
+            ["boto3 is not installed (pip install 'agnes[server]')"] if boto3 is None else []
+        )
+    name = settings.get("backend") or "s3"
+    backend = BACKENDS.get(name)
+    if backend is None:
+        return [f"artifacts.object_store.backend {name!r} is not supported (one of: {', '.join(sorted(BACKENDS))})"]
+    problems: list[str] = []
+    try:
+        backend.validate(settings)
+    except ArtifactsStoreUnavailable as exc:
+        problems.append(str(exc))
+    if name == "s3" and boto3 is None:
+        problems.append("boto3 is not installed (pip install 'agnes[server]')")
+    return problems
+
+
 def validate_artifacts() -> None:
-    """Refuse to boot with `artifacts.enabled` but no host, no bucket, no
-    boto3 or a DuckDB app-state backend — the feature is PG-only and has no
-    same-origin or local-disk fallback by design (spec §17)."""
     from app.instance_config import artifacts_config, artifacts_object_store_config
 
     cfg = artifacts_config()
@@ -141,12 +160,7 @@ def validate_artifacts() -> None:
     problems: list[str] = []
     if not cfg["host"]:
         problems.append("artifacts.host must be set (a DNS name under the instance wildcard)")
-    if artifacts_object_store_config() is None:
-        problems.append("artifacts.object_store.bucket must be set")
-    from src.object_store import boto3
-
-    if boto3 is None:
-        problems.append("boto3 is not installed (pip install 'agnes[server]')")
+    problems.extend(_artifacts_object_store_problems(artifacts_object_store_config()))
     if not _use_pg():
         problems.append("app-state backend must be Postgres (artifacts is a PG-only feature)")
     if problems:

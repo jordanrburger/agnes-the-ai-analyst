@@ -42,3 +42,54 @@ def test_enabled_and_fully_configured_is_noop(monkeypatch):
     )
     monkeypatch.setattr(sg, "_use_pg", lambda: True)
     sg.validate_artifacts()
+
+
+def test_local_backend_needs_no_bucket_and_no_boto3(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "local", "root": str(tmp_path / "blobs"), "prefix": "agnes/artifacts"},
+    )
+    monkeypatch.setattr("src.object_store.boto3", None)
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    sg.validate_artifacts()
+
+
+def test_local_backend_with_an_unusable_root_fails(monkeypatch, tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "local", "root": str(blocker), "prefix": "agnes/artifacts"},
+    )
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    with pytest.raises(sg.DeploymentConfigError) as exc:
+        sg.validate_artifacts()
+    assert "artifacts.object_store.root" in str(exc.value)
+
+
+def test_s3_backend_still_needs_boto3(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "s3", "bucket": "pubs", "prefix": "agnes/artifacts"},
+    )
+    monkeypatch.setattr("src.object_store.boto3", None)
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    with pytest.raises(sg.DeploymentConfigError) as exc:
+        sg.validate_artifacts()
+    assert "boto3" in str(exc.value)
+
+
+def test_unknown_backend_is_refused(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"backend": "ftp", "bucket": "pubs", "prefix": "agnes/artifacts"},
+    )
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    with pytest.raises(sg.DeploymentConfigError) as exc:
+        sg.validate_artifacts()
+    msg = str(exc.value)
+    assert "artifacts.object_store.backend" in msg and "'ftp'" in msg and "local" in msg and "s3" in msg

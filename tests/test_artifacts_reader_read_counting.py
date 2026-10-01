@@ -182,6 +182,19 @@ def test_stream_download_of_a_missing_object_is_not_a_read(reader_client, reads,
     assert reads == []
 
 
+def test_download_from_a_store_that_cannot_presign_streams_under_the_default_mode(
+    reader_client, reader_state, reads, tmp_path
+):
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    reader_state["service"].store = LocalDiskObjectStore(tmp_path / "blobs")
+    response = reader_client.get(f"/p/{SHARE}/raw?download=1", follow_redirects=False)
+
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].startswith("attachment;")
+    assert len(reads) == 1
+
+
 def test_download_mode_resolution(monkeypatch):
     from app import instance_config
 

@@ -28,8 +28,10 @@ authoring an artifact.
 Metadata (`artifacts`, `artifact_versions`, comments, grants,
 counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
-on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The api role holds no
-artifact state on disk, so it scales horizontally.
+on a DuckDB app-state backend. Blobs live in an object store: an
+S3-compatible bucket by default, so the api role holds no artifact state on
+disk and scales horizontally. A single-host instance can keep them on a local
+disk instead (see [Local-disk backend](#local-disk-backend-single-host-only)).
 
 Two hosts, one process: the main origin serves the REST API, the
 `/artifacts*` web pages, and the "Publish" actions on chat/Library files;
@@ -215,6 +217,42 @@ and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
+### Local-disk backend (single host only)
+
+`artifacts.object_store.backend` picks where blobs go: `s3` (the default,
+everything above) or `local`. With `local`, Agnes writes each object as a
+file under `artifacts.object_store.root`, in the same key layout as the
+bucket (`<root>/<prefix>/artifacts/<id>/v<n>/index.html`). No bucket, no
+credentials and no `boto3` are needed:
+
+```yaml
+artifacts:
+  object_store:
+    backend: local                  # s3 (default) | local
+    root: /data/artifacts-store     # default: ${DATA_DIR}/artifacts-store
+    prefix: agnes/artifacts
+```
+
+- **Single host only.** Every api and worker container must mount the same
+  durable volume at `root`. A deployment that spans several hosts uses `s3`.
+- **Downloads always stream.** A local disk cannot presign a URL, so
+  `?download=1` is served by Agnes whatever `download_mode` says
+  ([ADR 0003](adr/0003-artifacts-raw-download-mode.md)).
+- **Back it up with Postgres.** The files and the metadata rows belong
+  together; snapshot the volume and dump the database at the same time.
+- **Writes are atomic.** Each object is written to a hidden `.part` file in
+  its own directory, flushed to disk and renamed into place; a hidden `.md5`
+  file beside it records the checksum. Keys never leave `root`: `..`,
+  absolute paths, hidden segments and symlinks that point outside are
+  refused.
+- Garbage collection ages objects by file modification time.
+
+`backend` and `root` are read on every call but are not editable in
+`/admin/server-config`: changing either moves every stored artifact, so it
+is a migration (copy the objects, then change `instance.yaml`). An unknown
+`backend` refuses to boot. See
+[ADR 0002](adr/0002-artifacts-object-store-backends.md).
+
 ### 4. Enable the switch
 
 ```yaml
@@ -227,10 +265,12 @@ artifacts:
 
 ### Startup guard
 
-`enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
-installed, or a DuckDB app-state backend refuses to boot with
-`artifacts_misconfigured`, naming the missing piece — there is no
-same-origin or local-disk fallback by design. See `app/startup_guards.py::
+`enabled: true` with an empty `host`, an unknown `object_store.backend`, a
+DuckDB app-state backend, or a backend that is not ready refuses to boot with
+`artifacts_misconfigured`, naming the missing piece. For `s3` that is no
+`object_store.bucket` or `boto3` not installed; for `local` it is a `root`
+that exists but is not a directory. There is no silent fallback: an unset
+bucket on `s3` never turns into local storage. See `app/startup_guards.py::
 validate_artifacts`.
 
 ### Store probe

@@ -3436,18 +3436,31 @@ def artifacts_object_store_config() -> dict | None:
             "object_store", name, default=default
         )
 
+    backend = artifacts_object_store_backend()
+    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    if backend == "local":
+        return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()
     if not bucket:
         return None
-    backend = str(_artifacts_section("object_store", "backend", default="s3") or "s3").strip().lower()
     return {
-        "backend": backend or "s3",
+        "backend": backend,
         "bucket": bucket,
         "endpoint_url": (_v("endpoint_url") or "").strip() or None,
-        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
-        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
+        "prefix": prefix,
         "region": (_v("region") or "").strip() or None,
     }
+
+
+def artifacts_object_store_backend() -> str:
+    return str(_artifacts_section("object_store", "backend", default="s3") or "").strip().lower() or "s3"
+
+
+def artifacts_local_store_root() -> str:
+    from app.utils import get_data_dir
+
+    configured = str(_artifacts_section("object_store", "root", default="") or "").strip()
+    return configured or str(get_data_dir() / "artifacts-store")
 
 
 ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: Final = "artifacts/object_store_access_key"

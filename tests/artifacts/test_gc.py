@@ -351,21 +351,58 @@ def test_reconcile_keeps_an_unreferenced_object_whose_age_is_unknown(repos, stor
     assert "artifacts/zzz/v9/index.html" in store.objects
 
 
-def test_object_age_is_unknown_when_head_fails():
+def test_object_age_is_unknown_when_the_store_cannot_tell():
     from src.artifacts.gc import _object_age_seconds
 
-    class _Client:
-        def head_object(self, **kwargs):
+    class _Failing(FakeObjectStore):
+        def last_modified(self, key):
             raise RuntimeError("503 SlowDown")
 
-    class _Store:
-        _client = _Client()
-        bucket = "b"
+    assert _object_age_seconds(_Failing(), "artifacts/x/v1/index.html") is None
+    assert _object_age_seconds(FakeObjectStore(), "artifacts/x/v1/index.html") is None
 
-        def _key(self, key):
-            return key
 
-    assert _object_age_seconds(_Store(), "artifacts/x/v1/index.html") is None
+def test_object_age_comes_from_last_modified():
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts.gc import _object_age_seconds
+
+    store = FakeObjectStore()
+    store.put_bytes("artifacts/x/v1/index.html", b"x", "m")
+    store.modified["artifacts/x/v1/index.html"] = datetime.now(UTC) - timedelta(hours=1)
+
+    age = _object_age_seconds(store, "artifacts/x/v1/index.html")
+    assert age is not None and 3500 < age < 3700
+
+
+def test_reconcile_counts_the_orphans_it_kept_for_an_unknown_age(repos, store):
+    store.objects["artifacts/zzz/v9/index.html"] = b"maybe-live"
+    store.objects["artifacts/zzz/v9/source.md"] = b"maybe-live"
+
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out["unknown_deleted"] == 0
+    assert out["skipped_unknown_age"] == 2
+
+
+def test_reconcile_on_a_local_disk_store_sweeps_by_file_age(repos, tmp_path):
+    import os
+    import time
+
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    local = LocalDiskObjectStore(tmp_path / "blobs", prefix="agnes/artifacts")
+    local.put_bytes("artifacts/old/v1/index.html", b"old", "m")
+    local.put_bytes("artifacts/new/v1/index.html", b"new", "m")
+    old_path = local.root / "agnes" / "artifacts" / "artifacts" / "old" / "v1" / "index.html"
+    past = time.time() - 10_000
+    os.utime(old_path, (past, past))
+
+    out = reconcile(repo=repos, store=local, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert out["unknown_deleted"] == 1
+    assert local.get_bytes("artifacts/old/v1/index.html") is None
+    assert local.get_bytes("artifacts/new/v1/index.html") == b"new"
 
 
 def test_data_key_sweepable_spares_only_a_run_still_in_flight():
@@ -494,7 +531,7 @@ def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "missing": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert live_key in store.objects
     assert reserved_key in store.objects
 
@@ -514,7 +551,7 @@ def test_reconcile_keeps_design_system_bundle_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "missing": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert bundle_key in store.objects
 
 
@@ -527,7 +564,7 @@ def test_reconcile_skips_pending_outbox_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "missing": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert "artifacts/p1/v1/index.html" in store.objects
 
 
@@ -550,7 +587,7 @@ def test_reconcile_skips_when_lease_already_held(repos, store):
     assert coordination().lease_acquire("artifacts-reconcile", other_holder, ttl_s=60)
     try:
         out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
-        assert out == {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
+        assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "skipped": "lock_held"}
         assert "artifacts/zzz/v9/index.html" in store.objects  # untouched
     finally:
         coordination().lease_release("artifacts-reconcile", other_holder)
