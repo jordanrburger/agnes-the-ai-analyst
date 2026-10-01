@@ -20,8 +20,7 @@ def collection_env(seeded_app, tmp_path):
     from app.auth.jwt import create_access_token
     from src.db import get_system_db
     from src.ingest.tabular import ingest_tabular
-    from src.repositories import file_corpora_repo, table_registry_repo
-    from src.repositories.users import UserRepository
+    from src.repositories import file_corpora_repo, table_registry_repo, users_repo
     from tests.conftest import grant_table_via_package
 
     corpus_id = file_corpora_repo().create(name="Sales col", slug="sales-col", description=None, created_by="analyst1")
@@ -35,11 +34,10 @@ def collection_env(seeded_app, tmp_path):
     assert row["name"] == "sales"
     assert table_id != "sales"
 
+    users_repo().create(id="u_granted", email="granted@example.com", name="Granted")
+    users_repo().create(id="u_other", email="other@example.com", name="Other")
     conn = get_system_db()
     try:
-        users = UserRepository(conn)
-        users.create(id="u_granted", email="granted@example.com", name="Granted")
-        users.create(id="u_other", email="other@example.com", name="Other")
         grant_table_via_package(conn, table_id, "u_granted", group_name="TeamA")
     finally:
         conn.close()
@@ -89,47 +87,34 @@ def test_owner_of_the_upload_can_query_it(collection_env):
 def test_collection_registry_name_does_not_open_an_ungranted_view_of_the_same_name(
     collection_env, mock_extract_factory
 ):
-    from src.db import get_system_db
     from src.orchestrator import SyncOrchestrator
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
     mock_extract_factory(
         "keboola",
         [{"name": "sales", "data": [{"id": "99", "unit": "Other", "secret": "x", "amount": "1"}]}],
     )
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).register(
-            id="tbl_sales_keboola", name="sales", source_type="keboola", query_mode="local"
-        )
-    finally:
-        conn.close()
+    table_registry_repo().register(id="tbl_sales_keboola", name="sales", source_type="keboola", query_mode="local")
     SyncOrchestrator(analytics_db_path=collection_env["env"]["analytics_db"]).rebuild()
     r = _query(collection_env["client"], collection_env["granted_token"], "SELECT count(*) FROM sales")
     assert r.status_code == 403, r.text
 
 
 def _attach_policy(env, policy_sql: str):
-    from src.db import get_system_db
     from src.repositories import table_registry_repo
-    from src.repositories.table_registry import TableRegistryRepository
 
-    row = table_registry_repo().get(env["table_id"])
-    conn = get_system_db()
-    try:
-        repo = TableRegistryRepository(conn)
-        repo.register(
-            id=row["id"],
-            name=row["name"],
-            source_type=row["source_type"],
-            bucket=row["bucket"],
-            source_table=row["source_table"],
-            query_mode="local",
-            server_only=True,
-        )
-        repo.set_access_policy(row["id"], sql=policy_sql, note="unit filter", updated_by="admin")
-    finally:
-        conn.close()
+    repo = table_registry_repo()
+    row = repo.get(env["table_id"])
+    repo.register(
+        id=row["id"],
+        name=row["name"],
+        source_type=row["source_type"],
+        bucket=row["bucket"],
+        source_table=row["source_table"],
+        query_mode="local",
+        server_only=True,
+    )
+    repo.set_access_policy(row["id"], sql=policy_sql, note="unit filter", updated_by="admin")
 
 
 @pytest.mark.parametrize("by", ["name", "view"])
@@ -226,21 +211,14 @@ def _policy_body(env, by: str) -> str:
 
 
 def _register_other_source_sales(env, mock_extract_factory):
-    from src.db import get_system_db
     from src.orchestrator import SyncOrchestrator
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
     mock_extract_factory(
         "keboola",
         [{"name": "sales", "data": [{"id": "99", "unit": "TeamA", "secret": "x", "amount": "1"}]}],
     )
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).register(
-            id="tbl_sales_keboola", name="sales", source_type="keboola", query_mode="local"
-        )
-    finally:
-        conn.close()
+    table_registry_repo().register(id="tbl_sales_keboola", name="sales", source_type="keboola", query_mode="local")
     SyncOrchestrator(analytics_db_path=env["env"]["analytics_db"]).rebuild()
 
 
