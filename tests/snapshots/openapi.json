@@ -1081,6 +1081,30 @@
         "title": "ArtifactCommentCounts",
         "type": "object"
       },
+      "ArtifactCommentMention": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ArtifactCommentMention",
+        "type": "object"
+      },
       "ArtifactCommentReply": {
         "properties": {
           "artifact_title": {
@@ -1138,6 +1162,20 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactCommentMention"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions"
           },
           "thread_id": {
             "anyOf": [
@@ -1266,6 +1304,20 @@
               }
             ],
             "title": "Kind"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactCommentMention"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mentions"
           },
           "mine": {
             "anyOf": [
@@ -1526,6 +1578,93 @@
           "content"
         ],
         "title": "ArtifactContentResponse",
+        "type": "object"
+      },
+      "ArtifactContextEdge": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "kind"
+        ],
+        "title": "ArtifactContextEdge",
+        "type": "object"
+      },
+      "ArtifactContextNode": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_center": {
+            "title": "Is Center",
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "description": "Node type; only artifact today.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "is_center"
+        ],
+        "title": "ArtifactContextNode",
+        "type": "object"
+      },
+      "ArtifactContextResponse": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactContextEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactContextNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "title": "ArtifactContextResponse",
         "type": "object"
       },
       "ArtifactCreate": {
@@ -2725,6 +2864,94 @@
         "title": "ArtifactEmbedCodesResponse",
         "type": "object"
       },
+      "ArtifactLinkItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "reference (found in the document's own links) or related (added by hand).",
+            "title": "Kind",
+            "type": "string"
+          },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a reference: the version of the linking artifact the link was found in.",
+            "title": "Source Version"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "kind"
+        ],
+        "title": "ArtifactLinkItem",
+        "type": "object"
+      },
+      "ArtifactLinksResponse": {
+        "properties": {
+          "referenced_by": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactLinkItem"
+            },
+            "title": "Referenced By",
+            "type": "array"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactLinkItem"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "related": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactLinkItem"
+            },
+            "title": "Related",
+            "type": "array"
+          }
+        },
+        "required": [
+          "related",
+          "references",
+          "referenced_by"
+        ],
+        "title": "ArtifactLinksResponse",
+        "type": "object"
+      },
       "ArtifactListItem": {
         "description": "One row of ``GET /api/artifacts`` \u2014 the artifact plus the caller's\nper-row projections (``null``/empty where the caller may not see them).",
         "properties": {
@@ -3303,6 +3530,18 @@
             ],
             "title": "Review Url"
           },
+          "search_snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.",
+            "title": "Search Snippet"
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -3499,6 +3738,57 @@
           "view"
         ],
         "title": "ArtifactListResponse",
+        "type": "object"
+      },
+      "ArtifactMentionablePeopleResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactMentionablePerson"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ArtifactMentionablePeopleResponse",
+        "type": "object"
+      },
+      "ArtifactMentionablePerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ArtifactMentionablePerson",
         "type": "object"
       },
       "ArtifactOut": {
@@ -4617,6 +4907,34 @@
           "job_id"
         ],
         "title": "ArtifactRefreshQueued",
+        "type": "object"
+      },
+      "ArtifactRelatedCreated": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "created"
+        ],
+        "title": "ArtifactRelatedCreated",
         "type": "object"
       },
       "ArtifactSummarySuggestion": {
@@ -20669,6 +20987,22 @@
         "title": "RegisterTableRequest",
         "type": "object"
       },
+      "RelatedAdd": {
+        "properties": {
+          "target": {
+            "description": "Artifact id, share id or link.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RelatedAdd",
+        "type": "object"
+      },
       "RememberBody": {
         "properties": {
           "content": {
@@ -20701,6 +21035,21 @@
             "maxLength": 10000,
             "title": "Body",
             "type": "string"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).",
+            "title": "Mentions"
           }
         },
         "required": [
@@ -28845,6 +29194,21 @@
             "maxLength": 204800,
             "title": "Body",
             "type": "string"
+          },
+          "mentions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
+            "title": "Mentions"
           },
           "selector": {
             "anyOf": [
@@ -42820,7 +43184,7 @@
     },
     "/api/admin/metadata/{table_id}": {
       "get": {
-        "description": "Return column metadata for a table.",
+        "description": "Return column metadata for a table. Admin only.",
         "operationId": "get_table_metadata_api_admin_metadata__table_id__get",
         "parameters": [
           {
@@ -61376,7 +61740,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -61515,15 +61879,22 @@
             "name": "sort",
             "required": false,
             "schema": {
-              "default": "updated",
-              "enum": [
-                "updated",
-                "created",
-                "opens",
-                "title"
+              "anyOf": [
+                {
+                  "enum": [
+                    "updated",
+                    "created",
+                    "opens",
+                    "title",
+                    "relevance"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "title": "Sort",
-              "type": "string"
+              "title": "Sort"
             }
           },
           {
@@ -62347,6 +62718,90 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/comments/mentionable": {
+      "get": {
+        "description": "People matching ``q`` who can read ``thread`` (or a new thread). Backs the ``@`` autocomplete.",
+        "operationId": "mentionable_people_api_artifacts__artifact_id__comments_mentionable_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "thread",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Thread"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactMentionablePeopleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mentionable People",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/comments/{thread_id}": {
       "delete": {
         "operationId": "delete_thread_api_artifacts__artifact_id__comments__thread_id__delete",
@@ -62718,6 +63173,62 @@
           }
         },
         "summary": "Get Content",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/context": {
+      "get": {
+        "description": "One-hop graph around the artifact: nodes and edges over the links the caller may read.",
+        "operationId": "get_context_api_artifacts__artifact_id__context_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactContextResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Context",
         "tags": [
           "artifacts"
         ]
@@ -63549,6 +64060,62 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/links": {
+      "get": {
+        "description": "The artifact's related links, the artifacts it references and those that reference it.\n\nOnly artifacts the caller may read appear; an unreadable one is left out\nentirely, with no title and no count.",
+        "operationId": "get_links_api_artifacts__artifact_id__links_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactLinksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/password": {
       "delete": {
         "operationId": "clear_password_api_artifacts__artifact_id__password_delete",
@@ -63759,6 +64326,130 @@
           }
         },
         "summary": "Get Reads",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/related": {
+      "post": {
+        "description": "Link another artifact as related. Editor of this artifact; the caller must be able to read the target.",
+        "operationId": "add_related_api_artifacts__artifact_id__related_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelatedAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactRelatedCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Related",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/related/{target_id}": {
+      "delete": {
+        "description": "Remove a related link between this artifact and another.",
+        "operationId": "remove_related_api_artifacts__artifact_id__related__target_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "title": "Target Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Related",
         "tags": [
           "artifacts"
         ]

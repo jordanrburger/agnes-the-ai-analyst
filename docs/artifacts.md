@@ -865,6 +865,66 @@ which cascades away with the artifact or the account.
   `agnes artifact tags`, `agnes artifact list --tag x`.
 - MCP: `artifact_tag`, and `artifact_list(tag=…)`.
 
+### Searching document text
+
+`q` also searches the **text of the head version** — what a reader sees, taken
+from the stored HTML, at most 200 000 characters — through Postgres full-text
+search (`simple` configuration: no stemming, so it works for any language).
+Results are ranked (title > summary and keywords > body; a title substring
+match still counts), and with `q` the default `sort` is `relevance` (`sort=
+relevance` without a `q` falls back to `updated`). Each row carries
+`search_snippet`: a short excerpt of the body around the match, HTML-escaped,
+the matched words wrapped in `<mark>` — `null` when the hit was in the title or
+summary. The same access filter as the list applies, so a body is never
+searchable by someone who cannot read the artifact.
+
+The index lives in `artifact_search_index` (one row per artifact, built from
+the head version) and is filled by the `artifacts-index` worker job, never by
+a migration: it is enqueued, idempotently per artifact, after a publish, a head
+change, a summary edit or a rename. The job with no `artifact_id` is a sweep
+that indexes every artifact whose row is missing or built from an older head —
+this is the backfill of an instance that already holds artifacts. The daily
+`artifacts-gc` trigger enqueues it, and so does the first search that finds
+stale rows, so a fresh upgrade becomes fully searchable within minutes
+without an operator step. Until a row exists, that artifact is still found by
+title, owner, tags, summary and keywords.
+
+### Links between artifacts
+
+`artifact_links` records edges between artifacts, of two kinds:
+
+- `reference` — found automatically. When the head version changes, the
+  `artifacts-index` job scans its stored HTML and Markdown source for this
+  instance's artifact links (`/artifacts/<id>` pages and reader links
+  `/p/<share_id>`, parsed by `src/artifacts/refs.py`) and resolves each to a
+  stable artifact id by a database lookup. Nothing is ever fetched, and the
+  host of a URL is not trusted: only ids and share ids that exist count. A
+  reference records the `source_version` it was found in, only the head is
+  scanned, and at most 50 are kept per artifact.
+- `related` — added by hand by an Editor (or owner, or Admin) of the source
+  through `POST /api/artifacts/{id}/related` (`{target}` is an id, share id or
+  link); the caller must also be able to read the target. A related link is
+  symmetric: it shows on both artifacts, and either artifact's Editor removes
+  it with `DELETE /api/artifacts/{id}/related/{target_id}`. `created_by` is
+  recorded.
+
+`GET /api/artifacts/{id}/links` returns `{related, references,
+referenced_by}` (`references` are outgoing, `referenced_by` incoming), each
+item `{id, title, status, kind, source_version, created_at}`. **Every
+returned artifact is one the caller may read**: an unreadable, or trashed,
+artifact is left out entirely — no title, no count. Purging an artifact drops
+its index row and every link through `ON DELETE CASCADE`.
+
+`GET /api/artifacts/{id}/context` returns the one-hop graph over the same
+authorized relations: `{nodes: [{id, type: "artifact", title, status,
+is_center}], edges: [{source, target, kind}]}`. `type` is the extension point
+for other node kinds. The detail page shows the three lists in a **Links**
+card, with a picker to add a related artifact for managers. MCP:
+`artifact_links`, `artifact_link_add`, `artifact_link_remove`; CLI: `agnes
+artifact connections <id>` (the older `agnes artifact links` prints the
+artifact's own URLs) and `agnes artifact link add|remove <id> <target>`.
+There is no feature switch: both are on wherever artifacts are.
+
 ### Summaries and keywords
 
 Every **version** carries an optional `summary` (one or two sentences, at
@@ -1407,6 +1467,43 @@ Commenters and Editors; visible to everyone in every case). The built-in
 loop, and the reader host's `/context` (`comments` and `roles` sections) and
 `/llms.txt` describe it to any assistant holding only the link.
 
+### Mentions and comment links
+
+A **mention** names a person in a comment or reply so they hear about it.
+`mentions` (user ids or emails; the browser sends ids) is accepted by
+`POST /api/artifacts/{id}/comments`, `POST .../comments/{thread_id}/replies`,
+the reader host's equivalents, the MCP tools `artifact_comment` and
+`artifact_comment_reply`, and `agnes artifact comment --mention <email>`. The
+body keeps a readable `@Name`; the structured list is what counts, and is
+returned as `mentions: [{user_id, name}]` on threads and replies.
+
+**One rule decides who can be mentioned**
+(`src/artifacts/mentions.py::user_can_read_thread`): an active person who could
+open that thread themselves — the artifact visible to them and, unless
+`comments_visible` is on, an Editor or the thread's author. A new thread is
+judged as if written by its author. The same function filters the `@`
+autocomplete, validates the write (`422 mention_not_allowed` naming the person,
+nothing written) and re-checks at delivery. The sender is never notified of
+their own mention, and there is no "share first" flow. The autocomplete is
+`GET /api/artifacts/{id}/comments/mentionable?q=&thread=` (reader host:
+`GET /p/{share_id}/comments/mentionable`), web UI only.
+
+**Delivery.** The mention rows (`artifact_comment_mentions`, migration `0181`)
+are written in the same transaction as the comment, then one
+`artifact-mention-deliver` job per mention is enqueued under the idempotency
+key `artifact-mention:<id>`. The job drops the mention (settled with
+`last_error = no_access`) if the recipient can no longer read the thread or
+the comment is gone; otherwise it sends an email (sender, artifact title, a
+160-character excerpt, the deep link — SMTP unconfigured is skipped, not a
+failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
+failed email raises and the job retries (5 attempts, 60 s apart); a settled
+row is never sent again. No Slack or Telegram.
+
+**Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
+on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
+reply. Both open the head's review page. Every thread and reply has **Copy
+link**; the created thread and reply carry `url`. A link grants no access.
+
 ## Versions and review
 
 - `POST /api/artifacts` creates the artifact and version 1.
@@ -1844,6 +1941,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
+| Links | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
@@ -3006,6 +3104,8 @@ agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region, for the board." --keywords revenue,q3
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
+agnes artifact connections <id>            # related, references, referenced by
+agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]

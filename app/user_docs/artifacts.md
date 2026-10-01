@@ -104,6 +104,18 @@ dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
 
+### Mentioning people and linking to a comment
+
+Type `@` in a comment or reply on the review page and pick a name to
+**mention** that person. They get an email and a notice in {{ brand }} with a
+link to your comment. You can only mention people who can read that comment:
+if comments are visible to everyone who can open the artifact, that is
+everyone with access; otherwise only Editors and the person who started the
+thread. To bring in someone else, share the artifact with them first.
+
+Every comment and every reply has **Copy link**. The link opens the review
+page on that comment; it does not give anyone access they do not already have.
+
 ### Letting {{ brand }} fold a comment in
 
 An Editor sees **Incorporate into a new version** on every open comment of
@@ -180,6 +192,27 @@ container, a card or a table, and `data-agnes-key="<row key>"` on anything
 that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
+
+## Finding artifacts and linking them
+
+The search box at [Artifacts](/artifacts) looks inside the documents, not only
+at titles: it matches the text of the current version, the summary, the
+keywords, the owner and your own tags, puts the best match first and shows a
+short excerpt with your words highlighted. You only ever find artifacts you
+can open.
+
+Artifacts can point at each other. The **Links** card on an artifact's page
+has three lists:
+
+- **Related** — artifacts an Editor linked by hand. Editors can search for an
+  artifact they can open and add it, or remove a link; it shows on both
+  artifacts.
+- **References** — artifacts this document links to. Agnes finds them by
+  itself whenever a new version is published.
+- **Referenced by** — artifacts whose documents link here.
+
+You only see links to artifacts you can open; the others are left out
+entirely.
 
 ## Following and presenting
 
@@ -352,6 +385,8 @@ agnes artifact settings <id> --chat-question "What changed since last quarter?" 
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5
 agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
+agnes artifact connections <id>    # related, references, referenced by
+agnes artifact link add <id> <other-id>
 ```
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,

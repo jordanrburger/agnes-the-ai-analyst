@@ -17,6 +17,7 @@ TOP level and ``detail`` is a plain string (``app/main.py``'s
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Any
@@ -390,13 +391,14 @@ def head(
 
 
 _VIEWS = ("mine", "shared", "all", "instance")
-_SORTS = ("updated", "created", "opens", "title")
+_SORTS = ("updated", "created", "opens", "title", "relevance")
 
 
 @artifact_app.command("list")
 def list_artifacts(
     query: str | None = typer.Argument(
-        None, help="Search title, owner name/email, your own tags and the current summary and keywords"
+        None,
+        help="Search title, owner name/email, your own tags, the current summary and keywords and the document text",
     ),
     view: str = typer.Option(
         "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
@@ -410,7 +412,9 @@ def list_artifacts(
     ),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
     live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
-    sort: str = typer.Option("updated", "--sort", help="updated | created | opens | title"),
+    sort: str | None = typer.Option(
+        None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
+    ),
     limit: int = typer.Option(50, "--limit"),
     offset: int = typer.Option(0, "--offset", help="Skip this many rows (page with --limit)"),
     as_json: bool = typer.Option(False, "--json"),
@@ -420,10 +424,12 @@ def list_artifacts(
     if view not in _VIEWS:
         typer.echo(f"Error: --view must be one of {', '.join(_VIEWS)}", err=True)
         raise typer.Exit(2)
-    if sort not in _SORTS:
+    if sort is not None and sort not in _SORTS:
         typer.echo(f"Error: --sort must be one of {', '.join(_SORTS)}", err=True)
         raise typer.Exit(2)
-    params: dict = {"limit": limit, "view": view, "sort": sort}
+    params: dict = {"limit": limit, "view": view}
+    if sort is not None:
+        params["sort"] = sort
     if offset:
         params["offset"] = offset
     if query:
@@ -468,8 +474,12 @@ def list_artifacts(
             f"{r.get('id', ''):<22}{r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
             f"{updated:<12}{owner[:21]:<22}{title}"
         )
+        snippet = r.get("search_snippet")
+        if snippet:
+            line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
+            typer.echo(f"{'':<22}…{html.unescape(line)}…")
         head_summary = r.get("head_summary")
-        if head_summary:
+        if head_summary and not snippet:
             line = " ".join(str(head_summary).split())
             typer.echo(f"{'':<22}{line[:100] + ('…' if len(line) > 100 else '')}")
     total = body.get("total")
@@ -902,10 +912,14 @@ def comment(
     suffix: str = typer.Option("", "--suffix"),
     thread: str | None = typer.Option(None, "--thread", help="Reply to (or, with --delete, remove) an existing thread"),
     delete: bool = typer.Option(False, "--delete", help="Delete the thread named by --thread instead of replying"),
+    mention: list[str] | None = typer.Option(
+        None, "--mention", help="Email of a person to notify (repeatable); they must be able to read the thread"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Comment on an artifact: a document comment (--file or --body), a passage
-    comment (--quote --version), a reply (--thread), or remove one (--thread --delete)."""
+    comment (--quote --version), a reply (--thread), or remove one (--thread --delete).
+    --mention notifies people who can read the thread."""
     if delete:
         if thread is None:
             typer.echo("--thread is required with --delete.", err=True)
@@ -920,7 +934,10 @@ def comment(
         raise typer.Exit(2)
     text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
     if thread is not None:
-        resp = api_post(f"{_BASE}/{artifact_id}/comments/{thread}/replies", json={"body": text})
+        reply_payload: dict[str, Any] = {"body": text}
+        if mention:
+            reply_payload["mentions"] = mention
+        resp = api_post(f"{_BASE}/{artifact_id}/comments/{thread}/replies", json=reply_payload)
     else:
         payload: dict[str, Any] = {"body": text}
         if quote is not None:
@@ -932,6 +949,8 @@ def comment(
             payload["version"] = version
         if title is not None:
             payload["title"] = title
+        if mention:
+            payload["mentions"] = mention
         resp = api_post(f"{_BASE}/{artifact_id}/comments", json=payload)
     if resp.status_code != 201:
         _fail(resp, ref=artifact_id)
@@ -1352,6 +1371,64 @@ def links(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, 
     for key, value in out.items():
         if value:
             typer.echo(f"{key:<16}{value}")
+
+
+_TARGET_REF = typer.Argument(
+    ...,
+    metavar="TARGET",
+    callback=_resolve_ref,
+    help="The other artifact: id, share id, or link",
+)
+
+
+@artifact_app.command("connections")
+def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Related artifacts, those this one references and those that reference it."""
+    resp = api_get(f"{_BASE}/{artifact_id}/links")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    labels = (("related", "Related"), ("references", "References"), ("referenced_by", "Referenced by"))
+    if not any(body.get(key) for key, _ in labels):
+        typer.echo("No links. Add one with: agnes artifact link add ARTIFACT TARGET")
+        return
+    for key, label in labels:
+        items = body.get(key) or []
+        if not items:
+            continue
+        typer.echo(f"{label}:")
+        for item in items:
+            typer.echo(f"  {item.get('id', ''):<22}{item.get('status', ''):<9}{item.get('title', '')}")
+
+
+link_app = typer.Typer(help="Link artifacts to each other as related", no_args_is_help=True)
+artifact_app.add_typer(link_app, name="link")
+
+
+@link_app.command("add")
+def link_add(artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF, as_json: bool = typer.Option(False, "--json")):
+    """Link TARGET to ARTIFACT as related (Editor of ARTIFACT; you must be able to read TARGET)."""
+    resp = api_post(f"{_BASE}/{artifact_id}/related", json={"target": target})
+    if resp.status_code != 201:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    verb = "Linked" if body.get("created") else "Already linked:"
+    typer.echo(f"{verb} {body.get('id')}  {body.get('title')}")
+
+
+@link_app.command("remove")
+def link_remove(artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF):
+    """Remove the related link between ARTIFACT and TARGET."""
+    resp = api_delete(f"{_BASE}/{artifact_id}/related/{target}")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"Unlinked {target}")
 
 
 @artifact_app.command("visibility")
