@@ -66,14 +66,20 @@ const failWith =
   () =>
     json({ detail: 'boom' }, status)
 
-function mount(path: string, respond: Handler) {
+function mount(path: string, respond: Handler, canChat = true) {
   handlers.set('GET /api/catalog/tables/tbl1', respond)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'analyst@example.com', name: 'Ana', is_admin: false },
+    user: {
+      id: '1',
+      email: 'analyst@example.com',
+      name: 'Ana',
+      is_admin: false,
+      can_chat: canChat,
+    },
     csrf_token: 'csrf-test',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
@@ -154,9 +160,19 @@ describe('CatalogTableDetail — Good to know and Example questions', () => {
     expect(await screen.findByText('Refreshed nightly around 02:00 UTC.')).toBeInTheDocument()
   })
 
-  it('renders each sample question', async () => {
+  it('links each sample question to a prefilled chat when the user can chat', async () => {
     mount(PATH, ok(table()))
-    expect(await screen.findByText('What were total sales last week?')).toBeInTheDocument()
+    const title = await screen.findByText('What were total sales last week?')
+    expect(title.closest('a')).toHaveAttribute(
+      'href',
+      `/chat?q=${encodeURIComponent('What were total sales last week?')}`,
+    )
+  })
+
+  it('renders sample questions as static text without chat access', async () => {
+    mount(PATH, ok(table()), false)
+    const title = await screen.findByText('What were total sales last week?')
+    expect(title.closest('a')).toBeNull()
   })
 })
 
@@ -200,6 +216,20 @@ describe('CatalogTableDetail — Belongs to and Pairs well with', () => {
   })
 })
 
+describe('CatalogTableDetail — Ask Agnes', () => {
+  it('shows the Ask Agnes link when the user can chat', async () => {
+    mount(PATH, ok(table()))
+    const link = await screen.findByRole('link', { name: 'Ask Agnes' })
+    expect(link.getAttribute('href')).toMatch(/^\/chat\?q=/)
+  })
+
+  it('hides the Ask Agnes link without chat access', async () => {
+    mount(PATH, ok(table()), false)
+    await screen.findByRole('heading', { name: 'orders' })
+    expect(screen.queryByRole('link', { name: 'Ask Agnes' })).not.toBeInTheDocument()
+  })
+})
+
 describe('CatalogTableDetail — Preview data', () => {
   it('opens the sample preview modal and renders returned rows', async () => {
     mount(PATH, ok(table()))
@@ -210,5 +240,33 @@ describe('CatalogTableDetail — Preview data', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
     expect(await screen.findByText('Sample data — orders')).toBeInTheDocument()
     expect(await screen.findByRole('columnheader', { name: 'order_id' })).toBeInTheDocument()
+  })
+
+  it('closes the sample preview on Escape', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    handlers.set('GET /api/v2/sample/tbl1', () => json({ rows: [] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
+    expect(await screen.findByText('Sample data — orders')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText('Sample data — orders')).not.toBeInTheDocument()
+  })
+
+  it('shows a readable message for an object-shaped error detail', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    handlers.set('GET /api/v2/sample/tbl1', () =>
+      json({ detail: { reason: 'policy_identity_unresolvable' } }, 403),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
+    expect(await screen.findByText('policy_identity_unresolvable')).toBeInTheDocument()
+  })
+
+  it('falls back to the HTTP status when the error detail carries no text', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    handlers.set('GET /api/v2/sample/tbl1', () => json({ detail: { code: 7 } }, 500))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
+    expect(await screen.findByText(/HTTP 500|Internal Server Error/)).toBeInTheDocument()
   })
 })

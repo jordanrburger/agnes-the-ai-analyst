@@ -8,6 +8,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables
@@ -260,8 +261,10 @@ def get_catalog_table_detail(
         table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
 
     pkg_repo = data_packages_repo()
+    is_admin = is_unrestricted_admin(user, conn)
     accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
-    is_admin = accessible_pkg_ids is None
+    if accessible_pkg_ids is None:
+        accessible_pkg_ids = _allowed_ids_for_user(user["id"], ResourceType.DATA_PACKAGE.value, conn)
     parent_packages: list[dict[str, str]] = []
     has_grant = False
     try:

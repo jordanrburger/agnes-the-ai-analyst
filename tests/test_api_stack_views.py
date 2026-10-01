@@ -53,6 +53,31 @@ def _create_package(slug: str = "view-pkg") -> str:
     return pkg_id
 
 
+def _stack_surface_pat(user_id: str, email: str) -> str:
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return jwt_token
+
+
+def _set_draft(pkg_id: str) -> None:
+    conn = get_system_db()
+    conn.execute("UPDATE data_packages SET status = 'draft' WHERE id = ?", [pkg_id])
+    conn.close()
+
+
 def _create_domain(slug: str = "view-dom") -> str:
     from src.repositories.memory_domains import MemoryDomainsRepository
 
@@ -234,6 +259,47 @@ class TestDataPackageDetailView:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200
+
+    @pytest.mark.parametrize(("auto", "expected_in_stack"), [(True, True), (False, False)])
+    def test_in_stack_follows_the_stack_resolver(self, seeded_app, monkeypatch, auto, expected_in_stack):
+        monkeypatch.setattr("app.instance_config.get_stack_auto_membership", lambda: auto)
+        gid = _create_group_with_analyst(f"AutoG-{uuid.uuid4().hex[:6]}")
+        slug = f"auto-{uuid.uuid4().hex[:6]}"
+        pkg_id = _create_package(slug)
+        _grant(gid, "data_package", pkg_id, requirement="available")
+        resp = seeded_app["client"].get(
+            f"/api/data-packages/{slug}/detail",
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["in_stack"] is expected_in_stack
+        assert body["materialized"] is False
+
+    def test_granted_member_gets_404_for_a_draft_on_both_package_reads(self, seeded_app):
+        gid = _create_group_with_analyst(f"DraftG-{uuid.uuid4().hex[:6]}")
+        slug = f"draft-granted-{uuid.uuid4().hex[:6]}"
+        pkg_id = _create_package(slug)
+        _grant(gid, "data_package", pkg_id)
+        _set_draft(pkg_id)
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["analyst_token"])
+        assert client.get(f"/api/data-packages/{slug}", headers=headers).status_code == 404
+        assert client.get(f"/api/data-packages/{slug}/detail", headers=headers).status_code == 404
+
+    def test_stack_scoped_admin_token_cannot_read_an_ungranted_package(self, seeded_app):
+        slug = f"stack-admin-{uuid.uuid4().hex[:6]}"
+        _create_package(slug)
+        token = _stack_surface_pat("admin1", "admin@test.com")
+        resp = seeded_app["client"].get(f"/api/data-packages/{slug}/detail", headers=_auth(token))
+        assert resp.status_code == 403
+
+    def test_stack_scoped_admin_token_gets_404_for_a_draft(self, seeded_app):
+        slug = f"stack-admin-draft-{uuid.uuid4().hex[:6]}"
+        _set_draft(_create_package(slug))
+        token = _stack_surface_pat("admin1", "admin@test.com")
+        resp = seeded_app["client"].get(f"/api/data-packages/{slug}/detail", headers=_auth(token))
+        assert resp.status_code == 404
 
 
 class TestMemoryDomainView:

@@ -23,7 +23,7 @@ function RelatedLinks({ items }: { items: { href: string; label: string }[] }) {
   )
 }
 
-export function mainSections(table: CatalogTableDetail): DetailSection[] {
+export function mainSections(table: CatalogTableDetail, canChat: boolean): DetailSection[] {
   const sections: DetailSection[] = []
 
   if (table.columns.length > 0) {
@@ -73,9 +73,22 @@ export function mainSections(table: CatalogTableDetail): DetailSection[] {
       id: 'td-sample-questions',
       title: 'Example questions you can ask',
       body: (
-        <ul>
+        <ul className={canChat ? 'detail-questions' : 'detail-questions detail-questions--static'}>
           {table.sample_questions.map((q, i) => (
-            <li key={i}>{q}</li>
+            <li key={i}>
+              {canChat ? (
+                <a className="detail-question" href={`/chat?q=${encodeURIComponent(q)}`}>
+                  <span className="detail-question__title">{q}</span>
+                  <span className="detail-question__cta" aria-hidden="true">
+                    Start
+                  </span>
+                </a>
+              ) : (
+                <span className="detail-question">
+                  <span className="detail-question__title">{q}</span>
+                </span>
+              )}
+            </li>
           ))}
         </ul>
       ),

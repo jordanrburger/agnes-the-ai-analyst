@@ -20,9 +20,10 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import can_access, is_user_admin
+from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType
+from src.rbac import get_accessible_ids
 from src.repositories import (
     data_packages_repo,
     knowledge_repo,
@@ -30,7 +31,6 @@ from src.repositories import (
     sync_state_repo,
     table_registry_repo,
     usage_repo,
-    user_stack_subscriptions_repo,
 )
 from src.sync_state_key import sync_state_row_for_registry_row
 
@@ -104,6 +104,30 @@ def package_detail_payload(pkg_id: str) -> dict | None:
     }
 
 
+def require_readable_package(user: dict, pkg: dict, conn) -> None:
+    from app.services.stack_resolver import HIDDEN_STATUSES
+
+    unrestricted = is_unrestricted_admin(user, conn)
+    if (pkg.get("status") or "prod") in HIDDEN_STATUSES and not unrestricted:
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    if unrestricted:
+        return
+    granted = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
+    if granted is None:
+        granted = _allowed_ids_for_user(user["id"], ResourceType.DATA_PACKAGE.value, conn)
+    if pkg["id"] not in granted:
+        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['name']}")
+
+
+def package_stack_state(user: dict, pkg_id: str, conn) -> tuple[bool, bool, bool]:
+    from app.services.stack_resolver import StackResolver
+
+    resolver = StackResolver(conn)
+    effective_required = resolver.is_required(user["id"], ResourceType.DATA_PACKAGE, pkg_id)
+    entry = next((e for e in resolver.stack(user["id"], ResourceType.DATA_PACKAGE) if e.id == pkg_id), None)
+    return effective_required, entry is not None, bool(entry and entry.materialized)
+
+
 @router.get("/api/data-packages/{slug}")
 async def view_data_package(
     slug: str,
@@ -116,7 +140,7 @@ async def view_data_package(
     pkg = repo.get_by_slug(slug)
     if not pkg:
         raise HTTPException(status_code=404, detail="data_package_not_found")
-    _require_access(user, ResourceType.DATA_PACKAGE, pkg["id"], conn)
+    require_readable_package(user, pkg, conn)
     _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
     payload = package_detail_payload(pkg["id"])
     if payload is None:
@@ -157,18 +181,13 @@ class DataPackageDetail(BaseModel):
     tables: list[DataPackageDetailTable]
     effective_requirement: str
     in_stack: bool
+    materialized: bool
     total_size_bytes: int
     badges: list[str]
 
 
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
-    from app.services.stack_resolver import StackResolver
-
-    resolver = StackResolver(conn)
-    effective_required = resolver.is_required(user["id"], ResourceType.DATA_PACKAGE, pkg["id"])
-    in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
-        user["id"], ResourceType.DATA_PACKAGE.value, pkg["id"]
-    )
+    effective_required, in_stack, materialized = package_stack_state(user, pkg["id"], conn)
 
     pkg_repo = data_packages_repo()
     table_rows = pkg_repo.list_tables(pkg["id"])
@@ -223,29 +242,25 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "tables": tables,
         "effective_requirement": "required" if effective_required else "available",
         "in_stack": in_stack,
+        "materialized": materialized,
         "total_size_bytes": total_size,
         "badges": badges,
     }
 
 
 @router.get("/api/data-packages/{slug}/detail", response_model=DataPackageDetail)
-async def view_data_package_detail(
+def view_data_package_detail(
     slug: str,
     source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return one data package's detail: its tables, requirement, stack membership and badges."""
-    from app.services.stack_resolver import HIDDEN_STATUSES
-
     repo = data_packages_repo()
     pkg = repo.get_by_slug(slug)
     if not pkg:
         raise HTTPException(status_code=404, detail="data_package_not_found")
-    if (pkg.get("status") or "prod") in HIDDEN_STATUSES and not is_user_admin(user["id"], conn):
-        raise HTTPException(status_code=404, detail="data_package_not_found")
-    if not (is_user_admin(user["id"], conn) or can_access(user["id"], ResourceType.DATA_PACKAGE.value, pkg["id"], conn)):
-        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['name']}")
+    require_readable_package(user, pkg, conn)
     _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
     return _package_detail(pkg, user, conn)
 

@@ -29572,6 +29572,8 @@ export interface components {
             in_stack: boolean;
             /** Long Description */
             long_description?: string | null;
+            /** Materialized */
+            materialized: boolean;
             /** Name */
             name: string;
             /** Owner Name */
