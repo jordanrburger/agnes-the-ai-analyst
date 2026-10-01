@@ -10,8 +10,6 @@
  *     check — the source identity can.
  *   - every field is schema-checked (`readSelection` / `readAnchored`): the
  *     right type, a length bound, and nothing else carried through.
- *   - nothing from a message is ever assigned to innerHTML. Thread bodies,
- *     quotes and author names are set with textContent, on this side only.
  *
  * And the part that makes a forged selection harmless: the SERVER verifies
  * that `selector.exact` occurs in the referenced version's text before it

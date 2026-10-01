@@ -5,8 +5,8 @@ was ``/a/{id}`` and every comment call went to ``/api/artifacts/…``. A port
 that left one of those behind produces a page that looks right and links
 nowhere, which no other test in this task would notice. So this file pins the
 rewrite, the copy rule ("artifact", never "artifact"), the escaping, and
-the two invariants of the client scripts: ``review-helper.js`` posts only to
-its ``data-origin``, and ``review.js`` builds every node without HTML parsing.
+the client-script invariant: ``review-helper.js`` posts only to its
+``data-origin``.
 """
 
 from __future__ import annotations
