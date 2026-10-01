@@ -58,6 +58,14 @@
       "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
     },
     {
+      "path": "/admin/store",
+      "spa": false,
+      "title": "Store moderation",
+      "chrome": "admin",
+      "guard": "store_moderation",
+      "admin": true
+    },
+    {
       "path": "/admin/store/lint",
       "spa": true,
       "title": "Store lint",
