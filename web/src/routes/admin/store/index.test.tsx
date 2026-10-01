@@ -108,6 +108,15 @@ describe('StoreModerationPage', () => {
     )
   })
 
+  it('says the review count could not load instead of showing zero', async () => {
+    mount({ 'GET /api/admin/store/submissions': () => json({ detail: 'boom' }, 500) })
+    await screen.findByText(/Could not load the review count/)
+    expect(screen.getByRole('link', { name: /Open the review queue/ })).toHaveAttribute(
+      'href',
+      '/admin/store/submissions?status=blocked_inline,blocked_llm,review_error',
+    )
+  })
+
   it('shows the empty state for a queue with no pending shares', async () => {
     mount({
       'GET /api/admin/share-requests': () => json({ data: [], total: 0, limit: 200, skip: 0 }),
