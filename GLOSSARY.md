@@ -218,3 +218,17 @@ _Avoid_: Flea Market
 **Store Item**:
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity
+
+## Artifacts
+
+**Artifact**:
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
+_Avoid_: Publication, page, report (as the name of the thing)
+
+**Decision**:
+A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
+_Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
+
+**Mention**:
+A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
+_Avoid_: Tag, ping

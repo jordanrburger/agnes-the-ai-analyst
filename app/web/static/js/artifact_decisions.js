@@ -1,0 +1,344 @@
+(function () {
+  "use strict";
+
+  var root = document.getElementById("pd-decisions-root");
+  if (!root) return;
+
+  var base = root.dataset.base;
+  var canWrite = root.dataset.canWrite === "true";
+  var decisionsUrl = base + "/decisions";
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function toast(kind, msg) {
+    if (window.appToast) window.appToast({ kind: kind, msg: msg });
+  }
+
+  async function api(method, url, payload) {
+    var opts = { method: method, credentials: "same-origin", headers: {} };
+    if (payload !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(payload);
+    }
+    return fetch(url, opts);
+  }
+
+  async function errorOf(res, fallback) {
+    var body = null;
+    try {
+      body = await res.json();
+    } catch (_) {
+      body = null;
+    }
+    var detail = body && body.detail;
+    if (detail && typeof detail === "object") {
+      return (detail.message || detail.error || fallback) + (detail.hint ? " (" + detail.hint + ")" : "");
+    }
+    if (typeof detail === "string" && detail) return detail;
+    return fallback + " (HTTP " + res.status + ")";
+  }
+
+  function renderMarkdown(node, text) {
+    var md = window.AgnesIssueMarkdown;
+    if (!md || !md.render) return;
+    node.replaceChildren(md.render(text || ""));
+    node.classList.add("is-rendered");
+  }
+
+  root.querySelectorAll("[data-md]").forEach(function (node) {
+    renderMarkdown(node, node.textContent);
+  });
+
+  root.addEventListener("click", function (event) {
+    var link = event.target.closest("[data-jump-decision]");
+    if (!link) return;
+    event.preventDefault();
+    var row = root.querySelector('.pd-decision[data-decision-id="' + link.dataset.jumpDecision + '"]');
+    if (!row) return;
+    var details = row.querySelector("details");
+    if (details) details.open = true;
+    row.classList.add("is-focus");
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    setTimeout(function () {
+      row.classList.remove("is-focus");
+    }, 2000);
+  });
+
+  if (!canWrite) return;
+
+  var errBox = document.getElementById("pd-decision-err");
+  var form = document.getElementById("pd-decision-form");
+  var formTitle = document.getElementById("pd-decision-form-title");
+  var fields = {
+    title: document.getElementById("pd-decision-title"),
+    outcome: document.getElementById("pd-decision-outcome"),
+    by: document.getElementById("pd-decision-by"),
+    at: document.getElementById("pd-decision-at"),
+    version: document.getElementById("pd-decision-version"),
+    statement: document.getElementById("pd-decision-statement"),
+    rationale: document.getElementById("pd-decision-rationale"),
+    supersedes: document.getElementById("pd-decision-supersedes"),
+    sourcesField: document.getElementById("pd-decision-sources-field"),
+    sources: document.getElementById("pd-decision-sources"),
+  };
+  var saveBtn = document.getElementById("pd-decision-save");
+  var draftsBox = document.getElementById("pd-decision-drafts");
+  var draftsList = document.getElementById("pd-decision-drafts-list");
+  var suggestBtn = document.getElementById("pd-decision-suggest");
+  var suggestVersion = document.getElementById("pd-decision-suggest-version");
+  var editing = null;
+  var initialDate = "";
+  var presetSources = [];
+  var shownSources = [];
+
+  function showErr(message) {
+    errBox.textContent = message || "";
+    errBox.hidden = !message;
+  }
+
+  function supersedeCandidates(ownId, currentId) {
+    var out = [];
+    root.querySelectorAll(".pd-decision").forEach(function (row) {
+      var id = row.dataset.decisionId;
+      var selectable = row.dataset.outcome === "accepted" && row.dataset.superseded !== "true" && id !== ownId;
+      if (selectable || id === currentId) {
+        out.push({ id: id, title: row.querySelector(".pd-decision__title").textContent });
+      }
+    });
+    return out;
+  }
+
+  function fillSupersedes(ownId, currentId) {
+    fields.supersedes.replaceChildren();
+    var none = el("option", null, "Nothing");
+    none.value = "";
+    fields.supersedes.appendChild(none);
+    supersedeCandidates(ownId, currentId).forEach(function (candidate) {
+      var option = el("option", null, candidate.title);
+      option.value = candidate.id;
+      fields.supersedes.appendChild(option);
+    });
+    fields.supersedes.value = currentId || "";
+  }
+
+  function commentLabel(thread) {
+    var label = thread.title || (thread.selector && thread.selector.exact) || thread.body || "comment";
+    label = String(label).replace(/\s+/g, " ").slice(0, 80);
+    return label + " — v" + thread.version_number + ", " + thread.status;
+  }
+
+  async function fillSources(selected) {
+    fields.sources.replaceChildren();
+    fields.sourcesField.hidden = true;
+    shownSources = [];
+    var res = await api("GET", base + "/comments");
+    if (!res.ok) return;
+    var body = await res.json();
+    var threads = (body.data || []).slice(0, 50);
+    if (!threads.length) return;
+    threads.forEach(function (thread) {
+      var label = el("label", "pd-decision-form__source");
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = thread.id;
+      shownSources.push(thread.id);
+      box.checked = selected.indexOf(thread.id) !== -1;
+      label.appendChild(box);
+      label.appendChild(el("span", null, commentLabel(thread)));
+      fields.sources.appendChild(label);
+    });
+    fields.sourcesField.hidden = false;
+  }
+
+  function checkedSources() {
+    var checked = Array.prototype.map.call(fields.sources.querySelectorAll("input:checked"), function (box) {
+      return box.value;
+    });
+    var kept = presetSources.filter(function (id) {
+      return shownSources.indexOf(id) === -1;
+    });
+    return checked.concat(kept);
+  }
+
+  function openForm(decision) {
+    showErr("");
+    editing = decision && decision.id ? decision.id : null;
+    var values = decision || {};
+    formTitle.textContent = editing ? "Edit decision" : "Record a decision";
+    fields.title.value = values.title || "";
+    fields.outcome.value = values.outcome || "accepted";
+    fields.by.value = values.decided_by_name || "";
+    initialDate = values.decided_at ? String(values.decided_at).slice(0, 10) : "";
+    fields.at.value = initialDate;
+    fields.version.value = values.version_number ? String(values.version_number) : "";
+    fields.statement.value = values.statement || "";
+    fields.rationale.value = values.rationale || "";
+    fillSupersedes(editing, values.supersedes_id || "");
+    presetSources = (values.source_thread_ids || []).slice();
+    fillSources(presetSources);
+    form.hidden = false;
+    fields.title.focus();
+  }
+
+  function closeForm() {
+    form.hidden = true;
+    editing = null;
+    showErr("");
+  }
+
+  function payload() {
+    var data = {
+      title: fields.title.value.trim(),
+      statement: fields.statement.value,
+      rationale: fields.rationale.value,
+      outcome: fields.outcome.value,
+      version_number: fields.version.value ? parseInt(fields.version.value, 10) : null,
+      supersedes_id: fields.supersedes.value || null,
+      source_thread_ids: checkedSources(),
+      decided_by_name: fields.by.value.trim() || null,
+    };
+    if (fields.at.value && (!editing || fields.at.value !== initialDate)) data.decided_at = fields.at.value;
+    if (!editing) {
+      Object.keys(data).forEach(function (key) {
+        if (data[key] === null) delete data[key];
+      });
+    }
+    return data;
+  }
+
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    showErr("");
+    if (!fields.title.value.trim()) {
+      showErr("Give the decision a title.");
+      return;
+    }
+    saveBtn.disabled = true;
+    try {
+      var res = editing
+        ? await api("PATCH", decisionsUrl + "/" + encodeURIComponent(editing), payload())
+        : await api("POST", decisionsUrl, payload());
+      if (!res.ok) {
+        showErr(await errorOf(res, "Could not save the decision"));
+        return;
+      }
+      toast("success", "Decision saved");
+      window.location.reload();
+    } catch (e) {
+      showErr("Request failed: " + (e && e.message ? e.message : e));
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("pd-decision-cancel").addEventListener("click", closeForm);
+  document.getElementById("pd-decision-new").addEventListener("click", function () {
+    openForm(null);
+  });
+
+  root.addEventListener("click", async function (event) {
+    var button = event.target.closest("[data-decision-action]");
+    if (!button) return;
+    var id = button.dataset.decisionId;
+    showErr("");
+    if (button.dataset.decisionAction === "edit") {
+      var res = await api("GET", decisionsUrl + "/" + encodeURIComponent(id));
+      if (!res.ok) {
+        showErr(await errorOf(res, "Could not load the decision"));
+        return;
+      }
+      var row = await res.json();
+      row.source_thread_ids = (row.source_threads || [])
+        .filter(function (source) {
+          return source.available;
+        })
+        .map(function (source) {
+          return source.id;
+        });
+      openForm(row);
+      form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    if (button.dataset.decisionAction === "delete") {
+      if (!window.confirm("Delete this decision? The record of it is lost.")) return;
+      var del = await api("DELETE", decisionsUrl + "/" + encodeURIComponent(id));
+      if (!del.ok) {
+        showErr(await errorOf(del, "Could not delete the decision"));
+        return;
+      }
+      toast("success", "Decision deleted");
+      window.location.reload();
+    }
+  });
+
+  function renderDraft(draft, version) {
+    var item = el("li", "pd-decision pd-decision-draft");
+    var head = el("div", "pd-decision__summary");
+    head.appendChild(el("span", "pd-decision__title", draft.title));
+    var badges = el("span", "pd-decision__badges");
+    var tone = { accepted: "badge--success", rejected: "badge--danger", deferred: "badge--warn" }[draft.outcome] || "";
+    badges.appendChild(el("span", "badge " + tone, draft.outcome));
+    head.appendChild(badges);
+    item.appendChild(head);
+    if (draft.statement) item.appendChild(el("div", "pd-decision__md", draft.statement));
+    if (draft.rationale) item.appendChild(el("div", "pd-decision__note", draft.rationale));
+    if (draft.source_thread_ids && draft.source_thread_ids.length) {
+      item.appendChild(el("div", "pd-decision__srcmeta", "From " + draft.source_thread_ids.length + " comment(s)"));
+    }
+    var actions = el("div", "pd-form-row");
+    var use = el("button", "btn btn-primary btn-sm", "Use this draft");
+    use.type = "button";
+    use.addEventListener("click", function () {
+      openForm(Object.assign({}, draft, { version_number: version }));
+      item.remove();
+      draftsBox.hidden = !draftsList.children.length;
+      form.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    var discard = el("button", "btn btn-secondary btn-sm", "Discard");
+    discard.type = "button";
+    discard.addEventListener("click", function () {
+      item.remove();
+      draftsBox.hidden = !draftsList.children.length;
+    });
+    actions.appendChild(use);
+    actions.appendChild(discard);
+    item.appendChild(actions);
+    return item;
+  }
+
+  if (suggestBtn) {
+    suggestBtn.addEventListener("click", async function () {
+      showErr("");
+      var number = suggestVersion.value;
+      var label = suggestBtn.textContent;
+      suggestBtn.disabled = true;
+      suggestBtn.textContent = "Reading v" + number + "...";
+      try {
+        var res = await api("POST", base + "/versions/" + encodeURIComponent(number) + "/decision-suggestions", {});
+        if (!res.ok) {
+          showErr(await errorOf(res, "Could not get suggestions"));
+          return;
+        }
+        var body = await res.json();
+        draftsList.replaceChildren();
+        (body.drafts || []).forEach(function (draft) {
+          draftsList.appendChild(renderDraft(draft, body.version));
+        });
+        if (!(body.drafts || []).length) {
+          showErr("The model found no decision to propose for v" + number + ".");
+        }
+        draftsBox.hidden = !draftsList.children.length;
+      } catch (e) {
+        showErr("Request failed: " + (e && e.message ? e.message : e));
+      } finally {
+        suggestBtn.disabled = false;
+        suggestBtn.textContent = label;
+      }
+    });
+  }
+})();

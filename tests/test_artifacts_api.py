@@ -69,6 +69,9 @@ class FakeArtifactsRepo:
         self._user_grants: dict[tuple[str, str], dict] = {}
         self._next_id = 0
 
+    def has_stale_index(self) -> bool:
+        return False
+
     def _new_id(self, prefix: str) -> str:
         self._next_id += 1
         return f"{prefix}{self._next_id}"
@@ -383,7 +386,9 @@ class FakeCommentsRepo:
         self._next_id += 1
         return f"{prefix}{self._next_id}"
 
-    def create_thread(self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None) -> dict:
+    def create_thread(
+        self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None, mention_user_ids=()
+    ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
@@ -401,6 +406,7 @@ class FakeCommentsRepo:
             "status_at": None,
             "created_at": _now(),
             "replies": [],
+            "mentions": [{"id": self._new_id("pcm_"), "user_id": u} for u in mention_user_ids],
         }
         self._threads[thread_id] = row
         return dict(row)
@@ -456,13 +462,14 @@ class FakeCommentsRepo:
             and (not open_only or t["status"] == "open")
         )
 
-    def add_reply(self, thread_id: str, *, body, author_user_id=None) -> dict:
+    def add_reply(self, thread_id: str, *, body, author_user_id=None, mention_user_ids=()) -> dict:
         reply = {
             "id": self._new_id("pcr_"),
             "thread_id": thread_id,
             "body": body,
             "author_user_id": author_user_id,
             "created_at": _now(),
+            "mentions": [{"id": self._new_id("pcm_"), "user_id": u} for u in mention_user_ids],
         }
         self._threads[thread_id].setdefault("replies", []).append(reply)
         return dict(reply)
@@ -977,7 +984,7 @@ def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestCl
     )
     assert reply.status_code == 201, reply.text
     assert reply.json()["artifact_title"] == created_pub["title"]
-    assert reply.json()["url"] == thread["url"]
+    assert reply.json()["url"] == f"{created_pub['url']}/review#rv-reply-{reply.json()['id']}"
 
     # A listed or fetched thread is unchanged: the pointer is a creation-time
     # convenience, not a new column.
