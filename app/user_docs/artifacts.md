@@ -98,11 +98,30 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+Click a passage comment in the side panel to scroll the document to the
+quoted passage; its highlight flashes briefly so you can spot it.
+
+If {{ brand }} is restarting for an update when you send a comment or reply,
+the review page says so, keeps your text and sends it on its own as soon as
+{{ brand }} is back (it keeps trying for about three minutes).
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
+
+### Mentioning people and linking to a comment
+
+Type `@` in a comment or reply on the review page and pick a name to
+**mention** that person. They get an email and a notice in {{ brand }} with a
+link to your comment. You can only mention people who can read that comment:
+if comments are visible to everyone who can open the artifact, that is
+everyone with access; otherwise only Editors and the person who started the
+thread. To bring in someone else, share the artifact with them first.
+
+Every comment and every reply has **Copy link**. The link opens the review
+page on that comment; it does not give anyone access they do not already have.
 
 ### Letting {{ brand }} fold a comment in
 
@@ -127,6 +146,31 @@ withdrawn meanwhile), the chat simply opens with its usual starter question.
 When the document is agreed, set its lifecycle to **Final**: readers see a
 Final badge and new comments are no longer accepted. **Draft** is for work
 in progress.
+
+## Decisions
+
+Comments say what people think; **decisions** record what was decided. Open
+the **Decisions** card on the artifact's page to see them, newest first: each
+has an outcome (accepted, rejected or deferred), who decided and when, the
+version it belongs to and, when an Editor linked them, the comments it came
+from. Expand a row for the full statement and rationale. Everyone who can
+open the artifact sees decisions.
+
+An Editor records them with **Record a decision**, edits or deletes them in
+the expanded row, and can do so even after the artifact is Final, because a
+decision is a record beside the document and never changes it. To replace an
+earlier accepted decision, record the new one and pick the old one under
+*Replaces*: the old one stays on the page, marked **superseded**.
+
+A decision can cite the comments it came from. If you cannot see one of those
+comments (comments are private to their authors on some artifacts), the
+decision itself is still readable and that source shows as unavailable.
+
+**Suggest from a version** asks {{ brand }} to draft decisions from what
+changed in a version, its note and the comments resolved in it. The drafts are
+only suggestions: nothing is saved until an Editor chooses **Use this draft**,
+adjusts it and saves. The button is greyed out when the instance has no
+server-side model configured.
 
 ## Live data
 
@@ -155,6 +199,51 @@ container, a card or a table, and `data-agnes-key="<row key>"` on anything
 that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
+
+## Finding artifacts and linking them
+
+The search box at [Artifacts](/artifacts) looks inside the documents, not only
+at titles: it matches the text of the current version, the summary, the
+keywords, the decisions recorded on it, the owner and your own tags, puts the best match first and shows a
+short excerpt with your words highlighted. You only ever find artifacts you
+can open.
+
+Artifacts can point at each other. The **Knowledge map** card on an artifact's
+page shows those relations two ways, switched with the **Map | List** control
+(Map is the default, and your last choice is remembered in this browser). The
+List view has three lists:
+
+- **Related** — artifacts an Editor linked by hand. Editors can search for an
+  artifact they can open and add it, or remove a link; it shows on both
+  artifacts.
+- **References** — artifacts this document links to. Agnes finds them by
+  itself whenever a new version is published.
+- **Referenced by** — artifacts whose documents link here.
+
+You only see links to artifacts you can open; the others are left out
+entirely.
+
+The Map view draws the same connections, plus the artifact's decisions. It shows this artifact in the middle with the artifacts it is connected to
+around it: thin solid lines are related links, solid arrows are references, dotted
+lines are decisions and dashed arrows mean one decision supersedes another. A draft
+is drawn lighter than a final one. The side panel always shows the selected node
+(this artifact at first), its connections grouped by type and a legend. Each
+artifact in the panel is a link to that artifact's page, and a decision opens in
+the Decisions card; hover or focus a row to highlight its node, and use the
+coloured dot to select it instead. Click an artifact on the map to select it, which keeps its neighbours in
+focus and fades the rest, click the empty background to go back to this artifact,
+and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
+the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
+and rings around the centre; large maps start as rings. Decisions recorded on the artifact
+appear as diamonds coloured by outcome (faded once superseded), linked to the
+artifact; selecting one offers *Show in Decisions*; a selected artifact other than this one offers *Open artifact*. With no connections the
+card says so.
+
+The **Links to share** card lists where the artifact can be opened: the reader
+link, the review link, the presentation link and the raw link, each with a
+copy and an open button. The arrow beside **Copy link** in the page header
+copies any of the four. In the command line the Knowledge map is
+`agnes artifact connections`.
 
 ## Following and presenting
 
@@ -231,13 +320,20 @@ can read there instead. The pane has its own **Select** control:
 - **What a chip shows** is exactly what will go with your question: the
   text (an excerpt, with **Show all** when it is long), the chart's series
   and value when you picked one, and the name of each data query the
-  element is bound to. A chart pick carries the chart's series, label and
-  value and its bound data — not a picture of the chart. The numbers
+  element is bound to, plus a thumbnail of each chart picture that goes
+  with it. The numbers
   {{ brand }} answers from are the live data the page shows — always the
   artifact's current version's data, read on the server. When you are
   looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
   version from the document text.
+- **Chart pictures.** When you pick a chart drawn on a canvas (Chart.js,
+  ECharts), or drag a box over up to three of them, a picture of each chart
+  goes with your question, so {{ brand }} can see the chart as well as its
+  numbers. A chart drawn as SVG sends its text and bound data only; its
+  chip says the image is unavailable. A chart that cannot be copied (blank,
+  or drawn from another site's images) is sent without a picture the same
+  way. Your administrator can lower how many pictures a selection sends.
 - A question {{ brand }} refuses because of its selection (the version is
   gone, or you can no longer read that artifact) stays in the conversation
   marked **Not sent**, with the reason. **Restore** puts the question back
@@ -312,11 +408,16 @@ agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
+agnes artifact decision list <id>
+agnes artifact decision add <id> "Economy under 6 hours" --outcome accepted --decided-by CEO
+agnes artifact decision suggest <id> --version 4   # drafts only, saves nothing
 agnes artifact settings <id> --status final
 agnes artifact settings <id> --chat-question "What changed since last quarter?" \
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5
 agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
+agnes artifact connections <id>    # related, references, referenced by
+agnes artifact link add <id> <other-id>
 ```
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,

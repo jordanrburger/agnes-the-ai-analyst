@@ -31,10 +31,7 @@ def test_the_guide_says_what_a_chip_shows_and_where_the_numbers_come_from():
     assert "**Show all**" in flat
     assert "the chart's series and value when you picked one" in flat
     assert "the name of each data query the element is bound to" in flat
-    assert (
-        "A chart pick carries the chart's series, label and value and its bound data — not a picture of the chart"
-        in flat
-    )
+    assert "a thumbnail of each chart picture that goes with it" in flat
     assert "always the artifact's current version's data, read on the server" in flat
     # Round-2 decision: an older version's page shows the CURRENT version's live data, and the guide says so.
     assert (
@@ -44,10 +41,13 @@ def test_the_guide_says_what_a_chip_shows_and_where_the_numbers_come_from():
     assert "answers figures printed in that version from the document text" in flat
 
 
-def test_the_guide_promises_no_chart_picture():
-    flat = _flat(_ask_section()).lower()
-    for promise in ("thumbnail", "chart image", "sent as a picture", "sees a chart image"):
-        assert promise not in flat, promise
+def test_the_guide_says_which_charts_send_a_picture():
+    flat = _flat(_ask_section())
+    assert "**Chart pictures.**" in flat
+    assert "drawn on a canvas (Chart.js, ECharts)" in flat
+    assert "up to three of them" in flat
+    assert "A chart drawn as SVG sends its text and bound data only" in flat
+    assert "Your administrator can lower how many pictures a selection sends" in flat
 
 
 def test_the_guide_promises_nothing_is_staged_without_the_readers_own_gesture():

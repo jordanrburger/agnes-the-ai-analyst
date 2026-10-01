@@ -15751,7 +15751,7 @@
     "tests/test_api_db_state.py::test_urls_alias_default_port_omission": 0.0018624749999389678,
     "tests/test_api_db_state.py::test_urls_alias_different_database_returns_false": 0.001886670999965645,
     "tests/test_api_db_state.py::test_urls_alias_different_host_returns_false": 0.01738496599989503,
-    "tests/test_api_design_rules.py::test_admin_mutating_endpoints_all_require_admin": 2.67793782800004,
+    "tests/test_api_design_rules.py::test_admin_endpoints_all_require_admin": 2.67793782800004,
     "tests/test_api_design_rules.py::test_creator_post_declares_201": 0.002961180999932367,
     "tests/test_api_design_rules.py::test_delete_returns_204": 0.0035544120000849944,
     "tests/test_api_design_rules.py::test_no_new_verbs_in_path": 8.438373941999998,

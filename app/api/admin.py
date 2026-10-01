@@ -24,6 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
+from app.api.admin_registry_models import RegistryListResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -975,7 +976,7 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: `app/instance_config.py::artifact_chat_enabled()` — no restart needed.
 #: Not a `Switch` row: the `artifacts` section is locked, so its on/off knobs
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
-_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled"})
+_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1009,7 +1010,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1132,10 +1133,19 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled is.",
+                detail=(
+                    f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled and "
+                    "artifacts.chat.selection_images are."
+                ),
             )
         if "enabled" in chat and not isinstance(chat["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
+        if "selection_images" in chat:
+            limit = chat["selection_images"]
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3:
+                raise HTTPException(
+                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
+                )
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -2006,7 +2016,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
-        "Ask Agnes instance switch); the artifacts switch "
+        "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
+        "per selection); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -2029,6 +2040,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "include_identity"),
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
+        ("chat", "selection_images"),
     ),
     "observability": (("otlp", "endpoint"),),
 }
@@ -2861,6 +2873,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Off by default. Turning this on lets Editors enable the chat per "
                         "artifact; with it off every per-artifact chat setting is refused. "
                         "Read per call, so a save applies immediately."
+                    ),
+                },
+                "selection_images": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "How many canvas chart pictures one Region selection may send with the "
+                        "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
+                        "the limit are left out and the selection says so. Read per call, so a "
+                        "save applies immediately."
                     ),
                 },
             },
@@ -7697,7 +7719,7 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
 _registry_read_lock = threading.Lock()
 
 
-@router.get("/registry")
+@router.get("/registry", response_model=RegistryListResponse, response_model_exclude_unset=True)
 def list_registry(
     request: Request,
     user: dict = Depends(require_admin),
@@ -14198,6 +14220,60 @@ async def admin_list_store_submissions(
             raise HTTPException(status_code=400, detail="invalid_sort_key")
         raise
     return {"items": items, "total": total, "limit": limit, "skip": skip}
+
+
+class ModerationVerificationRequestItem(BaseModel):
+    """One store entity whose author requested an organization verification
+    review — the ``/admin/store`` moderation hub's "Verification requests"
+    row. ``title`` falls back to ``name`` in the caller the same way the
+    Jinja twin's ``e.title or e.name`` does."""
+
+    id: str
+    type: str
+    name: str
+    title: str | None = None
+    owner_username: str | None = None
+    created_at: datetime | None = None
+
+
+class ModerationVerificationRequestsResponse(BaseModel):
+    enabled: bool
+    items: list[ModerationVerificationRequestItem]
+    total: int
+    limit: int
+
+
+@router.get("/store/verification-requests", response_model=ModerationVerificationRequestsResponse)
+async def admin_list_verification_requests(
+    limit: int = 200,
+    user: dict = Depends(require_admin),
+):
+    """Store entities with ``verification_state='requested'`` — the
+    moderation hub's admin queue, no visibility filter so a pending/hidden
+    entity still surfaces. ``GET /api/store/entities``'s own ``verification``
+    facet only distinguishes ``verified``/``unverified`` (the union of
+    ``none``/``requested``/``changes_requested``) for the public browse
+    grid, so it cannot select ``requested`` alone; this is the read model
+    ``/admin/store`` needs that no existing endpoint gives.
+
+    ``enabled=false`` (``store.verification_enabled`` off) returns an empty
+    queue rather than 404/501 — verification is a data-shape switch, not a
+    backend requirement.
+    """
+    from app.instance_config import get_store_verification_enabled
+
+    enabled = get_store_verification_enabled()
+    limit = max(1, min(int(limit), 500))
+    if not enabled:
+        return ModerationVerificationRequestsResponse(enabled=False, items=[], total=0, limit=limit)
+
+    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit)
+    return ModerationVerificationRequestsResponse(
+        enabled=True,
+        items=[ModerationVerificationRequestItem(**e) for e in items],
+        total=total,
+        limit=limit,
+    )
 
 
 @router.get("/store/submissions/{submission_id}")
