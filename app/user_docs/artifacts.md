@@ -220,14 +220,16 @@ The Map view draws the same connections, plus the artifact's decisions. It shows
 around it: thin solid lines are related links, solid arrows are references, dotted
 lines are decisions and dashed arrows mean one decision supersedes another. A draft
 is drawn lighter than a final one. The side panel always shows the selected node
-(this artifact at first), its connections grouped by type and a legend; click an
-artifact on the map or in the list to select it, which keeps its neighbours in
+(this artifact at first), its connections grouped by type and a legend. Each
+artifact in the panel is a link to that artifact's page, and a decision opens in
+the Decisions card; hover or focus a row to highlight its node, and use the
+coloured dot to select it instead. Click an artifact on the map to select it, which keeps its neighbours in
 focus and fades the rest, click the empty background to go back to this artifact,
 and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
 the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
 and rings around the centre; large maps start as rings. Decisions recorded on the artifact
 appear as diamonds coloured by outcome (faded once superseded), linked to the
-artifact; selecting one offers *Show in Decisions*. With no connections the
+artifact; selecting one offers *Show in Decisions*; a selected artifact other than this one offers *Open artifact*. With no connections the
 card says so.
 
 The **Links to share** card lists where the artifact can be opened: the reader

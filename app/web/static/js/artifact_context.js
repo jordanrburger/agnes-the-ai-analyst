@@ -115,6 +115,7 @@
       sheet.push({ selector: 'edge[kind = "' + name + '"]', style: { "line-style": k.style, "target-arrow-shape": k.arrow } });
     });
     sheet.push({ selector: "node.picked", style: { "border-width": 3 } });
+    sheet.push({ selector: "node.hot", style: { "border-width": 4, "border-color": accent } });
     sheet.push({ selector: "edge.lit", style: { width: 1.75, "line-color": accent, "target-arrow-color": accent, opacity: 1 } });
     sheet.push({ selector: ".faded", style: { opacity: 0.15 } });
     return sheet;
@@ -199,7 +200,9 @@
     if (!section) return;
     var toggle = section.querySelector("[data-section-toggle]");
     if (section.classList.contains("is-collapsed") && toggle) toggle.click();
-    var row = section.querySelector('[data-decision-id="' + decisionId + '"]') || section;
+    var row = section.querySelector('.pd-decision[data-decision-id="' + decisionId + '"]') || section;
+    var details = row.querySelector("details");
+    if (details) details.open = true;
     row.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
@@ -239,7 +242,7 @@
       action.type = "button";
       action.addEventListener("click", function () { revealDecision(d.id); });
     } else if (!d.isCenter) {
-      action = el("a", "btn btn-secondary btn-sm", "Open");
+      action = el("a", "btn btn-secondary btn-sm", "Open artifact \u2192");
       action.href = "/artifacts/" + encodeURIComponent(d.id);
     }
     if (action) block.appendChild(action);
@@ -251,14 +254,29 @@
 
   function neighbourRow(n) {
     var d = n.data();
-    var li = el("li");
-    var b = el("button", "pd-context__neighbour");
-    b.type = "button";
-    b.title = d.title;
-    b.appendChild(markFor(d));
-    b.appendChild(el("span", null, d.title));
-    b.addEventListener("click", function () { pick(n); });
-    li.appendChild(b);
+    var li = el("li", "pd-context__neighbour");
+    var dot = el("button", "pd-context__dot");
+    dot.type = "button";
+    dot.setAttribute("aria-label", "Select " + d.title + " on the map");
+    dot.appendChild(markFor(d));
+    dot.addEventListener("click", function () { pick(n); });
+    li.appendChild(dot);
+    var label;
+    if (d.type === "decision") {
+      label = el("button", "pd-context__neighbour-link", d.title);
+      label.type = "button";
+      label.addEventListener("click", function () { revealDecision(d.id); });
+    } else {
+      label = el("a", "pd-context__neighbour-link", d.title);
+      label.href = "/artifacts/" + encodeURIComponent(d.id);
+    }
+    label.title = d.title;
+    li.appendChild(label);
+    function lit(on) { n.toggleClass("hot", on); }
+    li.addEventListener("mouseenter", function () { lit(true); });
+    li.addEventListener("mouseleave", function () { lit(false); });
+    li.addEventListener("focusin", function () { lit(true); });
+    li.addEventListener("focusout", function () { lit(false); });
     return li;
   }
 
