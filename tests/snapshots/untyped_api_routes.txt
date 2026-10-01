@@ -60,7 +60,6 @@ GET /api/admin/semantic-layer/mutes
 GET /api/admin/semantic-model/coverage
 GET /api/admin/semantic-models
 GET /api/admin/semantic-models/{model_id}
-GET /api/admin/semantic-sources/{source_id}
 GET /api/admin/server-config
 GET /api/admin/server-config/overlay
 GET /api/admin/session-analysis/audit

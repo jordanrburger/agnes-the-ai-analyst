@@ -1208,7 +1208,7 @@ async def create_semantic_source(body: SemanticSourceCreate, user: dict = Depend
     return _annotated([created])[0]
 
 
-@router.get("/api/admin/semantic-sources/{source_id}")
+@router.get("/api/admin/semantic-sources/{source_id}", response_model=SemanticSourceSummary)
 async def get_semantic_source(source_id: str, user: dict = Depends(require_admin)):
     """One source, same shape as the list row — ``owned_model_count``,
     ``scan_scope`` and all."""
