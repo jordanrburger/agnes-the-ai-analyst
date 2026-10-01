@@ -11549,6 +11549,18 @@ async def admin_mcp_sources_page(
     return templates.TemplateResponse(request, "admin_mcp_sources.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/chat",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def admin_chat_legacy_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    return templates.TemplateResponse(request, "admin_chat.html", _build_context(request, user=user))
+
+
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
 async def admin_mcp_source_detail_page(
     source_id: str,

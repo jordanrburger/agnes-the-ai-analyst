@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
@@ -20,6 +21,11 @@ import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStoreSubmissionsRouteImport } from './routes/admin/store/submissions'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 
+const AdminChatRoute = AdminChatRouteImport.update({
+  id: '/admin/chat',
+  path: '/admin/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
   id: '/admin/issues',
   path: '/admin/issues',
@@ -73,6 +79,7 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin/chat': typeof AdminChatRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
@@ -85,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRoutesByTo {
+  '/admin/chat': typeof AdminChatRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
@@ -98,6 +106,7 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/admin/chat': typeof AdminChatRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
@@ -112,6 +121,7 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin/chat'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
@@ -124,6 +134,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/admin/chat'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
@@ -136,6 +147,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages'
   id:
     | '__root__'
+    | '/admin/chat'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
@@ -149,6 +161,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminChatRoute: typeof AdminChatRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
@@ -163,6 +176,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/admin/chat': {
+      id: '/admin/chat'
+      path: '/admin/chat'
+      fullPath: '/admin/chat'
+      preLoaderRoute: typeof AdminChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/issues': {
       id: '/admin/issues'
       path: '/admin/issues'
@@ -237,6 +257,7 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
+  AdminChatRoute: AdminChatRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,

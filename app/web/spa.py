@@ -634,4 +634,5 @@ def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
     return router
 
 
-spa_router = build_spa_router(load_spa_routes())
+SPA_ROUTES: Final = load_spa_routes()
+spa_router = build_spa_router(SPA_ROUTES)

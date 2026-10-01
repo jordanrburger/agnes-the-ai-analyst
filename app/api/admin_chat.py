@@ -91,7 +91,13 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
     # route in app/web/router.py — it would never match because this prefix wins.
     accept = request.headers.get("accept", "")
     if "text/html" in accept and "application/json" not in accept:
-        from app.web.router import templates as _templates, _build_context as _build_ctx
+        from app.web import spa
+        from app.web.router import _build_context as _build_ctx
+        from app.web.router import templates as _templates
+
+        shell = next((r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix), None)
+        if shell is not None:
+            return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
 
         ctx = _build_ctx(request, user=admin)
         return _templates.TemplateResponse(request, "admin_chat.html", ctx)

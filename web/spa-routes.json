@@ -89,6 +89,14 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/admin/chat",
+      "spa": false,
+      "title": "Chat runners",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_chat.css"]
     }
   ]
 }

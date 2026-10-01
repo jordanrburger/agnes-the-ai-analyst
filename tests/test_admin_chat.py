@@ -524,3 +524,36 @@ def test_tail_ticket_model_keeps_the_untyped_wire_shape(api_client: TestClient, 
     assert set(body) == {"ticket", "ws_url"}
     assert body["ws_url"] == f"/admin/chat/{chat_id}/tail?ticket={body['ticket']}"
     assert AdminChatTailTicket.model_validate(body).model_dump() == body
+
+
+def test_browser_request_gets_the_spa_shell_once_the_route_is_flipped(
+    api_client: TestClient, logged_in_admin, monkeypatch
+):
+    from fastapi.responses import HTMLResponse
+
+    from app.web import spa
+
+    flipped = [spa.SpaRoute(path="/admin/chat", spa=True, title="Chat runners")]
+    monkeypatch.setattr(spa, "SPA_ROUTES", flipped)
+    monkeypatch.setattr(
+        spa,
+        "render_shell",
+        lambda request, user, route, routes: HTMLResponse(f"SHELL|{route.path}|{user['email']}|{len(routes)}"),
+    )
+    r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
+    assert r.text == "SHELL|/admin/chat|admin@test.com|1"
+    body = api_client.get("/admin/chat", headers={"Accept": "application/json"}).json()
+    assert body == {"sessions": []}
+
+
+def test_browser_request_gets_the_jinja_page_while_the_route_is_not_flipped(
+    api_client: TestClient, logged_in_admin, monkeypatch
+):
+    from app.web import spa
+
+    monkeypatch.setattr(spa, "SPA_ROUTES", [spa.SpaRoute(path="/admin/chat", spa=False)])
+    monkeypatch.setattr(spa, "render_shell", lambda *a: pytest.fail("the shell must not render"))
+    r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
+    assert r.status_code == 200
+    assert "css/admin_chat.css" in r.text
+    assert 'id="sessions"' in r.text
