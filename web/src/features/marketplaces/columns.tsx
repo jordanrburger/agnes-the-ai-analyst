@@ -1,4 +1,4 @@
-import { Badge, StatusDot } from '@keboola/design'
+import { Badge, StatusDot, Truncated } from '@keboola/design'
 import { RowActions, type Column, type RowAction } from '../../patterns'
 import { fmtDate, shortRef, shortSha } from './format'
 import type { Marketplace } from './types'
@@ -80,7 +80,9 @@ function UrlCell({ m }: { m: Marketplace }) {
   }
   return (
     <>
-      <code title={m.url}>{m.url}</code>
+      <code>
+        <Truncated text={m.url} title={m.url} noTooltip />
+      </code>
       {m.ref ? (
         <>
           <br />

@@ -214,6 +214,13 @@
 
 .note__body {
   flex: 1 1 0;
+  min-width: 0;
+}
+
+.note__body pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .note--warn {
