@@ -67,8 +67,8 @@ export function CreateSheetBody({ submitting, onSubmit, onValidationError }: Cre
   }
 
   return (
-    <div className="marketplace-form">
-      <p className="sub">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <p style={{ color: 'var(--ds-text-muted)' }}>
         Register a git repository. It will be cloned into{' '}
         <code>$DATA_DIR/marketplaces/&lt;slug&gt;/</code> and fast-forwarded every night at 03:00
         UTC.

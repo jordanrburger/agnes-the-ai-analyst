@@ -75,7 +75,7 @@ export function EditSheetBody({
   }
 
   return (
-    <div className="marketplace-form">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <FormGroup>
         <Label htmlFor="edit-name">Display name</Label>
         <FormGroup.TextInput

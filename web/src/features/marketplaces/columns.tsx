@@ -1,8 +1,13 @@
-import type { Column } from '../../patterns'
+import { Badge, StatusDot } from '@keboola/design'
+import type { CSSProperties } from 'react'
+import { RowActions, type Column, type RowAction } from '../../patterns'
 import { fmtDate, shortRef, shortSha } from './format'
 import type { Marketplace } from './types'
 
-const MUTED = { color: 'var(--text-secondary, #9ca3af)' } as const
+const MUTED: CSSProperties = { color: 'var(--ds-text-muted)' }
+const MONO: CSSProperties = { fontFamily: 'var(--ds-font-mono)', fontSize: 12 }
+const STACK: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }
+const SMALL_MUTED: CSSProperties = { ...MUTED, fontSize: 11 }
 
 export function matchesFilter(m: Marketplace, filter: string): boolean {
   const q = filter.trim().toLowerCase()
@@ -18,7 +23,7 @@ function LastSync({ m }: { m: Marketplace }) {
   if (m.is_builtin) {
     return (
       <span
-        className="mp-muted"
+        style={MUTED}
         title="Bundled content is re-seeded on boot — there is no git sync to report"
       >
         —
@@ -27,25 +32,25 @@ function LastSync({ m }: { m: Marketplace }) {
   }
   if (m.last_error) {
     return (
-      <span className="mp-err-badge" title={m.last_error}>
+      <Badge color="red" title={m.last_error}>
         failed {fmtDate(m.last_synced_at)}
-      </span>
+      </Badge>
     )
   }
   if (m.last_synced_at) {
     return (
       <>
-        <span className="mp-ok-dot">●</span> {fmtDate(m.last_synced_at)}
+        <StatusDot status="success" /> {fmtDate(m.last_synced_at)}
       </>
     )
   }
-  return <span className="mp-muted">never</span>
+  return <span style={MUTED}>never</span>
 }
 
 function MarketplaceCell({ m }: { m: Marketplace }) {
   return (
-    <div className="mp-cell">
-      <div className="mp-avatar">
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <span aria-hidden="true" style={{ display: 'inline-flex', color: 'var(--ds-text-muted)' }}>
         <svg
           width="16"
           height="16"
@@ -56,10 +61,10 @@ function MarketplaceCell({ m }: { m: Marketplace }) {
         >
           <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" />
         </svg>
-      </div>
-      <div className="mp-meta">
-        <span className="slug">{m.id}</span>
-        <span className="name">{m.name || ''}</span>
+      </span>
+      <div style={STACK}>
+        <span style={{ ...MONO, fontWeight: 500 }}>{m.id}</span>
+        <span style={SMALL_MUTED}>{m.name || ''}</span>
       </div>
     </div>
   )
@@ -68,15 +73,15 @@ function MarketplaceCell({ m }: { m: Marketplace }) {
 function CuratorCell({ m }: { m: Marketplace }) {
   if (!m.curator_name) {
     return (
-      <span className="mp-muted" title="Open the Edit panel to fill in curator name + email">
+      <span style={MUTED} title="Open the Edit panel to fill in curator name + email">
         unset
       </span>
     )
   }
   return (
-    <div className="mp-curator-cell">
-      <span className="name">{m.curator_name}</span>
-      {m.curator_email && <span className="email">{m.curator_email}</span>}
+    <div style={STACK}>
+      <span style={{ fontSize: 12 }}>{m.curator_name}</span>
+      {m.curator_email && <span style={SMALL_MUTED}>{m.curator_email}</span>}
     </div>
   )
 }
@@ -84,35 +89,35 @@ function CuratorCell({ m }: { m: Marketplace }) {
 function UrlCell({ m }: { m: Marketplace }) {
   if (m.is_builtin) {
     return (
-      <span
-        className="mp-builtin-pill"
+      <Badge
+        color="gray"
         title="Content ships with Agnes and is re-seeded on boot — there is no git remote to sync from"
       >
         bundled
-      </span>
+      </Badge>
     )
   }
   return (
     <>
-      <span className="mp-url" title={m.url}>
+      <span style={{ ...MONO, wordBreak: 'break-all' }} title={m.url}>
         {m.url}
       </span>
       {m.ref ? (
         <>
           <br />
-          <span
-            className="mp-ref-pill"
+          <Badge
+            color="amber"
             title={`Pinned to ${m.ref} — nightly/manual syncs stay here regardless of upstream changes`}
           >
             pinned: {shortRef(m.ref)}
-          </span>
+          </Badge>
         </>
       ) : m.branch ? (
         <>
           <br />
-          <span className="mp-branch-pill" title={`Tracks branch ${m.branch}`}>
+          <Badge color="blue" title={`Tracks branch ${m.branch}`}>
             branch: {m.branch}
-          </span>
+          </Badge>
         </>
       ) : null}
     </>
@@ -127,9 +132,11 @@ function TokenCell({ m }: { m: Marketplace }) {
     : 'Public / no token'
   return (
     <>
-      <span className={'mp-token-dot' + (m.has_token ? ' has-token' : '')} title={title} />
+      <span title={title}>
+        <StatusDot status={m.has_token ? 'success' : 'neutral'} label={title} />
+      </span>
       {m.has_token && m.token_set_by && (
-        <div className="mp-muted" style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>
+        <div style={{ ...SMALL_MUTED, whiteSpace: 'nowrap' }}>
           {m.token_set_by.split('@')[0]} · {fmtDate(m.token_set_at)}
         </div>
       )}
@@ -152,22 +159,25 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
     headTitle: 'Plugins discovered in .claude-plugin/marketplace.json on last sync',
     cell: (m) =>
       m.plugin_count > 0 ? (
-        <span className="mp-plugin-count">{m.plugin_count}</span>
+        <Badge color="green">{m.plugin_count}</Badge>
       ) : (
-        <span className="mp-muted">0</span>
+        <span style={MUTED}>0</span>
       ),
   },
   {
     id: 'last_sync',
     header: 'Last sync',
-    className: 'date-cell',
     cell: (m) => <LastSync m={m} />,
   },
   {
     id: 'commit',
     header: 'Commit',
-    className: 'mp-sha',
-    cell: (m) => (m.last_commit_sha ? shortSha(m.last_commit_sha) : <span style={MUTED}>—</span>),
+    cell: (m) =>
+      m.last_commit_sha ? (
+        <span style={MONO}>{shortSha(m.last_commit_sha)}</span>
+      ) : (
+        <span style={MUTED}>—</span>
+      ),
   },
   {
     id: 'token',
@@ -185,24 +195,16 @@ export function marketplaceRowActions(
   onDelete: (m: Marketplace) => void,
   syncing: boolean,
 ) {
-  return (
-    <div className="row-actions">
-      {!m.is_builtin && (
-        <button className="icon-btn primary" disabled={syncing} onClick={() => onSync(m)}>
-          {syncing ? 'Syncing…' : 'Sync now'}
-        </button>
-      )}
-      <button className="icon-btn" onClick={() => onDetails(m)}>
-        Details
-      </button>
-      <button className="icon-btn" onClick={() => onEdit(m)}>
-        Edit
-      </button>
-      {!m.is_builtin && (
-        <button className="icon-btn danger" onClick={() => onDelete(m)}>
-          Delete
-        </button>
-      )}
-    </div>
-  )
+  const actions: RowAction[] = []
+  if (!m.is_builtin)
+    actions.push({
+      label: syncing ? 'Syncing…' : 'Sync now',
+      tone: 'primary',
+      disabled: syncing,
+      onClick: () => onSync(m),
+    })
+  actions.push({ label: 'Details', onClick: () => onDetails(m) })
+  actions.push({ label: 'Edit', onClick: () => onEdit(m) })
+  if (!m.is_builtin) actions.push({ label: 'Delete', tone: 'danger', onClick: () => onDelete(m) })
+  return <RowActions actions={actions} />
 }

@@ -8,6 +8,8 @@ import { marketplacesApi } from '../../features/marketplaces/api'
 import { CreateSheetBody } from '../../features/marketplaces/CreateSheet'
 import { EditSheetBody } from '../../features/marketplaces/EditSheet'
 import { DetailsSheetBody } from '../../features/marketplaces/DetailsSheet'
+import { FormatGuideLink } from '../../features/marketplaces/HeaderLinks'
+import { SyncResultBody } from '../../features/marketplaces/SyncResult'
 import {
   DeleteConfirmBody,
   PluginToggleConfirmBody,
@@ -179,17 +181,7 @@ function MarketplacesRoute() {
         title: 'Marketplaces',
         subtitle:
           'Admin-managed git repos cloned nightly. Synced plugins surface in the Claude Code marketplace feed.',
-        actions: (
-          <a
-            className="icon-btn"
-            href="/marketplace/format-guide"
-            target="_blank"
-            rel="noopener"
-            title="Open the marketplace-metadata.json format guide in a new tab"
-          >
-            Format guide → <span className="sr-only">(opens in a new tab)</span>
-          </a>
-        ),
+        actions: <FormatGuideLink />,
       }}
       query={{
         data: marketplaces.data,
@@ -315,9 +307,7 @@ function MarketplacesRoute() {
         title="Sync result"
         subtitle={syncResult?.target}
       >
-        <pre className={'sync-result' + (syncResult && !syncResult.ok ? ' err' : '')}>
-          {syncResult?.text}
-        </pre>
+        {syncResult && <SyncResultBody ok={syncResult.ok} text={syncResult.text} />}
       </SidePanel>
 
       <ConfirmAction

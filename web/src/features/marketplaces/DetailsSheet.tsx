@@ -1,5 +1,7 @@
-import { ToggleGroup } from '@keboola/design'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Badge, ToggleGroup } from '@keboola/design'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { StateView } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
 import { syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
 
@@ -12,6 +14,8 @@ function safeHomepage(href: string | null | undefined): string | null {
     return null
   }
 }
+
+const MUTED: CSSProperties = { color: 'var(--ds-text-muted)' }
 
 const REACH_HELP_TEXT =
   'Whether this plugin exists on this instance. Off: hidden everywhere, even from groups granted it on Access. Available: it can be granted, and the groups granted it get it. Off is also set by the nightly sync when the marketplace marks a plugin deprecated. Who gets an available plugin is decided on Access.'
@@ -46,73 +50,77 @@ function PluginItem({
       </a>,
     )
 
+  const badges = (
+    <>
+      {plugin.source_type && <Badge color="gray">{plugin.source_type}</Badge>}
+      {plugin.version && <Badge color="gray">{plugin.version}</Badge>}
+      {plugin.admin_disabled && (
+        <Badge
+          color="red"
+          title="Admin-disabled — hidden from every user across all served surfaces, including anyone granted it on Access. If the marketplace's metadata marks this plugin deprecated, sync re-disables it automatically on every run."
+        >
+          DISABLED
+        </Badge>
+      )}
+      {plugin.deprecated && (
+        <Badge
+          color="red"
+          title={[
+            'Upstream marketplace-metadata.json marks this plugin deprecated — sync re-disables it automatically.',
+            plugin.deprecation_note || '',
+            plugin.replacement ? `Replacement: ${plugin.replacement}` : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
+          DEPRECATED
+        </Badge>
+      )}
+    </>
+  )
+
+  const controls = (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+      <ToggleGroup
+        type="single"
+        value={reach}
+        disabled={reachBusy}
+        onValueChange={(value) => {
+          if (!value || value === reach) return
+          onRequestToggle(plugin)
+        }}
+        aria-label="Is this plugin available here"
+      >
+        <ToggleGroup.Item
+          value="off"
+          title="Hidden everywhere, even from groups granted it on Access."
+        >
+          Off
+        </ToggleGroup.Item>
+        <ToggleGroup.Item
+          value="available"
+          title="It exists here and can be granted on Access. The groups granted it get it."
+        >
+          Available
+        </ToggleGroup.Item>
+      </ToggleGroup>
+      <span
+        style={{ ...MUTED, cursor: 'help' }}
+        tabIndex={0}
+        role="img"
+        aria-label="What do Off and Available mean?"
+        title={REACH_HELP_TEXT}
+      >
+        ⓘ
+      </span>
+    </span>
+  )
+
   return (
-    <div className="plugin-item">
-      <div className="plugin-item-head">
-        <span className="plugin-name">{plugin.name}</span>
-        {plugin.source_type && <span className="plugin-source">{plugin.source_type}</span>}
-        {plugin.version && <span className="plugin-version">{plugin.version}</span>}
-        {plugin.admin_disabled && (
-          <span
-            className="plugin-disabled-pill"
-            title="Admin-disabled — hidden from every user across all served surfaces, including anyone granted it on Access. If the marketplace's metadata marks this plugin deprecated, sync re-disables it automatically on every run."
-          >
-            DISABLED
-          </span>
-        )}
-        {plugin.deprecated && (
-          <span
-            className="plugin-disabled-pill"
-            title={[
-              'Upstream marketplace-metadata.json marks this plugin deprecated — sync re-disables it automatically.',
-              plugin.deprecation_note || '',
-              plugin.replacement ? `Replacement: ${plugin.replacement}` : '',
-            ]
-              .filter(Boolean)
-              .join(' ')}
-          >
-            DEPRECATED
-          </span>
-        )}
-        <span className="spacer" />
-        <span className="plugin-controls">
-          <ToggleGroup
-            type="single"
-            value={reach}
-            disabled={reachBusy}
-            onValueChange={(value) => {
-              if (!value || value === reach) return
-              onRequestToggle(plugin)
-            }}
-            aria-label="Is this plugin available here"
-          >
-            <ToggleGroup.Item
-              value="off"
-              title="Hidden everywhere, even from groups granted it on Access."
-            >
-              Off
-            </ToggleGroup.Item>
-            <ToggleGroup.Item
-              value="available"
-              title="It exists here and can be granted on Access. The groups granted it get it."
-            >
-              Available
-            </ToggleGroup.Item>
-          </ToggleGroup>
-          <span
-            className="plugin-help-icon"
-            tabIndex={0}
-            role="img"
-            aria-label="What do Off and Available mean?"
-            title={REACH_HELP_TEXT}
-          >
-            ⓘ
-          </span>
-        </span>
-      </div>
-      {plugin.description && <div className="plugin-desc">{plugin.description}</div>}
+    <SectionCard id={`plugin-${plugin.name}`} title={plugin.name} meta={badges} actions={controls}>
+      {plugin.description && <div>{plugin.description}</div>}
       {meta.length > 0 && (
-        <div className="plugin-meta">
+        <div style={{ ...MUTED, fontSize: 12 }}>
           {meta.map((item, i) => (
             <span key={i}>
               {i > 0 && ' · '}
@@ -121,7 +129,7 @@ function PluginItem({
           ))}
         </div>
       )}
-    </div>
+    </SectionCard>
   )
 }
 
@@ -139,22 +147,18 @@ export function DetailsSheetBody({
   }, [marketplace])
 
   if (loading) {
-    return <div className="empty">Loading…</div>
+    return <StateView state="loading" message="Loading…" />
   }
   if (error) {
-    return (
-      <div className="empty" style={{ color: 'var(--ds-accent-danger-ink)' }}>
-        Failed to load plugins: {error}
-      </div>
-    )
+    return <StateView state="failed" message={`Failed to load plugins: ${error}`} />
   }
   return (
-    <div className="marketplace-details">
-      <p className="sub">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <p style={MUTED}>
         {facts.syncable ? `${facts.cadence} (next: ${facts.next}). ${facts.status}` : facts.cadence}
       </p>
       {!plugins || plugins.length === 0 ? (
-        <div className="empty">No plugins discovered on the last sync.</div>
+        <StateView state="empty" message="No plugins discovered on the last sync." />
       ) : (
         plugins.map((p) => (
           <PluginItem
