@@ -81,7 +81,7 @@ export function mainSections(table: CatalogTableDetail, canChat: boolean): Detai
     sections.push({
       id: 'td-things-to-know',
       title: 'Good to know',
-      body: <p>{table.things_to_know}</p>,
+      body: <p style={{ whiteSpace: 'pre-wrap' }}>{table.things_to_know}</p>,
     })
   }
 
