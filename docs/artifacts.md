@@ -172,8 +172,11 @@ loaded certificate already covers, so the reader host is served from the same
 certificate once its subject alternative names include it.
 `scripts/ops/agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` (and
 `DOMAIN_ALIAS`, when set) to the CSR it generates; an externally supplied
-certificate must include the reader host too, and a certificate issued before
-the host was set must be re-issued. The
+certificate must include the reader host too. For a certificate issued before
+the host was set, the next rotator run regenerates `/data/state/certs/cert.csr`
+from the existing key with the new names (the key is never replaced); submit it
+to your CA, publish the signed fullchain at `TLS_FULLCHAIN_URL`, and the
+following rotator run installs it. The
 block proxies to the same app container and deliberately sets none of the
 main site's framing or content headers: the app owns the reader host's header
 posture (`app/artifacts/headers.py`). **Setting only `artifacts.host` in

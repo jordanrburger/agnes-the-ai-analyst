@@ -105,29 +105,35 @@ class GcsObjectStore:
                 return None
             raise
 
-    def _reader_chunks(self, blob: Any, chunk_size: int) -> Iterator[bytes]:
-        reader = blob.open("rb", chunk_size=max(chunk_size, 256 * 1024))
+    def _reader_chunks(self, blob: Any, key: str, chunk_size: int) -> Iterator[bytes]:
+        reader = None
         try:
+            reader = blob.open("rb", chunk_size=max(chunk_size, 256 * 1024), **self._call_kwargs())
             while True:
                 chunk = reader.read(chunk_size)
                 if not chunk:
                     return
                 yield bytes(chunk)
+        except Exception as exc:
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            raise
         finally:
-            with contextlib.suppress(Exception):
-                reader.close()
+            if reader is not None:
+                with contextlib.suppress(Exception):
+                    reader.close()
 
     def open_stream(self, key: str, *, chunk_size: int = _READ_CHUNK_BYTES) -> Iterator[bytes] | None:
         blob = self._get_blob(key)
         if blob is None:
             return None
-        return self._reader_chunks(blob, chunk_size)
+        return self._reader_chunks(blob, key, chunk_size)
 
     def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
         blob = self._get_blob(key)
         if blob is None:
             raise KeyError(key)
-        return self._reader_chunks(blob, chunk_size)
+        yield from self._reader_chunks(blob, key, chunk_size)
 
     def delete_object(self, key: str) -> None:
         try:

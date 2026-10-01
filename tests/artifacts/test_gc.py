@@ -405,6 +405,25 @@ def test_reconcile_on_a_local_disk_store_sweeps_by_file_age(repos, tmp_path):
     assert local.get_bytes("artifacts/new/v1/index.html") == b"new"
 
 
+def test_reconcile_on_a_local_disk_store_sweeps_abandoned_part_files(repos, tmp_path):
+    import os
+    import time
+
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    local = LocalDiskObjectStore(tmp_path / "blobs", prefix="agnes/artifacts")
+    local.put_bytes("artifacts/new/v1/index.html", b"new", "m")
+    directory = local.root / "agnes" / "artifacts" / "artifacts" / "new" / "v1"
+    stale = directory / ".index.html.0123456789abcdef.part"
+    stale.write_bytes(b"half")
+    past = time.time() - 100_000
+    os.utime(stale, (past, past))
+
+    reconcile(repo=repos, store=local, grace_seconds=900, design_systems_repo=_ds(repos))
+
+    assert not stale.exists()
+
+
 def test_data_key_sweepable_spares_only_a_run_still_in_flight():
     from src.artifacts.gc import data_key_sweepable
 

@@ -2568,7 +2568,7 @@ studio:
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
-#   download_mode: redirect           # redirect or stream (use stream for an internal store): ?download=1 on /raw is a presigned store URL or served through Agnes (also /admin/server-config)
+#   download_mode: redirect           # redirect | stream
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
@@ -2629,22 +2629,14 @@ studio:
 #     # restart). Each artifact is then opted in by its Editors.
 #     enabled: false
 #   object_store:
-#     # Read per call (no restart). endpoint_url and region are also editable
-#     # in /admin/server-config; moving bucket or prefix is a migration. The
-#     # key pair is a vault secret: `agnes admin artifacts store-credentials set`.
-#     backend: s3                    # s3 (default) | local | gcs. Not editable in the UI; moving it is a migration.
-#     # root: /data/artifacts-store    # local only; default ${DATA_DIR}/artifacts-store
+#     backend: s3                    # s3 | local | gcs
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
-#     endpoint_url: https://s3.example.internal   # your S3-compatible store; unset for AWS S3
+#     endpoint_url: https://s3.example.internal
 #     region: us-east-1
-#     # One host, no credentials, downloads always stream (docs/on-prem-deployment.md -> Artifacts):
 #     # backend: local
-#     # root: /data/artifacts-store     # default ${DATA_DIR}/artifacts-store
-#     # Google Cloud only, keyless: backend: gcs  (or backend: s3 with
-#     # endpoint_url: https://storage.googleapis.com and region: auto)
-#     # Legacy, used only while the vault holds no key pair: the NAMES of the
-#     # environment variables holding the keys.
+#     # root: /data/artifacts-store
+#     # backend: gcs
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 #     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:

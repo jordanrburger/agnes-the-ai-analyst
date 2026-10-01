@@ -9,98 +9,8 @@ from app.instance_config import effective_download_mode
 from src.artifacts import store as store_module
 from src.artifacts import store_probe
 from src.artifacts.store_gcs import GcsObjectStore
+from tests.artifacts.gcs_fake import FakeClient
 from src.object_store import PresignNotSupported
-
-
-class NotFound(Exception):
-    code = 404
-
-
-class FakeReader:
-    def __init__(self, data: bytes):
-        self._data = data
-        self._pos = 0
-        self.closed = False
-        self.reads = 0
-
-    def read(self, n: int) -> bytes:
-        self.reads += 1
-        chunk = self._data[self._pos : self._pos + n]
-        self._pos += len(chunk)
-        return chunk
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class FakeBlob:
-    def __init__(self, store: dict, name: str):
-        self._store = store
-        self.name = name
-        self.metadata = None
-        self.updated = None
-
-    def upload_from_string(self, data, **kwargs):
-        self._put(bytes(data))
-
-    def upload_from_filename(self, path, **kwargs):
-        with open(path, "rb") as fh:
-            self._put(fh.read())
-
-    def _put(self, data: bytes):
-        self._store[self.name] = (data, dict(self.metadata or {}), datetime(2026, 1, 1, 12, 0))
-
-    def download_as_bytes(self, **kwargs):
-        if self.name not in self._store:
-            raise NotFound(self.name)
-        return self._store[self.name][0]
-
-    def delete(self, **kwargs):
-        if self.name not in self._store:
-            raise NotFound(self.name)
-        del self._store[self.name]
-
-    def open(self, mode, chunk_size=None):
-        reader = FakeReader(self._store[self.name][0])
-        self._readers.append(reader)
-        return reader
-
-
-class FakeBucket:
-    def __init__(self, client, name):
-        self._client = client
-        self.name = name
-
-    def blob(self, name):
-        blob = FakeBlob(self._client.objects, name)
-        blob._readers = self._client.readers
-        return blob
-
-    def get_blob(self, name, **kwargs):
-        if name not in self._client.objects:
-            return None
-        data, metadata, updated = self._client.objects[name]
-        blob = self.blob(name)
-        blob.metadata = metadata or None
-        blob.updated = updated
-        return blob
-
-
-class FakeCredentials:
-    service_account_email = "agnes-vm@proj.iam.gserviceaccount.com"
-
-
-class FakeClient:
-    def __init__(self):
-        self.objects: dict = {}
-        self.readers: list[FakeReader] = []
-        self._credentials = FakeCredentials()
-
-    def bucket(self, name):
-        return FakeBucket(self, name)
-
-    def list_blobs(self, bucket, prefix="", **kwargs):
-        return iter([FakeBlob(self.objects, n) for n in sorted(self.objects) if n.startswith(prefix)])
 
 
 @pytest.fixture
@@ -134,7 +44,7 @@ def test_missing_object_semantics(store):
     assert store.open_stream("nope") is None
     assert store.last_modified("nope") is None
     with pytest.raises(KeyError):
-        store.iter_bytes("nope")
+        next(store.iter_bytes("nope"))
     store.delete_object("nope")
 
 
@@ -174,10 +84,10 @@ def test_iter_bytes_closes_on_early_break(store, client):
 
 def test_last_modified_is_tz_aware_utc(store, client):
     store.put_bytes("k", b"1", "m")
-    value = store.last_modified("k")
-    assert value == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     name = "agnes/artifacts/k"
     data, metadata, _ = client.objects[name]
+    client.objects[name] = (data, metadata, datetime(2026, 1, 1, 12, 0))
+    assert store.last_modified("k") == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     client.objects[name] = (data, metadata, datetime(2026, 1, 1, 14, 0, tzinfo=timezone(timedelta(hours=2))))
     assert store.last_modified("k") == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -288,3 +198,31 @@ def test_real_gcs_round_trip():
     finally:
         real.delete_object("a/b.txt")
     assert real.head_md5("a/b.txt") is None
+
+
+def test_blob_deleted_after_the_existence_check_surfaces_as_key_error(store, client):
+    store.put_bytes("gone", b"x", "m")
+    stream = store.iter_bytes("gone")
+    del client.objects["agnes/artifacts/gone"]
+    with pytest.raises(KeyError):
+        next(stream)
+
+
+def test_timeout_reaches_the_reader(client):
+    timed = GcsObjectStore(bucket="b", prefix="p", client=client, timeout_s=7.0)
+    timed.put_bytes("k", b"abc", "m")
+    assert b"".join(timed.open_stream("k")) == b"abc"
+    assert client.open_kwargs[-1].get("timeout") == 7.0
+
+
+def test_gcs_validate_warns_once_for_ignored_settings(caplog):
+    store_module._GCS_IGNORED_WARNED.clear()
+    with caplog.at_level("WARNING"):
+        store_module.BACKENDS["gcs"].validate({"bucket": "b", "endpoint_url": "http://x", "region": "r"})
+        store_module.BACKENDS["gcs"].validate({"bucket": "b", "endpoint_url": "http://x", "region": "r"})
+    assert len([r for r in caplog.records if "ignored" in r.getMessage()]) == 1
+    caplog.clear()
+    store_module._GCS_IGNORED_WARNED.clear()
+    with caplog.at_level("WARNING"):
+        store_module.BACKENDS["gcs"].validate({"bucket": "b"})
+    assert not caplog.records

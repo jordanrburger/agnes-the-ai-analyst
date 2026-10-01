@@ -303,6 +303,19 @@ def reconcile(
                 pass
 
 
+_MIN_PART_AGE_SECONDS = 3600
+
+
+def _sweep_stale_parts(store: ObjectStore, older_than_seconds: float) -> None:
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    if not isinstance(store, LocalDiskObjectStore):
+        return
+    swept = store.sweep_stale_parts(older_than_seconds)
+    if swept:
+        logger.info("artifacts-reconcile: removed %d abandoned partial upload file(s)", swept)
+
+
 def _reconcile_locked(
     *, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any, data_grace_seconds: int
 ) -> dict:
@@ -342,6 +355,8 @@ def _reconcile_locked(
             elif age >= grace_seconds:
                 store.delete_object(key)
                 unknown_deleted += 1
+
+    _sweep_stale_parts(store, max(grace_seconds, _MIN_PART_AGE_SECONDS))
 
     missing = sorted(key for key in referenced if key not in seen)
     for key in missing:

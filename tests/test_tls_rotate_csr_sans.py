@@ -12,18 +12,27 @@ _OPENSSL = shutil.which("openssl") or "openssl"
 pytestmark = pytest.mark.skipif(not (shutil.which("bash") and shutil.which("openssl")), reason="bash and openssl required")
 
 
+def _helpers() -> str:
+    text = ROTATE.read_text()
+    return text[text.index("desired_sans() {") : text.index("# Three modes (decided")]
+
+
 def _csr_block() -> str:
     text = ROTATE.read_text()
-    start = text.index('elif [ ! -s "$CERT_DIR/privkey.pem" ]; then')
-    end = text.index("# Real cert fetch.")
-    return text[start:end]
+    return text[text.index('elif [ ! -s "$CERT_DIR/privkey.pem" ]; then') : text.index("# Real cert fetch.")]
+
+
+def _selfsign_block() -> str:
+    text = ROTATE.read_text()
+    start = text.index("    openssl req -x509")
+    return text[start : text.index("    chmod 644", start)]
 
 
 def _sans(tmp_path: Path, **env: str) -> str:
     cert_dir = tmp_path / "certs"
     cert_dir.mkdir()
     exports = "".join(f"{k}={v!r}\n" for k, v in env.items())
-    prog = f"set -e\nCERT_DIR={str(cert_dir)!r}\nTLS_PRIVKEY_URL=''\n{exports}if false; then :\n" + _csr_block()
+    prog = f"set -e\nCERT_DIR={str(cert_dir)!r}\nTLS_PRIVKEY_URL=''\n{exports}" + _helpers() + "if false; then :\n" + _csr_block()
     result = subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     shown = subprocess.run(
@@ -72,3 +81,73 @@ def test_rotator_reads_the_two_hosts_from_the_env_file():
     text = ROTATE.read_text()
     assert 'AGNES_ARTIFACTS_HOST="$(_env_get AGNES_ARTIFACTS_HOST)"' in text
     assert 'DOMAIN_ALIAS="$(_env_get DOMAIN_ALIAS)"' in text
+
+
+def _run(tmp_path: Path, body: str, **env: str) -> subprocess.CompletedProcess:
+    cert_dir = tmp_path / "certs"
+    cert_dir.mkdir(exist_ok=True)
+    exports = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    prog = f"set -e\nCERT_DIR={str(cert_dir)!r}\n{exports}" + _helpers() + body
+    return subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, timeout=60)
+
+
+def _text(path: Path, kind: str) -> str:
+    sub = "req" if kind == "csr" else "x509"
+    return subprocess.run([_OPENSSL, sub, "-in", str(path), "-noout", "-text"], capture_output=True, text=True, check=True).stdout
+
+
+def _existing_key_and_cert(tmp_path: Path) -> Path:
+    cert_dir = tmp_path / "certs"
+    cert_dir.mkdir(exist_ok=True)
+    subprocess.run(
+        [_OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(cert_dir / "privkey.pem"),
+         "-out", str(cert_dir / "fullchain.pem"), "-days", "30", "-subj", "/CN=agnes.example.com",
+         "-addext", "subjectAltName=DNS:agnes.example.com"],
+        capture_output=True, check=True,
+    )
+    return cert_dir
+
+
+def _regen_body() -> str:
+    text = ROTATE.read_text()
+    start = text.index('if [ -s "$CERT_DIR/privkey.pem" ] && [ -s "$CERT_DIR/fullchain.pem" ]; then')
+    return text[start : text.index("# Real cert fetch.")]
+
+
+def test_existing_key_with_uncovered_hosts_regenerates_the_csr_and_keeps_the_key(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    key_before = (cert_dir / "privkey.pem").read_bytes()
+    result = _run(tmp_path, _regen_body(), DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com")
+    assert result.returncode == 0, result.stderr
+    assert (cert_dir / "privkey.pem").read_bytes() == key_before
+    out = _text(cert_dir / "cert.csr", "csr")
+    assert "DNS:agnes.example.com" in out and "DNS:hub.example.com" in out
+    assert "submit" in result.stdout and "cert.csr" in result.stdout
+
+
+def test_existing_key_with_covered_hosts_leaves_the_csr_alone(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    result = _run(tmp_path, _regen_body(), DOMAIN="agnes.example.com")
+    assert result.returncode == 0, result.stderr
+    assert not (cert_dir / "cert.csr").exists()
+
+
+def test_regeneration_is_idempotent_once_the_csr_covers_the_hosts(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    env = {"DOMAIN": "agnes.example.com", "AGNES_ARTIFACTS_HOST": "hub.example.com"}
+    _run(tmp_path, _regen_body(), **env)
+    first = (cert_dir / "cert.csr").read_bytes()
+    second = _run(tmp_path, _regen_body(), **env)
+    assert (cert_dir / "cert.csr").read_bytes() == first
+    assert "regenerated" not in second.stdout
+
+
+def test_self_signed_fallback_carries_the_extra_hosts(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    (cert_dir / "fullchain.pem").unlink()
+    body = 'CN="$DOMAIN"\nSUBJECT="/CN=$CN"\n' + _selfsign_block()
+    result = _run(tmp_path, body, DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com", DOMAIN_ALIAS="old.example.com")
+    assert result.returncode == 0, result.stderr
+    out = _text(cert_dir / "fullchain.pem", "cert")
+    for host in ("agnes.example.com", "hub.example.com", "old.example.com"):
+        assert f"DNS:{host}" in out

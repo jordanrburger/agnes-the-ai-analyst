@@ -6,6 +6,7 @@ import os
 import secrets
 import shutil
 import stat
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -228,3 +229,19 @@ class LocalDiskObjectStore:
                     yield from self._walk(Path(entry.path), key, wanted)
             elif entry.is_file(follow_symlinks=False) and key.startswith(wanted):
                 yield key
+
+    def sweep_stale_parts(self, older_than_seconds: float) -> int:
+        cutoff = time.time() - older_than_seconds
+        swept = 0
+        for directory, _dirs, files in os.walk(self._base, followlinks=False):
+            for name in files:
+                if not (name.startswith(".") and name.endswith(_PART_SUFFIX)):
+                    continue
+                path = Path(directory) / name
+                try:
+                    if path.lstat().st_mtime < cutoff:
+                        path.unlink()
+                        swept += 1
+                except OSError:
+                    continue
+        return swept

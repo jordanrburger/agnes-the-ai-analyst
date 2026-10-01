@@ -50,7 +50,32 @@ def _make_s3(tmp_path: Path) -> ObjectStore:
     )
 
 
+def _make_gcs_fake(tmp_path: Path) -> ObjectStore:
+    from src.artifacts.store_gcs import GcsObjectStore
+    from tests.artifacts.gcs_fake import FakeClient
+
+    return GcsObjectStore(bucket="contract", prefix="agnes/artifacts", client=FakeClient())
+
+
+def _gcs_skip_reason() -> str | None:
+    if not os.environ.get("AGNES_TEST_GCS_BUCKET"):
+        return "set AGNES_TEST_GCS_BUCKET to run the contract suite against a real GCS bucket"
+    from src.artifacts.store_gcs import gcs_library_available
+
+    if not gcs_library_available():
+        return "google-cloud-storage is not installed"
+    return None
+
+
+def _make_gcs_real(tmp_path: Path) -> ObjectStore:
+    from src.artifacts.store_gcs import GcsObjectStore
+
+    return GcsObjectStore(bucket=os.environ["AGNES_TEST_GCS_BUCKET"], prefix=f"agnes-contract/{uuid.uuid4().hex}")
+
+
 CONTRACT_BACKENDS: list[ContractBackend] = [
     ContractBackend(name="local", make=_make_local, large_listing=True),
     ContractBackend(name="s3", make=_make_s3, skip_reason=_s3_skip_reason()),
+    ContractBackend(name="gcs-fake", make=_make_gcs_fake, large_listing=True),
+    ContractBackend(name="gcs-real", make=_make_gcs_real, skip_reason=_gcs_skip_reason()),
 ]

@@ -1105,8 +1105,7 @@ Point the reader host at the same machine as the main host. Then:
   when set) as subject alternative names of the CSR it generates, and Caddy
   serves the reader host from the same loaded certificate. Set
   `AGNES_ARTIFACTS_HOST` before the rotator runs. A certificate you supply
-  yourself must already include the reader host as a SAN, and one issued before
-  you enabled Artifacts must be re-issued. A wildcard certificate also works
+  yourself must already include the reader host as a SAN; an existing certificate that lacks the reader host is re-issued without replacing the key: with `AGNES_ARTIFACTS_HOST` set in `/opt/agnes/.env`, the next rotator run writes a new `cert.csr` to `/data/state/certs/cert.csr` from the existing `privkey.pem` (it logs an `ACTION:` line); submit that CSR to your CA, publish the signed fullchain at `TLS_FULLCHAIN_URL`, and the following rotator run installs it. A wildcard certificate also works
   where your CA issues one.
 - **Your own terminator in front of the multi-tier proxy.** The multi-tier
   Caddyfile has a reader-host block on its plain-HTTP listener; the proxy in
@@ -1158,7 +1157,9 @@ metadata and the store keeps its layout. Re-extract the host bundle as usual;
 the overlay and the S3 JSON are yours and are not overwritten. Bump the
 SeaweedFS tag deliberately, with a backup of its data directory first. `boto3`
 ships in the `server` extra, so there is no package to add. An instance whose
-certificate predates the reader host must re-issue it before Artifacts are
+certificate predates the reader host regenerates its CSR from the existing key
+on the next rotator run: submit `/data/state/certs/cert.csr` to your CA and
+publish the signed fullchain at `TLS_FULLCHAIN_URL` before Artifacts are
 enabled.
 
 ### Data sources — read this before you promise a date
