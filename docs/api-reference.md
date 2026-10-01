@@ -3833,6 +3833,8 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
+`storage_unavailable` 503 (the object store cannot be reached or read right
+now; nothing changed),
 `queries_unavailable` 503 (a
 version published without `queries` inherits its base version's bundle,
 and that bundle could not be read from the object store — retry, or send

@@ -375,7 +375,7 @@ read-only key passes it and publishing then fails. For a write check use
 
 When the store fails on a reader route (unreachable endpoint, bad or
 incomplete credentials, an unusable local `root`), the reader host answers
-`503 {"error": "artifacts_store_unavailable"}` (an error page in a browser)
+`503 {"error": "storage_unavailable"}` (an error page in a browser)
 without provider text; a missing object stays a 404.
 
 An `https://` endpoint signed by a corporate CA needs that CA bundle for the
