@@ -26,18 +26,6 @@
   border-bottom: 1px solid var(--ds-border);
 }
 .conn-tool:last-child { border-bottom: none; }
-.conn-tool__glyph {
-  flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--ds-surface-dim);
-  color: var(--ds-text-secondary);
-}
-.conn-tool__glyph svg { width: 16px; height: 16px; }
 .conn-tool__text { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
 .conn-tool__name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
 .conn-tool__desc { font-size: 13px; color: var(--ds-text-secondary); }

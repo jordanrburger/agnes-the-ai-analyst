@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { KindGlyph, type DetailSection } from '../../patterns'
+import type { DetailSection } from '../../patterns'
 import type { SourceDetail, SourceTool } from './types'
 
 type Tone = 'ok' | 'warn' | 'danger' | 'neutral'
@@ -18,9 +18,6 @@ function ToolRow({ tool }: { tool: SourceTool }) {
   const { label, tone } = toolStatus(tool)
   return (
     <li className="conn-tool">
-      <span className="conn-tool__glyph" aria-hidden="true">
-        <KindGlyph kind="connection" />
-      </span>
       <span className="conn-tool__text">
         <span className="conn-tool__name">{tool.name}</span>
         {tool.description && <span className="conn-tool__desc">{tool.description}</span>}
