@@ -3419,6 +3419,16 @@ def artifact_chat_selection_images() -> int:
     return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
 
 
+ARTIFACT_DOWNLOAD_MODES = ("redirect", "stream")
+
+
+def effective_download_mode(store: Any = None) -> str:
+    if not getattr(store, "can_presign", True):
+        return "stream"
+    raw = get_value("artifacts", "download_mode", default="redirect")
+    return raw if raw in ARTIFACT_DOWNLOAD_MODES else "redirect"
+
+
 def artifacts_object_store_config() -> dict | None:
     """Resolved bucket config for artifact blobs, or ``None`` when no
     bucket is configured. Same shape and ``*_env`` indirection as

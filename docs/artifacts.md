@@ -3642,13 +3642,26 @@ object-store bucket, which must not be changed from a live panel. Edit
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |
-| concurrent blob streams per process | 32 |
+| concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
 
 Live-data limits (also `artifacts.limits.*`) are in
 [Live data](#live-data) above.
+
+**Raw downloads.** `GET /p/{share_id}/raw?download=1` (API clients and agents;
+no web page links to it) is governed by `artifacts.download_mode`, editable
+live in `/admin/server-config` and read on every request:
+
+| Value | Behaviour |
+|---|---|
+| `redirect` (default) | `302` to a presigned object-store URL valid for 120 seconds. The reader's browser must reach and trust the store's endpoint. |
+| `stream` | Agnes serves the bytes itself with `Content-Disposition: attachment`, under the concurrent-stream limit above. Use it when the store is not reachable by readers, such as an internal S3-compatible endpoint. |
+
+An unrecognised value reads as `redirect`. The read is recorded once, only
+after the object was fetched, in both modes. See
+[ADR 0003](adr/0003-artifacts-raw-download-mode.md).
 
 There are **no byte quotas** — deliberately: storage growth is made visible
 instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin

@@ -2568,6 +2568,7 @@ studio:
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
+#   download_mode: redirect           # redirect or stream: ?download=1 on /raw is a presigned store URL or served through Agnes (also /admin/server-config)
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
