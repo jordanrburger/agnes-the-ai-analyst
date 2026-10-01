@@ -129,6 +129,7 @@ dependencies = [
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
     "kbcstorage>=0.9.0",
+    "boto3>=1.34",
     # FastAPI debug toolbar. Shipped in the single production image
     # (build-once / promote-the-same-artifact): the image validated in dev is
     # the exact one promoted to prod, differing only by the DEBUG env var.

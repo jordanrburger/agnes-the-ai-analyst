@@ -29,7 +29,7 @@ def artifacts_object_store() -> ObjectStore:
             if cfg is None:
                 raise ArtifactsStoreUnavailable("artifacts.object_store.bucket is not configured")
             if boto3 is None:
-                raise ArtifactsStoreUnavailable("boto3 is not installed; pip install 'agnes[distribution]'")
+                raise ArtifactsStoreUnavailable("boto3 is not installed; pip install 'agnes[server]'")
             _cache = S3ObjectStore(
                 bucket=cfg["bucket"],
                 prefix=cfg.get("prefix") or "",

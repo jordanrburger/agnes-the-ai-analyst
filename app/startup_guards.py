@@ -146,7 +146,7 @@ def validate_artifacts() -> None:
     from src.object_store import boto3
 
     if boto3 is None:
-        problems.append("boto3 is not installed (pip install 'agnes[distribution]')")
+        problems.append("boto3 is not installed (pip install 'agnes[server]')")
     if not _use_pg():
         problems.append("app-state backend must be Postgres (artifacts is a PG-only feature)")
     if problems:

@@ -202,6 +202,7 @@ class S3ObjectStore:
         region: str | None = None,
         access_key: str | None = None,
         secret_key: str | None = None,
+        timeout_s: float | None = None,
     ) -> None:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
@@ -237,6 +238,11 @@ class S3ObjectStore:
         client_kwargs["config"] = (
             existing_config.merge(checksum_config) if existing_config is not None else checksum_config
         )
+
+        if timeout_s is not None:
+            client_kwargs["config"] = client_kwargs["config"].merge(
+                _timeout_config(timeout_s)
+            )
 
         self._client = boto3.client("s3", **client_kwargs)
 
@@ -356,6 +362,16 @@ class S3ObjectStore:
             if callable(close):
                 with contextlib.suppress(Exception):
                     close()
+
+
+def _timeout_config(timeout_s: float) -> Config:
+    from botocore.config import Config as _Config
+
+    return _Config(
+        connect_timeout=timeout_s,
+        read_timeout=timeout_s,
+        retries={"max_attempts": 1},
+    )
 
 
 def _no_flexible_checksums_config() -> Config:
