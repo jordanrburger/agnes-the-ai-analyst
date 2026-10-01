@@ -449,12 +449,12 @@ resource "google_service_account" "vm" {
 # not exist).
 
 resource "random_id" "artifacts_bucket" {
-  count       = var.artifacts_enabled ? 1 : 0
+  count       = var.artifacts_enabled || var.artifacts_keep_bucket ? 1 : 0
   byte_length = 4
 }
 
 resource "google_storage_bucket" "artifacts" {
-  count                       = var.artifacts_enabled ? 1 : 0
+  count                       = var.artifacts_enabled || var.artifacts_keep_bucket ? 1 : 0
   name                        = "agnes-${var.customer_name}-artifacts-${random_id.artifacts_bucket[0].hex}"
   project                     = var.gcp_project_id
   location                    = var.region
@@ -466,11 +466,11 @@ resource "google_storage_bucket" "artifacts" {
     ignore_changes = [name]
 
     precondition {
-      condition     = length(local.artifacts_hosts_in_use) > 0
+      condition     = !var.artifacts_enabled || length(local.artifacts_hosts_in_use) > 0
       error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
     }
     precondition {
-      condition     = length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
+      condition     = !var.artifacts_enabled || length(distinct(local.artifacts_hosts_in_use)) == length(local.artifacts_hosts_in_use)
       error_message = "two VMs resolve to the same artifacts_host — each instance needs its own reader hostname (DNS can point a name at only one of them)."
     }
     precondition {
@@ -1019,7 +1019,7 @@ resource "google_compute_instance" "vm" {
     data_apps_runtime_image  = var.data_apps_runtime_image
     # Artifacts: "" host renders no .env lines (feature off on this VM).
     artifacts_host                = local.artifacts_host_by_vm[each.value.name]
-    artifacts_bucket              = try(google_storage_bucket.artifacts[0].name, "")
+    artifacts_bucket              = var.artifacts_enabled ? try(google_storage_bucket.artifacts[0].name, "") : ""
     artifacts_prefix              = "agnes/artifacts/${each.value.name}"
     enable_watchdog               = var.enable_watchdog
     cloud_logging_logs_active     = local.cloud_logging_logs_active
@@ -1232,6 +1232,9 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_datadog,
     google_secret_manager_secret_version.jwt,
     google_secret_manager_secret_version.session,
+    google_secret_manager_secret_version.artifacts_access_key,
+    google_secret_manager_secret_version.artifacts_secret_key,
+    google_storage_bucket_iam_member.vm_artifacts_bucket,
   ]
 }
 

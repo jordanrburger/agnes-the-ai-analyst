@@ -105,6 +105,40 @@ run "reader_host_and_prefix_are_per_vm" {
   }
 }
 
+run "disabled_without_keep_has_no_bucket" {
+  command = plan
+
+  variables {
+    artifacts_enabled = false
+    artifacts_host    = ""
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.artifacts) == 0
+    error_message = "disabled Artifacts without artifacts_keep_bucket must plan no bucket"
+  }
+}
+
+run "disabled_with_keep_retains_only_the_bucket" {
+  command = plan
+
+  variables {
+    artifacts_enabled     = false
+    artifacts_keep_bucket = true
+    artifacts_host        = ""
+  }
+
+  assert {
+    condition     = length(google_storage_bucket.artifacts) == 1
+    error_message = "artifacts_keep_bucket must keep the bucket when Artifacts is disabled"
+  }
+
+  assert {
+    condition     = length(google_storage_hmac_key.artifacts) == 0 && length(google_storage_bucket_iam_member.vm_artifacts_bucket) == 0
+    error_message = "disabling Artifacts must still remove the HMAC key and the bucket grant"
+  }
+}
+
 run "bucket_name_carries_a_random_suffix" {
   command = apply
 
