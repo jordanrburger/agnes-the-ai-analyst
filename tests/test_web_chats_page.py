@@ -1518,6 +1518,41 @@ class TestArchiveRestoreDelete:
         assert repo.hard_delete_session(sid) is False
 
 
+class TestMutationResponsesAreTyped:
+    def test_pin_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionPinnedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pin me")
+        r = web_client.put(f"/api/chat/sessions/{sid}/pin", json={"pinned": True}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "pinned": True}
+        assert r.json() == old_untyped
+        assert SessionPinnedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+    def test_rename_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionRenamedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Before")
+        r = web_client.put(f"/api/chat/sessions/{sid}/title", json={"title": "After"}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "title": "After"}
+        assert r.json() == old_untyped
+        assert SessionRenamedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+    def test_archived_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionArchivedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive me")
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "archived": True}
+        assert r.json() == old_untyped
+        assert SessionArchivedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+
 # ── The page's own client-side contract ───────────────────────────────────
 
 

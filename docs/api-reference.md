@@ -3103,6 +3103,15 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 
 ### `/api/admin/store` — Marketplace store submissions (admin)
 
+`GET /api/admin/store/verification-requests` is the `/admin/store` moderation
+hub's "Verification requests" queue: store entities with
+`verification_state='requested'`, no visibility filter (a pending/hidden
+entity still surfaces). Separate from `GET /api/store/entities`'s own
+`verification` facet, which only distinguishes `verified`/`unverified` for
+the public browse grid and cannot select `requested` alone.
+`enabled=false` (`store.verification_enabled` off) returns an empty queue
+rather than an error — see [feature-flags.md](feature-flags.md).
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
@@ -3112,6 +3121,7 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/store/submissions/{submission_id}/override
 - /api/admin/store/submissions/{submission_id}/rescan
 - /api/admin/store/submissions/{submission_id}/retry
+- /api/admin/store/verification-requests
 
 ### `/api/admin/semantic-layer` — Keboola semantic-layer import status
 
@@ -4239,6 +4249,12 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/catalog/profile/{table_name}
 - /api/catalog/profile/{table_name}/refresh
 - /api/catalog/tables
+- /api/catalog/tables/{table_id} — typed JSON sibling of the `/catalog/t/{id}`
+  Jinja/SPA page (#3132); readable by an admin on a credential whose surface
+  is `all`, a grant on any parent data package, or the table being in the
+  caller's stack (a `surface='stack'` admin token is held to its stack).
+  403 `not_shared:table:<name>` on no access, 404 on an unknown id.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/chat` — Chat sessions
 
@@ -5149,7 +5165,16 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 ### `/api/data-packages` — Public data packages
 
-- /api/data-packages/{slug}
+- /api/data-packages/{slug} — readable by an admin on a credential whose
+  surface is `all` or by a grant on the package; 403
+  `not_shared:data package:<name>` otherwise. A draft package answers 404 to
+  everyone else, as on `/catalog/p/{slug}`.
+- /api/data-packages/{slug}/detail — typed JSON sibling of the
+  `/catalog/p/{slug}` Jinja/SPA page (#3132), behind the same gate as
+  `GET /api/data-packages/{slug}`. `in_stack` is membership in the caller's
+  stack (`StackResolver`, so it follows `features.stack_auto_membership`);
+  `materialized` is whether `agnes pull` keeps a local copy.
+  `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
 ### `/api/data` — Table data access
 

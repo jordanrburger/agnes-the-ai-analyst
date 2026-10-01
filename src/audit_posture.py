@@ -1091,6 +1091,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/store/submissions": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}/bundle.zip": "store.submission.bundle_downloaded",
+    "GET /api/admin/store/verification-requests": "exempt:ui_support",
     # -- app.api.admin_adoption --
     "GET /api/admin/adoption/kpis": "adoption.kpis",
     "GET /api/admin/adoption/series": "exempt:ui_support",
@@ -1335,6 +1336,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/catalog/metrics/{metric_path:path}": "exempt:ui_support",
     "GET /api/catalog/profile/{table_name}": "exempt:ui_support",
     "GET /api/catalog/tables": "exempt:ui_support",
+    "GET /api/catalog/tables/{table_id}": "exempt:ui_support",
     # -- app.api.chat_citation --
     # What the chat's citation panel shows for one `sources` chip (#2258). It
     # composes reads that are each already declared here, and takes the
@@ -1668,6 +1670,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/stack/browse": "exempt:self",
     # -- app.api.stack_views --
     "GET /api/data-packages/{slug}": "exempt:ui_support",
+    "GET /api/data-packages/{slug}/detail": "exempt:ui_support",
     "GET /api/memory/domains/{slug}": "exempt:ui_support",
     # -- app.api.store --
     "GET /api/store/bundle.zip": "store.bundle_download",

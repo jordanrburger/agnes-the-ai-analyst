@@ -11136,6 +11136,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/store/verification-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Verification Requests
+         * @description Store entities with ``verification_state='requested'`` — the
+         *     moderation hub's admin queue, no visibility filter so a pending/hidden
+         *     entity still surfaces. ``GET /api/store/entities``'s own ``verification``
+         *     facet only distinguishes ``verified``/``unverified`` (the union of
+         *     ``none``/``requested``/``changes_requested``) for the public browse
+         *     grid, so it cannot select ``requested`` alone; this is the read model
+         *     ``/admin/store`` needs that no existing endpoint gives.
+         *
+         *     ``enabled=false`` (``store.verification_enabled`` off) returns an empty
+         *     queue rather than 404/501 — verification is a data-shape switch, not a
+         *     backend requirement.
+         */
+        get: operations["admin_list_verification_requests_api_admin_store_verification_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/support-secrets": {
         parameters: {
             query?: never;
@@ -13600,6 +13630,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/tables/{table_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Catalog Table Detail
+         * @description Return one catalog table's detail: columns, sync state, related tables and parent packages.
+         */
+        get: operations["get_catalog_table_detail_api_catalog_tables__table_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/citation": {
         parameters: {
             query?: never;
@@ -15823,6 +15873,26 @@ export interface paths {
          * @description Public-ish detail view — slug-keyed for stable URLs.
          */
         get: operations["view_data_package_api_data_packages__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-packages/{slug}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * View Data Package Detail
+         * @description Return one data package's detail: its tables, requirement, stack membership and badges.
+         */
+        get: operations["view_data_package_detail_api_data_packages__slug__detail_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28802,6 +28872,73 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** CatalogParentPackage */
+        CatalogParentPackage: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
+        /** CatalogRelatedTable */
+        CatalogRelatedTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** CatalogTableColumn */
+        CatalogTableColumn: {
+            /**
+             * Masked
+             * @default false
+             */
+            masked: boolean;
+            /** Name */
+            name?: string | null;
+            /**
+             * Nullable
+             * @default true
+             */
+            nullable: boolean;
+            /** Type */
+            type?: string | null;
+        };
+        /** CatalogTableDetail */
+        CatalogTableDetail: {
+            /** Color */
+            color?: string | null;
+            /** Columns */
+            columns: components["schemas"]["CatalogTableColumn"][];
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Name */
+            name: string;
+            /** Pairs Well With */
+            pairs_well_with: components["schemas"]["CatalogRelatedTable"][];
+            /** Parent Packages */
+            parent_packages: components["schemas"]["CatalogParentPackage"][];
+            /**
+             * Query Mode
+             * @default local
+             */
+            query_mode: string;
+            /** Rows */
+            rows?: number | null;
+            /** Sample Questions */
+            sample_questions: string[];
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** Things To Know */
+            things_to_know: string;
+        };
         /** CatalogTableItem */
         CatalogTableItem: {
             /** Description */
@@ -29929,6 +30066,432 @@ export interface components {
             plugin_name: string;
             /** Version */
             version?: string | null;
+        };
+        /**
+         * DataAppDeployOut
+         * @description Body of `POST /api/data-apps/{slug}/deploy`.
+         */
+        DataAppDeployOut: {
+            /** Deploy Check */
+            deploy_check?: {
+                [key: string]: unknown;
+            } | null;
+            /** Deployed Sha */
+            deployed_sha: string;
+            /**
+             * State
+             * @constant
+             */
+            state: "running";
+            /** Tables */
+            tables: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DataAppDetailOut
+         * @description Body of `GET /api/data-apps/{slug}` — adds the owner/Admin-only
+         *     inlined drafts list and the resource's sharing visibility (the Jinja
+         *     detail page resolved both itself; this is the first JSON caller).
+         */
+        DataAppDetailOut: {
+            /** Cpu Limit */
+            cpu_limit?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Data Package Ids
+             * @default []
+             */
+            data_package_ids: string[];
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Description Override */
+            description_override?: string | null;
+            /** Draft Branch */
+            draft_branch?: string | null;
+            /** Drafts */
+            drafts?: components["schemas"]["DataAppDraftOut"][] | null;
+            /** Effective Description */
+            effective_description: string;
+            /** Env */
+            env?: string | null;
+            /** External Url */
+            external_url?: string | null;
+            /** Id */
+            id: string;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Is Draft */
+            is_draft?: boolean | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hosted" | "linked";
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Parent App Id */
+            parent_app_id?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Repo Branch */
+            repo_branch?: string | null;
+            /** Repo Mode */
+            repo_mode: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Runtime Tag */
+            runtime_tag?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: string | null;
+            /** Slug */
+            slug: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** State */
+            state: string;
+            /** State Detail */
+            state_detail?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "shared" | "workspace";
+        };
+        /**
+         * DataAppDraftOut
+         * @description One entry of a prod app's inlined ``drafts`` list — see
+         *     `get_data_app`.
+         */
+        DataAppDraftOut: {
+            /** Branch */
+            branch?: string | null;
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataAppLogsOut
+         * @description Body of `GET /api/data-apps/{slug}/logs`.
+         */
+        DataAppLogsOut: {
+            /** Logs */
+            logs: string;
+        };
+        /**
+         * DataAppOut
+         * @description Body of one row in `GET /api/data-apps` — adds the owner's email the
+         *     route resolves alongside `_serialize()` (the Jinja `/apps` list page
+         *     resolved the same lookup itself; this is the first JSON caller).
+         */
+        DataAppOut: {
+            /** Cpu Limit */
+            cpu_limit?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Data Package Ids
+             * @default []
+             */
+            data_package_ids: string[];
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Description Override */
+            description_override?: string | null;
+            /** Draft Branch */
+            draft_branch?: string | null;
+            /** Effective Description */
+            effective_description: string;
+            /** Env */
+            env?: string | null;
+            /** External Url */
+            external_url?: string | null;
+            /** Id */
+            id: string;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Is Draft */
+            is_draft?: boolean | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hosted" | "linked";
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Parent App Id */
+            parent_app_id?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Repo Branch */
+            repo_branch?: string | null;
+            /** Repo Mode */
+            repo_mode: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Runtime Tag */
+            runtime_tag?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: string | null;
+            /** Slug */
+            slug: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** State */
+            state: string;
+            /** State Detail */
+            state_detail?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataAppPatchOut
+         * @description Body of `PATCH /api/data-apps/{slug}` — the bare `_serialize()`
+         *     shape (no `owner_email`/`visibility`: patch never adds them), plus the
+         *     optional `redeploy` sub-object a `data_identity` flip can trigger.
+         */
+        DataAppPatchOut: {
+            /** Cpu Limit */
+            cpu_limit?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Data Identity
+             * @enum {string}
+             */
+            data_identity: "owner" | "viewer";
+            /**
+             * Data Package Ids
+             * @default []
+             */
+            data_package_ids: string[];
+            /** Deployed Sha */
+            deployed_sha?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Description Override */
+            description_override?: string | null;
+            /** Draft Branch */
+            draft_branch?: string | null;
+            /** Effective Description */
+            effective_description: string;
+            /** Env */
+            env?: string | null;
+            /** External Url */
+            external_url?: string | null;
+            /** Id */
+            id: string;
+            /** Idle Timeout S */
+            idle_timeout_s?: number | null;
+            /** Is Draft */
+            is_draft?: boolean | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hosted" | "linked";
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Managed */
+            managed: boolean;
+            /** Mem Limit */
+            mem_limit?: string | null;
+            /** Name */
+            name: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Parent App Id */
+            parent_app_id?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Redeploy */
+            redeploy?: {
+                [key: string]: unknown;
+            } | null;
+            /** Repo Branch */
+            repo_branch?: string | null;
+            /** Repo Mode */
+            repo_mode: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Runtime Tag */
+            runtime_tag?: string | null;
+            /** Sleep Mode */
+            sleep_mode?: string | null;
+            /** Slug */
+            slug: string;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** State */
+            state: string;
+            /** State Detail */
+            state_detail?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataAppStopOut
+         * @description Body of `POST /api/data-apps/{slug}/stop`.
+         */
+        DataAppStopOut: {
+            /**
+             * State
+             * @constant
+             */
+            state: "stopped";
+        };
+        /** DataPackageDetail */
+        DataPackageDetail: {
+            /** Badges */
+            badges: string[];
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Effective Requirement */
+            effective_requirement: string;
+            /**
+             * Example Questions
+             * @default []
+             */
+            example_questions: string[];
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** Long Description */
+            long_description?: string | null;
+            /** Materialized */
+            materialized: boolean;
+            /** Name */
+            name: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner Team */
+            owner_team?: string | null;
+            /** Publisher Kind */
+            publisher_kind?: string | null;
+            /** Slug */
+            slug: string;
+            /** Tables */
+            tables: components["schemas"]["DataPackageDetailTable"][];
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /**
+             * When Not To Use
+             * @default []
+             */
+            when_not_to_use: string[];
+            /**
+             * When To Use
+             * @default []
+             */
+            when_to_use: string[];
+        };
+        /** DataPackageDetailTable */
+        DataPackageDetailTable: {
+            /** Description */
+            description?: string | null;
+            /**
+             * Gotchas
+             * @default []
+             */
+            gotchas: {
+                [key: string]: unknown;
+            }[];
+            /** Grain */
+            grain?: string | null;
+            /** History */
+            history?: string | null;
+            /** Id */
+            id: string;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Name */
+            name: string;
+            /** Partition Col */
+            partition_col?: string | null;
+            /**
+             * Platforms
+             * @default []
+             */
+            platforms: string[];
+            /**
+             * Query Mode
+             * @default local
+             */
+            query_mode: string;
+            /**
+             * Sample Questions
+             * @default []
+             */
+            sample_questions: string[];
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /** Source Type */
+            source_type?: string | null;
         };
         /** DataPackagesOverview */
         DataPackagesOverview: {
@@ -31833,6 +32396,64 @@ export interface components {
             source: string;
         };
         /**
+         * JobEnvelope
+         * @description ``GET /api/jobs/{job_id}``'s response shape.
+         */
+        JobEnvelope: {
+            job: components["schemas"]["JobRecord"];
+        };
+        /**
+         * JobRecord
+         * @description A ``jobs`` row as ``_serialize`` renders it — timestamp columns are
+         *     already isoformatted strings.
+         */
+        JobRecord: {
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /** Kind */
+            kind: string;
+            /** Lease Expires At */
+            lease_expires_at?: string | null;
+            /** Leased By */
+            leased_by?: string | null;
+            /**
+             * Max Attempts
+             * @default 3
+             */
+            max_attempts: number;
+            /**
+             * Payload
+             * @default {}
+             */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Priority
+             * @default 0
+             */
+            priority: number;
+            /** Run After */
+            run_after?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
          * JourneyUpdateBody
          * @description Partial update — every field optional; only the ones present change.
          */
@@ -32227,6 +32848,84 @@ export interface components {
             url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
             /** Vault Secret Updated At */
             vault_secret_updated_at?: string | null;
+        };
+        /**
+         * MCPToolDetail
+         * @description ``_serialize_tool``'s shape plus the detail-only grant fields —
+         *     used as ``get_mcp_tool``'s ``response_model``.
+         */
+        MCPToolDetail: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Exposed Name */
+            exposed_name?: string | null;
+            /**
+             * Grant Rows
+             * @default []
+             */
+            grant_rows: components["schemas"]["ToolGrantRow"][];
+            /**
+             * Grants
+             * @default []
+             */
+            grants: string[];
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Mutating
+             * @default false
+             */
+            mutating: boolean;
+            /** Original Name */
+            original_name?: string | null;
+            /**
+             * Pii Fields
+             * @default []
+             */
+            pii_fields: string[];
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /** Rate Limit Pm */
+            rate_limit_pm?: number | null;
+            /** Schedule */
+            schedule?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Table Id */
+            table_id?: string | null;
+            /** Tool Id */
+            tool_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * MCPToolGrantResult
+         * @description ``add_mcp_tool_grant``'s response shape — the STORED grant, not the
+         *     request (an omitted ``allow_mutating`` leaves an existing grant's flag
+         *     untouched, and this reports what ended up on the row).
+         */
+        MCPToolGrantResult: {
+            /** Allow Mutating */
+            allow_mutating: boolean;
+            /** Granted */
+            granted: boolean;
+            /** Group Id */
+            group_id: string;
+            /** Tool Id */
+            tool_id: string;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -32627,6 +33326,38 @@ export interface components {
             skipped_existing: number;
             /** Skipped Pii */
             skipped_pii: number;
+        };
+        /**
+         * ModerationVerificationRequestItem
+         * @description One store entity whose author requested an organization verification
+         *     review — the ``/admin/store`` moderation hub's "Verification requests"
+         *     row. ``title`` falls back to ``name`` in the caller the same way the
+         *     Jinja twin's ``e.title or e.name`` does.
+         */
+        ModerationVerificationRequestItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Owner Username */
+            owner_username?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** ModerationVerificationRequestsResponse */
+        ModerationVerificationRequestsResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Items */
+            items: components["schemas"]["ModerationVerificationRequestItem"][];
+            /** Limit */
+            limit: number;
+            /** Total */
+            total: number;
         };
         /** MoveFileBody */
         MoveFileBody: {
@@ -33909,6 +34640,47 @@ export interface components {
                 [key: string]: unknown;
             }[] | null;
         };
+        /**
+         * RegistryGotcha
+         * @description One entry of a table's ``gotchas`` docs column (v56).
+         */
+        RegistryGotcha: {
+            /** Body */
+            body: string;
+            /**
+             * Key
+             * @default false
+             */
+            key: boolean;
+        };
+        /**
+         * RegistryListResponse
+         * @description ``GET /api/admin/registry``'s full-registry shape.
+         */
+        RegistryListResponse: {
+            /** Count */
+            count: number;
+            /** Packaged Read Ok */
+            packaged_read_ok: boolean;
+            /** Tables */
+            tables: components["schemas"]["TableRegistryRow"][];
+        };
+        /**
+         * RegistryPolicyMappingStatus
+         * @description One ``policy_mapping`` dependency of a policied row's SQL body
+         *     (``src.access_policy.policy_mapping_statuses``).
+         */
+        RegistryPolicyMappingStatus: {
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Mapping Table */
+            mapping_table: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "empty" | "never_synced" | "remote_unknown";
+        };
         /** RelatedAdd */
         RelatedAdd: {
             /**
@@ -34605,6 +35377,17 @@ export interface components {
             /** Supervised */
             supervised: boolean;
         };
+        /**
+         * SessionArchivedResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/archived``: the session's new
+         *     lifecycle state — the Chats page's Archive/Restore action.
+         */
+        SessionArchivedResponse: {
+            /** Archived */
+            archived: boolean;
+            /** Id */
+            id: string;
+        };
         /** SessionFileEntry */
         SessionFileEntry: {
             /** Modified At */
@@ -34674,6 +35457,26 @@ export interface components {
             supported: boolean;
             /** Truncated */
             truncated: boolean;
+        };
+        /**
+         * SessionPinnedResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state.
+         */
+        SessionPinnedResponse: {
+            /** Id */
+            id: string;
+            /** Pinned */
+            pinned: boolean;
+        };
+        /**
+         * SessionRenamedResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/title``: the session's new title.
+         */
+        SessionRenamedResponse: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -34789,6 +35592,53 @@ export interface components {
         ShareRequestDecisionRequest: {
             /** Decision */
             decision: string;
+        };
+        /**
+         * ShareRequestItem
+         * @description One queued (or decided) agent-share request, resolved display fields
+         *     alongside the raw ids — the exact shape ``_serialize`` has always
+         *     returned.
+         */
+        ShareRequestItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By */
+            decided_by?: string | null;
+            /** Decided By Email */
+            decided_by_email?: string | null;
+            /** Id */
+            id: string;
+            /** Note */
+            note?: string | null;
+            /** Requested By */
+            requested_by: string;
+            /** Requested By Email */
+            requested_by_email: string;
+            /** Requested Group Id */
+            requested_group_id: string;
+            /** Requested Group Name */
+            requested_group_name: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Name */
+            resource_name: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Status */
+            status: string;
+        };
+        /** ShareRequestsListResponse */
+        ShareRequestsListResponse: {
+            /** Data */
+            data: components["schemas"]["ShareRequestItem"][];
+            /** Limit */
+            limit: number;
+            /** Skip */
+            skip: number;
+            /** Total */
+            total: number;
         };
         /** ShareStateResponse */
         ShareStateResponse: {
@@ -35365,6 +36215,14 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * SyncStatusResponse
+         * @description Whether a sync is currently in flight on this app process.
+         */
+        SyncStatusResponse: {
+            /** Locked */
+            locked: boolean;
+        };
         /** TableAccessDiagnosis */
         TableAccessDiagnosis: {
             policy: components["schemas"]["TablePolicyDiagnosis"];
@@ -35466,6 +36324,131 @@ export interface components {
             table_id: string;
             /** Truncated */
             truncated: boolean;
+        };
+        /**
+         * TableRegistryRow
+         * @description One ``table_registry`` row as ``GET /api/admin/registry`` emits it —
+         *     every stored column plus the per-request enrichment.
+         */
+        TableRegistryRow: {
+            /** Access Policy Note */
+            access_policy_note?: string | null;
+            /** Access Policy Sql */
+            access_policy_sql?: string | null;
+            /** Access Policy Updated At */
+            access_policy_updated_at?: string | null;
+            /** Access Policy Updated By */
+            access_policy_updated_by?: string | null;
+            /** Bq Fqn */
+            bq_fqn?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Downloaded At */
+            downloaded_at?: string | null;
+            /** Effective Sync Schedule */
+            effective_sync_schedule?: string | null;
+            /** File Size Bytes */
+            file_size_bytes?: number | null;
+            /** Folder */
+            folder?: string | null;
+            /**
+             * Gotchas
+             * @default []
+             */
+            gotchas: components["schemas"]["RegistryGotcha"][];
+            /** Grain */
+            grain?: string | null;
+            /** History */
+            history?: string | null;
+            /** Id */
+            id: string;
+            /** Incremental Column */
+            incremental_column?: string | null;
+            /** Incremental Window Days */
+            incremental_window_days?: number | null;
+            /** Initial Load Chunk Days */
+            initial_load_chunk_days?: number | null;
+            /** Last Check Outcome */
+            last_check_outcome?: string | null;
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Last Sync Display */
+            last_sync_display?: string | null;
+            /** Last Sync Error */
+            last_sync_error?: string | null;
+            /** Last Sync Status */
+            last_sync_status: string;
+            /** Max History Days */
+            max_history_days?: number | null;
+            /** Name */
+            name: string;
+            /** Packaged */
+            packaged: boolean;
+            /**
+             * Pairs Well With
+             * @default []
+             */
+            pairs_well_with: string[];
+            /** Partition By */
+            partition_by?: string | null;
+            /** Partition Col */
+            partition_col?: string | null;
+            /** Partition Granularity */
+            partition_granularity?: string | null;
+            /**
+             * Platforms
+             * @default []
+             */
+            platforms: string[];
+            /** Policy Mapping */
+            policy_mapping?: boolean | null;
+            /** Policy Mapping Status */
+            policy_mapping_status?: components["schemas"]["RegistryPolicyMappingStatus"][] | null;
+            /** Primary Key */
+            primary_key?: string[] | null;
+            /** Profile After Sync */
+            profile_after_sync?: boolean | null;
+            /** Query Mode */
+            query_mode?: string | null;
+            /** Refresh Mode */
+            refresh_mode: string;
+            /** Registered At */
+            registered_at?: string | null;
+            /** Registered By */
+            registered_by?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /**
+             * Sample Questions
+             * @default []
+             */
+            sample_questions: string[];
+            /** Server Only */
+            server_only?: boolean | null;
+            /** Source Query */
+            source_query?: string | null;
+            /** Source Table */
+            source_table?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** Sync Schedule */
+            sync_schedule?: string | null;
+            /** Sync Strategy */
+            sync_strategy?: string | null;
+            /** Things To Know */
+            things_to_know?: string | null;
+            /** Upstream Changed At */
+            upstream_changed_at?: string | null;
+            /** Where Filters */
+            where_filters?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** TableSubscriptionUpdate */
         TableSubscriptionUpdate: {
@@ -35633,6 +36616,16 @@ export interface components {
             /** Available */
             available: components["schemas"]["ToolApprovalAvailable"][];
         };
+        /**
+         * ToolGrantRow
+         * @description One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it.
+         */
+        ToolGrantRow: {
+            /** Allow Mutating */
+            allow_mutating: boolean;
+            /** Group Id */
+            group_id: string;
+        };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
             /** New Owner User Id */
@@ -35710,6 +36703,25 @@ export interface components {
             updated_at: string;
             /** Verifier */
             verifier: string;
+        };
+        /**
+         * TriggerSyncResponse
+         * @description ``POST /api/sync/trigger``'s success shape (a new job was enqueued).
+         */
+        TriggerSyncResponse: {
+            /** Job Id */
+            job_id: string;
+            /** Message */
+            message: string;
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "triggered";
+            /** Tables */
+            tables: string[] | "all";
         };
         /**
          * TriggerWithSecretOut
@@ -45126,7 +46138,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -45273,7 +46285,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolGrantResult"];
                 };
             };
             /** @description Not authenticated */
@@ -48518,7 +49530,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RegistryListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52617,7 +53629,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ShareRequestsListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52668,7 +53680,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ShareRequestItem"];
                 };
             };
             /** @description Not authenticated */
@@ -56349,6 +57361,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_verification_requests_api_admin_store_verification_requests_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationVerificationRequestsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -61942,6 +63001,53 @@ export interface operations {
             };
         };
     };
+    get_catalog_table_detail_api_catalog_tables__table_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogTableDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_citation_api_chat_citation_get: {
         parameters: {
             query: {
@@ -62261,7 +63367,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionArchivedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -63062,7 +64168,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionPinnedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -63207,7 +64313,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SessionRenamedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -64599,7 +65705,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppOut"][];
                 };
             };
             /** @description Not authenticated */
@@ -64832,7 +65938,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppDetailOut"];
                 };
             };
             /** @description Not authenticated */
@@ -64928,7 +66034,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppPatchOut"];
                 };
             };
             /** @description Not authenticated */
@@ -64979,7 +66085,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppDeployOut"];
                 };
             };
             /** @description Not authenticated */
@@ -65172,7 +66278,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppLogsOut"];
                 };
             };
             /** @description Not authenticated */
@@ -65362,7 +66468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DataAppStopOut"];
                 };
             };
             /** @description Not authenticated */
@@ -65658,6 +66764,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_data_package_detail_api_data_packages__slug__detail_get: {
+        parameters: {
+            query?: {
+                /** @description Originating page hint for telemetry (browse|my-stack) */
+                source?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataPackageDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -67798,7 +68954,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["JobEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -76296,7 +77452,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SyncStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -76433,7 +77589,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TriggerSyncResponse"];
                 };
             };
             /** @description Not authenticated */

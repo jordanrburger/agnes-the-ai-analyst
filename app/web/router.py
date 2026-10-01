@@ -4910,9 +4910,7 @@ async def catalog_package_detail(
     telemetry emit + audit-log path) — the JS side also issues GET on
     that endpoint so behavior is identical regardless of entry point.
     """
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
+    from app.api.stack_views import package_stack_state, require_readable_package
 
     pkg_repo = data_packages_repo()
     pkg = pkg_repo.get_by_slug(slug)
@@ -4926,22 +4924,7 @@ async def catalog_package_detail(
     # 404, not 403: browse behaves as though it does not exist, and a 403 would
     # confirm the name of an unpublished package. Admins author drafts, so
     # theirs still opens.
-    from app.services.stack_resolver import HIDDEN_STATUSES
-
-    if (pkg.get("status") or "prod") in HIDDEN_STATUSES and not is_user_admin(user["id"], conn):
-        raise HTTPException(status_code=404, detail="data_package_not_found")
-
-    # Admin bypass via is_user_admin; otherwise require a grant (any tier).
-    # The detail token is DISTINCT (same pattern as admin_elevation_paused)
-    # so error.html can answer with language and a request-access action
-    # instead of echoing a machine string. It carries the package NAME —
-    # the 403 already confirms existence (deliberate for this kind: packages
-    # 403, collections 404 — see the leak-sensitivity split), so naming it
-    # costs nothing and makes the copy-request text worth sending.
-    if not (
-        is_user_admin(user["id"], conn) or can_access(user["id"], ResourceType.DATA_PACKAGE.value, pkg["id"], conn)
-    ):
-        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['name']}")
+    require_readable_package(user, pkg, conn)
 
     # Telemetry: emit data_package.view (Section 9.2). source=browse|my-stack
     # passed as ?source=…; default 'direct' for typed/bookmarked navigation.
@@ -4956,12 +4939,7 @@ async def catalog_package_detail(
     except Exception:
         logger.warning("usage_events emit failed for data_package.view")
 
-    resolver = StackResolver(conn)
-    effective_required = resolver.is_required(user["id"], ResourceType.DATA_PACKAGE, pkg["id"])
-    # In-stack iff required OR a subscription row exists.
-    in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
-        user["id"], ResourceType.DATA_PACKAGE.value, pkg["id"]
-    )
+    effective_required, _, materialized = package_stack_state(user, pkg["id"], conn)
 
     # Hydrate tables with query_mode + last_sync + v56 extended docs.
     # The extended fields (grain, platforms, partition_col, history,
@@ -5024,7 +5002,7 @@ async def catalog_package_detail(
         pkg=pkg,
         tables=tables,
         effective_requirement="required" if effective_required else "available",
-        in_stack=in_stack,
+        in_stack=materialized,
         total_size_bytes=total_size,
         total_size_display=_human_size(total_size) if total_size else None,
         badges=badges,

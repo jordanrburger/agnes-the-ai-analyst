@@ -15,13 +15,18 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
 )
 
 
-def test_context_card_is_collapsed_and_wired_to_the_context_endpoint(web_client, owner_headers, fake_service):  # noqa: F811
+def test_knowledge_map_card_holds_the_map_and_the_list(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Context doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    head = _section_tag(text, "pd-context-section")
-    assert 'data-collapse-key="artifact-context"' in head
-    assert "is-collapsed" in head and 'aria-expanded="false"' in head
-    body = _section(text, "pd-context-section")
+    head = _section_tag(text, "pd-connections-section")
+    assert 'data-collapse-key="artifact-connections"' in head
+    assert "is-collapsed" not in head
+    assert 'id="pd-context-section"' not in text
+    body = _section(text, "pd-connections-section")
+    assert ">Knowledge map<" in body
+    assert 'data-view="map"' in body and 'data-view="list"' in body
+    assert 'id="pd-links-panel"' in body
+    assert "js/artifact_connections.js" in text
     assert f'data-context-url="/api/artifacts/{pub["id"]}/context"' in body
     assert "vendor/cytoscape.min.js" in body
     assert "No connections yet" in body
@@ -38,9 +43,46 @@ def test_context_assets_use_tokens_only():
     assert "getComputedStyle" in js
 
 
+def test_context_map_keeps_the_page_scrollable_and_selects_the_current_artifact():
+    js = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert "userZoomingEnabled: false" in js
+    assert "evt.ctrlKey || evt.metaKey" in js
+    assert "FIT_MAX_ZOOM" in js
+    assert "pickCenter()" in js
+    assert "MutationObserver" in js
+
+
 def test_link_changes_refresh_the_context_map():
     links = Path("app/web/static/js/artifact_links.js").read_text(encoding="utf-8")
     context = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
-    assert links.count("artifact-links-changed") == 2
+    assert links.count("artifact-links-changed") == 1
     assert 'addEventListener("artifact-links-changed"' in context
     assert "cy.destroy()" in context
+
+
+def test_header_copy_link_is_a_split_button_and_links_to_share_replaces_other_links(web_client, owner_headers, fake_service):  # noqa: F811
+    pub = _make_pub(fake_service, "Share doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-copy-caret"' in text and 'aria-haspopup="menu"' in text
+    menu = text.split('id="pd-copy-menu"', 1)[1].split("</ul>", 1)[0]
+    for label in ("reader", "review", "presentation", "raw"):
+        assert f"Copy {label} link" in menu
+    card = _section(text, "pd-links")
+    assert "Links to share" in text and "Other links" not in text
+    assert card.count("pd-share__row") == 4
+    assert "js/artifact_copy_menu.js" in text
+
+
+def test_copy_menu_escapes_the_clipping_hero_and_picker_filters_after_a_wide_fetch():
+    css = Path("app/web/static/css/artifact_context.css").read_text(encoding="utf-8")
+    menu = Path("app/web/static/js/artifact_copy_menu.js").read_text(encoding="utf-8")
+    links = Path("app/web/static/js/artifact_links.js").read_text(encoding="utf-8")
+    assert "position: fixed" in css.split(".pd-split__menu {", 1)[1].split("}", 1)[0]
+    assert "getBoundingClientRect" in menu
+    assert "limit=25" in links and ".slice(0, 8)" in links
+
+
+def test_copy_menu_flips_above_when_there_is_no_room_and_focuses_without_scrolling():
+    menu = Path("app/web/static/js/artifact_copy_menu.js").read_text(encoding="utf-8")
+    assert "window.innerHeight" in menu
+    assert "preventScroll: true" in menu
