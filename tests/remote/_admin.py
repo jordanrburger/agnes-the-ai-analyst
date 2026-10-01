@@ -68,13 +68,35 @@ def overlay_leaf(admin: RemoteClient, path: ConfigPath) -> tuple[bool, Any]:
     return True, node
 
 
+def merged_leaf(admin: RemoteClient, path: ConfigPath) -> Any:
+    node: Any = server_config(admin).get("sections") or {}
+    for key in path:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    return node
+
+
+def skip_unless_restorable(admin: RemoteClient, path: ConfigPath) -> tuple[bool, Any]:
+    # The server cannot unset an overlay key (C7-005): writing null leaves a null leaf, and that leaf
+    # overrides the static instance.yaml. A leaf absent from the overlay restores cleanly only when
+    # nothing below the overlay sets it; null then reads as unset, like the missing key it replaces.
+    present, value = overlay_leaf(admin, path)
+    if not present and merged_leaf(admin, path) is not None:
+        pytest.skip(
+            f"{dotted(path)} is set below the overlay (static instance.yaml); restoring it would leave a null "
+            "overlay leaf that masks that value (C7-005)"
+        )
+    return present, value
+
+
 def restore_leaf(admin: RemoteClient, path: ConfigPath, present: bool, value: Any) -> httpx.Response:
     return post_sections(admin, nested(path, value if present else None), confirm_danger=True)
 
 
 @contextmanager
 def preserved(admin: RemoteClient, *paths: ConfigPath) -> Iterator[dict[ConfigPath, tuple[bool, Any]]]:
-    snapshot = {path: overlay_leaf(admin, path) for path in paths}
+    snapshot = {path: skip_unless_restorable(admin, path) for path in paths}
     try:
         yield snapshot
     finally:
@@ -83,6 +105,10 @@ def preserved(admin: RemoteClient, *paths: ConfigPath) -> Iterator[dict[ConfigPa
             response = restore_leaf(admin, path, present, value)
             if response.status_code != 200:
                 failures.append(f"{dotted(path)}: {brief(response)}")
+                continue
+            now_present, now_value = overlay_leaf(admin, path)
+            if now_value != value or (present and not now_present):
+                failures.append(f"{dotted(path)}: overlay holds {now_value!r} after restore, expected {value!r}")
         if failures:
             pytest.fail("server config NOT restored: " + "; ".join(failures), pytrace=False)
 

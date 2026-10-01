@@ -6,6 +6,7 @@ from urllib.parse import urljoin, urlsplit
 
 import pytest
 
+from tests.remote._admin import skip_unless_restorable
 from tests.remote._client import RemoteClient, brief, error_code, json_or_none
 from tests.remote._findings import (
     BUDGET_REFUSAL_S,
@@ -33,6 +34,7 @@ CLI_COMMAND = re.compile(r"\bagnes\s+(auth|login|init)\b")
 FULL_DATA_ROUTES = ("agnes pull", "agnes query", "/download")
 HEAD_PATHS = ("/", "/login", "/api/health")
 EVERYONE = "everyone"
+ACCESS_POLICIES_ENABLED = ("access_policies", "enabled")
 MEMORY_BASE = (
     "In the {prefix} test domain, regional managers may approve invoices up to 5000 EUR without a second signature."
 )
@@ -177,6 +179,8 @@ def test_access_policy_on_collection_table_serves_schema(admin, seeder, remote_c
     flag = feature_flag(admin, "access_policies")
     if flag is None:
         pytest.skip("server-config lists no 'access_policies' feature flag")
+    if flag.get("effective") is not True:
+        skip_unless_restorable(admin, ACCESS_POLICIES_ENABLED)
     viewer_email = personas["analyst_b"].email
     other_email = personas["viewer"].email
     rows = [(i, viewer_email if i % 2 else other_email, f"SSN-{i}") for i in range(1, POLICY_ROWS + 1)]
