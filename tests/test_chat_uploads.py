@@ -1147,3 +1147,11 @@ def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
     with pytest.raises(Exception):
         _register_workspace_table(uploads, broken, "cities")
     assert _registered_rows(uploads, "cities") == 2
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(str(uploads / "extract.duckdb"))
+    try:
+        meta = conn.execute("SELECT rows, description FROM _meta WHERE table_name = 'cities'").fetchall()
+    finally:
+        conn.close()
+    assert meta == [(2, "Uploaded file: cities.csv")]

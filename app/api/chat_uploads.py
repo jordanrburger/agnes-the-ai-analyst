@@ -41,6 +41,7 @@ POST /api/chat/uploads/{upload_id}/attach
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import tempfile
@@ -392,12 +393,9 @@ def _register_workspace_table(
             ).fetchone()[0]:
                 conn.execute(f"DROP VIEW {quote_ident(table_name)}")
             conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
-            conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)])
-
-            try:
-                row_count = conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_name)}").fetchone()[0]
-            except Exception:
-                row_count = 0
+            row_count = conn.execute(
+                f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)]
+            ).fetchone()[0]
 
             size_bytes = file_path.stat().st_size
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -409,7 +407,8 @@ def _register_workspace_table(
             )
             conn.commit()
         except BaseException:
-            conn.rollback()
+            with contextlib.suppress(Exception):
+                conn.rollback()
             raise
     finally:
         conn.close()
