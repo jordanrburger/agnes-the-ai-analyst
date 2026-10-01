@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
@@ -61,11 +61,27 @@ const LINKED_APP = {
   kind: 'linked',
   url: 'https://external.example.com',
   effective_description: 'a linked app',
+  reachable: true,
+}
+
+const STOPPED_APP = {
+  ...HOSTED_APP,
+  id: 'app_3',
+  slug: 'stopped-app',
+  name: 'Stopped App',
+  state: 'stopped',
+  url: 'https://stopped-app.example.com',
   reachable: false,
 }
 
+function rowOf(name: string) {
+  const row = screen.getByRole('link', { name }).closest('tr')
+  if (!row) throw new Error(`no row for ${name}`)
+  return within(row)
+}
+
 function mount(overrides: Record<string, Handler> = {}) {
-  handlers.set('GET /api/data-apps', () => json([HOSTED_APP, LINKED_APP]))
+  handlers.set('GET /api/data-apps', () => json([HOSTED_APP, LINKED_APP, STOPPED_APP]))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -94,20 +110,32 @@ describe('DataAppsIndexPage', () => {
       'href',
       '/apps/detail/my-app',
     )
-    expect(screen.getByText('ada@example.com')).toBeInTheDocument()
-    expect(screen.getByText('running')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Open/ })).toHaveAttribute(
+    expect(rowOf('My App').getByText('ada@example.com')).toBeInTheDocument()
+    expect(rowOf('My App').getByText('running')).toBeInTheDocument()
+    expect(rowOf('My App').getByRole('link', { name: /Open/ })).toHaveAttribute(
       'href',
       'https://my-app.example.com',
     )
   })
 
-  it('shows a linked app as Keboola-owned, badge "linked", and not running', async () => {
+  it('shows a linked app as Keboola-owned, badge "linked", opening its external URL', async () => {
     mount()
     await screen.findByText('Linked App')
-    expect(screen.getByText('Keboola')).toBeInTheDocument()
-    expect(screen.getByText('linked')).toBeInTheDocument()
-    expect(screen.getByText('not running')).toBeInTheDocument()
+    const row = rowOf('Linked App')
+    expect(row.getByText('Keboola')).toBeInTheDocument()
+    expect(row.getByText('linked')).toBeInTheDocument()
+    expect(row.getByRole('link', { name: /Open/ })).toHaveAttribute(
+      'href',
+      'https://external.example.com',
+    )
+  })
+
+  it('shows a stopped hosted app as not running, with no Open link', async () => {
+    mount()
+    await screen.findByText('Stopped App')
+    const row = rowOf('Stopped App')
+    expect(row.getByText('not running')).toBeInTheDocument()
+    expect(row.queryByRole('link', { name: /Open/ })).toBeNull()
   })
 
   it('shows the no-apps empty state when the feature is on with nothing to list', async () => {

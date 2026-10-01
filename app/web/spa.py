@@ -618,6 +618,23 @@ def anchor_param_routes(app: FastAPI) -> None:
         routes.insert(twin if twin is not None else len(routes), route)
 
 
+def _is_spa_route(route: Any) -> bool:
+    return (getattr(route, "name", "") or "").startswith("spa:")
+
+
+def anchor_literal_routes(app: FastAPI) -> None:
+    routes = app.router.routes
+    for route in [r for r in routes if _is_spa_route(r) and "{" not in (getattr(r, "path", "") or "")]:
+        at = routes.index(route)
+        twin = next(
+            (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
+            None,
+        )
+        if twin is not None:
+            routes.remove(route)
+            routes.insert(twin, route)
+
+
 def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
     router = APIRouter(tags=["web-spa"])
     for route in routes:
