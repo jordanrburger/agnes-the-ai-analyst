@@ -125,6 +125,7 @@ class Decisions:
             )
         except SupersedeConflict as exc:
             raise _already_superseded() from exc
+        self._reindex(artifact_id)
         return self._public_decision(
             artifact, created, self._decision_threads(actor, artifact, [created]), self._decision_names([created])
         )
@@ -168,6 +169,7 @@ class Decisions:
             raise _already_superseded() from exc
         if updated is None:
             raise NotFound("no such decision")
+        self._reindex(artifact_id)
         return self._public_decision(
             artifact, updated, self._decision_threads(actor, artifact, [updated]), self._decision_names([updated])
         )
@@ -176,6 +178,13 @@ class Decisions:
         self.require_editor(actor, artifact_id)
         if not self.repo.delete(artifact_id, decision_id):
             raise NotFound("no such decision")
+        self._reindex(artifact_id)
+
+    @staticmethod
+    def _reindex(artifact_id: str) -> None:
+        from src.artifacts.links import enqueue_index
+
+        enqueue_index(artifact_id)
 
     def require_editor(self, actor: Any, artifact_id: str) -> dict:
         from app.artifacts.access import at_least

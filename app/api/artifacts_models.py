@@ -550,8 +550,6 @@ class ArtifactCommentThread(_Out):
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
-    # On the CREATED thread only (``POST .../comments``) — see
-    # ``ArtifactCommentReply``.
     artifact_title: str | None = None
     url: str | None = None
 

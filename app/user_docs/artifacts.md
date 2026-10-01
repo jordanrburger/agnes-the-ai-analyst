@@ -197,7 +197,7 @@ itself; a hand-drawn SVG needs the key on each bar's group.
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the owner and your own tags, puts the best match first and shows a
+keywords, the decisions recorded on it, the owner and your own tags, puts the best match first and shows a
 short excerpt with your words highlighted. You only ever find artifacts you
 can open.
 
