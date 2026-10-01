@@ -5968,6 +5968,11 @@ async def catalog_table_detail(
     return templates.TemplateResponse(request, "catalog_table_detail.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/r/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/r/{slug}", response_class=HTMLResponse)
 async def catalog_recipe_detail(
     slug: str,

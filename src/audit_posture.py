@@ -1835,6 +1835,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog": "exempt:ui_support",
     "GET /catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
+    "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /_legacy/catalog/t/{table_id}": "exempt:ui_support",
