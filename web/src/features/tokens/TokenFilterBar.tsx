@@ -20,23 +20,6 @@ const SR_ONLY: CSSProperties = {
   border: 0,
 }
 
-const STATUS_SELECT_OPTIONS: { value: TokenStatusFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'active', label: 'Active' },
-  { value: 'expiring', label: 'Expiring' },
-  { value: 'expired', label: 'Expired' },
-  { value: 'revoked', label: 'Revoked' },
-]
-
-const LAST_USED_SELECT_OPTIONS: { value: string; label: string }[] = [
-  { value: 'any', label: 'Any time' },
-  { value: 'never', label: 'Never used' },
-  { value: '7d', label: '< 7 days ago' },
-  { value: '30d', label: '< 30 days ago' },
-  { value: 'gt30d', label: '> 30 days ago' },
-  { value: 'gt90d', label: '> 90 days ago' },
-]
-
 const STATUS_ORDER: {
   value: Exclude<TokenStatusFilter, 'all'>
   label: string
@@ -122,33 +105,6 @@ export function TokenFilterBar({
           onSortChange({ key: key as TokenSort['key'], dir: (dir || 'desc') as TokenSort['dir'] })
         }}
       />
-      <select
-        id="flt-status"
-        style={SR_ONLY}
-        aria-hidden="true"
-        tabIndex={-1}
-        value={status}
-        onChange={(event) => onStatusChange(event.target.value as TokenStatusFilter)}
-      >
-        {STATUS_SELECT_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <select
-        id="flt-last-used"
-        style={SR_ONLY}
-        aria-hidden="true"
-        tabIndex={-1}
-        defaultValue="any"
-      >
-        {LAST_USED_SELECT_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
     </div>
   )
 }
