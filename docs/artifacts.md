@@ -128,16 +128,17 @@ cookies both depend on there being no shared origin with the main app.
 
 The bundled `Caddyfile` serves it from its own site block, enabled by
 `AGNES_ARTIFACTS_HOST` in `.env` (the caddy service reads it; unset or empty,
-the block sits on an inert loopback address). That block takes its
-certificate the same way the main site does, from `CADDY_TLS`: with
-`tls <email>` it gets its own ordinary Let's Encrypt certificate on first
-start (DNS must already resolve to the VM and `:80` must be reachable for the
-HTTP-01 challenge), with `tls internal` a Caddy-managed self-signed one, and
-with `CADDY_TLS` unset the certificate on disk under `/data/state/certs/`.
-Behind a corporate CA, `scripts/ops/agnes-tls-rotate.sh` adds
-`AGNES_ARTIFACTS_HOST` (and `DOMAIN_ALIAS`, when set) as extra subject
-alternative names in the CSR it generates, so one certificate covers every
-hostname; a certificate issued before the host was set must be re-issued. The
+the block sits on an inert loopback address). That block gets its
+own ordinary Let's Encrypt certificate on first start (DNS must already
+resolve to the VM and `:80` must be reachable for the HTTP-01 challenge).
+On a corporate-PKI deployment (`CADDY_TLS` unset, certificate on disk under
+`/data/state/certs/`) Caddy does not request a certificate for a name a
+loaded certificate already covers, so the reader host is served from the same
+certificate once its subject alternative names include it.
+`scripts/ops/agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` (and
+`DOMAIN_ALIAS`, when set) to the CSR it generates; an externally supplied
+certificate must include the reader host too, and a certificate issued before
+the host was set must be re-issued. The
 block proxies to the same app container and deliberately sets none of the
 main site's framing or content headers: the app owns the reader host's header
 posture (`app/artifacts/headers.py`). **Setting only `artifacts.host` in

@@ -432,7 +432,10 @@
 		format json
 	}
 
-	{$CADDY_TLS:tls /certs/fullchain.pem /certs/privkey.pem}
+	# NO `tls` directive, for the same reason as the alias block: automatic
+	# HTTPS picks the issuer per name — a normal public ACME certificate for a
+	# real hostname, the internal issuer for the inert default. One fixed
+	# hostname needs no on-demand issuance.
 
 	# Security headers: deliberately NOT the primary block's set. The reader
 	# host serves author-controlled HTML under a header posture the app owns
