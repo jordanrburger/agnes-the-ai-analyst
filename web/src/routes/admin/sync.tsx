@@ -1,7 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack } from '../../components/Toaster'
 import { IndexPage, SectionTabs } from '../../patterns'
 import { SYNC_COLUMNS, matchesFilter, syncRowActions } from '../../features/sync/columns'
 import { SyncNotice } from '../../features/sync/SyncNotice'
@@ -28,7 +27,6 @@ function AdminSyncRoute() {
     triggering,
     downloadingIds,
     trigger,
-    toasts,
   } = useSyncPage(api)
 
   const allRows = rows ?? []
@@ -87,8 +85,6 @@ function AdminSyncRoute() {
           failed: error instanceof Error ? 'Failed to load tables: ' + error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    />
   )
 }

@@ -104,8 +104,7 @@
       "title": "Sync",
       "chrome": "admin",
       "admin": true,
-      "section_tabs": true,
-      "stylesheets": ["css/filter_toolbar.css", "css/admin_sync.css"]
+      "section_tabs": true
     },
     {
       "path": "/me/memory-mining",

@@ -20,7 +20,15 @@ function json(body: unknown, status = 200) {
   })
 }
 
+const appToast = vi.fn()
+
+function toastShown(msg: string) {
+  return waitFor(() => expect(appToast).toHaveBeenCalledWith(expect.objectContaining({ msg })))
+}
+
 beforeEach(() => {
+  appToast.mockClear()
+  window.appToast = appToast
   handlers.clear()
   calls.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -137,8 +145,8 @@ describe('AdminSyncPage', () => {
   it('renders one row per table with the legacy columns', async () => {
     mount()
     await screen.findByText('orders')
-    expect(screen.getByText('ok')).toHaveClass('status-pill', 'status-ok')
-    expect(screen.getByText('error')).toHaveClass('status-pill', 'status-error')
+    expect(screen.getByText('ok')).toBeInTheDocument()
+    expect(screen.getByText('error')).toBeInTheDocument()
     expect(screen.getByText('permission denied')).toBeInTheDocument()
     expect(within(rowOf('orders')).getByRole('button', { name: 'Download now' })).toBeEnabled()
     expect(within(rowOf('kpis_remote')).getAllByText('—').length).toBeGreaterThan(0)
@@ -175,7 +183,7 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
-    await screen.findByText('Sync started (job job-1)')
+    await toastShown('Sync started (job job-1)')
     const trigger = calls.find((c) => c.method === 'POST' && c.path === '/api/sync/trigger')
     expect(trigger?.body).toBeNull()
   })
@@ -187,7 +195,7 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
-    await screen.findByText('Sync already running (job job-2)')
+    await toastShown('Sync already running (job job-2)')
   })
 
   it('downloads a single table via the row action, scoped to that id', async () => {
@@ -203,7 +211,7 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await userEvent.click(within(rowOf('orders')).getByRole('button', { name: 'Download now' }))
-    await screen.findByText('Download started for orders (job job-3)')
+    await toastShown('Download started for orders (job job-3)')
     const trigger = calls.find((c) => c.method === 'POST' && c.path === '/api/sync/trigger')
     expect(trigger?.body).toEqual({ tables: ['orders'] })
   })
@@ -234,23 +242,22 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
-    await screen.findByText('Sync started (job job-4)')
+    await toastShown('Sync started (job job-4)')
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('Last sync failed: connection refused'),
     )
-    await screen.findByText('Sync failed')
+    await toastShown('Sync failed')
   })
 
   it('reports a failed load with the legacy toast copy', async () => {
     mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText('Failed to load tables: HTTP 500')
+    await toastShown('Failed to load tables: HTTP 500')
   })
 
   it('shows the failed state instead of loading when the first registry read fails', async () => {
     mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
-    await waitFor(() =>
-      expect(screen.getAllByText('Failed to load tables: HTTP 500')).toHaveLength(2),
-    )
+    await toastShown('Failed to load tables: HTTP 500')
+    await screen.findByText('Failed to load tables: HTTP 500')
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
 
@@ -268,8 +275,8 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await vi.advanceTimersByTimeAsync(3000)
-    await screen.findByText('Failed to load tables: HTTP 500')
-    expect(screen.getAllByText('Failed to load tables: HTTP 500')).toHaveLength(1)
+    await toastShown('Failed to load tables: HTTP 500')
+    expect(screen.queryByText('Failed to load tables: HTTP 500')).toBeNull()
     expect(screen.getByText('orders')).toBeInTheDocument()
     expect(screen.getByText('kpis_remote')).toBeInTheDocument()
   })
@@ -309,7 +316,7 @@ describe('AdminSyncPage', () => {
     })
     await screen.findByText('orders')
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
-    await screen.findByText('Sync started (job job-6)')
+    await toastShown('Sync started (job job-6)')
     await waitFor(() => expect(jobCalls).toBe(1))
     await vi.advanceTimersByTimeAsync(3000)
     await waitFor(() =>
@@ -348,7 +355,7 @@ describe('AdminSyncPage', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Last sync failed: connection refused'),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
-    await screen.findByText('Sync started (job job-b)')
+    await toastShown('Sync started (job job-b)')
     await waitFor(() => expect(screen.queryByText(/Last sync failed/)).toBeNull())
   })
 
@@ -367,7 +374,7 @@ describe('AdminSyncPage', () => {
     await waitFor(() => expect(release).toBeDefined())
     expect(countCalls('POST', '/api/sync/trigger')).toBe(1)
     release?.()
-    await screen.findByText('Sync started (job job-7)')
+    await toastShown('Sync started (job job-7)')
     expect(countCalls('POST', '/api/sync/trigger')).toBe(1)
   })
 })

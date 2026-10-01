@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useToasts } from '../../components/Toaster'
+import { useAppToast } from '../../components/Toaster'
 import { ApiError } from '../../api/errors'
 import { RegistryBusyError, syncApi } from './api'
 import type { JobRecord, TableRegistryRow } from './types'
@@ -12,7 +12,7 @@ const POLL_IDLE_MS = 5000
 
 export function useSyncPage(api: ApiClient) {
   const client = useMemo(() => syncApi(api), [api])
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
 
   const [rows, setRows] = useState<TableRegistryRow[] | undefined>(undefined)
   const [loadError, setLoadError] = useState<Error | undefined>(undefined)
@@ -178,6 +178,5 @@ export function useSyncPage(api: ApiClient) {
     triggering,
     downloadingIds,
     trigger,
-    toasts,
   }
 }

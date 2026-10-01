@@ -1,3 +1,5 @@
+import { FactList, Note } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
 import { computeSummary } from './summary'
 import { runSummaryContent } from './runSummary'
 import type { SyncBadgeState } from './useSyncPage'
@@ -30,47 +32,50 @@ export function SyncNotice({
   const summaryContent = runSummaryJob ? runSummaryContent(runSummaryJob) : null
   return (
     <>
-      <div className="sync-meta-row">
-        <span className="sync-count" role="status" aria-live="polite">
-          {countText}
-        </span>
-        <span className="sync-fresh">
-          {lastRefresh ? 'Updated ' + lastRefresh.toLocaleTimeString() : ''}
-        </span>
-        <span className={`sync-status-badge ${badge}`}>
-          <span className="dot" />
-          <span>{badge === 'running' ? 'Syncing…' : 'Idle'}</span>
-        </span>
-      </div>
       {jobError && (
-        <div className="apg-strip apg-strip--warn apg-strip--block" role="alert">
-          {jobError}
+        <div role="alert">
+          <Note tone="warn">{jobError}</Note>
         </div>
       )}
       {summaryContent && (
-        <div className="run-summary" role="status" aria-live="polite">
-          {summaryContent}
+        <div role="status" aria-live="polite">
+          <Note tone="neutral">{summaryContent}</Note>
         </div>
       )}
-      <div className="sync-summary">
-        <div className="summary-card">
-          <div className="label">Total tables</div>
-          <div className="value">{summary.total}</div>
-        </div>
-        <div className="summary-card">
-          <div className="label">Synced</div>
-          <div className="value">{summary.synced}</div>
-        </div>
-        <div className="summary-card">
-          <div className="label">Never synced</div>
-          <div className={'value' + (summary.never > 0 ? ' warn' : '')}>{summary.never}</div>
-        </div>
-        <div className="summary-card">
-          <div className="label">Errors</div>
-          <div className={'value' + (summary.errors > 0 ? ' error' : '')}>{summary.errors}</div>
-        </div>
-      </div>
-      {summary.zeroExplain && <div className="zero-explain">{summary.zeroExplain}</div>}
+      <SectionCard id="sync-status" title="Sync status">
+        <FactList
+          layout="grid"
+          facts={[
+            {
+              label: 'Showing',
+              value: (
+                <span role="status" aria-live="polite">
+                  {countText}
+                </span>
+              ),
+            },
+            { label: 'Updated', value: lastRefresh ? lastRefresh.toLocaleTimeString() : '—' },
+            {
+              label: 'State',
+              value: badge === 'running' ? 'Syncing…' : 'Idle',
+              tone: badge === 'running' ? 'warn' : undefined,
+            },
+            { label: 'Total tables', value: summary.total },
+            { label: 'Synced', value: summary.synced },
+            {
+              label: 'Never synced',
+              value: summary.never,
+              tone: summary.never > 0 ? 'warn' : undefined,
+            },
+            {
+              label: 'Errors',
+              value: summary.errors,
+              tone: summary.errors > 0 ? 'warn' : undefined,
+            },
+          ]}
+        />
+        {summary.zeroExplain && <p>{summary.zeroExplain}</p>}
+      </SectionCard>
     </>
   )
 }
