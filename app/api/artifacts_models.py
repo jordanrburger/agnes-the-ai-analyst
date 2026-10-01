@@ -550,8 +550,6 @@ class ArtifactCommentThread(_Out):
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
-    # On the CREATED thread only (``POST .../comments``) — see
-    # ``ArtifactCommentReply``.
     artifact_title: str | None = None
     url: str | None = None
 
@@ -733,6 +731,10 @@ class DesignSystemOut(_Out):
     name: str | None = None
     description: str | None = None
     owner_user_id: str | None = None
+    owner_email: str | None = None
+    guide_url: str | None = Field(
+        default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
+    )
     forked_from: dict[str, Any] | None = None
     next_version: int | None = None
     head_version: int | None = None
@@ -742,6 +744,19 @@ class DesignSystemOut(_Out):
 
 class DesignSystemsListResponse(_Out):
     data: list[DesignSystemOut]
+    reader_host_configured: bool = Field(
+        default=False, description="Whether artifacts.host is set — governs each row's guide_url."
+    )
+
+
+class DesignSystemExampleOut(_Out):
+    slug: str
+    name: str
+    description: str | None = None
+
+
+class DesignSystemExamplesResponse(_Out):
+    data: list[DesignSystemExampleOut]
 
 
 class DesignSystemVersionSummary(_Out):
@@ -792,16 +807,21 @@ class ArtifactRelatedCreated(_Out):
 
 class ArtifactContextNode(_Out):
     id: str
-    type: str = Field(description="Node type; only artifact today.")
+    type: str = Field(description="Node type: artifact or decision.")
     title: str
     status: str | None = None
+    outcome: str | None = Field(default=None, description="Decision nodes only: accepted, rejected or deferred.")
+    superseded: bool | None = Field(default=None, description="Decision nodes only: a newer decision replaces it.")
     is_center: bool
 
 
 class ArtifactContextEdge(_Out):
     source: str
     target: str
-    kind: str
+    kind: str = Field(
+        description="related or reference between artifacts; decision (artifact to decision); "
+        "supersedes (newer decision to older)."
+    )
 
 
 class ArtifactContextResponse(_Out):

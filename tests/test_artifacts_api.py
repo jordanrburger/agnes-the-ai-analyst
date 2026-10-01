@@ -986,10 +986,13 @@ def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestCl
     assert reply.json()["artifact_title"] == created_pub["title"]
     assert reply.json()["url"] == f"{created_pub['url']}/review#rv-reply-{reply.json()['id']}"
 
-    # A listed or fetched thread is unchanged: the pointer is a creation-time
-    # convenience, not a new column.
     one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers).json()
-    assert "url" not in one and "artifact_title" not in one
+    assert "artifact_title" not in one
+    assert one["url"] == thread["url"]
+    assert one["replies"][0]["url"] == reply.json()["url"]
+    listed = client.get(f"/api/artifacts/{pid}/comments", headers=auth_headers).json()["data"][0]
+    assert listed["url"] == thread["url"]
+    assert listed["replies"][0]["url"] == reply.json()["url"]
 
 
 def test_a_published_version_already_names_its_artifact(client: TestClient, auth_headers, created_pub):

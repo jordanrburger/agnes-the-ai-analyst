@@ -262,3 +262,29 @@ def test_the_detail_page_shows_decisions_to_readers_and_the_form_to_editors(stat
     reader_page = c.get(f"/artifacts/{pub['id']}", headers=reader).text
     assert "Business over 6 hours" in reader_page and "Source comment unavailable" in reader_page
     assert 'id="pd-decision-new"' not in reader_page and "data-decision-action" not in reader_page
+
+
+def test_context_graph_carries_decision_nodes(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    private = _create(c, owner, "Hidden")
+    pub = _create(c, owner, visibility="instance", instance_audience="everyone")
+
+    def decide(title, **extra):
+        body = {"title": title, "statement": "s", "rationale": "r", "outcome": "accepted", "decided_by_name": "CEO"}
+        made = c.post(_decisions(pub), json={**body, **extra}, headers=owner)
+        assert made.status_code == 201, made.text
+        return made.json()
+
+    older = decide("Older")
+    newer = decide("Newer", supersedes_id=older["id"])
+
+    graph = c.get(f"/api/artifacts/{pub['id']}/context", headers=reader).json()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    assert nodes[older["id"]]["type"] == "decision" and nodes[older["id"]]["superseded"] is True
+    assert nodes[newer["id"]]["outcome"] == "accepted" and nodes[newer["id"]]["superseded"] is False
+    edges = {(e["source"], e["target"], e["kind"]) for e in graph["edges"]}
+    assert (pub["id"], older["id"], "decision") in edges
+    assert (newer["id"], older["id"], "supersedes") in edges
+    assert c.get(f"/api/artifacts/{private['id']}/context", headers=reader).status_code == 404
