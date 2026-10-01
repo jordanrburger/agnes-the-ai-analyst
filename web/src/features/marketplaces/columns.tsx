@@ -99,7 +99,18 @@ function UrlCell({ m }: { m: Marketplace }) {
   }
   return (
     <>
-      <span style={{ ...MONO, wordBreak: 'break-all' }} title={m.url}>
+      <span
+        style={{
+          ...MONO,
+          display: 'inline-block',
+          maxWidth: 220,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          verticalAlign: 'middle',
+        }}
+        title={m.url}
+      >
         {m.url}
       </span>
       {m.ref ? (
