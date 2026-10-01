@@ -41,3 +41,19 @@ def test_keyless_sources_are_labelled_by_prefix(seeded_app):
     assert 'source.startsWith("adc")' in body
     assert "Google identity (keyless)" in body
     assert "No keys needed (local disk)" in body
+
+
+def test_an_unconfigured_store_is_labelled_and_keeps_the_key_form(seeded_app):
+    body = _page(seeded_app)
+    assert 'not_configured: "Store not configured"' in body
+    assert 'source !== "not_configured" && (keyless' in body
+
+
+def test_probe_errors_render_from_the_closed_code_set(seeded_app):
+    body = _page(seeded_app)
+    from src.artifacts.store_probe import ERROR_CODES
+
+    for code in ERROR_CODES:
+        assert f"  {code}: " in body
+    assert "store.checked_at" in body
+    assert "escHtml(store.error)" not in body

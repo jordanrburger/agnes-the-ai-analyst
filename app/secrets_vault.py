@@ -36,6 +36,7 @@ from __future__ import annotations
 import enum
 import logging
 import os
+from collections.abc import Mapping, Sequence
 from typing import Optional
 
 import duckdb
@@ -408,6 +409,38 @@ class SystemSecretsRepository:
             [name, token],
         ).fetchone()
         return row is not None
+
+    def upsert_many(self, values: Mapping[str, str]) -> set[str]:
+        tokens = [(name, encrypt_secret(value)) for name, value in values.items()]
+        self.conn.execute("BEGIN")
+        try:
+            existed = {name for name, _ in tokens if self.has(name)}
+            for name, token in tokens:
+                self.conn.execute(
+                    """INSERT INTO system_secrets (name, secret_value_enc, updated_at)
+                       VALUES (?, ?, current_timestamp)
+                       ON CONFLICT (name) DO UPDATE SET
+                         secret_value_enc = excluded.secret_value_enc,
+                         updated_at       = excluded.updated_at""",
+                    [name, token],
+                )
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return existed
+
+    def delete_many(self, names: Sequence[str]) -> set[str]:
+        self.conn.execute("BEGIN")
+        try:
+            existed = {name for name in names if self.has(name)}
+            for name in names:
+                self.conn.execute("DELETE FROM system_secrets WHERE name = ?", [name])
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        return existed
 
     def delete(self, name: str) -> None:
         self.conn.execute("DELETE FROM system_secrets WHERE name = ?", [name])

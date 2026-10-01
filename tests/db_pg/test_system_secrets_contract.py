@@ -109,3 +109,58 @@ def test_malformed_key_fails_closed_both_backends(_env, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "not-a-valid-fernet-key")
     assert repo.get("SLACK_SIGNING_SECRET") is None  # swallowed → fail closed
     assert repo.has("SLACK_SIGNING_SECRET") is True  # presence unaffected
+
+
+def test_upsert_many_writes_every_row_and_reports_prior_rows_both_backends(_env):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("pair/a", "old-a")
+
+    existed = repo.upsert_many({"pair/a": "new-a", "pair/b": "new-b"})
+
+    assert existed == {"pair/a"}
+    assert repo.get("pair/a") == "new-a"
+    assert repo.get("pair/b") == "new-b"
+
+
+def test_upsert_many_failure_leaves_no_partial_state_both_backends(_env):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("pair/a", "old-a")
+
+    import duckdb
+    import sqlalchemy.exc
+
+    with pytest.raises((duckdb.Error, sqlalchemy.exc.SQLAlchemyError)):
+        repo.upsert_many({"pair/a": "new-a", None: "boom"})
+
+    assert repo.get("pair/a") == "old-a"
+    assert repo.list_names_with_prefix("pair/") == ["pair/a"]
+
+
+def test_upsert_many_without_vault_key_writes_nothing_both_backends(_env, monkeypatch):
+    from app.secrets_vault import VaultKeyNotConfiguredError
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+    monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
+
+    with pytest.raises(VaultKeyNotConfiguredError):
+        repo.upsert_many({"pair/a": "a", "pair/b": "b"})
+    assert repo.list_names_with_prefix("pair/") == []
+
+
+def test_delete_many_removes_every_row_and_reports_existing_both_backends(_env):
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    repo.upsert("pair/a", "a")
+    repo.upsert("other", "keep")
+
+    assert repo.delete_many(["pair/a", "pair/b"]) == {"pair/a"}
+    assert repo.has("pair/a") is False
+    assert repo.get("other") == "keep"
+    assert repo.delete_many(["pair/a", "pair/b"]) == set()

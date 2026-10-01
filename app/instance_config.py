@@ -4,6 +4,8 @@ import logging
 import math
 import os
 import re
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -3474,14 +3476,57 @@ class ArtifactsStoreCredentials:
     secret_key: str | None = field(default=None, repr=False)
 
 
-def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S: Final = 5.0
+
+
+class ArtifactsStoreVaultUnreadable(RuntimeError):
+    pass
+
+
+_artifacts_store_vault_cache_lock = threading.Lock()
+_artifacts_store_vault_cache: tuple[str, float, tuple[str | None, str | None] | None] | None = None
+
+
+def _artifacts_store_vault_read() -> tuple[str | None, str | None] | None:
     from src.repositories import system_secrets_repo
 
     repo = system_secrets_repo()
-    return (
-        repo.get(ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME) or None,
-        repo.get(ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME) or None,
-    )
+    pair = []
+    unreadable = False
+    for name in (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME):
+        value = repo.get(name) or None
+        if value is None and repo.has(name):
+            logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
+            unreadable = True
+        pair.append(value)
+    return None if unreadable else (pair[0], pair[1])
+
+
+def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+    global _artifacts_store_vault_cache
+    from app.utils import get_data_dir
+
+    scope = str(get_data_dir())
+    cached = _artifacts_store_vault_cache
+    if (
+        cached is not None
+        and cached[0] == scope
+        and time.monotonic() - cached[1] < ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S
+    ):
+        value = cached[2]
+    else:
+        value = _artifacts_store_vault_read()
+        with _artifacts_store_vault_cache_lock:
+            _artifacts_store_vault_cache = (scope, time.monotonic(), value)
+    if value is None:
+        raise ArtifactsStoreVaultUnreadable("an artifacts object-store vault row cannot be decrypted")
+    return value
+
+
+def reset_artifacts_object_store_credentials_cache() -> None:
+    global _artifacts_store_vault_cache
+    with _artifacts_store_vault_cache_lock:
+        _artifacts_store_vault_cache = None
 
 
 def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
@@ -3500,6 +3545,8 @@ def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
 def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
     try:
         vault_access, vault_secret = _artifacts_store_vault_pair()
+    except ArtifactsStoreVaultUnreadable:
+        return ArtifactsStoreCredentials("invalid")
     except Exception:
         logger.warning("artifacts object-store credentials: the vault is unreadable", exc_info=True)
         return ArtifactsStoreCredentials("invalid")
@@ -3513,8 +3560,22 @@ def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
     return ArtifactsStoreCredentials("default_chain")
 
 
+_ARTIFACTS_STORE_KEYLESS_SOURCES: Final = {"gcs": "adc", "local": "none"}
+
+
 def artifacts_object_store_credential_source() -> str:
-    return artifacts_object_store_credentials().source
+    from src.artifacts.store import ArtifactsStoreUnavailable, resolve_store
+
+    reset_artifacts_object_store_credentials_cache()
+    try:
+        snapshot, _ = resolve_store()
+    except ArtifactsStoreUnavailable:
+        backend = artifacts_object_store_backend()
+    else:
+        return snapshot.credentials.source
+    if backend == "s3":
+        return artifacts_object_store_credentials().source
+    return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
 def artifacts_limits() -> dict:

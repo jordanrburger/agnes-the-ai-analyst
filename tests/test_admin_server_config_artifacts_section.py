@@ -325,6 +325,45 @@ def test_object_store_endpoint_and_region_save(seeded_app):
     }
 
 
+@pytest.mark.parametrize(
+    "endpoint_url",
+    [
+        "http://169.254.169.254",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://169.254.10.1:8443",
+        "http://[fe80::1]:8333",
+        "http://[fd00:ec2::254]",
+        "http://[::ffff:169.254.169.254]",
+        "http://2852039166",
+        "http://169.254.43518",
+        "http://metadata.google.internal",
+        "http://METADATA.GOOGLE.INTERNAL.",
+        "http://metadata",
+        "http://user:pass@s3.example.com",
+    ],
+)
+def test_object_store_endpoint_refuses_metadata_and_link_local_targets(seeded_app, endpoint_url):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": endpoint_url}})
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+@pytest.mark.parametrize(
+    "endpoint_url",
+    [
+        "http://seaweedfs:8333",
+        "http://minio.internal:9000",
+        "http://10.0.0.5:9000",
+        "http://[fd00::5]:8333",
+        "https://storage.googleapis.com",
+        "",
+    ],
+)
+def test_object_store_endpoint_allows_internal_hosts(seeded_app, endpoint_url):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": endpoint_url}})
+    assert r.status_code == 200, r.text
+
+
 @pytest.mark.parametrize("bad", [42, ["claude-opus-5-5"], {"id": "x"}])
 def test_a_model_that_is_not_a_string_is_refused(seeded_app, bad):
     r = _post(seeded_app, {"code_review": {"model": bad}})
