@@ -46,6 +46,8 @@ class MentionDelivery(RuleBasedStateMachine):
         self.authors: dict[str, str] = {}
         self.thread_ids: list[str] = []
         self.delivered: set[str] = set()
+        self.mention_log: list[str] = []
+        self.mention_meta: dict[str, dict] = {}
         self.emailed: set[str] = set()
         self.ok_emails: dict[str, int] = {}
         self.hints: dict[str, int] = {}
@@ -113,6 +115,9 @@ class MentionDelivery(RuleBasedStateMachine):
         expected = sorted({t for t in targets if t != sender})
         assert sorted(r["mentioned_user_id"] for r in fresh) == expected
         assert all(r["mentioned_by_user_id"] == sender for r in fresh)
+        for row in sorted(fresh, key=lambda r: r["mentioned_user_id"]):
+            self.mention_log.append(row["id"])
+            self.mention_meta[row["id"]] = row
 
     @rule(
         sender=st.sampled_from(PEOPLE),
@@ -191,10 +196,13 @@ class MentionDelivery(RuleBasedStateMachine):
         assert response.status_code == 200, response.text
         self.comments_visible = visible
 
-    @precondition(lambda self: any(level for level in self.levels.values()))
+    def _mentionable_holders(self) -> list[str]:
+        return sorted(user for user, level in self.levels.items() if level and self._can_read(user, OWNER))
+
+    @precondition(lambda self: bool(self._mentionable_holders()))
     @rule(index=st.integers(0, 10_000))
     def mention_then_revoke(self, index) -> None:
-        holders = sorted(user for user, level in self.levels.items() if level)
+        holders = self._mentionable_holders()
         user = holders[index % len(holders)]
         refused, response, before = self._write(
             f"/api/artifacts/{self.artifact_id}/comments", OWNER, [user], OWNER, False
@@ -202,12 +210,13 @@ class MentionDelivery(RuleBasedStateMachine):
         assert not refused
         self.authors[response.json()["id"]] = OWNER
         self.thread_ids.append(response.json()["id"])
+        self._after_write(before[1], OWNER, [user])
         self.set_access(user, None)
 
     def _orphaned_pending(self) -> list[str]:
         return [
             mention_id
-            for mention_id, row in sorted(self._mention_rows().items())
+            for mention_id, row in self.mention_meta.items()
             if mention_id not in self.delivered
             and not self._can_read(row["mentioned_user_id"], self.authors[row["thread_id"]])
         ]
@@ -216,10 +225,9 @@ class MentionDelivery(RuleBasedStateMachine):
     @rule(index=st.integers(0, 10_000), email_ok=st.booleans())
     def deliver_after_access_was_lost(self, index, email_ok) -> None:
         pending = self._orphaned_pending()
-        rows = sorted(self._mention_rows())
         target = pending[index % len(pending)]
         try:
-            self._deliver(rows.index(target), email_ok)
+            self._deliver(self.mention_log.index(target), email_ok)
         finally:
             self.recorder["current"] = None
 
@@ -233,11 +241,10 @@ class MentionDelivery(RuleBasedStateMachine):
     def _deliver(self, index, email_ok) -> None:
         from app.worker.kinds_artifact_mentions import run_mention_delivery
 
-        rows = self._mention_rows()
-        if not rows:
+        if not self.mention_log:
             return
-        mention_id = sorted(rows)[index % len(rows)]
-        row = rows[mention_id]
+        mention_id = self.mention_log[index % len(self.mention_log)]
+        row = self.mention_meta[mention_id]
         recipient = row["mentioned_user_id"]
         author = self.authors[row["thread_id"]]
         self.recorder["current"] = mention_id
