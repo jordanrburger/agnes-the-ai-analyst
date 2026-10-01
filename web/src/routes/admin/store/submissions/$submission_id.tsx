@@ -24,8 +24,7 @@ function canRescan(sub: StoreSubmissionAdminItem): boolean {
 }
 function canRetry(sub: StoreSubmissionAdminItem): boolean {
   return (
-    ['review_error', 'blocked_llm', 'pending_llm', 'unpublished'].includes(sub.status) &&
-    Boolean(sub.entity_id)
+    ['review_error', 'blocked_llm', 'unpublished'].includes(sub.status) && Boolean(sub.entity_id)
   )
 }
 function canDownloadBundle(sub: StoreSubmissionAdminItem): boolean {

@@ -157,13 +157,13 @@ describe('StoreSubmissionDetailPage', () => {
     )
   })
 
-  it('offers Retry review for a pending_llm submission', async () => {
+  it('does not offer Retry review while an LLM review is in flight', async () => {
     mount({
       'GET /api/admin/store/submissions/sub1/detail': () =>
         json({ ...DETAIL, sub: { ...SUB, status: 'pending_llm' }, guardrails_llm_ready: false }),
     })
     await screen.findByText('weekly-report v3')
-    expect(screen.getByRole('button', { name: 'Retry review' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry review' })).not.toBeInTheDocument()
   })
 
   it('links Download bundle to the ZIP endpoint while the bundle is on disk', async () => {
