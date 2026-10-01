@@ -477,6 +477,13 @@
       });
   }
 
+  document.addEventListener("artifact-connections-map-shown", function () {
+    if (cy) {
+      cy.resize();
+      fitView();
+    }
+  });
+
   document.addEventListener("artifact-links-changed", function () {
     if (!started) return;
     started = false;
