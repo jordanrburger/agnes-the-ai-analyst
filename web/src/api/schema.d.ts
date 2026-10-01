@@ -32322,6 +32322,27 @@ export interface components {
             /** Url */
             url: string;
         };
+        /**
+         * MarketplaceSyncResponse
+         * @description Return shape of a single-marketplace on-demand sync.
+         */
+        MarketplaceSyncResponse: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "clone" | "update";
+            /** Commit */
+            commit: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Plugin Count */
+            plugin_count: number;
+        };
         /** MaterializeRequest */
         MaterializeRequest: {
             /**
@@ -69281,7 +69302,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MarketplaceSyncResponse"];
                 };
             };
             /** @description Not authenticated */
