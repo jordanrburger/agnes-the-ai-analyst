@@ -38,9 +38,14 @@ PACKAGES_LIMIT = 5000
 USERS_LIMIT = 10000
 TOKENS_PAGE = 1000
 ARTIFACTS_PAGE = 200
-ARTIFACTS_UNAVAILABLE = ((404, "artifacts_disabled"), (503, "storage_unavailable"))
+ARTIFACTS_UNAVAILABLE = (
+    (404, "artifacts_disabled"),
+    (503, "storage_unavailable"),
+    (501, "requires_postgres_backend"),
+)
+KIND_UNAVAILABLE = ((503, "storage_unavailable"), (501, "requires_postgres_backend"))
+ROUTE_NOT_FOUND = 404
 DESIGN_SYSTEMS_LIMIT = 200
-DESIGN_SYSTEMS_UNAVAILABLE_STATUSES = (501, 503)
 MEMORY_DOMAINS_LIMIT = 200
 STORE_PAGE = 100
 MEMORY_PAGE = 500
@@ -92,6 +97,22 @@ def _rows(admin: RemoteClient, path: str, params: dict[str, object] | None = Non
     return _parsed(admin.get(path, params=params), path, key)
 
 
+def _unavailable(response: httpx.Response, codes: tuple[tuple[int, str], ...]) -> bool:
+    body = json_or_none(response)
+    if not isinstance(body, dict):
+        return False
+    detail = body.get("detail")
+    if response.status_code == ROUTE_NOT_FOUND and isinstance(detail, str):
+        return True
+    code = detail.get("error") if isinstance(detail, dict) else body.get("error")
+    return (response.status_code, code) in codes
+
+
+def _kind_rows(admin: RemoteClient, path: str, params: dict[str, object] | None = None, key: str | None = None) -> list:
+    response = admin.get(path, params=params)
+    return [] if _unavailable(response, KIND_UNAVAILABLE) else _parsed(response, path, key)
+
+
 def _capped(rows: list, limit: int, path: str) -> list:
     if len(rows) >= limit:
         raise PurgeError(f"cannot list {path}: {len(rows)} rows reach the page limit, the inventory may be incomplete")
@@ -111,7 +132,7 @@ def _all_artifacts(admin: RemoteClient) -> list[dict]:
     while True:
         params = {"view": "instance", "include_trashed": "true", "limit": ARTIFACTS_PAGE, "offset": len(rows)}
         response = admin.get(ARTIFACTS_PATH, params=params)
-        if (response.status_code, error_code(response)) in ARTIFACTS_UNAVAILABLE:
+        if _unavailable(response, ARTIFACTS_UNAVAILABLE):
             return []
         if response.status_code != 200:
             raise PurgeError(f"cannot list {ARTIFACTS_PATH}: {brief(response)}")
@@ -139,17 +160,14 @@ def _artifacts(admin: RemoteClient, prefix: str) -> list[Resource]:
 def _agents(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"agent {row.get('slug')} ({row['id']})", f"{AGENTS_PATH}/{row['id']}")
-        for row in _rows(admin, AGENTS_PATH, key="rows")
+        for row in _kind_rows(admin, AGENTS_PATH, key="rows")
         if _prefixed(prefix, row.get("slug"), row.get("name"))
         or (_prefixed(prefix, row.get("owner_email")) and not row.get("is_default"))
     ]
 
 
 def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
-    response = admin.get(DESIGN_SYSTEMS_PATH)
-    if response.status_code in DESIGN_SYSTEMS_UNAVAILABLE_STATUSES:
-        return []
-    rows = _capped(_parsed(response, DESIGN_SYSTEMS_PATH, "data"), DESIGN_SYSTEMS_LIMIT, DESIGN_SYSTEMS_PATH)
+    rows = _capped(_kind_rows(admin, DESIGN_SYSTEMS_PATH, key="data"), DESIGN_SYSTEMS_LIMIT, DESIGN_SYSTEMS_PATH)
     return [
         Resource(f"design system {row.get('slug')} ({row['id']})", f"{DESIGN_SYSTEMS_PATH}/{row['id']}")
         for row in rows
@@ -160,7 +178,7 @@ def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
 def _digests(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"knowledge digest {row.get('slug')} ({row['id']})", f"{DIGESTS_PATH}/{row['id']}")
-        for row in _rows(admin, DIGESTS_PATH, key="items")
+        for row in _kind_rows(admin, DIGESTS_PATH, key="items")
         if _prefixed(prefix, row.get("slug"), row.get("title"))
     ]
 
@@ -169,6 +187,8 @@ def _all_store_entities(admin: RemoteClient) -> list[dict]:
     rows: list[dict] = []
     while True:
         response = admin.get(STORE_ENTITIES_PATH, params={"skip": len(rows), "limit": STORE_PAGE})
+        if _unavailable(response, KIND_UNAVAILABLE):
+            return []
         page = _parsed(response, STORE_ENTITIES_PATH, "items")
         rows += page
         if not page or len(rows) >= int((json_or_none(response) or {}).get("total") or 0):
@@ -189,7 +209,7 @@ def _store_entities(admin: RemoteClient, prefix: str) -> list[Resource]:
 def _contributed_skills(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"contributed skill {row['name']}", f"{CONTRIBUTED_SKILLS_PATH}/{row['name']}")
-        for row in _rows(admin, CONTRIBUTED_SKILLS_PATH, key="plugins")
+        for row in _kind_rows(admin, CONTRIBUTED_SKILLS_PATH, key="plugins")
         if _prefixed(prefix, row.get("name"))
     ]
 
@@ -197,7 +217,7 @@ def _contributed_skills(admin: RemoteClient, prefix: str) -> list[Resource]:
 def _semantic_sources(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"semantic source {row.get('name')} ({row['id']})", f"{SEMANTIC_SOURCES_PATH}/{row['id']}")
-        for row in _rows(admin, SEMANTIC_SOURCES_PATH, {"enabled_only": "false"})
+        for row in _kind_rows(admin, SEMANTIC_SOURCES_PATH, {"enabled_only": "false"})
         if _prefixed(prefix, row.get("name"))
     ]
 
@@ -213,7 +233,7 @@ def _semantic_models(admin: RemoteClient, prefix: str) -> list[Resource]:
             f"{SEMANTIC_MODELS_PATH}/{row['slug']}",
             detach_path=f"{SEMANTIC_MODELS_PATH}/{row['slug']}/detach" if _source_owned(row) else None,
         )
-        for row in _rows(admin, SEMANTIC_MODELS_PATH)
+        for row in _kind_rows(admin, SEMANTIC_MODELS_PATH)
         if _prefixed(prefix, row.get("slug"), row.get("name"))
     ]
 
@@ -221,7 +241,7 @@ def _semantic_models(admin: RemoteClient, prefix: str) -> list[Resource]:
 def _metrics(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"metric {row['id']}", f"{ADMIN_METRICS_PATH}/{row['id']}")
-        for row in _rows(admin, METRICS_PATH, key="metrics")
+        for row in _kind_rows(admin, METRICS_PATH, key="metrics")
         if _prefixed(prefix, row.get("name"), *str(row.get("id") or "").split("/"))
     ]
 
@@ -232,6 +252,8 @@ def _all_memory_items(admin: RemoteClient) -> list[dict]:
     while True:
         params = {"exclude_personal": "false", "page": page, "per_page": MEMORY_PAGE}
         response = admin.get(MEMORY_PATH, params=params)
+        if _unavailable(response, KIND_UNAVAILABLE):
+            return []
         items = _parsed(response, MEMORY_PATH, "items")
         rows += items
         if not items or page >= int((json_or_none(response) or {}).get("total_pages") or 1):
@@ -252,7 +274,9 @@ def _memory_items(admin: RemoteClient, prefix: str) -> list[Resource]:
 
 
 def _memory_domains(admin: RemoteClient, prefix: str) -> list[Resource]:
-    rows = _capped(_rows(admin, MEMORY_DOMAINS_PATH, {"search": prefix}), MEMORY_DOMAINS_LIMIT, MEMORY_DOMAINS_PATH)
+    rows = _capped(
+        _kind_rows(admin, MEMORY_DOMAINS_PATH, {"search": prefix}), MEMORY_DOMAINS_LIMIT, MEMORY_DOMAINS_PATH
+    )
     return [
         Resource(f"memory domain {row.get('slug')} ({row['id']})", f"{MEMORY_DOMAINS_PATH}/{row['id']}")
         for row in rows
