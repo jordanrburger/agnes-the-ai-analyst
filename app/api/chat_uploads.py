@@ -48,6 +48,7 @@ import tempfile
 from enum import Enum
 from pathlib import Path
 
+import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
@@ -65,6 +66,14 @@ from src.chat_upload_types import (
     describe_unsupported,
     extension_of,
     is_accepted,
+)
+from src.ingest.spreadsheet import (
+    LEGACY_XLS_REFUSAL,
+    TEXT_COLUMNS_NOTE,
+    ExcelExtensionUnavailable,
+    SpreadsheetUnreadable,
+    is_legacy_xls,
+    open_xlsx,
 )
 from src.sql_ident import quote_ident
 
@@ -302,8 +311,17 @@ _UPLOAD_TABLE_READERS = {
     ".csv": "read_csv_auto",
     ".parquet": "read_parquet",
     ".xlsx": "read_xlsx",
-    ".xls": "read_xlsx",
 }
+
+
+class UnreadableUpload(Exception):
+    pass
+
+
+def _unreadable_upload_message(filename: str) -> str:
+    return (
+        f"'{filename}' could not be read as a table. Check that the file is valid, or upload a different export of it."
+    )
 
 
 def _contained_upload_file(uploads_dir: Path, file_path: Path) -> Path:
@@ -321,7 +339,7 @@ def _register_workspace_table(
     uploads_dir: Path,
     file_path: Path,
     table_name: str,
-) -> None:
+) -> bool:
     """Register a data file as a workspace-local queryable table.
 
     Writes/refreshes an ``extract.duckdb`` under ``uploads_dir`` following
@@ -341,6 +359,8 @@ def _register_workspace_table(
 
     source = _contained_upload_file(uploads_dir, file_path)
     suffix = file_path.suffix.lower()
+    if is_legacy_xls(suffix):
+        raise UnreadableUpload(LEGACY_XLS_REFUSAL)
     reader = _UPLOAD_TABLE_READERS.get(suffix, "read_csv_auto")
     extract_db_path = uploads_dir / "extract.duckdb"
     # Route through _open_duckdb so the session timezone is pinned to UTC
@@ -360,13 +380,13 @@ def _register_workspace_table(
             )
             """
         )
+        source_relation = f"{reader}(?)"
+        source_params = [str(source)]
+        columns_read_as_text = False
         if reader == "read_xlsx":
-            # read_xlsx needs the DuckDB excel extension, which is not always
-            # auto-loaded (e.g. offline/air-gapped deployments). Load it first
-            # with an actionable error — matching src/ingest/tabular.py.
             try:
-                conn.execute("INSTALL excel; LOAD excel;")
-            except Exception as exc:
+                xlsx = open_xlsx(conn, source)
+            except ExcelExtensionUnavailable as exc:
                 raise HTTPException(
                     status_code=422,
                     detail=(
@@ -375,6 +395,11 @@ def _register_workspace_table(
                         "Upload the data as CSV or Parquet instead."
                     ),
                 ) from exc
+            except SpreadsheetUnreadable as exc:
+                raise UnreadableUpload(str(exc)) from exc
+            source_relation = xlsx.relation
+            source_params = []
+            columns_read_as_text = xlsx.columns_read_as_text
 
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
@@ -387,9 +412,12 @@ def _register_workspace_table(
             ).fetchone()[0]:
                 conn.execute(f"DROP VIEW {quote_ident(table_name)}")
             conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
-            row_count = conn.execute(
-                f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)]
-            ).fetchone()[0]
+            try:
+                row_count = conn.execute(
+                    f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {source_relation}", source_params
+                ).fetchone()[0]
+            except duckdb.Error as exc:
+                raise UnreadableUpload(_unreadable_upload_message(file_path.name)) from exc
 
             size_bytes = file_path.stat().st_size
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -406,6 +434,7 @@ def _register_workspace_table(
             raise
     finally:
         conn.close()
+    return columns_read_as_text
 
 
 def _engine_provider_active(request: Request) -> bool:
@@ -580,6 +609,9 @@ async def chat_upload(
             ),
         )
 
+    if register_as_table and extension_of(safe_name) == "xls":
+        raise HTTPException(status_code=422, detail=LEGACY_XLS_REFUSAL)
+
     # --- stream file to temp ------------------------------------------------
     tmp_path, size_bytes = await _stream_to_temp(file)
 
@@ -669,14 +701,23 @@ async def chat_upload(
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
         registration_error: str | None = None
+        columns_read_as_text = False
         if register_as_table:
             if table_name:
                 candidate_table_name = _derive_table_name(table_name)
             else:
                 candidate_table_name = _derive_table_name(Path(safe_name).stem)
             try:
-                _register_workspace_table(uploads_dir, dest, candidate_table_name)
+                columns_read_as_text = _register_workspace_table(uploads_dir, dest, candidate_table_name)
                 resolved_table_name = candidate_table_name
+            except UnreadableUpload as exc:
+                logger.warning(
+                    "chat_upload: table registration failed for user=%s file=%s: %s",
+                    email,
+                    safe_name,
+                    exc.__cause__ or exc,
+                )
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             except HTTPException as exc:
                 # The file uploaded fine; only table registration failed (e.g.
                 # the DuckDB 'excel' extension is unavailable on this server).
@@ -744,6 +785,8 @@ async def chat_upload(
             )
         else:
             hint = f"Added '{safe_name}'. {get_instance_brand_short()} can read it in this conversation."
+        if columns_read_as_text:
+            hint += f" {TEXT_COLUMNS_NOTE}"
         if artefact_slug:
             hint += " Saved to your Artifacts."
 

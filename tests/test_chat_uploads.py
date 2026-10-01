@@ -1155,3 +1155,121 @@ def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
     finally:
         conn.close()
     assert meta == [(2, "Uploaded file: cities.csv")]
+
+
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _uploaded_files(data_dir: Path) -> list[str]:
+    from app.chat.workdir import _safe_email_dir
+
+    uploads = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads"
+    return sorted(p.name for p in uploads.iterdir()) if uploads.exists() else []
+
+
+def _post_register(client: TestClient, name: str, content: bytes, content_type: str):
+    return client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "register_as_table": "true", "chat_id": "chat-test"},
+        files={"file": (name, io.BytesIO(content), content_type)},
+    )
+
+
+def test_register_late_text_workbook_returns_a_table_with_every_row(
+    client: TestClient, data_dir: Path, tmp_path: Path
+) -> None:
+    import duckdb
+
+    from app.chat.workdir import _safe_email_dir
+    from tests.spreadsheet_fixtures import LATE_TEXT_ROWS, write_late_text_workbook
+
+    book = write_late_text_workbook(tmp_path / "operations.xlsx")
+    resp = _post_register(client, "operations.xlsx", book.read_bytes(), XLSX_TYPE)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] == "operations"
+    assert "as text" in body["hint"]
+    extract = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "extract.duckdb"
+    conn = duckdb.connect(str(extract), read_only=True)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == LATE_TEXT_ROWS
+    finally:
+        conn.close()
+
+
+def test_register_plain_workbook_has_no_text_note(client: TestClient, tmp_path: Path) -> None:
+    from tests.spreadsheet_fixtures import write_plain_workbook
+
+    book = write_plain_workbook(tmp_path / "plain.xlsx")
+    resp = _post_register(client, "plain.xlsx", book.read_bytes(), XLSX_TYPE)
+
+    assert resp.status_code == 200, resp.text
+    assert "as text" not in resp.json()["hint"]
+
+
+def test_register_legacy_xls_is_refused_with_a_plain_4xx(client: TestClient) -> None:
+    from src.ingest.spreadsheet import LEGACY_XLS_REFUSAL
+    from tests.spreadsheet_fixtures import LEGACY_XLS_MAGIC
+
+    resp = _post_register(client, "targets.xls", LEGACY_XLS_MAGIC + b"\x00" * 512, "application/vnd.ms-excel")
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == LEGACY_XLS_REFUSAL
+
+
+def test_legacy_xls_without_register_as_table_is_still_accepted(client: TestClient) -> None:
+    from tests.spreadsheet_fixtures import LEGACY_XLS_MAGIC
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("targets.xls", io.BytesIO(LEGACY_XLS_MAGIC + b"\x00" * 512), "application/vnd.ms-excel")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["table_name"] is None
+
+
+def test_register_unreadable_xlsx_answers_422_and_keeps_the_file(client: TestClient, data_dir: Path) -> None:
+    resp = _post_register(client, "broken.xlsx", b"this is not a zip archive at all", XLSX_TYPE)
+
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert "Failed to open zip" not in detail
+    assert ".xlsx" in detail
+    assert "broken.xlsx" in _uploaded_files(data_dir)
+
+
+def test_register_malformed_parquet_answers_422_and_keeps_the_file(client: TestClient, data_dir: Path) -> None:
+    resp = _post_register(client, "broken.parquet", b"PAR1 definitely not parquet", "application/octet-stream")
+
+    assert resp.status_code == 422, resp.text
+    assert "broken.parquet" in resp.json()["detail"]
+    assert "broken.parquet" in _uploaded_files(data_dir)
+
+
+def test_register_unreadable_keeps_the_previous_table(client: TestClient, data_dir: Path) -> None:
+    import duckdb
+
+    from app.chat.workdir import _safe_email_dir
+
+    first = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "register_as_table": "true", "table_name": "sheet", "chat_id": "chat-test"},
+        files={"file": ("first.csv", io.BytesIO(b"a\n1\n2\n"), "text/csv")},
+    )
+    assert first.status_code == 200, first.text
+    second = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "register_as_table": "true", "table_name": "sheet", "chat_id": "chat-test"},
+        files={"file": ("second.xlsx", io.BytesIO(b"not a zip"), XLSX_TYPE)},
+    )
+    assert second.status_code == 422, second.text
+
+    extract = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "extract.duckdb"
+    conn = duckdb.connect(str(extract), read_only=True)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM sheet").fetchone()[0] == 2
+    finally:
+        conn.close()
