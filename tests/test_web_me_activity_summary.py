@@ -101,6 +101,18 @@ class TestPeriodStart:
     def test_one_day_window_is_today_alone(self):
         assert act.period_start(1).date() == datetime.now(UTC).date()
 
+    def test_window_spans_the_month_boundary(self, monkeypatch):
+        from app.services import usage_stats
+
+        class _FrozenDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 10, 1, 3, 0, tzinfo=tz)
+
+        monkeypatch.setattr(usage_stats, "datetime", _FrozenDatetime)
+        assert usage_stats.period_start(30) == datetime(2026, 9, 2, tzinfo=UTC)
+        assert usage_stats.period_start(1) == datetime(2026, 10, 1, tzinfo=UTC)
+
     def test_chart_dates_are_exactly_the_window(self, conn):
         _seed_user(conn, "u1", "dev@example.com")
         strip = act.build_activity_strip("u1", 30)
@@ -363,7 +375,7 @@ class TestBuildActivityLeaderboard:
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
             for d in range(10 - i if i < 10 else 1):
-                day = datetime(2026, 9, 1 + d, tzinfo=UTC)
+                day = datetime.now(UTC) - timedelta(days=d)
                 _seed_session(
                     conn, session_file=f"{uid}-{d}.jsonl", username=f"{uid}@example.com", user_id=uid, started_at=day
                 )
