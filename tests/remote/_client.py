@@ -7,6 +7,8 @@ from typing import Any, Self
 
 import httpx
 
+from scripts.rc.scan_secrets import redact
+
 _SAFE_DETAIL_KEYS = ("code", "error", "reason", "kind")
 _DETAIL_TEXT_LIMIT = 160
 
@@ -69,10 +71,10 @@ def error_code(response: httpx.Response) -> str | None:
     if isinstance(detail, dict):
         for key in _SAFE_DETAIL_KEYS:
             if isinstance(detail.get(key), str):
-                return detail[key]
+                return redact(detail[key])[:_DETAIL_TEXT_LIMIT]
         return None
     if isinstance(detail, str):
-        return detail[:_DETAIL_TEXT_LIMIT]
+        return redact(detail)[:_DETAIL_TEXT_LIMIT]
     return None
 
 
