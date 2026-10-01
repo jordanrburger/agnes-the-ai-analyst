@@ -26,6 +26,8 @@ REGIONS = ("CZ", "DE", "US", "UK", "FR")
 DEPARTMENTS = ("Engineering", "Finance", "HR", "Sales", "Legal")
 TERMINAL_FILE_STATUSES = ("indexed", "rejected", "needs_review")
 CLEANUP_OK_STATUSES = (200, 202, 204, 404)
+CHAT_SESSIONS = "/api/chat/sessions"
+CHAT_UNAVAILABLE_STATUSES = (404, 501, 503)
 
 
 class SeedError(RuntimeError):
@@ -152,6 +154,10 @@ class Seeder:
             )
         return self._clients[cache_key]
 
+    @property
+    def has_personas(self) -> bool:
+        return bool(self._personas)
+
     def personas(self) -> dict[str, Persona]:
         if self._personas is None:
             self._personas = self._seed_personas()
@@ -235,6 +241,7 @@ class Seeder:
         self._add_member(GROUP_A, personas["analyst_a"].email)
         self._add_member(GROUP_B, personas["analyst_b"].email)
         self._grant(GROUP_A, CHAT_RESOURCE, CHAT_RESOURCE)
+        self.register_cleanup("persona chats", self._purge_chats_action())
         return personas
 
     def group_id(self, group_key: str) -> str:
@@ -390,6 +397,50 @@ class Seeder:
 
     def kept_resources(self) -> list[str]:
         return [label for label, _ in self._cleanups]
+
+    def _persona_chat_ids(self, client: RemoteClient) -> list[str] | None:
+        ids: list[str] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, object] = {"all": "true", "limit": self.cfg.chat_purge_page_size}
+            if cursor:
+                params["cursor"] = cursor
+            response = client.get(CHAT_SESSIONS, params=params)
+            if response.status_code in CHAT_UNAVAILABLE_STATUSES:
+                return None
+            if response.status_code != 200:
+                raise SeedError(brief(response))
+            body = json_or_none(response)
+            body = body if isinstance(body, dict) else {}
+            ids.extend(str(s["id"]) for s in body.get("sessions") or [] if isinstance(s, dict) and s.get("id"))
+            cursor = body.get("next_cursor")
+            if not cursor:
+                return ids
+
+    def purge_persona_chats(self) -> list[str]:
+        failures: list[str] = []
+        for persona in (self._personas or {}).values():
+            if not persona.pat:
+                continue
+            client = self.client(persona.key)
+            try:
+                chat_ids = self._persona_chat_ids(client)
+            except SeedError as exc:
+                failures.append(f"chats of {persona.key}: {exc}")
+                continue
+            for chat_id in chat_ids or []:
+                response = client.delete(f"{CHAT_SESSIONS}/{chat_id}/permanent")
+                if response.status_code not in CLEANUP_OK_STATUSES:
+                    failures.append(f"chat {chat_id} of {persona.key}: {brief(response)}")
+        return failures
+
+    def _purge_chats_action(self) -> Callable[[], None]:
+        def run() -> None:
+            failures = self.purge_persona_chats()
+            if failures:
+                raise SeedError("; ".join(failures))
+
+        return run
 
     def teardown(self) -> list[str]:
         failures: list[str] = []

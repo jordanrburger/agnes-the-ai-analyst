@@ -22,6 +22,7 @@ NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_CONCURRENT_POSTS": 5,
     "AGNES_RC_JOB_ENQUEUES": 10,
     "AGNES_RC_TOKEN_TTL_DAYS": 1,
+    "AGNES_RC_CHAT_PURGE_PAGE_SIZE": 200,
 }
 
 MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (admin PAT); not set, skipping"
@@ -45,6 +46,7 @@ class RemoteConfig:
     concurrent_posts: int
     job_enqueues: int
     token_ttl_days: int
+    chat_purge_page_size: int
 
     @property
     def configured(self) -> bool:
@@ -106,6 +108,7 @@ def load_config() -> RemoteConfig:
         concurrent_posts=int(_number("AGNES_RC_CONCURRENT_POSTS")),
         job_enqueues=int(_number("AGNES_RC_JOB_ENQUEUES")),
         token_ttl_days=int(_number("AGNES_RC_TOKEN_TTL_DAYS")),
+        chat_purge_page_size=int(_number("AGNES_RC_CHAT_PURGE_PAGE_SIZE")),
     )
 
 

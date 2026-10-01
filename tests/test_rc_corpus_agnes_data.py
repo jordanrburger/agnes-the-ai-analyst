@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import duckdb
+import pytest
+import yaml
+
+from tests.remote import _corpus_agnes_data as data
+
+REPO = Path(__file__).resolve().parents[1]
+PREFIX = "rcqa_unit_run"
+SLUG_PREFIX = "rcqa-unit-run"
+CORPUS_ID = "col_unit01"
+SIZES = ("xs", "s")
+METRICS = data.agnes_entries("metric")
+MODELS = data.agnes_entries("semantic_model")
+ALL_TABLES = sorted({t for e in METRICS for t in e["tables"]} | {t for e in MODELS for t in data.semantic_tables(e)})
+
+
+def _view(table: str) -> str:
+    return f"collection_{CORPUS_ID}_{table[:24]}_abcd1234"
+
+
+def _registry(table: str) -> str:
+    return f"unit_s_{table}"[:24]
+
+
+VIEWS = {t: _view(t) for t in ALL_TABLES}
+NAMES = {t: _registry(t) for t in ALL_TABLES}
+
+
+@pytest.fixture(scope="module")
+def view_db(tmp_path_factory) -> dict[str, duckdb.DuckDBPyConnection]:
+    root = tmp_path_factory.mktemp("agnes_data_sample")
+    conns: dict[str, duckdb.DuckDBPyConnection] = {}
+    for size in SIZES:
+        out = root / size
+        subprocess.run(
+            [
+                sys.executable,
+                "scripts/generate_sample_data.py",
+                "--size",
+                size,
+                "--seed",
+                "42",
+                "--format",
+                "csv",
+                "--output",
+                str(out),
+            ],
+            cwd=REPO,
+            check=True,
+            capture_output=True,
+        )
+        conn = duckdb.connect()
+        for table in ALL_TABLES:
+            source = out / f"{table}.csv"
+            conn.execute(f"CREATE TABLE {data.quote_ident(VIEWS[table])} AS SELECT * FROM read_csv_auto('{source}')")
+        conns[size] = conn
+    yield conns
+    for conn in conns.values():
+        conn.close()
+
+
+def test_agnes_entries_filters_by_kind():
+    kinds = {e["kind"] for e in data.agnes_entries()}
+    assert {"metric", "semantic_model", "memory"} <= kinds
+    assert all(e["kind"] == "metric" for e in METRICS)
+    assert len(METRICS) == len({e["id"] for e in METRICS})
+
+
+def test_metric_expect_reads_each_size():
+    for entry in METRICS:
+        for size in SIZES:
+            assert data.metric_expect(entry, size) == str(entry["expect"][size])
+    with pytest.raises(KeyError):
+        data.metric_expect(METRICS[0], "xxl")
+
+
+def test_rewrite_sql_replaces_whole_identifiers_only():
+    sql = "SELECT o.orders_total FROM orders AS o JOIN order_items USING (order_id) WHERE x.orders = 1"
+    out = data.rewrite_sql(sql, {"orders": "v_o", "order_items": "v_oi"})
+    assert out == 'SELECT o.orders_total FROM "v_o" AS o JOIN "v_oi" USING (order_id) WHERE x.orders = 1'
+    assert data.quote_ident('a"b') == '"a""b"'
+
+
+def test_rewrite_sql_does_not_rewrite_inside_inserted_views():
+    out = data.rewrite_sql("FROM customers, orders", {"customers": "c_orders_1", "orders": "c_customers_2"})
+    assert out == 'FROM "c_orders_1", "c_customers_2"'
+
+
+@pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
+def test_render_metric_yaml_scopes_name_and_tables(entry):
+    rendered = yaml.safe_load(data.render_metric_yaml(entry, prefix=PREFIX, views=VIEWS, registry_names=NAMES))
+    assert rendered["name"] == f"{PREFIX}_{entry['name']}"
+    assert rendered["category"] == entry["category"]
+    assert rendered["table"] == NAMES[entry["table"]]
+    source = yaml.safe_load(data._corpus.corpus_path(entry["path"]).read_text(encoding="utf-8"))
+    if source.get("tables"):
+        assert rendered["tables"] == [NAMES[t] for t in source["tables"]]
+    queries = {k: v for k, v in rendered.items() if k == "sql" or k.startswith("sql_by_")}
+    assert sorted(k[4:] for k in queries if k != "sql") == sorted(entry["variants"])
+    for sql in queries.values():
+        assert data.referenced_tables(sql, entry["tables"]) == set()
+        for table in entry["tables"]:
+            assert data.quote_ident(VIEWS[table]) in sql
+
+
+def test_render_metric_yaml_requires_every_table():
+    entry = next(e for e in METRICS if len(e["tables"]) > 1)
+    with pytest.raises(KeyError):
+        data.render_metric_yaml(entry, prefix=PREFIX, views={entry["tables"][0]: "v"}, registry_names=NAMES)
+
+
+class _RecordingMetricRepo:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def create(self, **kwargs) -> dict:
+        self.rows.append(kwargs)
+        return kwargs
+
+
+@pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
+def test_rendered_metric_imports_through_server_parser(monkeypatch, entry):
+    from fastapi import UploadFile
+
+    import app.api.metrics as metrics_api
+
+    repo = _RecordingMetricRepo()
+    monkeypatch.setattr(metrics_api, "metric_repo", lambda: repo)
+    payload = data.render_metric_yaml(entry, prefix=PREFIX, views=VIEWS, registry_names=NAMES)
+    upload = UploadFile(file=io.BytesIO(payload), filename="metric.yml")
+    result = asyncio.run(metrics_api.import_metrics(file=upload, user={"id": "u"}, conn=None))
+    assert result == {"status": "imported", "count": 1}
+    row = repo.rows[0]
+    assert row["id"] == data.metric_id(entry, PREFIX)
+    assert row["table_name"] == NAMES[entry["table"]]
+    assert row["source"] == "web_upload"
+    metrics_api.MetricCreate(**row)
+
+
+@pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
+def test_rendered_metric_sql_matches_expectation(entry, view_db):
+    rendered = yaml.safe_load(data.render_metric_yaml(entry, prefix=PREFIX, views=VIEWS, registry_names=NAMES))
+    for size in SIZES:
+        value = view_db[size].execute(rendered["sql"]).fetchone()[0]
+        assert data.same_value(value, data.metric_expect(entry, size)), size
+        for key in rendered:
+            if key.startswith("sql_by_"):
+                assert view_db[size].execute(rendered[key]).fetchall(), key
+
+
+def test_same_value_compares_numbers_and_text():
+    assert data.same_value(1034.62, "1034.62")
+    assert data.same_value("1034.6200", "1034.62")
+    assert data.same_value(4, "4.0")
+    assert data.same_value("2025-10-01", "2025-10-01")
+    assert not data.same_value(0.0496, "0.0495")
+    assert data.same_value(True, "true")
+
+
+def _ids_for(entry: dict) -> tuple[dict[str, str], dict[str, str]]:
+    tables = data.semantic_tables(entry)
+    return {t: VIEWS[t] for t in tables}, {t: CORPUS_ID for t in tables}
+
+
+@pytest.mark.parametrize("entry", MODELS, ids=[e["slug"] for e in MODELS])
+def test_render_semantic_document_rebinds_and_validates(entry):
+    table_ids, corpus_ids = _ids_for(entry)
+    text = data.render_semantic_document(entry, prefix=PREFIX, table_ids=table_ids, corpus_ids=corpus_ids)
+    assert "kestrel." not in text
+    model = yaml.safe_load(text)["semantic_model"][0]
+    assert model["name"] == data.semantic_slug(entry, PREFIX)
+    assert [d["source"] for d in model["datasets"]] == [VIEWS[d["table"]] for d in entry["datasets"]]
+    bindings = []
+    for metric in model["metrics"]:
+        for ext in metric.get("custom_extensions") or []:
+            if ext.get("vendor_name") == "AGNES":
+                bindings.append(json.loads(ext["data"])["dataset"])
+    expected = [f"{CORPUS_ID}.{VIEWS[m['table']]}" for m in entry["metrics"]]
+    assert bindings == expected
+    fields = data.semantic_fields(text)
+    assert sum(len(v) for v in fields.values()) == entry["counts"]["columns"]
+
+
+def test_render_semantic_document_refuses_foreign_binding():
+    entry = MODELS[0]
+    with pytest.raises(ValueError):
+        data._logical_table("warehouse.orders", data._placeholder_prefix(entry))
+
+
+@pytest.mark.parametrize("entry", MODELS, ids=[e["slug"] for e in MODELS])
+def test_rendered_semantic_document_projects_against_collection_rows(entry, e2e_env):
+    from src.repositories import glossary_repo, metric_repo, table_registry_repo
+    from src.semantic.document_validation import validate_document
+    from src.semantic.projection import project_document, projected_metric_id
+
+    table_ids, corpus_ids = _ids_for(entry)
+    registry = table_registry_repo()
+    for table, table_id in table_ids.items():
+        registry.register(
+            id=table_id,
+            name=NAMES[table],
+            source_type="collection",
+            bucket=corpus_ids[table],
+            source_table=table_id,
+            query_mode="local",
+        )
+    text = data.render_semantic_document(entry, prefix=PREFIX, table_ids=table_ids, corpus_ids=corpus_ids)
+    parsed = validate_document(text).parsed
+    report = project_document(parsed, source="manual", source_ref=None)
+    assert report.skipped == []
+    assert report.metrics_written == entry["counts"]["metrics"]
+    assert report.glossary_written == entry["counts"]["glossary"]
+    assert report.columns_written == entry["counts"]["columns"]
+    model = parsed["semantic_model"][0]
+    slug = data.semantic_slug(entry, PREFIX)
+    for metric in entry["metrics"]:
+        stored_id = projected_metric_id("manual", None, model, metric["name"])
+        assert stored_id == data.projected_id("manual", None, slug, metric["name"])
+        row = metric_repo().get(stored_id)
+        assert row is not None, metric["name"]
+        assert row["table_name"] == NAMES[metric["table"]]
+    assert {g["term"] for g in glossary_repo().list(limit=500)} == set(entry["glossary_terms"])
+
+
+def test_memory_domains_and_items_are_prefixed():
+    facts = data.memory_facts()
+    domains = data.memory_domains(SLUG_PREFIX)
+    assert [d["slug"] for d in domains] == [f"{SLUG_PREFIX}-{d['slug']}" for d in facts["domains"]]
+    assert all(d["name"].startswith(SLUG_PREFIX) for d in domains)
+    items = data.memory_items(SLUG_PREFIX)
+    assert [i["key"] for i in items] == [i["key"] for i in facts["items"]]
+    slugs = {d["slug"] for d in domains}
+    for item, source in zip(items, facts["items"], strict=True):
+        assert item["title"] == f"{SLUG_PREFIX} {source['title']}"
+        assert item["category"] == f"{SLUG_PREFIX}_{source['category']}"
+        assert item["domain"] in slugs
+        assert item["content"] == source["content"]
+
+
+def test_memory_requests_match_create_model():
+    from app.api.memory import CreateKnowledgeRequest
+
+    for item in data.memory_items(SLUG_PREFIX):
+        request = CreateKnowledgeRequest(**data.memory_request(item))
+        assert request.domain_slug == item["domain"]
+        assert request.category == item["category"]
+
+
+def test_memory_dedup_with_prefixed_categories_matches_declared_pairs():
+    from services.corporate_memory.collector import _find_duplicate_in_category
+
+    catalog: dict[str, dict] = {}
+    found: dict[str, str] = {}
+    for item in data.memory_items(SLUG_PREFIX):
+        hit = _find_duplicate_in_category(item["content"], item["category"], catalog)
+        if hit is None:
+            catalog[item["key"]] = item
+        else:
+            found[item["key"]] = hit
+    assert found == data.memory_near_duplicates()
+    entry = data._memory_entry()
+    assert sorted(found) == entry["expect_duplicate_on_create"]
+    assert [list(p) for p in data.memory_contradictions()] == entry["contradictions"]
+
+
+def test_volume_defaults_to_standard(monkeypatch):
+    monkeypatch.delenv(data.VOLUME_ENV, raising=False)
+    assert data.volume() == "standard"
+    assert data.sample_sizes() == ("xs", "s")
+    monkeypatch.setenv(data.VOLUME_ENV, "heavy")
+    assert data.sample_sizes() == ("xs", "s", "m")
+    monkeypatch.setenv(data.VOLUME_ENV, "huge")
+    with pytest.raises(ValueError):
+        data.volume()
