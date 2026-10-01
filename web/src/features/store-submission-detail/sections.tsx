@@ -428,7 +428,7 @@ function submissionActivitySection(d: StoreSubmissionDetailResponse): DetailSect
   return {
     id: 'subdet-activity',
     title: 'Activity timeline',
-    meta: <Vchip n={d.submission_version_no} />,
+    actions: <Vchip n={d.submission_version_no} />,
     body: (
       <>
         <p>
@@ -469,11 +469,11 @@ function manifestSection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-manifest',
     title: 'Manifest check',
-    meta: (
-      <>
+    actions: (
+      <span className="tw:flex tw:items-center tw:gap-2">
         <Vchip n={d.submission_version_no} />
         {ic.manifest && <Verdict value={ic.manifest.status || 'pass'} />}
-      </>
+      </span>
     ),
     body: (
       <Records
@@ -507,11 +507,11 @@ function staticSecuritySection(d: StoreSubmissionDetailResponse): DetailSection 
   return {
     id: 'subdet-security',
     title: 'Static security scan',
-    meta: (
-      <>
+    actions: (
+      <span className="tw:flex tw:items-center tw:gap-2">
         <Vchip n={d.submission_version_no} />
         {ic.static_security && <Verdict value={ic.static_security.status || 'pass'} />}
-      </>
+      </span>
     ),
     body: (
       <Records
@@ -529,11 +529,11 @@ function qualitySection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-quality',
     title: 'Quality + templating',
-    meta: (
-      <>
+    actions: (
+      <span className="tw:flex tw:items-center tw:gap-2">
         <Vchip n={d.submission_version_no} />
         {ic.quality && <Verdict value={ic.quality.status || 'pass'} />}
-      </>
+      </span>
     ),
     body: ic.quality ? (
       <>
@@ -605,7 +605,9 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
       {llm.summary && <p>{llm.summary}</p>}
       {findings.length > 0 && (
         <>
-          <h3>Security findings</h3>
+          <h3 className="tw:mt-5 tw:mb-2 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-neutral-500">
+            Security findings
+          </h3>
           <Records
             rows={findings}
             columns={LLM_FINDING_COLUMNS}
@@ -616,7 +618,7 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
       )}
       {qualityIssues.length > 0 && (
         <>
-          <h3>
+          <h3 className="tw:mt-5 tw:mb-2 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-neutral-500">
             Content quality issues{' '}
             <Verdict
               value={llm.content_quality?.verdict === 'fail' ? 'fail' : 'safe'}
@@ -666,11 +668,11 @@ function llmReviewSection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-llm',
     title: 'LLM security review',
-    meta: (
-      <>
+    actions: (
+      <span className="tw:flex tw:items-center tw:gap-2">
         <Vchip n={d.submission_version_no} />
         {llm?.risk_level && <Verdict value={llm.risk_level} />}
-      </>
+      </span>
     ),
     body: llmBody(d.sub),
   }
