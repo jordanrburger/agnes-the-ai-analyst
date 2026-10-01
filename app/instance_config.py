@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import re
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
@@ -3430,11 +3431,6 @@ def effective_download_mode(store: Any = None) -> str:
 
 
 def artifacts_object_store_config() -> dict | None:
-    """Resolved bucket config for artifact blobs, or ``None`` when no
-    bucket is configured. Same shape and ``*_env`` indirection as
-    ``distribution_object_store_config``; a separate namespace so the
-    artifact bucket can differ from the parquet-distribution one."""
-
     def _v(name: str, default=None):
         return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
             "object_store", name, default=default
@@ -3443,17 +3439,69 @@ def artifacts_object_store_config() -> dict | None:
     bucket = (_v("bucket") or "").strip()
     if not bucket:
         return None
-    access_key_env = _v("access_key_env")
-    secret_key_env = _v("secret_key_env")
+    backend = str(_artifacts_section("object_store", "backend", default="s3") or "s3").strip().lower()
     return {
+        "backend": backend or "s3",
         "bucket": bucket,
         "endpoint_url": (_v("endpoint_url") or "").strip() or None,
         "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
         or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
         "region": (_v("region") or "").strip() or None,
-        "access_key": os.environ.get(access_key_env) if access_key_env else None,
-        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
     }
+
+
+ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: Final = "artifacts/object_store_access_key"
+ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: Final = "artifacts/object_store_secret_key"
+
+
+@dataclass(frozen=True)
+class ArtifactsStoreCredentials:
+    source: str
+    access_key: str | None = field(default=None, repr=False)
+    secret_key: str | None = field(default=None, repr=False)
+
+
+def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+    from src.repositories import system_secrets_repo
+
+    repo = system_secrets_repo()
+    return (
+        repo.get(ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME) or None,
+        repo.get(ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME) or None,
+    )
+
+
+def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
+    access_key_env = _artifacts_env("OBJECT_STORE_ACCESS_KEY_ENV") or _artifacts_section(
+        "object_store", "access_key_env"
+    )
+    secret_key_env = _artifacts_env("OBJECT_STORE_SECRET_KEY_ENV") or _artifacts_section(
+        "object_store", "secret_key_env"
+    )
+    return (
+        (os.environ.get(access_key_env) if access_key_env else None) or None,
+        (os.environ.get(secret_key_env) if secret_key_env else None) or None,
+    )
+
+
+def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
+    try:
+        vault_access, vault_secret = _artifacts_store_vault_pair()
+    except Exception:
+        logger.warning("artifacts object-store credentials: the vault is unreadable", exc_info=True)
+        return ArtifactsStoreCredentials("invalid")
+    if vault_access and vault_secret:
+        return ArtifactsStoreCredentials("vault", vault_access, vault_secret)
+    if vault_access or vault_secret:
+        return ArtifactsStoreCredentials("invalid")
+    env_access, env_secret = _artifacts_store_legacy_env_pair()
+    if env_access and env_secret:
+        return ArtifactsStoreCredentials("legacy_env", env_access, env_secret)
+    return ArtifactsStoreCredentials("default_chain")
+
+
+def artifacts_object_store_credential_source() -> str:
+    return artifacts_object_store_credentials().source
 
 
 def artifacts_limits() -> dict:

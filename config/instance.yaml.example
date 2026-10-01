@@ -2629,12 +2629,17 @@ studio:
 #     # restart). Each artifact is then opted in by its Editors.
 #     enabled: false
 #   object_store:
+#     # Read per call (no restart). endpoint_url and region are also editable
+#     # in /admin/server-config; moving bucket or prefix is a migration. The
+#     # key pair is a vault secret: `agnes admin artifacts store-credentials set`.
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
 #     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
 #     region: auto
-#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+#     # Legacy, used only while the vault holds no key pair: the NAMES of the
+#     # environment variables holding the keys.
+#     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
 #     max_html_bytes: 31457280
 #     max_versions_per_day: 200

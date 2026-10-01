@@ -11,7 +11,7 @@ Behaviour contract:
   - Every other ``artifacts`` key is refused with a 422 and nothing is
     written: above all ``enabled`` (the ``artifacts`` switch, deliberately
     locked — turning the feature on needs a reader host, a bucket and a
-    restart), and the deployment-owned ``host`` / ``object_store``.
+    restart), and the deployment-owned ``host``.
   - An empty model clears it; the check then falls back to the ``ai:`` model.
   - ``status_bars.expiry_warning_days`` must be a non-negative integer;
     ``status_bars.draft`` must be ``"badge"`` or ``"full"``.
@@ -62,7 +62,8 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "download_mode"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "download_mode", "object_store"}
+    assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"
@@ -292,7 +293,6 @@ def test_an_empty_model_falls_back_to_the_ai_model(seeded_app):
     [
         {"enabled": True},
         {"host": "hub.example.com"},
-        {"object_store": {"bucket": "other-bucket"}},
         {"external_access": "deny"},
         {"code_review": {"enabled": False}},
         {"code_review": {"timeout_seconds": 5}},
@@ -303,6 +303,26 @@ def test_every_other_artifacts_key_is_refused_and_nothing_is_written(seeded_app,
     assert r.status_code == 422, r.text
     assert "artifacts.code_review.model" in r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+@pytest.mark.parametrize(
+    "object_store",
+    [{"bucket": "other-bucket"}, {"prefix": "other/prefix"}],
+)
+def test_object_store_keys_other_than_endpoint_and_region_are_refused(seeded_app, object_store):
+    r = _post(seeded_app, {"object_store": object_store})
+    assert r.status_code == 422, r.text
+    assert "only endpoint_url and region" in r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_object_store_endpoint_and_region_save(seeded_app):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": "https://s3.example.com", "region": "eu-1"}})
+    assert r.status_code == 200, r.text
+    assert _overlay(seeded_app)["artifacts"]["object_store"] == {
+        "endpoint_url": "https://s3.example.com",
+        "region": "eu-1",
+    }
 
 
 @pytest.mark.parametrize("bad", [42, ["claude-opus-5-5"], {"id": "x"}])
@@ -367,6 +387,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "object_store": {"region": "auto"},
     }
 
 
@@ -399,6 +420,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "object_store": {"region": "auto"},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
     assert r.status_code == 200, r.text

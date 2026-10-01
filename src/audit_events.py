@@ -2207,6 +2207,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
     ),
+    "artifact.store_credentials.set": AuditEvent(
+        "artifact.store_credentials.set",
+        "mutation",
+        "The artifact object store's access key and secret key were set/rotated in the vault.",
+    ),
+    "artifact.store_credentials.clear": AuditEvent(
+        "artifact.store_credentials.clear",
+        "mutation",
+        "The artifact object store's access key and secret key were cleared from the vault.",
+    ),
+    "artifact.store_credentials.read": AuditEvent(
+        "artifact.store_credentials.read",
+        "read",
+        "The artifact object store's credential presence and source were read (never a value).",
+    ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",
         "mutation",
