@@ -34,10 +34,13 @@ Deviations from the Hub, and why:
 
 from __future__ import annotations
 
+import base64
 import html
+import mimetypes
 import re
 from collections.abc import Sequence
-from urllib.parse import quote
+from pathlib import Path
+from urllib.parse import quote, unquote
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -173,6 +176,8 @@ _CONTROLS_CSS = """
 .err { font-family: var(--font-mono); font-size: .78rem; color: var(--danger);
   margin: .7rem 0 0; overflow-wrap: anywhere; }
 .err::before { content: "! "; font-weight: 700; }
+.err.wait { color: var(--muted); }
+.err.wait::before { content: none; }
 .empty { font-family: var(--font-mono); font-size: .84rem; color: var(--muted);
   padding: .8rem 0; }
 """
@@ -286,6 +291,53 @@ _AI_SECTION_CSS = """
 READER_MENU_LABEL = "What can I do with this document?"
 
 
+_STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+DEFAULT_FAVICON = "img/agnes-orb.png"
+_INLINE_FAVICON = "img/agnes-orb-32.png"
+_INLINE_FAVICON_MAX_BYTES = 16 * 1024
+
+
+def favicon_file(href: str) -> Path | None:
+    relative = href.split("?", 1)[0]
+    if not relative.startswith("/static/"):
+        return None
+    try:
+        root = _STATIC_ROOT.resolve(strict=True)
+        resolved = (root / unquote(relative[len("/static/") :])).resolve(strict=True)
+    except OSError:
+        return None
+    if root not in resolved.parents or not resolved.is_file():
+        return None
+    return resolved
+
+
+def _data_uri(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_INLINE_FAVICON_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > _INLINE_FAVICON_MAX_BYTES:
+        return None
+    media_type = mimetypes.guess_type(path.name)[0] or "image/png"
+    return f"data:{media_type};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def favicon_link() -> str:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith("data:image/"):
+        uri: str | None = href
+    else:
+        custom = favicon_file(href)
+        uri = _data_uri(custom) if custom and custom != (_STATIC_ROOT / DEFAULT_FAVICON).resolve() else None
+    uri = uri or _data_uri(_STATIC_ROOT / _INLINE_FAVICON)
+    if not uri:
+        return ""
+    return f'<link rel="icon" href="{html.escape(uri, quote=True)}">\n'
+
+
 def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> str:
     """Wrap a body fragment in the shared, self-contained HTML skeleton.
 
@@ -299,6 +351,7 @@ def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> st
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(title)}</title>\n"
+        f"{favicon_link()}"
         f"<style>{_CSS}{extra_css}</style>\n"
         "</head>\n<body>\n"
         f"{body}\n"
@@ -1422,6 +1475,9 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
 
 
 __all__ = [
+    "DEFAULT_FAVICON",
+    "favicon_file",
+    "favicon_link",
     "DOCUMENT_HELP",
     "HELP_DOCUMENTS",
     "READER_MENU_LABEL",

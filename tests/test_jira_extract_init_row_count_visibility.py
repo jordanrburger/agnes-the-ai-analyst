@@ -131,3 +131,20 @@ def test_update_meta_meta_rows_null_when_count_fails(tmp_path):
     finally:
         conn.close()
     assert rows is None
+
+
+def test_rebuild_view_and_stats_under_a_path_with_an_apostrophe(tmp_path):
+    table_dir = tmp_path / "o'brien" / "issues"
+    (table_dir / "month=2026-01").mkdir(parents=True)
+    conn = duckdb.connect()
+    try:
+        conn.execute(
+            "COPY (SELECT 'K-1' AS key UNION ALL SELECT 'K-2') TO ? (FORMAT parquet)",
+            [str(table_dir / "month=2026-01" / "data.parquet")],
+        )
+        rows, size_bytes = _rebuild_view_and_stats(conn, "issues", table_dir)
+        assert rows == 2
+        assert size_bytes > 0
+        assert conn.execute('SELECT COUNT(*) FROM "issues"').fetchone()[0] == 2
+    finally:
+        conn.close()

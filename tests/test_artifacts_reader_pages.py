@@ -960,6 +960,19 @@ def test_review_helper_opens_document_links_in_a_new_tab():
     assert click.index("linkOf(event.target)") < click.index('post({ type: "pub-open"')
 
 
+def test_clicking_a_thread_scrolls_the_document_to_its_passage():
+    shell = _code(STATIC / "review.js")
+    card = shell[shell.index("function threadCard(") : shell.index("function threadActions(")]
+    assert "revealInFrame(thread.id)" in card
+    assert 'closest("textarea, input, button, a")' in card
+    assert '{ type: "pub-reveal", tid: String(tid) }' in shell
+    helper = _code(STATIC / "review-helper.js")
+    assert 'data.type === "pub-reveal" && typeof data.tid === "string"' in helper
+    reveal = helper[helper.index("function reveal(") :]
+    assert "getAttribute(ATTR) === tid" in reveal
+    assert "scrollIntoView" in reveal
+
+
 def test_review_helper_never_reads_a_credential():
     """It runs in an opaque origin and has nothing to read, and it must not
     start trying: no cookie access, no storage, no fetch."""
@@ -1750,23 +1763,21 @@ def test_ask_helper_bounds_every_field_it_posts():
     assert "ask-error" not in js and "spike" not in js
 
 
-def test_ask_helper_makes_no_image_of_any_kind():
-    """Chart picks carry the chart's series, label and value and the bound
-    data — never a picture: no canvas read-back, no serialiser, no `data:`
-    image. The overlay is a fixed div in this frame; Escape abandons a
-    drag."""
+def test_ask_helper_reads_canvas_pixels_only_and_never_rasterises_markup():
     js = _code(STATIC / "ask-helper.js")
     for forbidden in (
-        "toDataURL",
-        "getImageData",
         "XMLSerializer",
-        "data:image/",
         "cloneNode(true)",
         "new Image(",
-        "image_error",
-        "images",
+        "createObjectURL",
+        "foreignObject",
+        "image/svg",
+        "fetch(",
+        "XMLHttpRequest",
     ):
         assert forbidden not in js, forbidden
+    assert 'toDataURL("image/png")' in js
+    assert '{ error: "svg_not_captured" }' in js
     assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
     assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 

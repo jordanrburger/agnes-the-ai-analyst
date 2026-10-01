@@ -118,6 +118,13 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
   border-left: 2px solid var(--line);
 }
 .rv-replies li { margin-bottom: .35rem; }
+.rv-replies li.is-target { border-left: 3px solid var(--accent); padding-left: .4rem; background: var(--panel); }
+.rv-mentions {
+  list-style: none; margin: .2rem 0 0; padding: 0;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.rv-mention { display: flex; gap: .5rem; align-items: baseline; padding: .3rem .5rem; cursor: pointer; }
+.rv-mention.is-selected, .rv-mention:hover { background: var(--accent-soft); }
 .rv-orphan { font-family: var(--font-mono); font-size: .7rem; color: var(--attention); }
 
 /* "A newer version was published" banner: an offer, never an automatic swap

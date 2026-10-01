@@ -5659,7 +5659,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     background: var(--ds-surface-dim);
     border-bottom: 1px solid var(--ds-border);
     font-weight: var(--font-semibold);
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
     font-size: var(--text-xs);
     text-transform: uppercase;
     letter-spacing: 0.4px;

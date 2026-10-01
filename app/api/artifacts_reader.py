@@ -36,13 +36,14 @@ import asyncio
 import html as html_mod
 import json
 import logging
+import mimetypes
 import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -731,7 +732,7 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     Independent of the reader-menu opt-out: the menu is a UI choice, while
     an assistant handed the link has no other way to learn what it holds.
     """
-    return pages.ai_head_snippet(str(ctx.artifact["share_id"]), number).encode("utf-8")
+    return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
 
 
 def _document_response(
@@ -837,6 +838,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
+                "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
                     {
@@ -844,6 +846,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
+                        "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -1340,6 +1343,23 @@ def static_font_asset(path: str) -> Response:
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
     response.headers["access-control-allow-origin"] = "*"
+    return response
+
+
+@router.get("/favicon.ico", dependencies=[Depends(_require_host_scope)])
+def favicon() -> Response:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith(("https://", "http://")):
+        return RedirectResponse(href, status_code=302)
+    path = pages.favicon_file(href) or (_STATIC_ROOT / pages.DEFAULT_FAVICON)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
+    response = FileResponse(path, media_type=media_type)
+    apply_static_headers(response)
+    response.headers["cache-control"] = "public, max-age=300"
     return response
 
 
@@ -2574,6 +2594,18 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
     return response
 
 
+@router.get("/p/{share_id}/comments/mentionable", dependencies=[Depends(_require_host_scope)])
+def mentionable_people(
+    q: str = "", thread: str | None = Query(default=None, max_length=64), ctx: ReaderContext = _READ
+) -> Response:
+    people = _service().mentionable_people(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, query=q, thread_id=thread
+    )
+    response = JSONResponse({"data": people})
+    apply_chrome_headers(response)
+    return response
+
+
 def _require_comment_gate(ctx: ReaderContext) -> None:
     """Refuse a write the reader plainly may not make, before the service.
 
@@ -2609,6 +2641,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     version = raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
+    mentions = body.get("mentions")
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -2626,6 +2659,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                     "prefix": body.get("prefix") or "",
                     "suffix": body.get("suffix") or "",
                 },
+                mentions=mentions,
             )
         else:
             thread = _service().create_comment(
@@ -2634,8 +2668,11 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 body=text,
                 version_number=version,
                 title=body.get("title") if isinstance(body.get("title"), str) else None,
+                mentions=mentions,
             )
-        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
+        _audit_comment(
+            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
+        )
         return thread
 
     thread = await asyncio.to_thread(_create)
@@ -2659,8 +2696,9 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
             artifact_id=ctx.artifact_id,
             thread_id=thread_id,
             body=body.get("body") or "",
+            mentions=body.get("mentions"),
         )
-        _audit_comment(ctx, "artifact.comment.reply", thread_id)
+        _audit_comment(ctx, "artifact.comment.reply", thread_id, mentions=len(row.get("mentions") or []))
         return row
 
     row = await asyncio.to_thread(_reply)

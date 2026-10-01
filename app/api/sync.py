@@ -11,7 +11,7 @@ import time
 import traceback
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -3298,7 +3298,13 @@ def pull_confirm(
 # ---- Status ----
 
 
-@router.get("/status")
+class SyncStatusResponse(BaseModel):
+    """Whether a sync is currently in flight on this app process."""
+
+    locked: bool
+
+
+@router.get("/status", response_model=SyncStatusResponse)
 def sync_status():
     """Whether a sync is currently in flight on this app process.
 
@@ -3334,7 +3340,17 @@ def sync_status():
 _DATA_REFRESH_IDEMPOTENCY_KEY = "sync"
 
 
-@router.post("/trigger")
+class TriggerSyncResponse(BaseModel):
+    """``POST /api/sync/trigger``'s success shape (a new job was enqueued)."""
+
+    status: Literal["triggered"]
+    tables: list[str] | Literal["all"]
+    source: str
+    job_id: str
+    message: str
+
+
+@router.post("/trigger", response_model=TriggerSyncResponse)
 def trigger_sync(
     body: Any | None = Body(None),
     source: str | None = Query(
