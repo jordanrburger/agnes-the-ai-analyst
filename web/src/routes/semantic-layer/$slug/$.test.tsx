@@ -228,9 +228,11 @@ describe('SemanticObjectDetailRoute', () => {
     expect(screen.getByText('Order line items.')).toBeTruthy()
     const idRow = screen.getByText('id').closest('tr')
     expect(idRow?.textContent).toContain('Primary key')
-    expect(idRow?.querySelector('.badge--info')?.textContent).toBe('Primary key')
+    expect(idRow?.querySelector('[data-role-color="blue"]')?.textContent).toBe('Primary key')
     const createdRow = screen.getByText('created_at').closest('tr')
-    expect(createdRow?.querySelector('.badge--success')?.textContent).toBe('Time dimension')
+    expect(createdRow?.querySelector('[data-role-color="green"]')?.textContent).toBe(
+      'Time dimension',
+    )
     expect(screen.getByRole('heading', { level: 3, name: 'Source table' })).toBeTruthy()
     expect(screen.getByText('raw.orders')).toBeTruthy()
   })
@@ -241,9 +243,9 @@ describe('SemanticObjectDetailRoute', () => {
     expect(screen.getByRole('heading', { level: 3, name: 'AI context' })).toBeTruthy()
     expect(screen.getByText('Use for revenue questions.')).toBeTruthy()
     expect(screen.getByText('show orders by month', { exact: false })).toBeTruthy()
-    const keywordsGroup = screen.getByRole('heading', { level: 3, name: 'Keywords' }).closest('div')
-    expect(keywordsGroup?.textContent).toContain('orders')
-    const synonymsGroup = screen.getByRole('heading', { level: 3, name: 'Synonyms' }).closest('div')
+    const keywordsGroup = screen.getByText('Keywords', { selector: 'dt' }).closest('div')
+    expect(keywordsGroup?.querySelector('li')?.textContent).toBe('orders')
+    const synonymsGroup = screen.getByText('Synonyms', { selector: 'dt' }).closest('div')
     expect(synonymsGroup?.textContent).toContain('None declared.')
   })
 
@@ -260,10 +262,11 @@ describe('SemanticObjectDetailRoute', () => {
     expect(screen.getByText('Imported from dbt — read-only.', { exact: false })).toBeTruthy()
     const seeModel = screen.getByRole('link', { name: 'See the model' })
     expect(seeModel.getAttribute('href')).toBe('/semantic-layer/acme?tab=metrics')
-    const facts = document.querySelector('.slb-facts')
+    const facts = document.querySelector('#slb-model-facts dl')
     expect(facts?.textContent).toContain('dbt')
     expect(facts?.textContent).toContain('models/metrics.yml')
-    expect(facts?.querySelector('.badge--warn')?.textContent).toBe('Detached')
+    expect(facts?.querySelector('[data-sync="detached"]')?.textContent).toBe('Detached')
+    expect(facts?.querySelector('a')?.getAttribute('href')).toBe('/semantic-layer/acme')
   })
 
   it('renders a metric object with its SQL expression and registry link', async () => {
@@ -291,7 +294,7 @@ describe('SemanticObjectDetailRoute', () => {
     mount({ path: '/semantic-layer/acme/orders_must_have_customer' })
     await screen.findByRole('heading', { level: 1, name: 'orders_must_have_customer' })
     expect(screen.getByRole('heading', { level: 3, name: 'Rule' })).toBeTruthy()
-    expect(screen.getByText('error', { selector: '.badge--danger' })).toBeTruthy()
+    expect(document.querySelector('[data-severity="error"]')?.textContent).toBe('error')
     expect(screen.getByText('customer_id IS NOT NULL')).toBeTruthy()
     expect(screen.getByText('Applies to metrics: revenue')).toBeTruthy()
   })
@@ -307,14 +310,14 @@ describe('SemanticObjectDetailRoute', () => {
   it('shows the admin-only manage door for an admin', async () => {
     mount({ isAdmin: true })
     await screen.findByRole('heading', { level: 1, name: 'orders' })
-    const link = screen.getByRole('link', { name: 'Semantic layer health →' })
+    const link = screen.getByRole('link', { name: 'Semantic layer health' })
     expect(link.getAttribute('href')).toBe('/admin/semantic-layer')
   })
 
   it('hides the manage door for a non-admin', async () => {
     mount({ isAdmin: false })
     await screen.findByRole('heading', { level: 1, name: 'orders' })
-    expect(screen.queryByRole('link', { name: 'Semantic layer health →' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Semantic layer health' })).toBeNull()
   })
 
   it('shows a not-found state for a 404', async () => {

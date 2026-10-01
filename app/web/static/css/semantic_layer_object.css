@@ -79,8 +79,3 @@
     color: var(--ds-text-secondary);
 }
 .slb-model-link a { color: var(--ds-primary); }
-
-.slb-facts { display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
-.slb-fact { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.slb-fact__k { color: var(--ds-text-muted); flex: 0 0 auto; }
-.slb-fact__v { color: var(--ds-text-primary); font-weight: 600; text-align: right; min-width: 0; }

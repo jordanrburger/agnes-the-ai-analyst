@@ -335,8 +335,7 @@
       "title": "Semantic object",
       "chrome": "app",
       "admin": false,
-      "entity": "semantic_model",
-      "stylesheets": ["css/section_card.css", "css/semantic_layer_object.css"]
+      "entity": "semantic_model"
     }
   ]
 }
