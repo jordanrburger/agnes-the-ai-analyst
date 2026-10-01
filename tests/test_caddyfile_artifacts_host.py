@@ -92,7 +92,7 @@ def test_rotator_adds_the_reader_host_to_the_csr_subject_alt_names():
     script = (_ROOT / "scripts" / "ops" / "agnes-tls-rotate.sh").read_text()
     assert "AGNES_ARTIFACTS_HOST" in script
     assert "DOMAIN_ALIAS" in script
-    assert "DNS.${SAN_INDEX}" in script
+    assert "desired_sans" in script
 
 
 def test_proxy_does_not_set_the_apps_security_headers():
