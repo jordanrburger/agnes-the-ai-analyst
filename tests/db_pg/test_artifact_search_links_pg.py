@@ -248,7 +248,11 @@ def test_sweep_drains_more_stale_artifacts_than_one_batch(state_backend, seeded_
 def test_snippet_is_null_when_only_the_summary_matches(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    r = c.post("/api/artifacts", json={"markdown": "# Heading\n\nShort page.", "title": "Overview", "summary": "Narwhal sightings"}, headers=me)
+    r = c.post(
+        "/api/artifacts",
+        json={"markdown": "# Heading\n\nShort page.", "title": "Overview", "summary": "Narwhal sightings"},
+        headers=me,
+    )
     assert r.status_code == 201, r.text
     _index()
     rows = _search(c, me, "narwhal")
@@ -314,3 +318,90 @@ def test_html_only_and_markdown_only_links_both_become_references(state_backend,
     _index()
     out = c.get(f"/api/artifacts/{r.json()['id']}/links", headers=me).json()
     assert {x["id"] for x in out["references"]} == {in_html["id"], in_markdown["id"]}
+
+
+def test_decision_text_is_searchable_and_follows_delete(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Travel policy", "Economy class.")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/decisions",
+        json={"title": "Hub choice", "statement": "Use the zanzibar hub", "rationale": "cost"},
+        headers=me,
+    )
+    assert made.status_code == 201, made.text
+    run_index_job({"artifact_id": pub["id"]})
+    rows = _search(c, me, "zanzibar")
+    assert [r["id"] for r in rows] == [pub["id"]]
+    assert "zanzibar" in rows[0]["search_snippet"].lower()
+
+    gone = c.delete(f"/api/artifacts/{pub['id']}/decisions/{made.json()['id']}", headers=me)
+    assert gone.status_code == 204, gone.text
+    run_index_job({"artifact_id": pub["id"]})
+    assert not _search(c, me, "zanzibar")
+
+
+def test_huge_decision_history_still_indexes(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Policy log", "Economy class.")
+    for n in range(30):
+        words = " ".join(f"w{n}x{i}" for i in range(2000))
+        made = c.post(
+            f"/api/artifacts/{pub['id']}/decisions",
+            json={"title": f"Decision {n}", "statement": words, "rationale": words},
+            headers=me,
+        )
+        assert made.status_code == 201, made.text
+    c.post(
+        f"/api/artifacts/{pub['id']}/decisions",
+        json={"title": "Newest quokka ruling", "statement": "s", "rationale": "r", "decided_at": "2099-01-01"},
+        headers=me,
+    )
+    assert run_index_job({"artifact_id": pub["id"]}) == {"status": "indexed"}
+    assert [r["id"] for r in _search(c, me, "quokka")] == [pub["id"]]
+
+
+def test_a_decision_edit_during_indexing_is_not_lost(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories.artifact_decisions_pg import ArtifactDecisionsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Doc", "plain body")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/decisions", json={"title": "Old", "statement": "s", "rationale": "r"}, headers=me
+    )
+    assert made.status_code == 201, made.text
+    real = ArtifactDecisionsPgRepository.index_text
+    calls = {"n": 0}
+
+    def racing(self, artifact_id, **kw):
+        out = real(self, artifact_id, **kw)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            r = c.patch(
+                f"/api/artifacts/{pub['id']}/decisions/{made.json()['id']}", json={"title": "Renamed okapi"}, headers=me
+            )
+            assert r.status_code == 200, r.text
+        return out
+
+    monkeypatch.setattr(ArtifactDecisionsPgRepository, "index_text", racing)
+    run_index_job({"artifact_id": pub["id"]})
+    assert calls["n"] >= 2
+    assert [r["id"] for r in _search(c, me, "okapi")] == [pub["id"]]
+
+
+def test_a_row_marked_for_rebuild_is_still_searchable_until_the_sweep(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Quarterly notes", "The narwhal migration plan.")
+    _index()
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_index SET indexed_at = 'epoch'::timestamptz"))
+    assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]
+    _index()
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT indexed_at > 'epoch'::timestamptz FROM artifact_search_index")).scalar_one()
+    assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]

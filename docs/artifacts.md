@@ -875,8 +875,11 @@ match still counts), and with `q` the default `sort` is `relevance` (`sort=
 relevance` without a `q` falls back to `updated`). Each row carries
 `search_snippet`: a short excerpt of the body around the match, HTML-escaped,
 the matched words wrapped in `<mark>` — `null` when the hit was in the title or
-summary. The same access filter as the list applies, so a body is never
-searchable by someone who cannot read the artifact.
+summary. The artifact's recorded decisions (title, statement, rationale,
+superseded ones too) are indexed with the body, so a topic found only in a
+decision is searchable and its snippet may quote the decision; recording,
+editing or deleting a decision re-indexes the artifact. The same access filter
+as the list applies, so a body is never searchable by someone who cannot read the artifact.
 
 The index lives in `artifact_search_index` (one row per artifact, built from
 the head version) and is filled by the `artifacts-index` worker job, never by
