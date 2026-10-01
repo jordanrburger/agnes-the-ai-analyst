@@ -162,10 +162,13 @@ the merge queue:
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
 now also triggers on a push to `main` that touches `pyproject.toml`, and its
 `detect` job proceeds only when that push actually **changed** the version, so
-a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
-explicitly rather than main's HEAD, so a PR merging seconds after the cut
-cannot make it tag the wrong commit. Manual dispatch still works and is the
-repair path.
+a dependency bump or a tool-table edit is a no-op. It tags the commit that
+moved the version, found among every commit the push brought to `main`
+(`scripts/ci/find_version_bump.py`), rather than main's HEAD: the merge queue
+can land the cut together with later pull requests in one push, and the head
+commit alone then shows no version change. Manual dispatch still works and is
+the repair path; pass `-f target=<the cut's merge commit>`, since the default
+target is main's HEAD.
 
 **Two releases at once.** Firing automatically makes overlap possible where a
 hand-dispatched workflow made it unlikely, so two details exist for it. The
