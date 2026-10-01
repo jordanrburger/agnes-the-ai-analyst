@@ -2222,6 +2222,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The artifact object store's credential presence and source were read (never a value).",
     ),
+    "artifact.store.probe": AuditEvent(
+        "artifact.store.probe",
+        "mutation",
+        "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
+    ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",
         "mutation",

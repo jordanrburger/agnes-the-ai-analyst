@@ -17,9 +17,14 @@ default memory coordination backend (and, if set, a file-catalog
 DuckLake backend) has no new requirements. Spec §3.2/§3.4/§3.7.
 """
 
+import logging
 import os
 
 from app.roles import active_roles, is_all_in_one
+
+logger = logging.getLogger(__name__)
+
+_IGNORED_ARTIFACTS_ENV = ("AGNES_ARTIFACTS_OBJECT_STORE_BACKEND", "AGNES_ARTIFACTS_OBJECT_STORE_ROOT")
 
 
 class DeploymentConfigError(RuntimeError):
@@ -162,6 +167,13 @@ def validate_artifacts() -> None:
     cfg = artifacts_config()
     if not cfg["enabled"]:
         return
+    ignored = [var for var in _IGNORED_ARTIFACTS_ENV if os.environ.get(var)]
+    for var in ignored:
+        logger.warning(
+            "%s is set but ignored: artifacts.object_store.backend and artifacts.object_store.root "
+            "are read from instance.yaml only",
+            var,
+        )
     problems: list[str] = []
     if not cfg["host"]:
         problems.append("artifacts.host must be set (a DNS name under the instance wildcard)")
@@ -169,6 +181,10 @@ def validate_artifacts() -> None:
     if not _use_pg():
         problems.append("app-state backend must be Postgres (artifacts is a PG-only feature)")
     if problems:
+        problems.extend(
+            f"{var} is ignored; set artifacts.object_store.{var.rsplit('_', 1)[1].lower()} in instance.yaml"
+            for var in ignored
+        )
         raise DeploymentConfigError(
             "artifacts_misconfigured:\n  - " + "\n  - ".join(problems) + "\nSee docs/artifacts.md."
         )

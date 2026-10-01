@@ -488,3 +488,22 @@ def test_a_whitespace_only_model_is_refused(seeded_app):
     assert r.status_code == 422, r.text
     assert "empty value" in r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_saved_stream_download_mode_survives_a_save_of_another_field(seeded_app):
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = _post(seeded_app, {"download_mode": "stream", "object_store": {"endpoint_url": "http://seaweedfs:8333"}})
+    assert r.status_code == 200, r.text
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    assert shown["download_mode"] == "stream"
+    assert shown["object_store"]["endpoint_url"] == "http://seaweedfs:8333"
+    shown.setdefault("status_bars", {})["draft"] = "full"
+    r = _post(seeded_app, shown)
+    assert r.status_code == 200, r.text
+    on_disk = _overlay(seeded_app)["artifacts"]
+    assert on_disk["download_mode"] == "stream"
+    assert on_disk["object_store"]["endpoint_url"] == "http://seaweedfs:8333"
+    assert on_disk["status_bars"]["draft"] == "full"
+    exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
+    assert exported["artifacts"]["download_mode"] == "stream"

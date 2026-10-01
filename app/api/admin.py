@@ -2091,7 +2091,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
         "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
-        "per selection) and artifacts.object_store.endpoint_url/region (how the artifact "
+        "per selection) and artifacts.download_mode (redirect or stream) and "
+        "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
@@ -2116,6 +2117,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
         ("chat", "selection_images"),
+        ("download_mode",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
     ),

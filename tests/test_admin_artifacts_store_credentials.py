@@ -222,6 +222,45 @@ def test_an_unreadable_vault_is_invalid_instead_of_raising(monkeypatch, legacy_e
     assert ic.artifacts_object_store_credential_source() == "invalid"
 
 
+class _PairOnlyRepo:
+    def __init__(self, rows: dict):
+        self.rows = rows
+        self.calls: list[list[str]] = []
+
+    def get_many(self, names):
+        self.calls.append(list(names))
+        return {n: self.rows[n] for n in names if n in self.rows}
+
+    def get(self, name):
+        raise AssertionError("the pair must be read in one statement")
+
+    def has(self, name):
+        raise AssertionError("the pair must be read in one statement")
+
+
+def test_the_vault_pair_is_read_in_one_statement(monkeypatch):
+    repo = _PairOnlyRepo(
+        {ic.ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: "ak", ic.ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: "sk"}
+    )
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: repo)
+    assert ic._artifacts_store_vault_read() == ("ak", "sk")
+    assert len(repo.calls) == 1
+
+
+def test_an_undecryptable_vault_row_reads_as_unreadable(monkeypatch):
+    repo = _PairOnlyRepo(
+        {ic.ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: None, ic.ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: "sk"}
+    )
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: repo)
+    assert ic._artifacts_store_vault_read() is None
+
+
+def test_an_absent_vault_pair_reads_as_unset(monkeypatch):
+    repo = _PairOnlyRepo({})
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: repo)
+    assert ic._artifacts_store_vault_read() == (None, None)
+
+
 def test_credentials_repr_never_shows_a_value():
     text = repr(ArtifactsStoreCredentials("vault", _ACCESS, _SECRET))
     assert _ACCESS not in text and _SECRET not in text
@@ -439,3 +478,18 @@ def test_cli_status_and_clear(monkeypatch):
     assert status.exit_code == 0 and "source=legacy_env" in status.output
     cleared = runner.invoke(admin_artifacts_app, ["store-credentials", "clear"])
     assert cleared.exit_code == 0, cleared.output
+
+
+@pytest.mark.parametrize(("ok", "exit_code"), [(True, 0), (False, 1)])
+def test_cli_store_probe_posts_and_exits_on_failure(monkeypatch, ok, exit_code):
+    from cli.commands.admin_artifacts import admin_artifacts_app
+
+    posted = []
+    body = {"ok": ok, "backend": "s3", "bucket": "b", "credential_source": "vault", "error": None if ok else "auth"}
+    monkeypatch.setattr(
+        "cli.commands.admin_artifacts.api_post", lambda path, **kw: posted.append(path) or _resp(200, body)
+    )
+    result = CliRunner().invoke(admin_artifacts_app, ["store-probe"])
+    assert result.exit_code == exit_code, result.output
+    assert posted == ["/api/admin/artifacts/store-probe"]
+    assert f"ok={ok}" in result.output

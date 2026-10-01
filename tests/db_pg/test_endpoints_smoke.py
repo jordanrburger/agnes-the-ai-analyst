@@ -228,6 +228,17 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestArtifactsStoreProbeSmoke:
+    COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
+
+    def test_probe_answers_a_status_and_never_a_500(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/artifacts/store-probe", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["write_checked"] is True
+        assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestArtifactsStoreCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/artifacts/store-credentials",

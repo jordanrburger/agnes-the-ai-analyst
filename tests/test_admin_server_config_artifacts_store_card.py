@@ -57,3 +57,12 @@ def test_probe_errors_render_from_the_closed_code_set(seeded_app):
         assert f"  {code}: " in body
     assert "store.checked_at" in body
     assert "escHtml(store.error)" not in body
+
+
+def test_the_card_has_a_write_test_outside_the_key_form_actions(seeded_app):
+    body = _page(seeded_app)
+    assert 'id="store-probe-write-btn"' in body
+    assert "Test write access" in body
+    assert '"/api/admin/artifacts/store-probe", { method: "POST"' in body
+    actions = body.index('id="store-cred-actions"')
+    assert body.index('id="store-probe-write-btn"') > body.index("</div>", actions)

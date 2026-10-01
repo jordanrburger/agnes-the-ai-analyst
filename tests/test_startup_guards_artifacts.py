@@ -93,3 +93,41 @@ def test_unknown_backend_is_refused(monkeypatch):
         sg.validate_artifacts()
     msg = str(exc.value)
     assert "artifacts.object_store.backend" in msg and "'ftp'" in msg and "local" in msg and "s3" in msg
+
+
+@pytest.mark.parametrize("var", ["AGNES_ARTIFACTS_OBJECT_STORE_BACKEND", "AGNES_ARTIFACTS_OBJECT_STORE_ROOT"])
+def test_an_ignored_backend_or_root_env_var_is_warned_about(monkeypatch, caplog, var):
+    monkeypatch.setenv(var, "local")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"bucket": "pubs", "prefix": "agnes/artifacts"},
+    )
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    with caplog.at_level("WARNING", logger="app.startup_guards"):
+        sg.validate_artifacts()
+    assert var in caplog.text and "instance.yaml" in caplog.text
+
+
+def test_an_ignored_backend_env_var_is_named_in_the_boot_failure(monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_OBJECT_STORE_BACKEND", "local")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr("app.instance_config.artifacts_object_store_config", lambda: None)
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    with pytest.raises(sg.DeploymentConfigError) as exc:
+        sg.validate_artifacts()
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_BACKEND" in str(exc.value)
+
+
+def test_no_warning_without_the_env_vars(monkeypatch, caplog):
+    monkeypatch.delenv("AGNES_ARTIFACTS_OBJECT_STORE_BACKEND", raising=False)
+    monkeypatch.delenv("AGNES_ARTIFACTS_OBJECT_STORE_ROOT", raising=False)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "host": "hub.example.com"})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_object_store_config",
+        lambda: {"bucket": "pubs", "prefix": "agnes/artifacts"},
+    )
+    monkeypatch.setattr(sg, "_use_pg", lambda: True)
+    with caplog.at_level("WARNING", logger="app.startup_guards"):
+        sg.validate_artifacts()
+    assert "AGNES_ARTIFACTS_OBJECT_STORE" not in caplog.text
