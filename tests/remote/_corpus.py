@@ -1202,6 +1202,8 @@ def sized_file(tmp: Path, ext: str, nbytes: int, *, seed: int) -> Path:
         data = eml_bytes(f"Sized message {token}", body, ("payload.bin", attachment))
     else:
         data = _sized_text(ext, nbytes, gen, token)
+    if abs(len(data) - nbytes) > sized_tolerance(nbytes):
+        raise ValueError(f"a {ext} file cannot be made {nbytes} bytes; the closest is {len(data)}")
     path = tmp / f"sized-{seed}-{nbytes}.{ext}"
     path.write_bytes(data)
     return path

@@ -234,6 +234,22 @@ def test_sized_file_rejects_unknown_formats(tmp_path: Path) -> None:
         _corpus.sized_file(tmp_path, "exe", SIZED_BYTES, seed=1)
 
 
+def test_sized_file_rejects_a_size_the_format_cannot_reach(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="cannot be made 4096 bytes"):
+        _corpus.sized_file(tmp_path, "pptx", 4096, seed=3)
+    assert not list(tmp_path.glob("*.pptx"))
+
+
+@pytest.mark.parametrize("ext", _corpus.SIZED_FORMATS)
+def test_sized_file_at_the_minimum_is_near_the_size_or_refused(tmp_path: Path, ext: str) -> None:
+    try:
+        path = _corpus.sized_file(tmp_path, ext, 4096, seed=3)
+    except ValueError as exc:
+        assert "cannot be made 4096 bytes" in str(exc)
+        return
+    assert abs(path.stat().st_size - 4096) <= _corpus.sized_tolerance(4096)
+
+
 def test_expected_rows_reads_the_generator_configuration() -> None:
     assert _corpus.expected_rows("s", "orders") == 2000
     assert _corpus.expected_rows("m", "web_sessions") == 100_000

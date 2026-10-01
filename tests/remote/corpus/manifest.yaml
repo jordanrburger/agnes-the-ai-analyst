@@ -293,8 +293,8 @@ documents:
   lang: en
   title: 'Data dictionary: orders'
   kind: markdown
-  bytes: 9709
-  sha256: 43c9f607ed907781b398d550399a2f82ac5382c7d1594f41a8e23d12a3e900c6
+  bytes: 9833
+  sha256: 4c1020316c1b5332d61eae268d11673e30726fb4c5d5c2c4ea766bcce1621057
   planted:
   - token: KESTREL-3694
     text: 'Dictionary note KESTREL-3694: order_total is stored in EUR with two decimal places, including VAT.'
@@ -309,7 +309,7 @@ documents:
   - q: When does an order count as late?
     expect: 72 hours
     token: KESTREL-5405
-  words: 1502
+  words: 1515
 - path: documents/en/data-dictionary-web-sessions.md
   format: md
   lang: en
@@ -837,8 +837,8 @@ documents:
   lang: en
   title: 'Re: Northwind renewal options'
   kind: email
-  bytes: 5849
-  sha256: 9286e62efc05bd688bae7cfd37e9f679eef192b406792b34eb1f04d1796615c8
+  bytes: 5853
+  sha256: 0c55b1c5a8f5f693e66c4a04aa0fed9e92727e2c47bdea2a8b77fdfc814670da
   planted:
   - token: KESTREL-9411
     text: 'Thread note KESTREL-9411: Northwind asked for a three-year renewal with a 6 percent discount.'
@@ -1140,8 +1140,8 @@ documents:
   lang: en
   title: Support tickets, September 2026
   kind: records
-  bytes: 127851
-  sha256: 9b69b0f7d9d17bf737c5c7533cb91d38e5de13d9cc819f7346e464774d9efb22
+  bytes: 127849
+  sha256: a2e465f36aff214d1c59ef3695cafb9e1e810cc9f294e460e7c71e8a2f5b9878
   planted:
   - token: KESTREL-3179
     text: 'Ticket note KESTREL-3179: Tallgrass Mobility reported that the export button was hidden on narrow screens.'
@@ -1174,7 +1174,7 @@ documents:
   - sql: SELECT COUNT(*) FROM {table} WHERE priority = 'urgent'
     expect: '63'
   - sql: SELECT SUM(first_response_minutes) FROM {table}
-    expect: '36897'
+    expect: '36595'
 - path: documents/en/warehouse-floor-plan.webp
   format: webp
   lang: en

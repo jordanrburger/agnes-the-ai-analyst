@@ -86,7 +86,7 @@ def gen_data(tmp):
         out = tmp / size
         subprocess.run(
             [
-                str(REPO / ".venv/bin/python"),
+                sys.executable,
                 "scripts/generate_sample_data.py",
                 "--size",
                 size,
