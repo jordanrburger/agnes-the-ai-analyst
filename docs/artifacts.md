@@ -128,19 +128,28 @@ cookies both depend on there being no shared origin with the main app.
 
 The bundled `Caddyfile` serves it from its own site block, enabled by
 `AGNES_ARTIFACTS_HOST` in `.env` (the caddy service reads it; unset or empty,
-the block sits on an inert loopback address). That block gets its own
-ordinary Let's Encrypt certificate on first start — DNS must already resolve
-to the VM and `:80` must be reachable for the HTTP-01 challenge — proxies to
-the same app container, and deliberately sets none of the main site's
-framing or content headers: the app owns the reader host's header posture
-(`app/artifacts/headers.py`). **Setting only `artifacts.host` in
+the block sits on an inert loopback address). That block takes its
+certificate the same way the main site does, from `CADDY_TLS`: with
+`tls <email>` it gets its own ordinary Let's Encrypt certificate on first
+start (DNS must already resolve to the VM and `:80` must be reachable for the
+HTTP-01 challenge), with `tls internal` a Caddy-managed self-signed one, and
+with `CADDY_TLS` unset the certificate on disk under `/data/state/certs/`.
+Behind a corporate CA, `scripts/ops/agnes-tls-rotate.sh` adds
+`AGNES_ARTIFACTS_HOST` (and `DOMAIN_ALIAS`, when set) as extra subject
+alternative names in the CSR it generates, so one certificate covers every
+hostname; a certificate issued before the host was set must be re-issued. The
+block proxies to the same app container and deliberately sets none of the
+main site's framing or content headers: the app owns the reader host's header
+posture (`app/artifacts/headers.py`). **Setting only `artifacts.host` in
 `instance.yaml` is not enough on the bundled proxy** — Caddy does not read
 `instance.yaml`, so put the host in `.env` as `AGNES_ARTIFACTS_HOST` (it
 overrides the yaml value for the app too, so the two cannot disagree).
-A corporate-PKI deployment (certs on disk, no public ACME) or your own
-terminating proxy must cover the reader host with its own certificate
-instead. The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) has no
-reader-host block yet.
+The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) serves the reader host
+from its own block on the same plain-HTTP `:8080` listener, matched by host
+name and proxied to the api replicas; TLS for it is terminated by whatever
+sits in front of that listener, which must cover the reader host. Your own
+terminating proxy must likewise cover the reader host with its own
+certificate.
 
 ### 3. Bucket (any S3-compatible endpoint)
 

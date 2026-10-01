@@ -12,9 +12,9 @@ placeholder with an inert, non-public default, defaulted again by Compose's
 
 1. The default address is non-public and distinct from every other block's —
    a resolvable default would drive an ACME issuance on every deployment.
-2. No explicit `tls` directive — automatic HTTPS picks the issuer per name
-   (public ACME for a real host, internal for the inert default). Same reason
-   as the alias block (see its comments).
+2. The same `{$CADDY_TLS:...}` switch as the primary block — ACME or internal
+   when the instance selects it, the on-disk certificate otherwise, so a
+   corporate-PKI deployment needs no hand edit (docs/adr/0005).
 3. No framing / CSP / sniffing headers set by the proxy. The app sets the
    reader host's whole header posture itself (`app/artifacts/headers.py`), and
    Caddy's `header` SETS values — a copied `X-Frame-Options "DENY"` would break
@@ -76,14 +76,32 @@ def test_default_address_is_non_public_and_unique():
     )
 
 
-def test_no_explicit_tls_directive():
-    directives = _directives(_artifacts_block(_CADDYFILE.read_text()))
-    assert "CADDY_TLS" not in directives
-    assert not re.search(r"^\s*tls\b", directives, re.MULTILINE), (
-        "no `tls` directive — a pinned issuer loops on the inert default, and the "
-        "reader host needs an ordinary per-name certificate, not on-demand"
+def test_reader_host_follows_the_primary_tls_switch():
+    text = _CADDYFILE.read_text()
+    directives = _directives(_artifacts_block(text))
+    default_tls = "{$CADDY_TLS:tls /certs/fullchain.pem /certs/privkey.pem}"
+    assert default_tls in directives, (
+        "the reader host must take its certificate the way the primary block does: "
+        "ACME/internal when CADDY_TLS selects it, the on-disk certificate otherwise"
     )
+    primary = text[: text.index("\n}\n")]
+    assert default_tls in primary
     assert "on_demand" not in directives
+
+
+def test_reader_host_tls_is_the_same_value_the_primary_block_uses():
+    text = _CADDYFILE.read_text()
+    reader = re.search(r"^\s*(\{\$CADDY_TLS:[^}]*\})\s*$", _artifacts_block(text), re.MULTILINE)
+    primary = re.search(r"^\s*(\{\$CADDY_TLS:[^}]*\})\s*\{", text, re.MULTILINE)
+    assert reader and primary
+    assert reader.group(1) == primary.group(1)
+
+
+def test_rotator_adds_the_reader_host_to_the_csr_subject_alt_names():
+    script = (_ROOT / "scripts" / "ops" / "agnes-tls-rotate.sh").read_text()
+    assert "AGNES_ARTIFACTS_HOST" in script
+    assert "DOMAIN_ALIAS" in script
+    assert "DNS.${SAN_INDEX}" in script
 
 
 def test_proxy_does_not_set_the_apps_security_headers():
