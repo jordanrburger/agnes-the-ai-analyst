@@ -102,6 +102,72 @@ def test_non_admin_owner_share_queues_a_pending_request_no_grant_yet(tmp_path, m
     assert rows[0]["status"] == "pending"
 
 
+def test_non_admin_owner_share_with_everyone_queues_a_pending_request(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"])
+
+    r = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["group_ids"] == []
+    assert body["pending_group_ids"] == ["everyone"]
+    assert body["visibility"] == "private"
+
+    got = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"]))
+    assert got.json()["pending_group_ids"] == ["everyone"]
+
+    again = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert again.status_code == 202
+    listed = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token))
+    assert listed.json()["total"] == 1
+
+
+def test_admin_approving_an_everyone_request_writes_an_everyone_scoped_grant(tmp_path, monkeypatch, pg_engine):
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"])
+    client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
+        "id"
+    ]
+
+    r = client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "approve"},
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == 200, r.text
+
+    grants = [
+        g
+        for g in resource_grants_repo().list_all(resource_type="agent")
+        if g["resource_id"] == agent_id and g["group_id"] == carrier_group_id()
+    ]
+    assert len(grants) == 1
+    assert grants[0]["scope"] == EVERYONE
+
+    got = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"]))
+    assert got.json()["group_ids"] == ["everyone"]
+    assert got.json()["visibility"] == "workspace"
+    assert got.json()["pending_group_ids"] == []
+
+
 def test_double_submitted_put_does_not_duplicate_the_pending_request(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
