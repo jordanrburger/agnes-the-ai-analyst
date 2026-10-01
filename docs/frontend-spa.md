@@ -62,9 +62,10 @@ PR rather than letting it land ungated.
    `<input>`, `<button>`, `<table>` or `<textarea>` and any `.css` import in
    `web/src/routes/` and `web/src/features/`, and
    `web/src/design-system-baseline.test.ts` refuses a `stylesheets` entry the
-   baseline does not already hold. The baseline lists only the pages that
-   predate the guard and only shrinks; when you migrate one, drop its entries
-   and lower the counts in the test. A look the DS and the patterns cannot
+   baseline does not already hold and a native element beyond the count the
+   baseline records for its file. The baseline lists only the pages that
+   predate the guard and only shrinks; when you migrate one, lower or drop its
+   entries and the totals in the test. A look the DS and the patterns cannot
    produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
    reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`

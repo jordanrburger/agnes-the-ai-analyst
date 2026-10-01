@@ -28,11 +28,15 @@ const nativeElements = Object.entries(designSystemInstead).map(([tag, replacemen
   message: `Use ${replacement} from @keboola/design (in web/src/features) or a web/src/patterns archetype instead of a native <${tag}> (.claude/rules/frontend-patterns.md).`,
 }))
 
-const pageCss = {
-  selector: 'ImportDeclaration[source.value=/\\.css$/]',
-  message:
-    'Pages are styled by @keboola/design components and web/src/patterns; page CSS belongs in a pattern (.claude/rules/frontend-patterns.md).',
-}
+const pageCssMessage =
+  'Pages are styled by @keboola/design components and web/src/patterns; page CSS belongs in a pattern (.claude/rules/frontend-patterns.md).'
+
+const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
+  selector: `${node}[source.value=/\\.css($|\\?)/]`,
+  message: pageCssMessage,
+}))
+
+const nativeElementFiles = Object.keys(baseline.native_elements)
 
 export default defineConfig([
   { ignores: ['node_modules/', 'gates/output/', 'src/routeTree.gen.ts', 'src/api/schema.d.ts'] },
@@ -71,11 +75,11 @@ export default defineConfig([
   },
   {
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
-    ignores: ['**/*.test.{ts,tsx}', ...baseline.native_elements],
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...nativeElements, pageCss] },
+    ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss] },
   },
   {
-    files: baseline.native_elements,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, pageCss] },
+    files: nativeElementFiles,
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
   },
 ])
