@@ -111,18 +111,26 @@ function StoreModerationRoute() {
           'Verification requests, submission review, and marketplace curation in one place.',
       }}
       intro={
-        <>
-          <SectionCard id="store-submission-queue" title="Submission review queue">
+        <div className="tw:mb-6 tw:grid tw:gap-4 tw:md:grid-cols-2">
+          <SectionCard
+            id="store-submission-queue"
+            title="Submission review queue"
+            actions={
+              <a href="/admin/store/submissions?status=blocked_inline,blocked_llm,review_error">
+                Open the review queue →
+              </a>
+            }
+          >
             <p>{submissionsCount}</p>
-            <a href="/admin/store/submissions?status=blocked_inline,blocked_llm,review_error">
-              Open the review queue →
-            </a>
           </SectionCard>
-          <SectionCard id="store-curated-marketplaces" title="Curated marketplaces">
+          <SectionCard
+            id="store-curated-marketplaces"
+            title="Curated marketplaces"
+            actions={<a href="/admin/marketplaces">Open curated marketplaces →</a>}
+          >
             <p>Register marketplace repos, sync them, and mark plugins system / disabled.</p>
-            <a href="/admin/marketplaces">Open curated marketplaces →</a>
           </SectionCard>
-        </>
+        </div>
       }
       sections={
         <>
@@ -132,7 +140,7 @@ function StoreModerationRoute() {
             empty={
               shareRequestsUnavailable ? (
                 <StateView
-                  state="blocked"
+                  state="empty"
                   message="The agent-sharing approval queue requires a Postgres app-state backend. Not available on this instance."
                 />
               ) : undefined
@@ -164,7 +172,7 @@ function StoreModerationRoute() {
             empty={
               verificationDisabled ? (
                 <StateView
-                  state="blocked"
+                  state="empty"
                   message={
                     <>
                       Verification is not enabled on this instance. Turn it on with{' '}
