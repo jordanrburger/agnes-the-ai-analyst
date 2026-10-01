@@ -732,7 +732,7 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     Independent of the reader-menu opt-out: the menu is a UI choice, while
     an assistant handed the link has no other way to learn what it holds.
     """
-    return pages.ai_head_snippet(str(ctx.artifact["share_id"]), number).encode("utf-8")
+    return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
 
 
 def _document_response(
@@ -1346,23 +1346,6 @@ def static_font_asset(path: str) -> Response:
     return response
 
 
-_DEFAULT_FAVICON = "img/agnes-orb.png"
-
-
-def _favicon_file(href: str) -> Path | None:
-    relative = href.split("?", 1)[0]
-    if not relative.startswith("/static/"):
-        return None
-    try:
-        root = _STATIC_ROOT.resolve(strict=True)
-        resolved = (root / unquote(relative[len("/static/") :])).resolve(strict=True)
-    except OSError:
-        return None
-    if root not in resolved.parents or not resolved.is_file():
-        return None
-    return resolved
-
-
 @router.get("/favicon.ico", dependencies=[Depends(_require_host_scope)])
 def favicon() -> Response:
     from app.instance_config import get_instance_favicon
@@ -1370,7 +1353,7 @@ def favicon() -> Response:
     href = get_instance_favicon()
     if href.startswith(("https://", "http://")):
         return RedirectResponse(href, status_code=302)
-    path = _favicon_file(href) or (_STATIC_ROOT / _DEFAULT_FAVICON)
+    path = pages.favicon_file(href) or (_STATIC_ROOT / pages.DEFAULT_FAVICON)
     if not path.is_file():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
