@@ -2556,9 +2556,9 @@ studio:
 # Self-contained HTML/Markdown documents published at a stable link on a
 # DEDICATED host (`artifacts.host`), with versions, comments (Reader /
 # Commenter / Editor roles), passwords and design systems. Blobs live in
-# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# an S3-compatible bucket (or on local disk for a single host);
 # metadata in Postgres (PG-only feature). Both `host` and
-# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# `object_store.bucket` (on the `s3` backend) are REQUIRED when `enabled: true` — the server
 # refuses to start otherwise. Full reference: docs/artifacts.md.
 #
 # artifacts:
@@ -2568,7 +2568,7 @@ studio:
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
-#   download_mode: redirect           # redirect or stream: ?download=1 on /raw is a presigned store URL or served through Agnes (also /admin/server-config)
+#   download_mode: redirect           # redirect or stream (use stream for an internal store): ?download=1 on /raw is a presigned store URL or served through Agnes (also /admin/server-config)
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
@@ -2632,10 +2632,16 @@ studio:
 #     # Read per call (no restart). endpoint_url and region are also editable
 #     # in /admin/server-config; moving bucket or prefix is a migration. The
 #     # key pair is a vault secret: `agnes admin artifacts store-credentials set`.
+#     backend: s3                     # s3 (default) | local | gcs; moving it is a migration
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
-#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
-#     region: auto
+#     endpoint_url: https://s3.example.internal   # your S3-compatible store; unset for AWS S3
+#     region: us-east-1
+#     # One host, no credentials, downloads always stream (docs/on-prem-deployment.md -> Artifacts):
+#     # backend: local
+#     # root: /data/artifacts-store     # default ${DATA_DIR}/artifacts-store
+#     # Google Cloud only, keyless: backend: gcs  (or backend: s3 with
+#     # endpoint_url: https://storage.googleapis.com and region: auto)
 #     # Legacy, used only while the vault holds no key pair: the NAMES of the
 #     # environment variables holding the keys.
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY

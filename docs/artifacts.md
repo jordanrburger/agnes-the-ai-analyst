@@ -28,7 +28,7 @@ authoring an artifact.
 Metadata (`artifacts`, `artifact_versions`, comments, grants,
 counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
-on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The api role holds no
+on a DuckDB app-state backend. Blobs live in an S3-compatible bucket (or, on a single host, on local disk). The api role holds no
 artifact state on disk, so it scales horizontally.
 
 Two hosts, one process: the main origin serves the REST API, the
@@ -39,7 +39,32 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 ## Enabling
 
-### 1. Terraform (infrastructure)
+Two paths lead to the same running feature. On Google Cloud the Terraform
+module provisions the store and writes the settings. Anywhere else (your own
+host, another cloud, on-prem) you choose a store and set a few keys yourself.
+Steps 2 to 4 below apply to both.
+
+### Any deployment (S3, local disk)
+
+The application needs no Google Cloud service. Set
+`artifacts.object_store.backend` to:
+
+- `local`: blobs are files under `artifacts.object_store.root` (default
+  `${DATA_DIR}/artifacts-store`). One host only, every api and worker
+  container mounts the same volume, no credentials, downloads always stream.
+  Back it up with the data disk and Postgres.
+- `s3` (the default): any S3-compatible store (SeaweedFS, AWS S3, Ceph, ...)
+  with `bucket`, `endpoint_url` and `region`, and a key pair in the vault
+  (`agnes admin artifacts store-credentials set`, see step 3).
+- `gcs`: Google Cloud only, keyless; for GCP instances.
+
+With a store that readers' browsers cannot reach, set
+`artifacts.download_mode: stream`. A complete walk-through, with a pinned
+SeaweedFS compose overlay, reader-host TLS from a corporate CA, verification
+and backups, is in the on-prem runbook:
+[Artifacts](on-prem-deployment.md#artifacts).
+
+### Terraform on GCP
 
 `infra/modules/customer-instance` provisions, gated by
 `artifacts_enabled = true`:
@@ -125,7 +150,7 @@ enable creates a new one with a new random suffix. A running VM keeps its
 so also remove them by hand and restart the stack, or replace the VM with
 `terraform apply -replace`.
 
-### 2. DNS and TLS
+### 2. DNS and TLS (all deployments)
 
 Point the reader host (e.g. `hub.agnes.example.com`) at the instance —
 either its own A/CNAME record, or a subdomain already covered by an existing
@@ -160,7 +185,7 @@ sits in front of that listener, which must cover the reader host. Your own
 terminating proxy must likewise cover the reader host with its own
 certificate.
 
-### 3. Bucket (any S3-compatible endpoint)
+### 3. Bucket (S3-compatible endpoint)
 
 Where the blobs go is four `instance.yaml` keys. GCS works through its
 S3-interop endpoint:
@@ -215,7 +240,7 @@ and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
-### 4. Enable the switch
+### 4. Enable the switch (all deployments)
 
 ```yaml
 artifacts:
@@ -227,10 +252,11 @@ artifacts:
 
 ### Startup guard
 
-`enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
+`enabled: true` with an empty `host`, no `object_store.bucket` (on the `s3` backend), `boto3` not
 installed, or a DuckDB app-state backend refuses to boot with
 `artifacts_misconfigured`, naming the missing piece — there is no
-same-origin or local-disk fallback by design. See `app/startup_guards.py::
+same-origin or silent local-disk fallback: local disk is an explicit
+`backend: local` choice. See `app/startup_guards.py::
 validate_artifacts`.
 
 ### Store probe
