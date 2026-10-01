@@ -10898,6 +10898,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/database",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/database", response_class=HTMLResponse)
 async def admin_database_page(
     request: Request,

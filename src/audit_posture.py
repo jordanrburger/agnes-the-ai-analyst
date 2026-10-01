@@ -1881,6 +1881,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
+    "GET /_legacy/admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
     # The SharePoint extraction fleet dashboard shell (2026-09-02) — the
     # table itself is fetched client-side from the already-exempt

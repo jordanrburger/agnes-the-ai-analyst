@@ -1,0 +1,68 @@
+.apd-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.apd-fact__k {
+  color: var(--ds-text-muted);
+  flex: 0 0 auto;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  font-weight: 500;
+}
+.apd-fact__v {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  text-align: right;
+  min-width: 0;
+}
+.db-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.db-no-actions {
+  color: var(--ds-text-muted);
+  font-style: italic;
+  font-size: 13px;
+  margin: 0;
+}
+.db-job-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.db-job-panel__step {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+}
+#db-rules h3 {
+  text-transform: uppercase;
+  font-size: 13px;
+  letter-spacing: 0.4px;
+}
+.db-rules-list {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+}
+.db-rules-list code {
+  background: var(--ds-surface-sunken, rgba(0, 0, 0, 0.06));
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.db-migrate-url-field {
+  margin-top: 10px;
+}
+.db-migrate-url-field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+  margin-bottom: 4px;
+}
