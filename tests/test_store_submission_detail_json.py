@@ -1,8 +1,3 @@
-"""``GET /api/admin/store/submissions/{id}/detail`` — the typed read model
-the React rebuild of the submission-detail page consumes, and the
-``response_model``s newly added to the existing untyped submission-admin
-routes (no wire-shape change)."""
-
 from __future__ import annotations
 
 import pytest
@@ -73,11 +68,10 @@ class TestDetailEndpointShape:
         assert isinstance(body["guardrails_llm_ready"], bool)
 
     def test_no_entity_scopes_delete_to_record(self, web_client):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories import store_submissions_repo
 
         user_id, _ = _create_user(web_client, "legacy@x.com")
-        conn = get_system_db()
-        sid = StoreSubmissionsRepository(conn).create(
+        sid = store_submissions_repo().create(
             submitter_id=user_id,
             submitter_email="legacy@x.com",
             type="skill",
@@ -86,7 +80,6 @@ class TestDetailEndpointShape:
             status="blocked_inline",
             entity_id=None,
         )
-        conn.close()
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(f"/api/admin/store/submissions/{sid}/detail", cookies=admin_cookies)
