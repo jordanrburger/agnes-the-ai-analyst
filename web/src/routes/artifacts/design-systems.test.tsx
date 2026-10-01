@@ -91,11 +91,12 @@ function mount({
     routes: [{ path: PILOT, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 describe('DesignSystemsRoute', () => {
@@ -165,7 +166,7 @@ describe('DesignSystemsRoute', () => {
   })
 
   it('hides the import action when the starter bundles are not shipped', async () => {
-    mount({
+    const { queryClient } = mount({
       overrides: {
         'GET /api/admin/design-systems/examples': () =>
           json({ detail: 'starter design systems are not available' }, 503),
@@ -173,8 +174,9 @@ describe('DesignSystemsRoute', () => {
     })
     await screen.findByText('Acme brand')
     await waitFor(() =>
-      expect(calls.some((c) => c.path === '/api/admin/design-systems/examples')).toBe(true),
+      expect(queryClient.getQueryState(['design-systems', 'examples'])?.status).toBe('error'),
     )
+    expect(screen.queryByText(/could not check which starter systems/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Import the starter design systems' })).toBeNull()
   })
 
