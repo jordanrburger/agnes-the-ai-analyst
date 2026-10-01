@@ -124,11 +124,6 @@
   text-decoration: underline;
 }
 
-/* DetailPage — the two-column layout `.apd-cols` gives admin_package_detail
-   today, generalized so any DetailPage consumer can use it; same breakpoint,
-   `--ds-*` tokens only. Section CARD styling itself is `section_card.css`'s
-   existing `.dsec` family (loaded per-route via its own stylesheet link),
-   not duplicated here. */
 .detail-page__cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -142,21 +137,35 @@
   }
 }
 
-.dsec-actions {
+.detail-page__main,
+.detail-page__aside {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pattern-section__heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.pattern-section__meta {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ds-text-secondary);
+}
+
+.pattern-section__actions {
   flex-shrink: 0;
 }
 
-/* `section_card.css` sets only the size of `.dsec-head h3` and leaves the
-   weight to the UA default; `@keboola/design`'s base layer sets every `h3`
-   to 500, which wins over that default and thinned every section title.
-   Pinned to what the Jinja twin's section heading renders: its
-   `.apg-sechead__title` h2 sits in a `.ds-card`, so style-custom.css's
-   `.ds-card h2` (--text-md / 600 / 1.3) outranks admin_page.css's 15px and
-   it computes to 16px / 600 / 20.8px. */
-.dsec-head h3 {
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.3;
+.pattern-section[data-tone='danger'] {
+  border-color: var(--ds-accent-danger-line);
+}
+
+.pattern-section[data-tone='danger'] h3 {
+  color: var(--ds-accent-danger-ink);
 }
 
 .detail-page__section-footer {
@@ -313,21 +322,9 @@
   gap: 16px;
 }
 
-.form-page .dsec {
-  margin: 0;
-}
-
 .form-page__actions {
   display: flex;
   justify-content: flex-end;
-}
-
-.form-page__danger {
-  border-color: var(--ds-accent-danger-line);
-}
-
-.form-page__danger .dsec-head h3 {
-  color: var(--ds-accent-danger-ink);
 }
 
 .form-page__danger-row {
@@ -378,4 +375,11 @@
 
 .pattern-facts__value[data-tone='warn'] {
   color: var(--ds-accent-warn-ink);
+}
+
+.pattern-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
