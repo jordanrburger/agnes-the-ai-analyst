@@ -14,24 +14,29 @@ Section 9.2 of the design spec.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import can_access, is_user_admin
+from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.stack_resolver import StackResolver
+from src.rbac import get_accessible_ids
 from src.repositories import (
     data_packages_repo,
     knowledge_repo,
     memory_domains_repo,
+    sync_state_repo,
+    table_registry_repo,
     usage_repo,
     user_stack_subscriptions_repo,
 )
+from src.sync_state_key import sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +150,30 @@ def package_detail_payload(pkg_id: str) -> dict | None:
     }
 
 
+def require_readable_package(user: dict, pkg: dict, conn) -> None:
+    from app.services.stack_resolver import HIDDEN_STATUSES
+
+    unrestricted = is_unrestricted_admin(user, conn)
+    if (pkg.get("status") or "prod") in HIDDEN_STATUSES and not unrestricted:
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    if unrestricted:
+        return
+    granted = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
+    if granted is None:
+        granted = _allowed_ids_for_user(user["id"], ResourceType.DATA_PACKAGE.value, conn)
+    if pkg["id"] not in granted:
+        raise HTTPException(status_code=403, detail=f"not_shared:data package:{pkg['name']}")
+
+
+def package_stack_state(user: dict, pkg_id: str, conn) -> tuple[bool, bool, bool]:
+    from app.services.stack_resolver import StackResolver
+
+    resolver = StackResolver(conn)
+    effective_required = resolver.is_required(user["id"], ResourceType.DATA_PACKAGE, pkg_id)
+    entry = next((e for e in resolver.stack(user["id"], ResourceType.DATA_PACKAGE) if e.id == pkg_id), None)
+    return effective_required, entry is not None, bool(entry and entry.materialized)
+
+
 @router.get("/api/data-packages/{slug}")
 async def view_data_package(
     slug: str,
@@ -157,12 +186,129 @@ async def view_data_package(
     pkg = repo.get_by_slug(slug)
     if not pkg:
         raise HTTPException(status_code=404, detail="data_package_not_found")
-    _require_access(user, ResourceType.DATA_PACKAGE, pkg["id"], conn)
+    require_readable_package(user, pkg, conn)
     _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
     payload = package_detail_payload(pkg["id"])
     if payload is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     return payload
+
+
+class DataPackageDetailTable(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    query_mode: str = "local"
+    source_type: str | None = None
+    last_sync: str | None = None
+    size_bytes: int = 0
+    grain: str | None = None
+    platforms: list[str] = []
+    partition_col: str | None = None
+    history: str | None = None
+    gotchas: list[dict] = []
+    sample_questions: list[str] = []
+
+
+class DataPackageDetail(BaseModel):
+    id: str
+    slug: str
+    name: str
+    description: str | None = None
+    long_description: str | None = None
+    when_to_use: list[str] = []
+    when_not_to_use: list[str] = []
+    publisher_kind: str | None = None
+    category: str | None = None
+    tags: list[str] = []
+    owner_name: str | None = None
+    owner_team: str | None = None
+    example_questions: list[str] = []
+    tables: list[DataPackageDetailTable]
+    effective_requirement: str
+    in_stack: bool
+    materialized: bool
+    total_size_bytes: int
+    badges: list[str]
+
+
+def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
+    effective_required, in_stack, materialized = package_stack_state(user, pkg["id"], conn)
+
+    pkg_repo = data_packages_repo()
+    table_rows = pkg_repo.list_tables(pkg["id"])
+    table_repo = table_registry_repo()
+    sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
+    tables = []
+    for tr in table_rows:
+        full = table_repo.get(tr["id"]) or {}
+        st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
+        size = st.get("file_size_bytes") or 0
+        last_sync = st.get("last_sync")
+        tables.append(
+            {
+                "id": tr["id"],
+                "name": tr["name"],
+                "description": full.get("description"),
+                "query_mode": full.get("query_mode") or "local",
+                "source_type": full.get("source_type"),
+                "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
+                "size_bytes": size,
+                "grain": full.get("grain"),
+                "platforms": full.get("platforms") or [],
+                "partition_col": full.get("partition_col"),
+                "history": full.get("history"),
+                "gotchas": full.get("gotchas") or [],
+                "sample_questions": full.get("sample_questions") or [],
+            }
+        )
+
+    badges: list[str] = []
+    created_at = pkg.get("created_at")
+    if isinstance(created_at, datetime):
+        ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - ts) < timedelta(days=30):
+            badges.append("new")
+
+    total_size = sum(t["size_bytes"] for t in tables)
+    return {
+        "id": pkg["id"],
+        "slug": pkg["slug"],
+        "name": pkg["name"],
+        "description": pkg.get("description"),
+        "long_description": pkg.get("long_description"),
+        "when_to_use": pkg.get("when_to_use") or [],
+        "when_not_to_use": pkg.get("when_not_to_use") or [],
+        "publisher_kind": pkg.get("publisher_kind"),
+        "category": pkg.get("category"),
+        "tags": pkg.get("tags") or [],
+        "owner_name": pkg.get("owner_name"),
+        "owner_team": pkg.get("owner_team"),
+        "example_questions": pkg.get("example_questions") or [],
+        "tables": tables,
+        "effective_requirement": "required" if effective_required else "available",
+        "in_stack": in_stack,
+        "materialized": materialized,
+        "total_size_bytes": total_size,
+        "badges": badges,
+    }
+
+
+@router.get("/api/data-packages/{slug}/detail", response_model=DataPackageDetail)
+def view_data_package_detail(
+    slug: str,
+    source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Return one data package's detail: its tables, requirement, stack membership and badges."""
+    repo = data_packages_repo()
+    pkg = repo.get_by_slug(slug)
+    if not pkg:
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    require_readable_package(user, pkg, conn)
+    _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
+    return _package_detail(pkg, user, conn)
 
 
 # ---------------------------------------------------------------------------

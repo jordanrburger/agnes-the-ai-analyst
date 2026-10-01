@@ -53,6 +53,11 @@ DEFAULT_RUN_BUDGET_USD_CEILING = 50.0
 #: claim (every engine call carries it) stays small.
 MAX_EGRESS_HOSTS = 50
 
+ENGINE_MAX_TURNS = 1000
+ENGINE_MAX_TOOL_TIMEOUT_MS = 7_200_000
+ENGINE_MAX_TURN_BUDGET_USD = 1000.0
+ENGINE_MAX_HOST_LENGTH = 253
+
 #: One hostname, lowercase, optionally with a leading ``*.`` wildcard label,
 #: or a bare ``*``. No scheme, port, path or character classes — the engine's
 #: ``allowOut`` takes hostnames, and a ``[...]`` class would let a profile
@@ -170,7 +175,9 @@ def _engine_acceptable_host(host: str) -> bool:
     letter, so no bare ``*``, no ``*.com``, no single label like
     ``localhost``, and no IP literal (link-local metadata and RFC 1918
     included)."""
-    name = host[2:] if host.startswith("*.") else host
+    if len(host) > ENGINE_MAX_HOST_LENGTH:
+        return False
+    name = host.removeprefix("*.")
     labels = name.split(".")
     if len(labels) < 2 or not any(c.isalpha() for c in labels[-1]):
         return False
@@ -413,13 +420,13 @@ def engine_claim(profile: dict[str, Any] | None) -> dict[str, Any] | None:
     """
     if not profile:
         return None
-    claim: dict[str, Any] = {"allow_out": list(profile.get("egress_allow") or [])}
+    claim: dict[str, Any] = {"allow_out": list(profile.get("egress_allow") or [])[:MAX_EGRESS_HOSTS]}
     if profile.get("sandbox_template"):
         claim["template"] = profile["sandbox_template"]
     if profile.get("max_turns"):
-        claim["max_turns"] = int(profile["max_turns"])
+        claim["max_turns"] = min(int(profile["max_turns"]), ENGINE_MAX_TURNS)
     if profile.get("tool_timeout_s"):
-        claim["tool_timeout_ms"] = int(profile["tool_timeout_s"]) * 1000
+        claim["tool_timeout_ms"] = min(int(profile["tool_timeout_s"]) * 1000, ENGINE_MAX_TOOL_TIMEOUT_MS)
     if profile.get("run_budget_usd") is not None:
-        claim["turn_budget_usd"] = float(profile["run_budget_usd"])
+        claim["turn_budget_usd"] = min(float(profile["run_budget_usd"]), ENGINE_MAX_TURN_BUDGET_USD)
     return claim

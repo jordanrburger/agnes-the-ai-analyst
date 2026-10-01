@@ -145,6 +145,7 @@ def test_the_sweep_s_runs_record_nobody(pg_env):
 
     _seed(pg_env)
     repo = agent_schedules_repo()
+    repo.update("sch_run", schedule="every 1h")
     row = repo.get("sch_run")
     assert repo.claim_for_run("sch_run", row["last_run_at"], datetime.now(UTC) - timedelta(days=3))
     r = pg_env["client"].post("/api/v1/agents/run-due", headers={"Authorization": f"Bearer {pg_env['admin_token']}"})
