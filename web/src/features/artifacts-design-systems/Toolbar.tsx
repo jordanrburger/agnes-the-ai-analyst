@@ -32,7 +32,7 @@ export function StarterSystemsCallout({
   busy,
   onImport,
 }: {
-  count: number
+  count: number | null
   busy: boolean
   onImport: () => void
 }) {
@@ -40,11 +40,18 @@ export function StarterSystemsCallout({
     <div className="dsg-starter">
       <div className="dsg-starter__copy">
         <h2>Starter design systems</h2>
-        <p>
-          Agnes ships {count} ready-made system{count !== 1 ? 's' : ''} you don't have yet —
-          executive report, technical documentation, academic paper and more. Installing them leaves
-          anything you already created untouched.
-        </p>
+        {count === null ? (
+          <p role="alert">
+            Agnes could not check which starter systems you already have. Importing them leaves
+            anything you already created untouched.
+          </p>
+        ) : (
+          <p>
+            Agnes ships {count} ready-made system{count !== 1 ? 's' : ''} you don't have yet —
+            executive report, technical documentation, academic paper and more. Installing them
+            leaves anything you already created untouched.
+          </p>
+        )}
       </div>
       <Button type="button" variant="primary" disabled={busy} onClick={onImport}>
         Import the starter design systems

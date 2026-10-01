@@ -151,6 +151,59 @@ describe('DesignSystemsRoute', () => {
     await screen.findByText('Imported 1 starter design system(s)')
   })
 
+  it('keeps the import action when the examples list fails to load', async () => {
+    mount({
+      overrides: {
+        'GET /api/admin/design-systems/examples': () => json({ detail: 'boom' }, 500),
+        'POST /api/admin/design-systems/import-examples': () =>
+          json({ imported: ['exec-report'], skipped: [] }),
+      },
+    })
+    await screen.findByText(/could not check which starter systems/)
+    await userEvent.click(screen.getByRole('button', { name: 'Import the starter design systems' }))
+    await screen.findByText('Imported 1 starter design system(s)')
+  })
+
+  it('trims the name before creating', async () => {
+    mount({
+      overrides: {
+        'POST /api/design-systems': () =>
+          json({ id: 'ds3', slug: 'new-one', name: 'New one', description: null }, 201),
+      },
+    })
+    await screen.findByText('Acme brand')
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    await userEvent.type(screen.getByLabelText('Slug'), 'new-one')
+    await userEvent.type(screen.getByLabelText('Name'), '  New one  ')
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await screen.findByText('Design system created')
+    const post = calls.find((c) => c.method === 'POST' && c.path === '/api/design-systems')
+    expect(post?.body).toEqual({ slug: 'new-one', name: 'New one', description: null })
+  })
+
+  it('does not close a reopened draft when an earlier create resolves', async () => {
+    let resolveCreate: (r: Response) => void = () => {}
+    mount({
+      overrides: {
+        'POST /api/design-systems': () =>
+          new Promise<Response>((resolve) => {
+            resolveCreate = resolve
+          }),
+      },
+    })
+    await screen.findByText('Acme brand')
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    await userEvent.type(screen.getByLabelText('Slug'), 'team-brand')
+    await userEvent.type(screen.getByLabelText('Name'), 'Team brand')
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    await userEvent.type(await screen.findByLabelText('Slug'), 'new-brand')
+    resolveCreate(json({ id: 'ds3', slug: 'team-brand', name: 'Team brand' }, 201))
+    await screen.findByText('Design system created')
+    expect(screen.getByLabelText('Slug')).toHaveValue('new-brand')
+  })
+
   it('creates a design system from the New design system panel', async () => {
     mount({
       overrides: {

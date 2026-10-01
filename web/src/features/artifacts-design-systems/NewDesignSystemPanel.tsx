@@ -59,7 +59,9 @@ export function NewDesignSystemPanel({
             type="button"
             variant="primary"
             disabled={!canSubmit}
-            onClick={() => onSubmit({ slug, name, description: description.trim() || null })}
+            onClick={() =>
+              onSubmit({ slug, name: name.trim(), description: description.trim() || null })
+            }
           >
             Create
           </Button>

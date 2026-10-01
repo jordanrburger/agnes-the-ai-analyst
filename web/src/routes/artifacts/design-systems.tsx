@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { IndexPage } from '../../patterns'
@@ -36,6 +36,7 @@ function DesignSystemsRoute() {
   const { toasts, toast } = useToasts()
   const [panelOpen, setPanelOpen] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const panelSession = useRef(0)
   const isAdmin = bootstrap.user.is_admin
 
   const list = useQuery({ queryKey: LIST_QUERY_KEY, queryFn: client.list })
@@ -49,18 +50,29 @@ function DesignSystemsRoute() {
   const hostConfigured = list.data?.reader_host_configured ?? false
   const have = new Set(rows.map((r) => r.slug))
   const missingExamples = (examples.data ?? []).filter((e) => !have.has(e.slug))
+  const showStarterCallout = isAdmin && (examples.isError || missingExamples.length > 0)
 
   const invalidateList = () => queryClient.invalidateQueries({ queryKey: LIST_QUERY_KEY })
 
+  const openPanel = () => {
+    panelSession.current += 1
+    setPanelOpen(true)
+  }
+
   const create = useMutation({
-    mutationFn: (values: NewDesignSystemValues) => client.create(values),
-    onSuccess: () => {
-      setPanelOpen(false)
-      setCreateError(null)
+    mutationFn: ({ values }: { values: NewDesignSystemValues; session: number }) =>
+      client.create(values),
+    onSuccess: (_data, { session }) => {
+      if (session === panelSession.current) {
+        setPanelOpen(false)
+        setCreateError(null)
+      }
       toast('Design system created', 'success')
       return invalidateList()
     },
-    onError: (e: ApiError) => setCreateError(errorMessage(e)),
+    onError: (e: ApiError, { session }) => {
+      if (session === panelSession.current) setCreateError(errorMessage(e))
+    },
   })
 
   const importExamples = useMutation({
@@ -79,11 +91,11 @@ function DesignSystemsRoute() {
         title: 'Design systems',
         subtitle: 'Versioned token and component bundles an Artifact can render against.',
       }}
-      tabs={<DesignSystemsToolbar count={rows.length} onNew={() => setPanelOpen(true)} />}
+      tabs={<DesignSystemsToolbar count={rows.length} onNew={openPanel} />}
       notice={
-        isAdmin && missingExamples.length > 0 ? (
+        showStarterCallout ? (
           <StarterSystemsCallout
-            count={missingExamples.length}
+            count={examples.isError ? null : missingExamples.length}
             busy={importExamples.isPending}
             onImport={() => importExamples.mutate()}
           />
@@ -122,12 +134,13 @@ function DesignSystemsRoute() {
       <NewDesignSystemPanel
         open={panelOpen}
         onOpenChange={(next) => {
+          if (next) panelSession.current += 1
           setPanelOpen(next)
           if (!next) setCreateError(null)
         }}
         busy={create.isPending}
         error={createError}
-        onSubmit={(values) => create.mutate(values)}
+        onSubmit={(values) => create.mutate({ values, session: panelSession.current })}
       />
       <ToastStack toasts={toasts} />
     </IndexPage>
