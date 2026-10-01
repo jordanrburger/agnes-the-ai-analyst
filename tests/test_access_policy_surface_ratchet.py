@@ -347,6 +347,7 @@ EXEMPT: frozenset[str] = frozenset(
         # and no caller of it forwards min/max/sample_values/top_values,
         # because it never returns them.
         "app/api/chat_citation.py::_table",
+        "app/api/catalog.py::get_catalog_table_detail",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
         # authored), never a registered table's rows or columns. Its

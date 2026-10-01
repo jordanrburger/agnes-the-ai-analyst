@@ -412,6 +412,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # deliberately no separate MCP tool; removing one webhook is `_EXEMPT`
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
+    "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
+    "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
     # "Send test" from the detail page: an agent wiring up a receiver wants
     # to verify it just as much as a person clicking the button does.
@@ -435,6 +438,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
+    "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
+    "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
+        "artifact decision suggest",
+        "artifact_decision_suggest",
+    ),
     # One comment model (2026-09-23): GET is the thread (`artifact_comment_get`),
     # PATCH sets its status (`artifact comment-status` / `artifact_comment_status`),
     # DELETE removes it (`artifact_comment_delete`) — one row per path.
@@ -1127,6 +1136,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/design-systems/examples": (
+        "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
+        "which is idempotent and reports already-installed slugs under skipped"
+    ),
+    "/api/artifacts/{artifact_id}/context": (
+        "graph view model for the detail page; the same authorized relations are returned by "
+        "`artifact_links` / `agnes artifact connections`"
+    ),
     # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
     # visibility into another of the caller's own chats. This is a picker
     # action bound to the composer's own upload widget — there is no
@@ -1154,6 +1171,10 @@ _EXEMPT: dict[str, str] = {
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
+    ),
+    "/api/artifacts/{artifact_id}/comments/mentionable": (
+        "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
+        "callers pass the person's email in `mentions` and the server resolves it"
     ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
@@ -1692,6 +1713,18 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
+    "/api/admin/store/verification-requests": (
+        "admin-only read model for the /admin/store moderation hub web "
+        "page's 'Verification requests' queue — the grandfathered GET "
+        "/api/store/entities' verification facet only distinguishes "
+        "verified/unverified (a union of none/requested/changes_requested) "
+        "for the public browse grid, so it cannot select 'requested' alone. "
+        "Reviewing one request opens the entity's own detail page "
+        "(/marketplace/flea/{id}), whose store verbs already have CLI/MCP "
+        "coverage; the queue listing itself is a web-only moderation view, "
+        "mirroring its grandfathered sibling /api/admin/store/submissions "
+        "(predates this ratchet)."
+    ),
     "/api/me/elevation": (
         "admin elevation consent gate — sets the browser-session cookie the "
         "elevation middleware reads; structurally a web-browser surface (the "
@@ -2920,15 +2953,15 @@ _EXEMPT: dict[str, str] = {
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
     "/api/chat/sessions/{chat_id}/open-in-full-chat": (
-        "UI-only helper of the companion page (`/artifacts/{ref}/ask`): copies an "
-        "`artifact-companion` conversation into a new full-policy chat session and "
-        "answers the `/chat` URL the page navigates to. A companion exists only on the "
-        "interactive web surface (B4), so a CLI or MCP caller never holds one to copy; "
+        "legacy-only UI helper: copies an `artifact-companion` conversation (the retired "
+        "Ask Agnes page's chat; no new one is created) into a new full-policy chat "
+        "session and answers the `/chat` URL to open. A companion only ever existed on "
+        "the interactive web surface, so a CLI or MCP caller never holds one to copy; "
         "the full chat itself is what `agnes chat` and the MCP session tools already reach"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
-        "UI-only helper for the compare modal's side-by-side frames and the companion "
-        "page's ask frame (`purpose=ask`): mints single-use codes the reader host "
+        "UI-only helper for the compare modal's side-by-side frames and the chat's "
+        "docked artifact frame (`purpose=ask`): mints single-use codes the reader host "
         "redeems instead of its session cookie, which a cross-site frame never carries. "
         "Refused to agent principals by design; a CLI or MCP caller reads a version "
         "through artifact show / the reader host with its own credentials, so there is "
@@ -2978,6 +3011,20 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/catalog/tables/{table_id}": (
+        "web-page-only detail read backing the /catalog/t/{id} SPA migration "
+        "(#3132) — coarser catalog access is already reachable via "
+        "`agnes catalog` / `catalog_tables` and `agnes schema`; this is the "
+        "one page's own hydrated projection (columns, parent packages, "
+        "pairs-well-with), not an independent scriptable surface"
+    ),
+    "/api/data-packages/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/p/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/data-packages/{slug}; CLI/MCP already reach package "
+        "membership via `agnes stack` and the store/library tools, so this "
+        "one page's own hydrated projection needs no separate CLI/MCP path"
     ),
 }
 

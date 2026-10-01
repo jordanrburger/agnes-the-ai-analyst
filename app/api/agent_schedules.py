@@ -31,8 +31,8 @@ import logging
 import re
 import unicodedata
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -85,14 +85,14 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
-def _audit(actor: Optional[str], action: str, target: str, params: Optional[dict] = None) -> None:
+def _audit(actor: str | None, action: str, target: str, params: dict | None = None) -> None:
     try:
         audit_repo().log(user_id=actor, action=action, resource=f"agent_schedule:{target}", params=params)
     except Exception:
         logger.exception("audit_log write failed for %s; continuing", action)
 
 
-def _load_agent_by_slug(slug: str, user: dict) -> Dict[str, Any]:
+def _load_agent_by_slug(slug: str, user: dict) -> dict[str, Any]:
     """404 (never 403) for an unknown or not-owned slug — existence of
     another owner's agent is never leaked, matching
     `app/api/agent_webhooks.py::_load_agent_by_slug`."""
@@ -102,7 +102,25 @@ def _load_agent_by_slug(slug: str, user: dict) -> Dict[str, Any]:
     return agent
 
 
-def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
+class ScheduleOut(BaseModel):
+    """Public shape of one schedule row — mirrors :func:`_serialize`."""
+
+    id: str
+    agent_id: str
+    name: str
+    schedule: str
+    schedule_label: str | None = None
+    prompt: str
+    enabled: bool
+    response_format: dict[str, Any] | None = None
+    last_run_at: str | None = None
+    last_status: str | None = None
+    last_job_id: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
@@ -156,7 +174,7 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
-def _validate_response_format(response_format: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _validate_response_format(response_format: dict[str, Any] | None) -> dict[str, Any] | None:
     # A schedule fires unattended, so a format `validate()` can never satisfy
     # would spend a paid turn on every tick — refuse it when it is saved.
     error = response_format_error(response_format)
@@ -179,15 +197,15 @@ class CreateScheduleRequest(BaseModel):
     #: non-null value with the typed 501. Checked when saved (`400
     #: invalid_response_format`). REST-only for now: `agnes agent schedule
     #: add` has no `--response-format`, just as `agnes agent ask` has none.
-    response_format: Optional[Dict[str, Any]] = None
+    response_format: dict[str, Any] | None = None
 
 
 class UpdateScheduleRequest(BaseModel):
-    name: Optional[str] = None
-    schedule: Optional[str] = None
-    prompt: Optional[str] = None
-    enabled: Optional[bool] = None
-    response_format: Optional[Dict[str, Any]] = None
+    name: str | None = None
+    schedule: str | None = None
+    prompt: str | None = None
+    enabled: bool | None = None
+    response_format: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -225,10 +243,10 @@ def _runs_recorded() -> bool:
 
 #: What a schedule row carries when its outcome is unknown (no runs yet, or
 #: an instance that cannot record them).
-_NO_OUTCOME: Dict[str, Any] = {"last_run": None, "attention_count": 0, "run_count": 0}
+_NO_OUTCOME: dict[str, Any] = {"last_run": None, "attention_count": 0, "run_count": 0}
 
 
-def _outcomes_for(owner_user_id: str, agent_id: str) -> tuple[Dict[str, Dict[str, Any]], bool]:
+def _outcomes_for(owner_user_id: str, agent_id: str) -> tuple[dict[str, dict[str, Any]], bool]:
     """``{schedule_id: {last_run, attention_count, run_count}}`` for one agent —
     taken from the SAME assembly the Schedules tab renders
     (`app.services.agent_activity.owner_schedules`), so the builder and that
@@ -301,7 +319,7 @@ async def create_schedule(
     return _serialize(row)
 
 
-@router.patch("/{slug}/schedules/{schedule_id}")
+@router.patch("/{slug}/schedules/{schedule_id}", response_model=ScheduleOut)
 async def update_schedule(
     slug: str,
     schedule_id: str,
@@ -349,7 +367,7 @@ async def update_schedule(
             # apart, a sweep between the two read the new cadence against the
             # old anchor and fired the very catch-up run the re-anchor exists
             # to prevent (Devin Review on #3066).
-            repo.update(schedule_id, reanchor_at=datetime.now(timezone.utc) if cadence_changed else None, **updates)
+            repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
         _audit(user["id"], "agent_schedule.update", schedule_id, {"fields": sorted(updates)})
@@ -385,7 +403,7 @@ class RunNowOut(BaseModel):
 
     #: The recorded run to follow (`GET /api/v1/agents/{slug}/runs/{run_id}`);
     #: null only if the run row could not be written, while the job still runs.
-    run_id: Optional[str] = None
+    run_id: str | None = None
     job_id: str
 
 
@@ -435,7 +453,7 @@ async def run_schedule_now(
             },
         )
     owner = users_repo().get_by_id(agent["owner_user_id"]) or user
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # One key per SCHEDULE, not per second: the jobs table de-duplicates a key
     # while its job is still queued or running, in the insert itself — so two
     # presses (or two tabs) at once land on ONE job, and so does a retry after
@@ -457,8 +475,10 @@ async def run_schedule_now(
                 "run_id": existing["id"] if existing else None,
             },
         )
-    run_id = existing["id"] if existing else _open_run_for_schedule(
-        row, agent, job["id"], now, triggered_by_user_id=user["id"]
+    run_id = (
+        existing["id"]
+        if existing
+        else _open_run_for_schedule(row, agent, job["id"], now, triggered_by_user_id=user["id"])
     )
     log_safe(
         user_id=user["id"],
@@ -476,13 +496,13 @@ async def run_schedule_now(
 
 
 def _open_run_for_schedule(
-    row: Dict[str, Any],
-    agent: Dict[str, Any],
+    row: dict[str, Any],
+    agent: dict[str, Any],
     job_id: str,
     now: datetime,
     *,
-    triggered_by_user_id: Optional[str] = None,
-) -> Optional[str]:
+    triggered_by_user_id: str | None = None,
+) -> str | None:
     """Record an ``agent_runs`` row for a schedule tick that just enqueued.
 
     Opened at DISPATCH, not at completion, so a queued run is a visible run
@@ -518,9 +538,7 @@ def _open_run_for_schedule(
             started_at=now,
         )
     except Exception:
-        logger.warning(
-            "agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True
-        )
+        logger.warning("agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True)
         return None
     # The job was enqueued BEFORE this row existed, and an enqueue wakes an
     # idle worker at once — so a short run can already be finished by now,
@@ -532,13 +550,13 @@ def _open_run_for_schedule(
 
 
 def _enqueue_schedule_job(
-    row: Dict[str, Any],
-    agent: Dict[str, Any],
-    owner: Dict[str, Any],
+    row: dict[str, Any],
+    agent: dict[str, Any],
+    owner: dict[str, Any],
     *,
     idempotency_key: str,
     manual: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Enqueue one ``agent_response`` job for this schedule — the part of a
     dispatch the sweep and Run now share. Raises on an enqueue failure; each
     caller records that its own way.
@@ -555,7 +573,7 @@ def _enqueue_schedule_job(
     prompt = row["prompt"]
     if response_format is not None:
         prompt = f"{prompt}\n\n{schema_directive(response_format)}"
-    metadata: Dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
+    metadata: dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
     if manual:
         # Nothing branches on this today; it says, in the job itself, that a
         # person asked for this run rather than the cadence.
@@ -582,7 +600,7 @@ def _enqueue_schedule_job(
     )
 
 
-def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
+def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     """Evaluate one ``agent_schedules`` row and, if due, claim + dispatch it.
 
     Returns True iff this call won the claim (i.e. the row was due and no
@@ -690,9 +708,9 @@ async def run_due_agent_schedules(
     in `services/scheduler/__main__.py`, `every 1m`, gated on
     `SCHEDULER_AGENT_SCHEDULES` (default on).
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo = agent_schedules_repo()
-    dispatched: List[str] = []
+    dispatched: list[str] = []
     for row in repo.list_enabled():
         try:
             if _dispatch_if_due(row, now):

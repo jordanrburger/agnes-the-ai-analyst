@@ -1,0 +1,2 @@
+### Changed
+- The built-in `artifact-publisher` plugin and the "Discuss with Agnes" profile now teach assistants the newest Artifact features and when to use them: searching document text, reading recorded decisions before the document when asked what was decided, suggesting then confirming decisions with the user after a version that resolves comments (nothing is saved unconfirmed), mentioning people in comments, linking to a comment, and relating artifacts to each other.

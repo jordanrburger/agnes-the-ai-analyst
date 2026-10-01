@@ -315,7 +315,7 @@ def test_the_new_chat_gesture_does_not_take_the_landing_down_first():
 
 
 def _new_chat_body() -> str:
-    return _slice(_chat(), "async function newChat(agentSlug, artifactId) {", "\n}\n")
+    return _slice(_chat(), "async function newChat(agentSlug, artifactId", "\n}\n")
 
 
 def test_new_chat_draws_the_landing_as_soon_as_the_session_exists():

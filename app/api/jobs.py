@@ -56,6 +56,33 @@ class EnqueueJobRequest(BaseModel):
     idempotency_key: Optional[str] = None
 
 
+class JobRecord(BaseModel):
+    """A ``jobs`` row as ``_serialize`` renders it — timestamp columns are
+    already isoformatted strings."""
+
+    id: str
+    kind: str
+    payload: Dict[str, Any] = {}
+    status: str
+    priority: int = 0
+    run_after: Optional[str] = None
+    attempts: int = 0
+    max_attempts: int = 3
+    lease_expires_at: Optional[str] = None
+    leased_by: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    error: Optional[str] = None
+    created_at: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+
+
+class JobEnvelope(BaseModel):
+    """``GET /api/jobs/{job_id}``'s response shape."""
+
+    job: JobRecord
+
+
 def _audit(actor_id: str, action: str, resource: str, params: Optional[Dict[str, Any]] = None) -> None:
     try:
         audit_repo().log(user_id=actor_id, action=action, resource=resource, params=params)
@@ -125,7 +152,7 @@ async def enqueue_job(
     return {"job": _serialize(job)}
 
 
-@router.get("/{job_id}")
+@router.get("/{job_id}", response_model=JobEnvelope)
 async def get_job(
     job_id: str,
     user: dict = Depends(require_admin),

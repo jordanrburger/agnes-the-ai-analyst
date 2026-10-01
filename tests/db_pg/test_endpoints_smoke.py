@@ -1699,6 +1699,7 @@ class TestAdminDoctorSmoke:
 class TestAdminStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/store/submissions",
+        "GET /api/admin/store/verification-requests",
         "POST /api/admin/run-reap-stuck-reviews",
     }
 
@@ -1708,6 +1709,22 @@ class TestAdminStoreSmoke:
         body = r.json()
         items = body if isinstance(body, list) else body.get("items", [])
         assert isinstance(items, list)
+
+    def test_verification_requests_list(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/verification-requests", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert isinstance(body["items"], list)
+        assert isinstance(body["total"], int)
+        assert isinstance(body["enabled"], bool)
+
+    def test_verification_requests_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/verification-requests", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == 403
 
     def test_submissions_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
@@ -5148,6 +5165,10 @@ KNOWN_UNTESTED = {
     "POST /api/artifacts/{artifact_id}/code-review/rerun",
     "POST /api/admin/artifacts/{artifact_id}/code-review",
     "GET /api/artifacts/{artifact_id}/reads",
+    "GET /api/artifacts/{artifact_id}/links",
+    "GET /api/artifacts/{artifact_id}/context",
+    "POST /api/artifacts/{artifact_id}/related",
+    "DELETE /api/artifacts/{artifact_id}/related/{target_id}",
     "GET /api/artifacts/{artifact_id}/webhooks",
     "POST /api/artifacts/{artifact_id}/webhooks",
     "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}",
@@ -5183,11 +5204,18 @@ KNOWN_UNTESTED = {
     # and the e2e side-by-side test in tests/e2e/artifacts/.
     "POST /api/artifacts/{artifact_id}/embed-codes",
     "GET /api/artifacts/{artifact_id}/comments",
+    "GET /api/artifacts/{artifact_id}/comments/mentionable",
     "POST /api/artifacts/{artifact_id}/comments",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}",
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}",
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}",
+    "GET /api/artifacts/{artifact_id}/decisions",
+    "POST /api/artifacts/{artifact_id}/decisions",
+    "GET /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions",
     "GET /api/admin/artifacts/usage",
     "POST /api/admin/artifacts/gc",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership",
@@ -5208,6 +5236,7 @@ KNOWN_UNTESTED = {
     "DELETE /api/design-systems/{ref}/versions/{number}",
     "POST /api/design-systems/{ref}/fork",
     "POST /api/admin/design-systems/import-examples",
+    "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",
     "GET /artifacts/handoff",
@@ -5227,6 +5256,8 @@ KNOWN_UNTESTED = {
     # read, error field).
     "GET /api/artifacts/{artifact_id}/content",
     "GET /api/artifacts/{artifact_id}/data/{name}",
+    "GET /api/catalog/tables/{table_id}",
+    "GET /api/data-packages/{slug}/detail",
 }
 
 

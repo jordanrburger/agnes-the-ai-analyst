@@ -583,6 +583,37 @@ def _serialize_source(
     }
 
 
+class ToolGrantRow(BaseModel):
+    """One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it."""
+
+    group_id: str
+    allow_mutating: bool
+
+
+class MCPToolDetail(BaseModel):
+    """``_serialize_tool``'s shape plus the detail-only grant fields —
+    used as ``get_mcp_tool``'s ``response_model``."""
+
+    tool_id: str
+    source_id: str | None = None
+    original_name: str | None = None
+    exposed_name: str | None = None
+    mode: str | None = None
+    table_id: str | None = None
+    input_schema: dict[str, Any] | None = None
+    description: str | None = None
+    mutating: bool = False
+    pii_fields: list[str] = []
+    rate_limit_pm: int | None = None
+    schedule: str | None = None
+    projection_map: dict[str, str] | None = None
+    enabled: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+    grants: list[str] = []
+    grant_rows: list[ToolGrantRow] = []
+
+
 def _serialize_tool(row: dict[str, Any]) -> dict[str, Any]:
     """Project a ``tool_registry`` row to the API shape."""
     return {
@@ -2237,7 +2268,7 @@ async def list_mcp_tools(
     return [_serialize_tool(r) for r in rows]
 
 
-@router.get("/mcp-tools/{tool_id}")
+@router.get("/mcp-tools/{tool_id}", response_model=MCPToolDetail)
 async def get_mcp_tool(
     tool_id: str,
     user: dict = Depends(require_admin),
@@ -2530,7 +2561,18 @@ async def remove_mcp_source_grant(
     )
 
 
-@router.post("/mcp-tools/{tool_id}/grants")
+class MCPToolGrantResult(BaseModel):
+    """``add_mcp_tool_grant``'s response shape — the STORED grant, not the
+    request (an omitted ``allow_mutating`` leaves an existing grant's flag
+    untouched, and this reports what ended up on the row)."""
+
+    granted: bool
+    tool_id: str
+    group_id: str
+    allow_mutating: bool
+
+
+@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult)
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
