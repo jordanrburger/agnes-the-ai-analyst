@@ -783,6 +783,9 @@ def unregister_table(
         detail = resp.json().get("detail", resp.text)
     except Exception:
         detail = resp.text
+    if isinstance(detail, dict) and detail.get("fix"):
+        typer.echo(f"Refused ({detail.get('reason', resp.status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Failed: {detail}", err=True)
     raise typer.Exit(1)
 

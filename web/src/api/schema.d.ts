@@ -5858,6 +5858,10 @@ export interface paths {
          * Unregister Table
          * @description Unregister a table from the system.
          *
+         *     A row ingested from a collection file (`source_type='collection'`) is
+         *     refused with 409 `collection_owned_table`: the file owns the table, so it
+         *     is removed by deleting the file from its collection.
+         *
          *     For BQ rows, schedules a background rebuild so the dropped row's
          *     master view is removed from analytics.duckdb (rather than hanging
          *     around until the next scheduled sync).
