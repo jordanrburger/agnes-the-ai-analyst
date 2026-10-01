@@ -17788,6 +17788,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/passthrough/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Passthrough Source
+         * @description One MCP source the caller's agents can reach: its tools and, for a
+         *     personal connection, whether the caller is signed in.
+         *
+         *     Backs the ``/connections/{id}`` page. 404 for a source the caller has
+         *     no visible tool on — the same visibility ``source_detail_payload``
+         *     already computes for that page's Jinja rendering.
+         */
+        get: operations["get_passthrough_source_api_mcp_passthrough_sources__source_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/passthrough/tools": {
         parameters: {
             query?: never;
@@ -34186,10 +34211,45 @@ export interface components {
              */
             title: string;
         };
+        /**
+         * SourceDetailDTO
+         * @description The ``/connections/{id}`` page's whole record — ``source_detail_
+         *     payload``, typed. ``auth_kind``/``state`` are ``None`` for a ``shared``
+         *     source (no personal sign-in to report).
+         */
+        SourceDetailDTO: {
+            /** Auth Kind */
+            auth_kind?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Scope */
+            scope: string;
+            /** State */
+            state?: string | null;
+            /** Tools */
+            tools: components["schemas"]["SourceToolDTO"][];
+        };
         /** SourceRequest */
         SourceRequest: {
             /** Mode */
             mode: string;
+        };
+        /**
+         * SourceToolDTO
+         * @description One tool row on the ``/connections/{id}`` detail page — ``visible_
+         *     passthrough_sources``'s per-tool entry, typed.
+         */
+        SourceToolDTO: {
+            /** Allowed */
+            allowed: boolean;
+            /** Description */
+            description: string;
+            /** Mutating */
+            mutating: boolean;
+            /** Name */
+            name: string;
         };
         /**
          * SplitApplyBody
@@ -68222,6 +68282,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_passthrough_source_api_mcp_passthrough_sources__source_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceDetailDTO"];
                 };
             };
             /** @description Not authenticated */

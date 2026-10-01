@@ -94,6 +94,29 @@ class InvokeResponse(BaseModel):
     data: Any | None = None
 
 
+class SourceToolDTO(BaseModel):
+    """One tool row on the ``/connections/{id}`` detail page — ``visible_
+    passthrough_sources``'s per-tool entry, typed."""
+
+    name: str
+    description: str
+    mutating: bool
+    allowed: bool
+
+
+class SourceDetailDTO(BaseModel):
+    """The ``/connections/{id}`` page's whole record — ``source_detail_
+    payload``, typed. ``auth_kind``/``state`` are ``None`` for a ``shared``
+    source (no personal sign-in to report)."""
+
+    id: str
+    name: str
+    scope: str
+    auth_kind: str | None = None
+    state: str | None = None
+    tools: list[SourceToolDTO]
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -260,6 +283,24 @@ async def list_passthrough_tools(
             continue
         out.append(_to_dto(tool, source_name))
     return out
+
+
+@router.get("/sources/{source_id}", response_model=SourceDetailDTO)
+async def get_passthrough_source(
+    source_id: str,
+    user: dict = Depends(get_current_user),
+) -> SourceDetailDTO:
+    """One MCP source the caller's agents can reach: its tools and, for a
+    personal connection, whether the caller is signed in.
+
+    Backs the ``/connections/{id}`` page. 404 for a source the caller has
+    no visible tool on — the same visibility ``source_detail_payload``
+    already computes for that page's Jinja rendering.
+    """
+    detail = source_detail_payload(source_id, user)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="connection_not_found")
+    return SourceDetailDTO(**detail)
 
 
 @router.post("/tools/{tool_id}/call", response_model=InvokeResponse)

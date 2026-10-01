@@ -22830,6 +22830,60 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceDetailDTO": {
+        "description": "The ``/connections/{id}`` page's whole record \u2014 ``source_detail_\npayload``, typed. ``auth_kind``/``state`` are ``None`` for a ``shared``\nsource (no personal sign-in to report).",
+        "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/SourceToolDTO"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scope",
+          "tools"
+        ],
+        "title": "SourceDetailDTO",
+        "type": "object"
+      },
       "SourceRequest": {
         "properties": {
           "mode": {
@@ -22842,6 +22896,35 @@
           "mode"
         ],
         "title": "SourceRequest",
+        "type": "object"
+      },
+      "SourceToolDTO": {
+        "description": "One tool row on the ``/connections/{id}`` detail page \u2014 ``visible_\npassthrough_sources``'s per-tool entry, typed.",
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "mutating": {
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "mutating",
+          "allowed"
+        ],
+        "title": "SourceToolDTO",
         "type": "object"
       },
       "SplitApplyBody": {
@@ -76240,6 +76323,71 @@
         "summary": "Oauth Connect Callback",
         "tags": [
           "mcp-oauth-connect"
+        ]
+      }
+    },
+    "/api/mcp/passthrough/sources/{source_id}": {
+      "get": {
+        "description": "One MCP source the caller's agents can reach: its tools and, for a\npersonal connection, whether the caller is signed in.\n\nBacks the ``/connections/{id}`` page. 404 for a source the caller has\nno visible tool on \u2014 the same visibility ``source_detail_payload``\nalready computes for that page's Jinja rendering.",
+        "operationId": "get_passthrough_source_api_mcp_passthrough_sources__source_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceDetailDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Passthrough Source",
+        "tags": [
+          "mcp-passthrough"
         ]
       }
     },

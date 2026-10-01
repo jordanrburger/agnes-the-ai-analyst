@@ -1158,3 +1158,62 @@ def test_every_admin_prefixed_tool_documents_its_admin_gate():
     for name in sorted(ADMIN_TOOL_NAMES):
         doc = (TOOL_DOCS.get(name) or "") + (tools[name].description or "")
         assert "admin" in doc.lower(), f"{name} is named admin_* but never says it is admin-gated"
+
+
+def test_get_source_matches_source_detail_payload_wire_shape(seeded_app):
+    from app.api.mcp_passthrough import SourceDetailDTO, source_detail_payload
+
+    _seed_two_tools_two_groups()
+    client = seeded_app["client"]
+    user = {"id": "analyst1", "email": "analyst1@example.com"}
+    raw = source_detail_payload("src_test", user)
+    assert raw is not None
+
+    r = client.get(
+        "/api/mcp/passthrough/sources/src_test",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    typed = SourceDetailDTO(**raw)
+    assert r.json() == typed.model_dump()
+    assert r.json() == raw
+
+
+def test_get_source_shared_source_has_no_auth_kind_or_state(seeded_app):
+    _seed_two_tools_two_groups()
+    client = seeded_app["client"]
+    r = client.get(
+        "/api/mcp/passthrough/sources/src_test",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["scope"] == "shared"
+    assert body["auth_kind"] is None
+    assert body["state"] is None
+    assert {t["name"] for t in body["tools"]} == {"lookup"}
+
+
+def test_get_source_404_for_unknown_source(seeded_app):
+    client = seeded_app["client"]
+    r = client.get(
+        "/api/mcp/passthrough/sources/does-not-exist",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"] == "connection_not_found"
+
+
+def test_get_source_404_for_source_the_caller_has_no_visible_tool_on(seeded_app):
+    """An analyst with no group grant on the source's tools sees the same
+    404 the Jinja page's ``source_detail_payload`` call already returns —
+    the endpoint must never leak a source's existence to a caller who
+    cannot see any of its tools."""
+    _seed_two_tools_two_groups(analyst_id="ungranted_analyst")
+    client = seeded_app["client"]
+    r = client.get(
+        "/api/mcp/passthrough/sources/src_test",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"] == "connection_not_found"

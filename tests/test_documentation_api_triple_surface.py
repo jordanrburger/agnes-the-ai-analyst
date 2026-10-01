@@ -1687,6 +1687,12 @@ _EXEMPT: dict[str, str] = {
         "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
         "plus /api/admin/grants expose to CLI/MCP"
     ),
+    "/api/mcp/passthrough/sources/{source_id}": (
+        "admin/analyst read model for the /connections/{id} web page — "
+        "the same per-tool visibility and allow/block state the "
+        "grandfathered GET /api/mcp/passthrough/tools already exposes to "
+        "CLI (cli/mcp/_dynamic_passthrough.py) and MCP, scoped to one source"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
