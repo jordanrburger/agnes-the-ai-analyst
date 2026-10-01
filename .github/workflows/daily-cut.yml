@@ -156,7 +156,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml after rc-decision: go; a human queues it" \
+            --description "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried
@@ -190,9 +190,9 @@ jobs:
               }
             '
             echo
-            echo "**Decide, then queue.** Read the release regression for this version (the fleet's rc-regression run on the test instance, and the \`agnes-rc-regression\` report if one was made), then label this PR \`rc-decision: go\` or \`rc-decision: no-go\`. Queue it once it is approved and its checks are green."
+            echo "**Queue this PR once its checks are green — that is the only thing it needs from you.**"
             echo
-            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` starts its CI and, once this PR carries \`rc-decision: go\`, approves it against the verified commit; without it, approve it and click **Approve workflows to run** yourself. Then queue it — **Merge when ready**, or \`gh pr merge <N> --merge\` — once the approval names the current head (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR against the verified commit and starts its CI; without it, approve it and click **Approve workflows to run** yourself. Then queue it — **Merge when ready**, or \`gh pr merge <N> --merge\` — once the approval names the current head (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
             echo
             echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo

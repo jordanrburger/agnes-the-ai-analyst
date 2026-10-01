@@ -1,6 +1,6 @@
 ---
 name: agnes-rc-regression
-description: Run the manual release regression of an Agnes release candidate deployed on a test instance — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage against a baseline instance that runs the previous release (code comparison as the fallback), a bilingual report and a go/no-go comment for a person to decide on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
+description: Run the manual release regression of an Agnes release candidate deployed on a test instance — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage against a baseline instance that runs the previous release (code comparison as the fallback), a bilingual report and an informational comment on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
 ---
@@ -10,9 +10,9 @@ allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
 The deterministic part of release testing is `tests/remote/` (run by the fleet
 after every deploy of the test instance, never blocking anything). This skill is
 the other part: an exploratory, change-driven regression a person starts by
-hand for one release candidate. Its output is information. **A person decides**
-with the label `rc-decision: go` or `rc-decision: no-go` on the release-cut PR;
-the agent never labels, approves, merges or tags.
+hand for one release candidate. Its output is information and never blocks the
+release; the release owner reads it. The agent never labels, approves, merges
+or tags.
 
 Throughout, `<rc-instance>` is the base URL of the test instance that runs the
 release candidate, `<baseline-instance>` the base URL of a second test instance
@@ -197,15 +197,15 @@ python .claude/skills/agnes-rc-regression/scripts/build_report.py \
 ```
 
 It refuses to write when the page contains anything secret-like. Publish it
-privately (or attach it) and link it from the decision comment.
+privately (or attach it) and link it from the regression comment.
 
-## 8. Decision comment on the cut PR
+## 8. Regression comment on the cut PR
 
 Post one comment on the release-cut PR (template in `references/report.md`):
 the headline, the regressions, what could not be tested, the link to the report
 and the junit summary. It states facts only and ends with the line
-`Decision: a person labels this PR rc-decision: go or rc-decision: no-go.`
-Do not add the label yourself.
+`Informational: this regression never blocks the release.`
+Do not label, approve or queue the PR.
 
 ## 9. Rules for agents
 

@@ -52,9 +52,7 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
 labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
-starts its parked CI run and approves the PR once its content verifies **and**
-a person has labelled it `rc-decision: go` after reading the release regression
-(`tests/remote/`, `agnes-rc-regression` skill); a
+approves the PR once its content verifies and starts its parked CI run; a
 human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
 to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
 it and starts the run. It cuts one at a time, but an open cut older

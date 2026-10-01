@@ -19,7 +19,7 @@ XFAIL_TYPE = "pytest.xfail"
 BASELINE_FAILING = ("failed", "xfailed")
 BASELINE_RAN = ("passed", "failed", "xfailed")
 BASELINE_ABSENT = "absent"
-DECISION_LINE = "Decision: a person labels the release-cut PR `rc-decision: go` or `rc-decision: no-go`."
+INFO_LINE = "Informational: this regression never blocks the release."
 
 
 def _load_scanner() -> ModuleType:
@@ -262,7 +262,7 @@ def render(
             f"- {count} × {one_line(reason, max_message_chars)}" for reason, count in summary.skipped.most_common()
         ]
         lines += [*_capped(items, max_items), ""]
-    lines += [f"Run: {clean(run_url or 'n/a')}", DECISION_LINE]
+    lines += [f"Run: {clean(run_url or 'n/a')}", INFO_LINE]
     return scanner.redact("\n".join(lines)) + "\n"
 
 
@@ -321,7 +321,7 @@ def render_compared(
         f"**New failures (not in known issues): {len(summary.new_failures)}**",
         "",
     ]
-    footer = [f"Run: {clean(run_url or 'n/a')}", DECISION_LINE]
+    footer = [f"Run: {clean(run_url or 'n/a')}", INFO_LINE]
     sections = [
         (
             [f"**Regressions (fail on RC, pass on baseline): {len(comparison.regressions)}**", ""],

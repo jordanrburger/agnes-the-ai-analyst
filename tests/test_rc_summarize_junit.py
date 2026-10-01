@@ -121,7 +121,7 @@ def test_summary_sections(junit_file: Path, known_file: Path, capsys: pytest.Cap
     assert "**Skipped: 2**" in lines
     assert "- 2 × AGNES_RC_LLM is not 1" in lines
     assert "Run: https://ci/1" in lines
-    assert lines[-1] == summ.DECISION_LINE
+    assert lines[-1] == summ.INFO_LINE
     assert out.index("New failures") < out.index("Known issues still failing") < out.index("now passing")
 
 
@@ -346,7 +346,7 @@ GOLDEN_WITHOUT_BASELINE = (
     "- 2 × AGNES_RC_LLM is not 1\n"
     "\n"
     "Run: https://ci/1\n"
-    "Decision: a person labels the release-cut PR `rc-decision: go` or `rc-decision: no-go`.\n"
+    "Informational: this regression never blocks the release.\n"
 )
 
 
@@ -484,7 +484,7 @@ def test_compared_summary_order_and_labels(compared: dict[str, Path], capsys: py
         "- `test_k.py::test_known_new` → C4-001 · not on baseline",
     ]
     assert "- `test_a.py::test_fixed_known` → F-103: fixed? remove from known_issues.yaml · baseline fails too" in lines
-    assert lines[-2:] == ["Run: https://ci/2", summ.DECISION_LINE]
+    assert lines[-2:] == ["Run: https://ci/2", summ.INFO_LINE]
 
 
 def test_compared_header_without_versions(compared: dict[str, Path], capsys: pytest.CaptureFixture[str]) -> None:
@@ -568,7 +568,7 @@ def test_compared_summary_stays_within_sixty_lines(tmp_path: Path, capsys: pytes
     assert lines[regressions_at + 2 : regressions_at + 10] == [f"- `test_a.py::test_reg_{i}`: m" for i in range(8)]
     assert lines[regressions_at + 10] == "- … and 22 more (see the junit artifact)"
     assert "**Skipped: 30**" in lines
-    assert lines[-1] == summ.DECISION_LINE
+    assert lines[-1] == summ.INFO_LINE
 
 
 @pytest.mark.parametrize("content", [None, "<testsuite><testcase", "<html/>"])

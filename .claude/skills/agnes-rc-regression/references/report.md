@@ -1,4 +1,4 @@
-# Report and decision comment
+# Report and regression comment
 
 ## Inputs
 
@@ -44,7 +44,7 @@ The builder runs `scripts/rc/scan_secrets.py` over the rendered page and exits
 2 without writing when anything matches; fix the source row, never the scanner.
 It prints the findings that still lack plain-language text.
 
-## Decision comment on the release-cut PR
+## Regression comment on the release-cut PR
 
 Post once, as a PR comment (not a review, not a label):
 
@@ -60,9 +60,9 @@ Post once, as a PR comment (not a review, not a label):
 - Deterministic suite (`tests/remote`): <pass>/<total> passed, <n> new failures (<r> regressions, <u> not comparable, <p> pre-existing), <f> fixed in RC — <link to the run>
 - Report: <link>
 
-Decision: a person labels this PR `rc-decision: go` or `rc-decision: no-go`.
+Informational: this regression never blocks the release.
 ```
 
 Before posting, run the comment text through
-`python scripts/rc/scan_secrets.py <file>`. The release-cut approval waits for
-the label; the agent never sets it.
+`python scripts/rc/scan_secrets.py <file>`. The comment does not gate the
+release-cut approval; the agent never labels, approves or queues the PR.
