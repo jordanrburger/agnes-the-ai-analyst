@@ -14,6 +14,8 @@ html, body { height: 100%; }
 html { background-image: none; }
 
 .rv { display: flex; flex-direction: column; height: 100vh; }
+.rv-mhead, .rv-mbar, .rv-backdrop { display: none; }
+.rv-threadsec > h2:first-child { margin-top: 1.1rem; }
 
 .rv-top {
   display: flex;
@@ -181,6 +183,93 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
 .rv-live[hidden] { display: none; }
 
 @media (max-width: 55rem) {
+  .rv { height: 100vh; height: 100dvh; overflow: hidden; }
+  .rv-top { flex-wrap: nowrap; overflow-x: auto; padding: .35rem .6rem; gap: .4rem; }
+  .rv-top > * { flex: none; }
+  .rv-brand { display: none; }
   .rv-body { flex-direction: column; }
-  .rv-side { width: auto; max-width: none; border-left: 0; border-top: 1px solid var(--line); }
+
+  .rv-mbar {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    flex: none;
+    padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .rv-mbar .spacer { flex: 1; }
+  .rv-mbar [hidden] { display: none; }
+  .rv[data-mview]:not([data-mview="reading"]) .rv-mbar { visibility: hidden; }
+
+  .rv-side { display: none; }
+  .rv[data-mview="comments"] .rv-side,
+  .rv[data-mview^="composing"] .rv-side {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    z-index: 20;
+    width: auto;
+    max-width: none;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    padding: 0 .85rem calc(.85rem + env(safe-area-inset-bottom));
+    border: 0;
+  }
+  .rv[data-mview="comments"] .rv-side {
+    left: 0;
+    right: 0;
+    top: var(--rv-vtop, 0px);
+    height: 100vh;
+    height: var(--rv-vh, 100dvh);
+  }
+  .rv[data-mview^="composing"] .rv-side {
+    left: 0;
+    right: 0;
+    bottom: var(--rv-vbottom, 0px);
+    max-height: calc(var(--rv-vh, 100dvh) - .5rem);
+    border-top: 1px solid var(--line);
+    border-radius: var(--radius) var(--radius) 0 0;
+    box-shadow: 0 -8px 28px -10px var(--ink);
+    overflow-y: auto;
+  }
+  .rv-mhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    padding: .6rem 0;
+    font-family: var(--font-mono);
+    font-size: .88rem;
+  }
+  .rv[data-mview^="composing"] .rv-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: color-mix(in srgb, var(--ink) 40%, transparent);
+  }
+
+  #rv-hint { display: none; }
+  .rv-info { flex: none; }
+  .rv-info h2 { display: none; }
+  .rv-threadsec h2:first-child { display: none; }
+  .rv-threadsec {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .rv[data-mview^="composing"] .rv-info,
+  .rv[data-mview^="composing"] .rv-threadsec { display: none; }
+  .rv[data-mview="comments"] #rv-composer,
+  .rv[data-mview="comments"] #rv-doc-composer,
+  .rv[data-mview="composing-document"] #rv-composer,
+  .rv[data-mview="composing-passage"] #rv-doc-composer { display: none; }
+
+  .rv-quote { max-height: 4.8em; overflow-y: auto; }
+  .rv-field { font-size: 16px; }
+  textarea.rv-field { min-height: 6rem; }
+  .rv-live { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
 }
