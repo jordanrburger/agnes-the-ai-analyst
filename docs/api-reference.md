@@ -4919,11 +4919,21 @@ body.
 manifest) as plain string values; `agnes init`/`agnes update` write them
 to the workspace's `.claude/agnes/.env`. When the operator provisioned a
 shared Google Workspace OAuth client, the response backfills
-`connector-gws` params including the client-secret value (a Desktop-app
-OAuth client secret is an app identifier, not a user credential); the
-legacy `*_ENV` pointer key is still emitted alongside the value for
-backward compatibility with seed skills that read the pointer shape.
-Overlay keys win over server-resolved ones.
+`connector-gws` params including the client-secret value; the legacy
+`*_ENV` pointer key is still emitted alongside the value for backward
+compatibility with seed skills that read the pointer shape. Overlay keys
+win over server-resolved ones.
+
+Because the response carries secret values, it is served only to a
+signed-in person's own credential: an interactive browser session, or a
+personal access token the person minted for their own CLI (`agnes login` /
+`agnes init`, the setup page, `/auth/tokens`). Every other credential gets
+`403` — chat sandbox and broker tokens, agent PATs, data-app tokens, MCP
+connector tokens, Cowork PATs, the scheduler token, the
+`X-StorageApi-Token` header and PATs of service accounts. The CLI treats
+the `403` as "skip the `.env`", and the connector-gws skill falls back to
+its interactive setup. `POST /cli/auth/rescope-surface` applies the same
+rule.
 
 ### `/api/data-apps` — Hosted data apps control plane
 
