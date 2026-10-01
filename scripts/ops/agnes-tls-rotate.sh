@@ -52,6 +52,8 @@ TLS_FULLCHAIN_URL="$(_env_get TLS_FULLCHAIN_URL)"
 TLS_PRIVKEY_URL="$(_env_get TLS_PRIVKEY_URL)"
 TLS_CSR_SUBJECT="$(_env_get TLS_CSR_SUBJECT)"
 DOMAIN="$(_env_get DOMAIN)"
+AGNES_ARTIFACTS_HOST="$(_env_get AGNES_ARTIFACTS_HOST)"
+DOMAIN_ALIAS="$(_env_get DOMAIN_ALIAS)"
 STATE_DIR="$(_env_get STATE_DIR)"
 # COMPOSE_FILE is the reconcile CANDIDATE, not the answer — the deploy layer
 # writes overlays here that no resolver knows about (dispatcher, m-tier,
@@ -152,6 +154,15 @@ elif [ ! -s "$CERT_DIR/privkey.pem" ]; then
   SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
   echo "$(date -Is) no privkey — generating RSA-2048 key + CSR (subject: $SUBJECT)"
   CSR_CONF=$(mktemp)
+  EXTRA_SANS=""
+  SAN_INDEX=2
+  for extra in "${AGNES_ARTIFACTS_HOST:-}" "${DOMAIN_ALIAS:-}"; do
+    case "$extra" in
+      ""|"$CN"|127.0.0.1:*|localhost:*|*:*) continue ;;
+    esac
+    EXTRA_SANS="${EXTRA_SANS}DNS.${SAN_INDEX} = ${extra}"$'\n'
+    SAN_INDEX=$((SAN_INDEX + 1))
+  done
   cat > "$CSR_CONF" <<CFG
 [ req ]
 prompt             = no
@@ -168,6 +179,7 @@ subjectAltName   = @subject_alt_names
 
 [ subject_alt_names ]
 DNS.1 = $CN
+${EXTRA_SANS}
 CFG
   umask 077
   openssl req -newkey rsa:2048 \

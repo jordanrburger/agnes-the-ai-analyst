@@ -13,8 +13,9 @@ placeholder with an inert, non-public default, defaulted again by Compose's
 1. The default address is non-public and distinct from every other block's —
    a resolvable default would drive an ACME issuance on every deployment.
 2. No explicit `tls` directive — automatic HTTPS picks the issuer per name
-   (public ACME for a real host, internal for the inert default). Same reason
-   as the alias block (see its comments).
+   (public ACME for a real host, internal for the inert default). In PKI mode
+   the primary block's loaded certificate covers the reader host when the
+   rotator's CSR carries it as a SAN (docs/adr/0005).
 3. No framing / CSP / sniffing headers set by the proxy. The app sets the
    reader host's whole header posture itself (`app/artifacts/headers.py`), and
    Caddy's `header` SETS values — a copied `X-Frame-Options "DENY"` would break
@@ -80,10 +81,18 @@ def test_no_explicit_tls_directive():
     directives = _directives(_artifacts_block(_CADDYFILE.read_text()))
     assert "CADDY_TLS" not in directives
     assert not re.search(r"^\s*tls\b", directives, re.MULTILINE), (
-        "no `tls` directive — a pinned issuer loops on the inert default, and the "
-        "reader host needs an ordinary per-name certificate, not on-demand"
+        "no `tls` directive — a pinned issuer loops on the inert default, and in PKI "
+        "mode Caddy serves the reader host from the primary block's loaded certificate "
+        "once its SANs cover it"
     )
     assert "on_demand" not in directives
+
+
+def test_rotator_adds_the_reader_host_to_the_csr_subject_alt_names():
+    script = (_ROOT / "scripts" / "ops" / "agnes-tls-rotate.sh").read_text()
+    assert "AGNES_ARTIFACTS_HOST" in script
+    assert "DOMAIN_ALIAS" in script
+    assert "DNS.${SAN_INDEX}" in script
 
 
 def test_proxy_does_not_set_the_apps_security_headers():

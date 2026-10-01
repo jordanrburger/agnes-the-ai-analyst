@@ -435,9 +435,7 @@
 	# NO `tls` directive, for the same reason as the alias block: automatic
 	# HTTPS picks the issuer per name — a normal public ACME certificate for a
 	# real hostname, the internal issuer for the inert default. One fixed
-	# hostname needs no on-demand issuance. A corporate-PKI deployment
-	# (CADDY_TLS unset, certs on disk) should instead put the reader host on
-	# its own SAN cert — this block would try public ACME for it.
+	# hostname needs no on-demand issuance.
 
 	# Security headers: deliberately NOT the primary block's set. The reader
 	# host serves author-controlled HTML under a header posture the app owns
