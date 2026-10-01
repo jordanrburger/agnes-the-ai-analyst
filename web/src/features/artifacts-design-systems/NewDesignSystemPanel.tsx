@@ -1,4 +1,4 @@
-import { Button, TextInput, Textarea } from '@keboola/design'
+import { Alert, Button, TextInput, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import { SidePanel } from '../../patterns'
 
@@ -69,9 +69,9 @@ export function NewDesignSystemPanel({
       }
     >
       {error && (
-        <p className="pub-dialog__err" role="alert">
+        <Alert variant="error" role="alert">
           {error}
-        </p>
+        </Alert>
       )}
       <div className="ds-drawer__field">
         <label htmlFor={slugId}>Slug</label>

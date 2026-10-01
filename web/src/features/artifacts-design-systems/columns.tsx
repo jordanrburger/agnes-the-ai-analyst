@@ -1,3 +1,4 @@
+import { Badge } from '@keboola/design'
 import type { Column } from '../../patterns'
 import type { DesignSystem } from './types'
 
@@ -14,17 +15,17 @@ export function DesignSystemBadges({ row }: { row: DesignSystem }) {
   return (
     <div className="dsg-card__badges">
       {row.head_version ? (
-        <span className="badge badge--success">v{row.head_version}</span>
+        <Badge color="green">v{row.head_version}</Badge>
       ) : (
-        <span className="badge badge--warn">no version yet</span>
+        <Badge color="amber">no version yet</Badge>
       )}
       {row.forked_from && (
-        <span
-          className="badge"
+        <Badge
+          color="gray"
           title={`Forked from ${row.forked_from.slug}@${row.forked_from.version}`}
         >
           forked
-        </span>
+        </Badge>
       )}
     </div>
   )

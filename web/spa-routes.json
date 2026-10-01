@@ -88,8 +88,7 @@
       "title": "Design systems",
       "chrome": "app",
       "guard": "artifacts",
-      "admin": false,
-      "stylesheets": ["css/artifacts_design_systems.css"]
+      "admin": false
     },
     {
       "path": "/me/memory-mining",
