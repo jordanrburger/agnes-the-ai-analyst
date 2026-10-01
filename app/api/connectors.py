@@ -11,13 +11,16 @@ Two endpoints, two responsibilities:
   authenticated user (same scope as ``/home``).
 
 * ``GET /api/connectors/params`` — returns operator-provisioned per-tenant
-  runtime params (Atlassian base URL, GWS OAuth client_id, etc.) sourced
-  from the ``connectors:`` overlay in ``instance.yaml``. Written by
-  ``agnes init`` into ``<workspace>/.claude/agnes/.env`` for seed skills
-  to read at runtime. Secrets: the server-resolved GWS fallback only ever
-  emits an ``*_ENV`` indirection pointer, but the overlay passes operator
-  keys through verbatim — including secret values if the operator ships
-  them that way (full nuance in the endpoint docstring below).
+  runtime params (Atlassian base URL, the Google Workspace OAuth client,
+  etc.) sourced from the ``connectors:`` overlay in ``instance.yaml`` plus
+  the server-resolved Google Workspace OAuth client. Written by
+  ``agnes init`` / ``agnes update`` into ``<workspace>/.claude/agnes/.env``
+  for seed skills to read at runtime. The response carries secret values
+  (the Google Workspace OAuth client secret, and anything the operator put
+  in the overlay), so it is served only to a signed-in person's own
+  credential — an interactive session or their own personal access token —
+  and refused to every sandbox, agent, data-app, connector and service
+  credential (full contract in the endpoint docstring below).
 
 Cache invalidation for ``/manifest``: the underlying
 ``src.connectors_manifest.load_manifest()`` is cached by
@@ -33,7 +36,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_person_credential
 from src.connectors_manifest import ConnectorEntry, load_connector_body, load_manifest
 from src.initial_workspace import is_configured
 
@@ -224,7 +227,7 @@ async def get_connector_prompt(
     response_model=ConnectorsParamsResponse,
 )
 async def get_params(
-    user: dict = Depends(get_current_user),  # noqa: ARG001 — auth gate only
+    user: dict = Depends(require_person_credential),
 ):
     """Return per-tenant runtime params keyed by connector slug, plus
     instance-wide ``globals`` (e.g. ``AGNES_INSTANCE_BRAND``).
@@ -246,26 +249,32 @@ async def get_params(
 
     Secrets contract:
 
-    - The **overlay passes through verbatim**: whatever keys the operator
-      puts under ``connectors:`` in instance.yaml reach the analyst's
-      ``.env`` as-is — including ``AGNES_GWS_CLIENT_SECRET: <value>``.
-      The endpoint does not police overlay content.
-    - The **server-resolved GWS fallback** (below) also ships the
-      client-secret VALUE. A Google Desktop-app OAuth client secret is an
-      app identifier, not a user credential (the redirect-URI / scope
-      guardrails on the GCP-side client enforce safety) — the pre-2026-05
-      design even rendered it into the public /home page. The
-      ``AGNES_GWS_CLIENT_SECRET_ENV`` pointer that originally replaced
-      the value (PR #765) never worked end-to-end — nothing fills that
-      env var on analyst laptops, so every analyst fell through to the
-      manual GCP walkthrough — but it still rides along next to the
-      value for backward compatibility with seed skills that read the
-      pointer shape. Audience note: the response reaches every
-      authenticated principal, including agent PATs — acceptable for the
-      reason above.
+    - The response carries secret values. The **server-resolved Google
+      Workspace fallback** (below) ships the OAuth client-secret VALUE,
+      because the connector-gws seed skill writes it into the analyst's
+      ``~/.config/gws/client_secret.json`` for the desktop OAuth flow. The
+      **overlay passes through verbatim**: whatever keys the operator puts
+      under ``connectors:`` in instance.yaml reach the analyst's ``.env``
+      as-is, secrets included. ``AGNES_GWS_CLIENT_SECRET_ENV`` rides along
+      as a legacy pointer for seed skills that read that shape.
+    - Audience: a signed-in person's own credential only — an interactive
+      browser session, or a personal access token the person minted for
+      their own CLI (``agnes login`` / ``agnes init``, or the setup page and
+      ``/auth/tokens``; ``surface`` ``all`` or ``stack``). The decision is
+      made on the payload of the token that actually authenticated the
+      request. Every other credential is refused with 403: a chat sandbox's
+      runner token and the broker's replay tokens, an agent PAT, a
+      data-app service, git, preview or viewer token, an MCP connector
+      token or headless MCP PAT, a Cowork PAT, the scheduler token, the
+      ``X-StorageApi-Token`` header, a restricted session/agent principal,
+      and a PAT that belongs to a service account or a system identity. A
+      prompt-injected agent therefore cannot read the OAuth client secret
+      through its own credential.
     - The only runtime consumer is the CLI's ``write_agnes_env``
       (init/update/template-apply), a pass-through into the workspace's
-      ``.claude/agnes/.env`` (0600, git-ignored by the seed template).
+      ``.claude/agnes/.env`` (0600, git-ignored by the seed template). It
+      treats any non-200 as "skip the .env", so a refused credential
+      degrades to the seed skill's interactive setup.
 
     Server-resolved GWS fallback: operators can provision the shared
     Google Workspace OAuth client outside the overlay — server env vars
