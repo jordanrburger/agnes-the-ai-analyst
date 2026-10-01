@@ -5406,6 +5406,104 @@
         "title": "ArtifactRelatedCreated",
         "type": "object"
       },
+      "ArtifactStoreStatus": {
+        "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "credential_source": {
+            "title": "Credential Source",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auth",
+                  "not_found",
+                  "timeout",
+                  "unreachable",
+                  "misconfigured",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "credential_source",
+          "latency_ms"
+        ],
+        "title": "ArtifactStoreStatus",
+        "type": "object"
+      },
       "ArtifactSummarySuggestion": {
         "properties": {
           "keywords": {
@@ -5515,6 +5613,16 @@
             },
             "title": "Owners",
             "type": "array"
+          },
+          "store": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactStoreStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
