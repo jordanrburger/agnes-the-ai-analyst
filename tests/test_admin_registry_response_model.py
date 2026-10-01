@@ -1,21 +1,14 @@
-"""Pins ``GET /api/admin/registry``'s response shape once it carries a
-``response_model`` (``app.api.admin_registry_models.RegistryListResponse``).
-
-``_read_registry`` itself is unchanged — it still returns a plain dict. This
-validates a representative row (docs fields, a `policy_mapping` dependency,
-a synced `sync_state` counterpart) through the new model and diffs the
-dump against the exact dict the route used to return untyped, so a future
-change to the model cannot silently drop or rename a field.
-"""
-
 from __future__ import annotations
 
 import json
 
 from fastapi.encoders import jsonable_encoder
 
+from app.api import sync as sync_module
 from app.api.admin import _read_registry
 from app.api.admin_registry_models import RegistryListResponse
+from app.api.jobs import JobEnvelope, _serialize
+from app.api.sync import SyncStatusResponse, TriggerSyncResponse
 
 _POLICY_SQL = "SELECT * FROM typing_pin_table WHERE unit IN (SELECT unit FROM cost_centres)"
 
@@ -67,9 +60,7 @@ def test_registry_response_model_matches_untyped_dict(seeded_app):
     assert "policy_mapping_status" not in dumped_unpolicied
 
     client = seeded_app["client"]
-    response = client.get(
-        "/api/admin/registry", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
-    )
+    response = client.get("/api/admin/registry", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
     assert response.status_code == 200
     body = response.json()
     assert body == dumped
@@ -77,3 +68,58 @@ def test_registry_response_model_matches_untyped_dict(seeded_app):
     assert http_policied["access_policy_updated_at"].endswith("+00:00")
     http_unpolicied = next(t for t in body["tables"] if t["id"] == "typing-pin-mapping")
     assert "policy_mapping_status" not in http_unpolicied
+
+
+def _admin_headers(seeded_app):
+    return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+
+def test_sync_status_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    monkeypatch.setattr(sync_module, "_recent_trigger_at", 0.0)
+
+    raw = sync_module.sync_status()
+    dumped = json.loads(SyncStatusResponse.model_validate(raw).model_dump_json())
+
+    assert dumped == jsonable_encoder(raw)
+
+    response = seeded_app["client"].get("/api/sync/status")
+    assert response.status_code == 200
+    assert response.json() == dumped
+
+
+def test_trigger_sync_response_model_matches_untyped_dict(seeded_app, monkeypatch):
+    monkeypatch.setattr(sync_module, "_recent_trigger_at", 0.0)
+
+    raw = sync_module.trigger_sync(body=["orders", "customers"], source="keboola", user={"id": "admin"})
+    assert isinstance(raw["tables"], list)
+    dumped = json.loads(TriggerSyncResponse.model_validate(raw).model_dump_json())
+
+    assert dumped == jsonable_encoder(raw)
+
+
+def test_trigger_sync_all_tables_response_matches_model(seeded_app, monkeypatch):
+    monkeypatch.setattr(sync_module, "_recent_trigger_at", 0.0)
+
+    response = seeded_app["client"].post("/api/sync/trigger", headers=_admin_headers(seeded_app))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tables"] == "all"
+    assert body["source"] == "all"
+    assert json.loads(TriggerSyncResponse.model_validate(body).model_dump_json()) == body
+
+
+def test_job_response_model_matches_untyped_dict(seeded_app):
+    from src.repositories import jobs_repo
+
+    repo = jobs_repo()
+    enqueued = repo.enqueue("typing-pin-kind", {"tables": ["orders"]}, idempotency_key="typing-pin-job")
+
+    raw = {"job": _serialize(repo.get(enqueued["id"]))}
+    assert raw["job"]["created_at"] is not None
+    dumped = json.loads(JobEnvelope.model_validate(raw).model_dump_json())
+
+    assert dumped == jsonable_encoder(raw)
+
+    response = seeded_app["client"].get(f"/api/jobs/{enqueued['id']}", headers=_admin_headers(seeded_app))
+    assert response.status_code == 200
+    assert response.json() == dumped

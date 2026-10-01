@@ -1,32 +1,3 @@
-"""Response models for ``GET /api/admin/registry``.
-
-Project: Agnes — self-hosted AI harness.
-Module: app/api/admin_registry_models.py
-Tested: tests/test_admin_registry_response_model.py (representative rows
-        validated through these models, dumped and diffed against the
-        untyped dict `app.api.admin._read_registry` produced before typing).
-
-Key responsibilities:
-- Type the ``table_registry`` row exactly as ``app.api.admin._read_registry``
-  enriches and returns it today: every ``table_registry`` column (it reads
-  the whole row, ``SELECT *``) plus the sync_state / freshness / packaging /
-  access-policy fields the route stitches on.
-
-Design constraints:
-- No field here is dropped and no field is renamed — this route is consumed
-  by ``agnes admin list-tables`` and the admin dashboard poll, both outside
-  this change's scope, so the wire shape is pinned, not curated.
-- ``policy_mapping_status`` is present in the source dict ONLY for a row that
-  carries ``access_policy_sql`` (see ``_read_registry``'s docstring); the
-  route declares ``response_model_exclude_unset=True`` for exactly this
-  field, so its absence on an unpolicied row is preserved rather than turned
-  into an explicit ``null``.
-- The repeating list-of-string docs columns (``sample_questions`` /
-  ``pairs_well_with`` / ``platforms``) and ``gotchas`` are already normalized
-  to ``[]`` by both repository backends' ``_decode_row`` — never ``None`` —
-  so they are typed as plain (non-Optional) lists here.
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
