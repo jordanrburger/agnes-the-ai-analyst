@@ -95,6 +95,17 @@ def require_person(user: Any) -> str:
     return human_id(user)
 
 
+def ensure_artifacts_enabled() -> None:
+    from app.instance_config import artifacts_config
+
+    if not artifacts_config().get("enabled"):
+        raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
+
+
+def require_artifacts_enabled(user: Any = Depends(get_current_user)) -> None:
+    ensure_artifacts_enabled()
+
+
 def _is_admin(user: Any) -> bool:
     return (not isinstance(user, PRINCIPAL_TYPES)) and bool(user.get("is_admin"))
 

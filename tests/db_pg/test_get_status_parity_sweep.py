@@ -299,6 +299,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)

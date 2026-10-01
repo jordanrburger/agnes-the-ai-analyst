@@ -1242,6 +1242,13 @@ def test_watch_panel_is_not_drawn_on_a_trashed_artifact(web_client, owner_header
     assert 'id="aw-panel"' not in web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
 
 
+def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
+    fake_config["enabled"] = False
+    r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == "/"
+
+
 def test_my_watches_page_renders(web_client, viewer_headers):
     r = web_client.get("/me/artifact-watches", headers=viewer_headers)
     assert r.status_code == 200

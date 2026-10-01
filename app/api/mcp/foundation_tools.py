@@ -1151,6 +1151,10 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
+    n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+)
+
 #: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
 #: the FULL record — `sql`, every `sql_variants` entry, `validation`,
 #: `expression`, `filters` — which is the wrong payload for a discovery call:
@@ -1186,7 +1190,8 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
 )
 

@@ -1067,6 +1067,95 @@ def test_agent_tools_stay_listed_on_an_instance_that_never_set_the_flag(seeded_a
     assert _switch_listing(monkeypatch, names) == {"catalog", *names}
 
 
+_ARTIFACT_TOOL_SAMPLE = (
+    "artifact_list",
+    "artifact_watch_add",
+    "design_system_list",
+    "admin_artifacts_gc",
+    "admin_artifacts_transfer",
+)
+
+
+def test_list_tools_hides_the_artifact_tools_while_artifacts_are_off(seeded_app, monkeypatch):
+    assert _switch_listing(monkeypatch, _ARTIFACT_TOOL_SAMPLE, AGNES_ARTIFACTS_ENABLED="0") == {"catalog"}
+
+
+def test_list_tools_hides_the_artifact_tools_on_an_instance_that_never_set_the_flag(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_ARTIFACTS_ENABLED", raising=False)
+    assert _switch_listing(monkeypatch, _ARTIFACT_TOOL_SAMPLE) == {"catalog"}
+
+
+def test_list_tools_shows_the_artifact_tools_once_artifacts_are_on(seeded_app, monkeypatch):
+    listed = _switch_listing(monkeypatch, _ARTIFACT_TOOL_SAMPLE, AGNES_ARTIFACTS_ENABLED="1")
+    assert listed == {"catalog", *_ARTIFACT_TOOL_SAMPLE}
+
+
+def test_every_artifact_and_design_system_foundation_tool_is_feature_gated():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, feature_hidden_tool_names
+
+    artifact_named = {
+        n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+    }
+    assert artifact_named
+    assert artifact_named <= feature_hidden_tool_names()
+
+
+def test_data_app_link_is_hidden_with_its_data_app_siblings(monkeypatch):
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
+    assert "data_app_link" in feature_hidden_tool_names()
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+    assert "data_app_link" not in feature_hidden_tool_names()
+
+
+_FAMILIES_WITHOUT_A_SWITCH_GATE = {
+    "chat": "chat_* tools describe the chat surface itself, which has its own access gate",
+}
+
+_EXTRA_FAMILY_STEMS = {
+    "agent_profiles": ("agent",),
+    "artifacts": ("design_system",),
+}
+
+
+def _tool_family_stems(section: str) -> tuple[str, ...]:
+    return (section, section.removesuffix("s"), *_EXTRA_FAMILY_STEMS.get(section, ()))
+
+
+def _belongs_to_family(tool: str, section: str) -> bool:
+    bare = tool.removeprefix("admin_").removeprefix("agnes_")
+    return any(bare == stem or bare.startswith(f"{stem}_") for stem in _tool_family_stems(section))
+
+
+def test_every_foundation_tool_of_a_feature_with_a_switch_is_in_the_gate_table():
+    from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
+    from app.switches import SWITCHES
+
+    master_sections = sorted(
+        {s.config_keys[0] for s in SWITCHES if len(s.config_keys) == 2 and s.config_keys[1] == "enabled"}
+    )
+    gated = {section: names for names, section, *_ in _FEATURE_GATED_TOOL_GROUPS}
+    leaks: dict[str, list[str]] = {}
+    for section in master_sections:
+        if section in _FAMILIES_WITHOUT_A_SWITCH_GATE:
+            continue
+        members = sorted(t for t in FOUNDATION_TOOL_NAMES if _belongs_to_family(t, section))
+        missing = [t for t in members if t not in gated.get(section, frozenset())]
+        if missing:
+            leaks[section] = missing
+    assert not leaks, (
+        f"foundation tools of a feature with an enabled-switch missing from _FEATURE_GATED_TOOL_GROUPS: {leaks}"
+    )
+
+
+def test_gate_table_names_only_registered_foundation_tools():
+    from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
+
+    for names, section, *_ in _FEATURE_GATED_TOOL_GROUPS:
+        assert names <= set(FOUNDATION_TOOL_NAMES), (section, sorted(names - set(FOUNDATION_TOOL_NAMES)))
+
+
 # ── admin_* visibility (issue #2475) ────────────────────────────────────────
 
 
