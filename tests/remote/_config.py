@@ -40,6 +40,7 @@ NUMERIC_DEFAULTS: dict[str, float] = {
 
 MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (admin PAT); not set, skipping"
 LLM_DISABLED_REASON = f"spends LLM tokens on the target instance; set {ENV_LLM}=1 to run"
+HEAVY_DISABLED_REASON = f"heavy volume only; set {ENV_VOLUME}={VOLUME_HEAVY} to run"
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,10 @@ class RemoteConfig:
     @property
     def configured(self) -> bool:
         return bool(self.base_url and self.admin_token)
+
+    @property
+    def heavy(self) -> bool:
+        return self.volume == VOLUME_HEAVY
 
     @property
     def prefix(self) -> str:

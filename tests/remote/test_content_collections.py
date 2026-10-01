@@ -11,7 +11,7 @@ from tests.remote import _corpus
 from tests.remote import _corpus_agnes_data as data
 from tests.remote._admin import delete_action
 from tests.remote._client import brief, json_or_none
-from tests.remote._config import ENV_VOLUME, VOLUME_HEAVY, get_config
+from tests.remote._config import VOLUME_HEAVY, get_config
 from tests.remote._mcp import open_session
 from tests.remote._seed import GROUP_A
 from tests.remote.test_cli import AgnesCli
@@ -439,10 +439,9 @@ def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_confi
     assert not wrong, f"sample size {size}: row counts differ: {wrong}"
 
 
+@pytest.mark.heavy
 @pytest.mark.parametrize("ext", NEAR_LIMIT_FORMATS)
 def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ext):
-    if ext not in cc.profile()["sized"]:
-        pytest.skip(f"near-limit files run only with {ENV_VOLUME}={VOLUME_HEAVY}")
     nbytes = int(cc.UPLOAD_LIMIT_BYTES * cc.NEAR_LIMIT_FRACTION)
     local = _corpus.sized_file(tmp_path, ext, nbytes, seed=SIZED_SEED)
     collection_id = cc.create_collection(admin, seeder, remote_config, f"sized-{ext}", cleanup=admin)

@@ -289,9 +289,7 @@ def _fresh_config(monkeypatch, **env: str) -> _config.RemoteConfig:
 
 def test_volume_comes_from_config(monkeypatch):
     assert _fresh_config(monkeypatch).volume == _config.VOLUME_STANDARD
-    assert data.sample_sizes() == ("xs", "s")
     assert _fresh_config(monkeypatch, AGNES_RC_VOLUME="heavy").volume == _config.VOLUME_HEAVY
-    assert data.sample_sizes() == ("xs", "s", "m")
     with pytest.raises(ValueError, match="AGNES_RC_VOLUME"):
         _fresh_config(monkeypatch, AGNES_RC_VOLUME="huge")
 

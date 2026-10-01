@@ -18,7 +18,7 @@ from src.sql_ident import quote_ident
 from tests.remote import _corpus
 from tests.remote._admin import delete_action
 from tests.remote._client import RemoteClient, brief, json_or_none
-from tests.remote._config import VOLUME_HEAVY, RemoteConfig, get_config
+from tests.remote._config import RemoteConfig, get_config
 from tests.remote._content_collections import create_collection
 from tests.remote._seed import GROUP_A, TERMINAL_FILE_STATUSES, Seeder, SeedError
 
@@ -34,10 +34,6 @@ FILE_LIST_LIMIT = 200
 MEMORY_LIST_PAGE = 100
 GRANTED_PERSONA = "analyst_a"
 PACKAGE_RESOURCE = "data_package"
-
-
-def sample_sizes() -> tuple[str, ...]:
-    return STANDARD_SIZES + (HEAVY_SIZES if get_config().volume == VOLUME_HEAVY else ())
 
 
 def agnes_entries(kind: str | None = None) -> list[dict]:

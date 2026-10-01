@@ -245,6 +245,7 @@ test or listed with the reason it cannot be one.
 | a route answering 5xx or leaking access | nothing to write: `test_route_sweep.py` covers every parameter-free GET; add a route to its exclusion list only with a reason | `remote` |
 | the CLI | `test_cli.py`, with an isolated HOME per test | `remote` |
 | chat turns, streaming, cancel, queueing | `test_chat_turns.py` / `test_chat_stream.py` | `remote`, `llm` |
+| content at the upper size limits (near-limit uploads, the largest sample tables) | `test_content_collections.py` / `test_content_tables.py`; runs only with `AGNES_RC_VOLUME=heavy` | `remote`, `heavy` |
 | a rendered page (HTML content, a control that must be absent) | `test_findings.py`, asserting on the served HTML | `remote` |
 | accessibility, layout at a viewport, browser compatibility | `tests/remote/ui/` (Playwright + axe) | `remote`, `ui` |
 | anything else deterministic over HTTP | `test_findings.py`, named after the behaviour, the finding id in the assertion message | `remote` |

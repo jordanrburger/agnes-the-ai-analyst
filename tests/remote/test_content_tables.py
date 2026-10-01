@@ -11,7 +11,7 @@ from tests.remote.test_cli import AgnesCli
 
 pytestmark = pytest.mark.remote
 
-SIZES = data.sample_sizes()
+SIZES = [*data.STANDARD_SIZES, *(pytest.param(size, marks=pytest.mark.heavy) for size in data.HEAVY_SIZES)]
 TABULAR = data.tabular_entries()
 DENIED = (403, 404)
 UNREGISTER_SIZE = "xs"
