@@ -7,6 +7,7 @@ import { SectionCard } from './SectionCard'
 export interface DetailSection {
   id: string
   title: string
+  badges?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
   body: ReactNode
@@ -34,6 +35,7 @@ function Section({ section }: { section: DetailSection }) {
     <SectionCard
       id={section.id}
       title={section.title}
+      badges={section.badges}
       meta={section.meta}
       actions={section.actions}
     >
