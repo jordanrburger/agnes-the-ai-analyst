@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
+from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule, run_state_machine_as_test
 
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
@@ -81,9 +81,9 @@ class DecisionLifecycle(RuleBasedStateMachine):
         return False
 
     def _pick(self, data) -> str:
-        index = data.draw(st.integers(0, 6))
-        ordered = list(self.decisions)
-        return ordered[index] if index < len(ordered) else "adc_missing"
+        index = data.draw(st.integers(0, 10_000))
+        ordered = list(self.decisions) + ["adc_missing"]
+        return ordered[index % len(ordered)]
 
     def _checked(self, response, refused: bool, before: dict) -> None:
         if refused:
@@ -127,6 +127,46 @@ class DecisionLifecycle(RuleBasedStateMachine):
         self._checked(response, refused, before)
         if not refused:
             self.decisions[decision_id]["outcome"] = outcome
+
+    def _superseded_ids(self) -> list[str]:
+        return [i for i in self.decisions if self._successor(i) is not None]
+
+    def _open_heads(self) -> list[str]:
+        return [i for i, d in self.decisions.items() if d["outcome"] == "accepted" and self._successor(i) is None]
+
+    @rule(index=st.integers(0, 10_000))
+    def supersede_an_accepted_head(self, index) -> None:
+        heads = self._open_heads()
+        if not heads:
+            response = self.client.post(self._url("/decisions"), json={"title": "Seed"}, headers=self.headers)
+            assert response.status_code == 201, response.text
+            self.decisions[response.json()["id"]] = {
+                "outcome": "accepted",
+                "supersedes_id": None,
+                "version_number": None,
+            }
+            return
+        target = heads[index % len(heads)]
+        response = self.client.post(
+            self._url("/decisions"), json={"title": "Newer", "supersedes_id": target}, headers=self.headers
+        )
+        assert response.status_code == 201, response.text
+        self.decisions[response.json()["id"]] = {
+            "outcome": "accepted",
+            "supersedes_id": target,
+            "version_number": None,
+        }
+
+    @precondition(lambda self: bool(self._superseded_ids()))
+    @rule(index=st.integers(0, 10_000), outcome=st.sampled_from(("rejected", "deferred")))
+    def change_outcome_of_a_superseded_decision(self, index, outcome) -> None:
+        superseded = self._superseded_ids()
+        decision_id = superseded[index % len(superseded)]
+        before = self._rows()
+        response = self.client.patch(
+            self._url(f"/decisions/{decision_id}"), json={"outcome": outcome}, headers=self.headers
+        )
+        self._checked(response, True, before)
 
     @rule(data=st.data(), supersede=st.booleans())
     def update_supersedes(self, data, supersede) -> None:

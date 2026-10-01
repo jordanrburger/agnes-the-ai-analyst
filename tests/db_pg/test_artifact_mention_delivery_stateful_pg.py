@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule, run_state_machine_as_test
+from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule, run_state_machine_as_test
 
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
@@ -131,7 +131,7 @@ class MentionDelivery(RuleBasedStateMachine):
 
     @rule(
         sender=st.sampled_from(PEOPLE),
-        index=st.integers(0, 5),
+        index=st.integers(0, 10_000),
         named=st.lists(st.sampled_from(PEOPLE), max_size=3, unique=True),
         by_email=st.booleans(),
     )
@@ -191,7 +191,39 @@ class MentionDelivery(RuleBasedStateMachine):
         assert response.status_code == 200, response.text
         self.comments_visible = visible
 
-    @rule(index=st.integers(0, 9), email_ok=st.booleans())
+    @precondition(lambda self: any(level for level in self.levels.values()))
+    @rule(index=st.integers(0, 10_000))
+    def mention_then_revoke(self, index) -> None:
+        holders = sorted(user for user, level in self.levels.items() if level)
+        user = holders[index % len(holders)]
+        refused, response, before = self._write(
+            f"/api/artifacts/{self.artifact_id}/comments", OWNER, [user], OWNER, False
+        )
+        assert not refused
+        self.authors[response.json()["id"]] = OWNER
+        self.thread_ids.append(response.json()["id"])
+        self.set_access(user, None)
+
+    def _orphaned_pending(self) -> list[str]:
+        return [
+            mention_id
+            for mention_id, row in sorted(self._mention_rows().items())
+            if mention_id not in self.delivered
+            and not self._can_read(row["mentioned_user_id"], self.authors[row["thread_id"]])
+        ]
+
+    @precondition(lambda self: bool(self._orphaned_pending()))
+    @rule(index=st.integers(0, 10_000), email_ok=st.booleans())
+    def deliver_after_access_was_lost(self, index, email_ok) -> None:
+        pending = self._orphaned_pending()
+        rows = sorted(self._mention_rows())
+        target = pending[index % len(pending)]
+        try:
+            self._deliver(rows.index(target), email_ok)
+        finally:
+            self.recorder["current"] = None
+
+    @rule(index=st.integers(0, 10_000), email_ok=st.booleans())
     def deliver(self, index, email_ok) -> None:
         try:
             self._deliver(index, email_ok)
