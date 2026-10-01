@@ -675,10 +675,21 @@ class ArtifactOwnerUsage(ArtifactUsageTotals):
     owner_user_id: str
 
 
+class ArtifactStoreStatus(_Out):
+    ok: bool
+    backend: str
+    endpoint: str | None = None
+    bucket: str | None = None
+    credential_source: str
+    error: str | None = None
+    latency_ms: int
+
+
 class ArtifactUsageResponse(_Out):
     owners: list[ArtifactOwnerUsage]
     instance: ArtifactUsageTotals
     bucket: str | None = None
+    store: ArtifactStoreStatus | None = None
 
 
 class SummariesModelInfo(_Out):

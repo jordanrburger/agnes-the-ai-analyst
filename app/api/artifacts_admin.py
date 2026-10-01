@@ -50,12 +50,14 @@ def artifacts_usage(user: Any = Depends(require_admin), repo: Any = Depends(_rep
     the whole read (the numbers still come from Postgres, independent of the
     bucket connecting)."""
     from src.artifacts.store import ArtifactsStoreUnavailable, artifacts_object_store
+    from src.artifacts.store_probe import cached_probe_store
 
     report = repo.usage()
     try:
         report["bucket"] = getattr(artifacts_object_store(), "bucket", None)
     except ArtifactsStoreUnavailable:
         report["bucket"] = None
+    report["store"] = cached_probe_store()
     return report
 
 

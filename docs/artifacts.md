@@ -182,6 +182,26 @@ installed, or a DuckDB app-state backend refuses to boot with
 same-origin or local-disk fallback by design. See `app/startup_guards.py::
 validate_artifacts`.
 
+### Store probe
+
+The guard checks that a bucket is configured, not that it works. A store
+probe does: a one-key list under the bucket prefix with a 5 s timeout and no
+retry, never raising and never putting a credential in its output. It
+reports `ok`, `backend`, `endpoint`, `bucket`, `credential_source`
+(`explicit` when an access key and secret are set, `default_chain` when the
+SDK's own credential chain is used, `none` when no bucket is configured),
+`error` and `latency_ms`. The result is cached for 45 s and the config is
+read on every probe, so a changed setting shows up on the next one.
+
+It appears in two places, only while Artifacts is enabled:
+
+- `GET /api/health/detailed` → `services.artifacts_store`. A failing probe is
+  `status: "warning"` (overall `degraded`), never an error and never a boot
+  failure: a broken store stays inside Artifacts, where a publish answers
+  `503 storage_failed`.
+- `GET /api/admin/artifacts/usage` (`agnes admin artifacts usage --json`) →
+  `store`, next to `bucket`.
+
 Full `instance.yaml` reference (every field, every default):
 `config/instance.yaml.example` → the `artifacts:` block.
 
