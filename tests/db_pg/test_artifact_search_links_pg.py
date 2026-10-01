@@ -314,3 +314,24 @@ def test_html_only_and_markdown_only_links_both_become_references(state_backend,
     _index()
     out = c.get(f"/api/artifacts/{r.json()['id']}/links", headers=me).json()
     assert {x["id"] for x in out["references"]} == {in_html["id"], in_markdown["id"]}
+
+
+def test_decision_text_is_searchable_and_follows_delete(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Travel policy", "Economy class.")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/decisions",
+        json={"title": "Hub choice", "statement": "Use the zanzibar hub", "rationale": "cost"},
+        headers=me,
+    )
+    assert made.status_code == 201, made.text
+    run_index_job({"artifact_id": pub["id"]})
+    rows = _search(c, me, "zanzibar")
+    assert [r["id"] for r in rows] == [pub["id"]]
+    assert "zanzibar" in rows[0]["search_snippet"].lower()
+
+    gone = c.delete(f"/api/artifacts/{pub['id']}/decisions/{made.json()['id']}", headers=me)
+    assert gone.status_code == 204, gone.text
+    run_index_job({"artifact_id": pub["id"]})
+    assert not _search(c, me, "zanzibar")

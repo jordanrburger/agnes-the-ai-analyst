@@ -76,12 +76,15 @@ def index_artifact(svc: Any, artifact_id: str) -> str:
     markdown = svc._source_markdown(version) if html_text else None
     authored = (html_text, markdown) if markdown and markdown.strip() else (html_text,)
     meta = " ".join([version.get("summary") or "", *[str(k) for k in (version.get("keywords") or [])]])
+    decision_text = " ".join(
+        " ".join(str(d.get(f) or "") for f in ("title", "statement", "rationale")) for d in svc.decisions.repo.list(artifact_id)
+    )
     repo.upsert_search_index(
         artifact_id,
         number,
         title=artifact.get("title") or "",
         meta=meta,
-        body=text_of_html(html_text)[:MAX_BODY_CHARS],
+        body=(text_of_html(html_text)[:MAX_BODY_CHARS] + " " + decision_text).strip(),
     )
     targets = [t for t in referenced_artifact_ids(repo, *authored) if t != artifact_id]
     repo.replace_reference_links(artifact_id, number, targets)
