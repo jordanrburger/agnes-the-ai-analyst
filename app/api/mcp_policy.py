@@ -618,24 +618,24 @@ def report_refused_mcp_source_urls() -> int:
 
         rows = mcp_sources_repo().list_all(enabled_only=True)
         enforced = get_mcp_source_url_runtime_enforce()
+        refused = 0
+        for row in rows:
+            verdict = source_url_policy_verdict(row)
+            if verdict is None or verdict.ok:
+                continue
+            refused += 1
+            logger.warning(
+                "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
+                row.get("id"),
+                row.get("name") or row.get("id"),
+                verdict.reason,
+                switch,
+                "on" if enforced else "off",
+                "are refused until its url is fixed" if enforced else "are not refused",
+            )
     except Exception:
         logger.exception("mcp source url policy report skipped: sources could not be read")
         return 0
-    refused = 0
-    for row in rows:
-        verdict = source_url_policy_verdict(row)
-        if verdict is None or verdict.ok:
-            continue
-        refused += 1
-        logger.warning(
-            "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
-            row.get("id"),
-            row.get("name") or row.get("id"),
-            verdict.reason,
-            switch,
-            "on" if enforced else "off",
-            "are refused until its url is fixed" if enforced else "are not refused",
-        )
     logger.info(
         "mcp source url policy report: %d enabled source(s) checked, %d would be refused (%s is %s)",
         len(rows),

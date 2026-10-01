@@ -192,3 +192,72 @@ def test_startup_report_never_raises(monkeypatch, caplog):
 
     monkeypatch.setattr(repos, "mcp_sources_repo", _boom)
     report_refused_mcp_source_urls()
+
+
+def _seed_granted_http_tool(source_id: str, tool_id: str, exposed_name: str, url: str) -> None:
+    from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(id=source_id, name=source_id, transport="http", url=url, auth_method="bearer")
+    tools = ToolRegistryRepository(conn)
+    tools.upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name="lookup",
+        exposed_name=exposed_name,
+        mode=PASSTHROUGH,
+        description="dial floor race test",
+    )
+    grp = UserGroupsRepository(conn).create(name=f"grp-{tool_id}", description=None)
+    tools.add_grant(tool_id, grp["id"])
+    UserGroupMembersRepository(conn).add_member("analyst1", grp["id"], source="system_seed")
+    conn.close()
+
+
+def _refused_at_dial(source_id: str) -> Exception:
+    from app.api.mcp_policy import SourceUrlRefused
+
+    return SourceUrlRefused({"id": source_id, "name": source_id}, "address_in_blocked_range: 169.254.169.254")
+
+
+@pytest.mark.parametrize(("token_key", "admin"), [("analyst_token", False), ("admin_token", True)])
+def test_rest_refusal_raised_at_the_dial_gets_the_seam_response(seeded_app, token_key, admin):
+    from unittest.mock import AsyncMock, patch
+
+    _seed_granted_http_tool("src_race_rest", "race.rest", "race_rest", "https://mcp.vendor.example/mcp")
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(side_effect=_refused_at_dial("src_race_rest"))):
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/race.rest/call",
+            headers={"Authorization": f"Bearer {seeded_app[token_key]}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "mcp_source_url_refused"
+    assert ("169.254.169.254" in r.text) is admin
+
+
+def test_transport_refusal_raised_at_the_dial_gets_the_seam_message(seeded_app):
+    from unittest.mock import AsyncMock, patch
+
+    from app.api.mcp.tools_generator import _forward_with_gates
+
+    _seed_granted_http_tool("src_race_mcp", "race.mcp", "race_mcp", "https://mcp.vendor.example/mcp")
+    with (
+        patch(
+            "app.api.mcp.tools_generator.call_tool_async",
+            new=AsyncMock(side_effect=_refused_at_dial("src_race_mcp")),
+        ),
+        pytest.raises(RuntimeError, match="Ask an admin") as excinfo,
+    ):
+        asyncio.run(
+            _forward_with_gates(
+                source={"id": "src_race_mcp"},
+                original_name="lookup",
+                arguments={},
+                caller_user_id="analyst1",
+                tool_id="race.mcp",
+            )
+        )
+    assert "169.254.169.254" not in str(excinfo.value)

@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from app.api.mcp_policy import SourceUrlRefused
 from connectors.mcp.client import call_tool_async
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -44,6 +45,15 @@ def _safe_ident(name: str) -> bool:
     """Reject anything that isn't a safe Python identifier — keeps exec() safe."""
     # Reserved words would shadow Python builtins (def, class, lambda, ...).
     return bool(_PY_IDENT_RE.match(name)) and not __import__("keyword").iskeyword(name)
+
+
+def _source_url_refused(exc: SourceUrlRefused, source: dict[str, Any]) -> RuntimeError:
+    logger.warning(
+        "mcp tool call refused for source %s: url failed the runtime policy (%s)",
+        source.get("id"),
+        exc.reason,
+    )
+    return RuntimeError(f"{exc.source_name} is not configured correctly. Ask an admin to check it.")
 
 
 async def _forward_with_gates(
@@ -78,7 +88,6 @@ async def _forward_with_gates(
             MutatingNotAllowed,
             PerUserCredentialMissing,
             RateLimited,
-            SourceUrlRefused,
             agent_call_authority,
             enforce_passthrough_access,
             enforce_per_user_credential,
@@ -108,19 +117,7 @@ async def _forward_with_gates(
         try:
             enforce_source_url_runtime_policy(source)
         except SourceUrlRefused as exc:
-            # Same split as the REST seam: the verdict (which embeds the
-            # source's literal address) goes to the log, and the tool caller
-            # — an MCP client, never an admin console — gets the friendly
-            # sentence the analyst-reachable url-policy gate already uses
-            # (Devin Review on PR #1301). An admin diagnosing this reads the
-            # url_policy_verdict column, which flagged the row before this
-            # switch was ever turned on.
-            logger.warning(
-                "mcp tool call refused for source %s: url failed the runtime policy (%s)",
-                source.get("id"),
-                exc.reason,
-            )
-            raise RuntimeError(f"{exc.source_name} is not configured correctly. Ask an admin to check it.") from exc
+            raise _source_url_refused(exc, source) from exc
         # Same pre-forward per-user credential guard the REST endpoint runs, so a
         # per_user source without the caller's own credential fails closed with
         # an actionable message rather than an opaque upstream auth error.
@@ -134,13 +131,16 @@ async def _forward_with_gates(
     # ``caller_agent_id`` (resolved by the transport through
     # ``app.api.mcp_policy.credential_agent_id``): an agent holding its own
     # credential for this source forwards under it rather than its owner's.
-    result = await call_tool_async(
-        source,
-        original_name,
-        arguments=arguments,
-        caller_user_id=caller_user_id,
-        caller_agent_id=caller_agent_id,
-    )
+    try:
+        result = await call_tool_async(
+            source,
+            original_name,
+            arguments=arguments,
+            caller_user_id=caller_user_id,
+            caller_agent_id=caller_agent_id,
+        )
+    except SourceUrlRefused as exc:
+        raise _source_url_refused(exc, source) from exc
     if result.is_error:
         raise RuntimeError(f"upstream tool {original_name!r} returned error: {result.text[:300]}")
     if pii_fields:
