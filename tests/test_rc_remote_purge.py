@@ -40,7 +40,7 @@ class FakeAdmin:
             {"id": "a3", "title": "Q3 report", "status": "final", "owner_email": f"{PREFIX}analyst_a@example.com"},
             {"id": "a4", "title": "rcqa-run10-render", "status": "draft", "owner_email": "admin@example.com"},
         ]
-        self.artifacts_status: tuple[int, str] | None = None
+        self.artifacts_response: tuple[int, object] | None = None
         self.deleted: list[str] = []
         self.refuse: set[str] = set()
         self.list_status = 200
@@ -67,9 +67,9 @@ class FakeAdmin:
             return _response("GET", path, 200, self.groups)
         if path == _purge.ARTIFACTS_PATH:
             assert params["view"] == "instance"
-            if self.artifacts_status is not None:
-                status, code = self.artifacts_status
-                return _response("GET", path, status, {"detail": {"error": code}})
+            if self.artifacts_response is not None:
+                status, body = self.artifacts_response
+                return _response("GET", path, status, body)
             offset, limit = params["offset"], params["limit"]
             self.artifact_pages += 1
             page = self.artifacts[offset : offset + limit]
@@ -120,10 +120,20 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
     assert [a["id"] for a in admin.artifacts] == ["a4"]
 
 
-@pytest.mark.parametrize("status,code", [(404, "artifacts_disabled"), (503, "storage_unavailable")])
-def test_an_instance_without_artifacts_purges_the_rest(status, code):
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (404, {"detail": {"error": "artifacts_disabled"}}),
+        (503, {"detail": {"error": "storage_unavailable", "message": "bucket unreachable"}}),
+        (501, {"detail": "artifacts needs Postgres", "error": "requires_postgres_backend", "feature": "artifacts"}),
+        (404, {"detail": "Page not found"}),
+        (404, {"detail": "Not Found"}),
+    ],
+    ids=["flag-off", "storage-unavailable", "duckdb-backend", "older-release-catch-all", "route-not-mounted"],
+)
+def test_an_instance_without_artifacts_purges_the_rest(status, body):
     admin = FakeAdmin()
-    admin.artifacts_status = (status, code)
+    admin.artifacts_response = (status, body)
     result = purge(admin, PREFIX)
     assert not any(path.startswith("/api/artifacts") for path in admin.deleted)
     assert "/api/users/u1?hard=true" in admin.deleted
@@ -131,9 +141,22 @@ def test_an_instance_without_artifacts_purges_the_rest(status, code):
     assert result.leftovers == []
 
 
-def test_an_artifact_listing_error_stops_the_purge():
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (500, {"detail": {"error": "internal"}}),
+        (501, {"detail": "Not Implemented"}),
+        (404, {"detail": {"error": "artifact_not_found"}}),
+        (503, {"detail": "Service Unavailable"}),
+        (403, {"detail": "admin_required"}),
+        (404, None),
+        (200, {"data": "not-a-list"}),
+    ],
+    ids=["500", "501-without-code", "404-other-code", "503-without-code", "403", "404-without-json", "malformed-200"],
+)
+def test_an_artifact_listing_error_stops_the_purge(status, body):
     admin = FakeAdmin()
-    admin.artifacts_status = (500, "internal")
+    admin.artifacts_response = (status, body)
     with pytest.raises(PurgeError, match="cannot list /api/artifacts"):
         purge(admin, PREFIX)
     assert admin.deleted == []

@@ -7,7 +7,9 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from tests.remote._client import RemoteClient, brief, error_code, json_or_none
+import httpx
+
+from tests.remote._client import RemoteClient, brief, json_or_none
 from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
@@ -24,7 +26,12 @@ PACKAGES_LIMIT = 5000
 USERS_LIMIT = 10000
 TOKENS_PAGE = 1000
 ARTIFACTS_PAGE = 200
-ARTIFACTS_UNAVAILABLE = ((404, "artifacts_disabled"), (503, "storage_unavailable"))
+ARTIFACTS_UNAVAILABLE = (
+    (404, "artifacts_disabled"),
+    (503, "storage_unavailable"),
+    (501, "requires_postgres_backend"),
+)
+ROUTE_NOT_FOUND = 404
 RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
 
@@ -68,12 +75,23 @@ def _starts(value: object, prefix: str) -> bool:
     return isinstance(value, str) and value.lower().startswith(prefix.lower())
 
 
+def _artifacts_unavailable(response: httpx.Response) -> bool:
+    body = json_or_none(response)
+    if not isinstance(body, dict):
+        return False
+    detail = body.get("detail")
+    if response.status_code == ROUTE_NOT_FOUND and isinstance(detail, str):
+        return True
+    code = detail.get("error") if isinstance(detail, dict) else body.get("error")
+    return (response.status_code, code) in ARTIFACTS_UNAVAILABLE
+
+
 def _all_artifacts(admin: RemoteClient) -> list[dict]:
     rows: list[dict] = []
     while True:
         params = {"view": "instance", "include_trashed": "true", "limit": ARTIFACTS_PAGE, "offset": len(rows)}
         response = admin.get(ARTIFACTS_PATH, params=params)
-        if (response.status_code, error_code(response)) in ARTIFACTS_UNAVAILABLE:
+        if _artifacts_unavailable(response):
             return []
         if response.status_code != 200:
             raise PurgeError(f"cannot list {ARTIFACTS_PATH}: {brief(response)}")
