@@ -1,0 +1,2 @@
+### Internal
+- Add `rc-freeze.yml`, the 00:30 Prague step of the nightly RC chain: it records the `stable-YYYY.MM.N` build behind `:rapid`, its digest and the commit it was built from as the night's candidate (artifact `rc-candidate`), checking the image tag and the git tag against the build's own identity, and starts keboola/agnes-fleet's `rc-cut.yml` with it. `scripts/rc/clock_gate.py` is the clock rule the chain's clock steps share: inside the Prague window, and only when no earlier run did the night's work.

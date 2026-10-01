@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Freeze tonight's release candidate: the stable build behind `:rapid`, its digest and commit.
+
+`freeze` resolves the channel tag once to a digest, the way promote-daily.yml does
+(`docker buildx imagetools inspect <image>:rapid`), and reads everything else from that
+digest, so `:rapid` moving in the middle of the freeze cannot mix two builds. The build names
+itself: release.yml bakes AGNES_BUILD_TAG (its claimed `stable-YYYY.MM.N`) and
+AGNES_COMMIT_SHA (the commit it built) into the image environment, the same values fleet's
+resolve-build.yml reads. Two independent checks then have to agree before anything is
+recorded:
+
+  * the `stable-YYYY.MM.N` image tag resolves to the same digest as `:rapid`, and
+  * the `stable-YYYY.MM.N` git tag release.yml pushed peels to the same commit.
+
+The result is candidate.json `{night, candidate_tag, candidate_digest, candidate_commit,
+frozen_at}` and the same values as step outputs. `check` holds inputs to the shapes fleet's
+rc-cut.yml accepts, before anything is dispatched with them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+from gh_api import GitHub, GitHubError
+
+EXIT_OK = 0
+EXIT_INVALID = 1
+EXIT_ERROR = 2
+
+# The shapes keboola/agnes-fleet's rc-cut.yml checks its inputs against (agnes_fleet.releases).
+NIGHT_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+TAG_RE = re.compile(r"^stable-[0-9]{4}\.[0-9]{2}\.[0-9]{1,4}$")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+IMAGE_RE = re.compile(r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+$")
+CHANNEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+# An annotated tag may point at another tag object; real ones are one level deep.
+MAX_TAG_DEPTH = 5
+
+
+class CandidateError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Candidate:
+    night: str
+    candidate_tag: str
+    candidate_digest: str
+    candidate_commit: str
+    frozen_at: str
+
+
+def problems(*, night: str, tag: str | None = None, digest: str | None = None, commit: str | None = None) -> list[str]:
+    """One message per input that is not the shape fleet's rc-cut.yml accepts."""
+    found: list[str] = []
+    if not NIGHT_RE.match(night):
+        found.append(f"night {night!r} must be a YYYY-MM-DD date")
+    else:
+        try:
+            date.fromisoformat(night)
+        except ValueError:
+            found.append(f"night {night!r} is not a calendar date")
+    if tag is not None and not TAG_RE.match(tag):
+        found.append(f"candidate_tag {tag!r} must be a stable-YYYY.MM.N build tag")
+    if digest is not None and not DIGEST_RE.match(digest):
+        found.append(f"candidate_digest {digest!r} must be sha256: followed by 64 lowercase hex characters")
+    if commit is not None and not COMMIT_RE.match(commit):
+        found.append(f"candidate_commit {commit!r} must be a full 40-character lowercase commit SHA")
+    return found
+
+
+def _env_value(image: Mapping[str, Any], name: str) -> str | None:
+    config = image.get("config")
+    entries = config.get("Env") if isinstance(config, dict) else None
+    if not isinstance(entries, list):
+        return None
+    value: str | None = None
+    for entry in entries:
+        if isinstance(entry, str) and entry.startswith(f"{name}="):
+            value = entry[len(name) + 1 :]
+    return value
+
+
+def build_identity(image: Any) -> tuple[str, str]:
+    """AGNES_BUILD_TAG and AGNES_COMMIT_SHA from `imagetools inspect --format '{{json .Image}}'`.
+
+    A single-platform image answers one image config; a multi-platform index answers a map
+    from platform to config, and then every platform has to name the same build.
+    """
+    if not isinstance(image, dict):
+        raise CandidateError("the image config is not a JSON object")
+    configs = [image] if "config" in image else [item for item in image.values() if isinstance(item, dict)]
+    if not configs:
+        raise CandidateError("the image has no config to read the build from")
+    identities = {(_env_value(config, "AGNES_BUILD_TAG"), _env_value(config, "AGNES_COMMIT_SHA")) for config in configs}
+    if len(identities) != 1:
+        raise CandidateError("the image's platforms name different builds")
+    tag, commit = identities.pop()
+    if tag is None or not TAG_RE.match(tag):
+        raise CandidateError(f"the image carries AGNES_BUILD_TAG {tag!r}, which is not a stable-YYYY.MM.N build")
+    if commit is None or not COMMIT_RE.match(commit):
+        raise CandidateError(f"the image carries AGNES_COMMIT_SHA {commit!r}, which is not a commit")
+    return tag, commit
+
+
+Runner = Callable[[Sequence[str]], str]
+
+
+def _run(command: Sequence[str]) -> str:
+    try:
+        done = subprocess.run(list(command), capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise CandidateError(f"{command[0]} could not be started ({type(exc).__name__})") from None
+    if done.returncode != 0:
+        last = (done.stderr.strip().splitlines() or ["no error output"])[-1]
+        raise CandidateError(f"{' '.join(command[:4])} failed with exit {done.returncode}: {last}")
+    return done.stdout
+
+
+class Registry:
+    """Reads the registry through `docker buildx imagetools`, as promote-daily.yml does."""
+
+    def __init__(self, runner: Runner = _run) -> None:
+        self._run = runner
+
+    def _inspect(self, reference: str, field: str) -> Any:
+        out = self._run(["docker", "buildx", "imagetools", "inspect", reference, "--format", f"{{{{json .{field}}}}}"])
+        try:
+            return json.loads(out)
+        except ValueError:
+            raise CandidateError(f"imagetools answered no JSON {field} for {reference}") from None
+
+    def digest(self, reference: str) -> str:
+        manifest = self._inspect(reference, "Manifest")
+        digest = manifest.get("digest") if isinstance(manifest, dict) else None
+        if not isinstance(digest, str) or not DIGEST_RE.match(digest):
+            raise CandidateError(f"{reference} resolved to no sha256 digest")
+        return digest
+
+    def image(self, reference: str) -> Any:
+        return self._inspect(reference, "Image")
+
+
+def tag_commit(github: GitHub, repo: str, tag: str) -> str:
+    """The commit a git tag points at, peeling annotated tag objects."""
+    ref = github.get(f"/repos/{repo}/git/ref/tags/{urllib.parse.quote(tag)}")
+    target = ref.get("object")
+    for _ in range(MAX_TAG_DEPTH):
+        if not isinstance(target, dict) or not isinstance(target.get("sha"), str):
+            raise CandidateError(f"GitHub answered no object for the git tag {tag}")
+        if target.get("type") == "commit":
+            return target["sha"]
+        if target.get("type") != "tag":
+            raise CandidateError(f"the git tag {tag} points at a {target.get('type')}, not a commit")
+        target = github.get(f"/repos/{repo}/git/tags/{target['sha']}").get("object")
+    raise CandidateError(f"the git tag {tag} is nested deeper than {MAX_TAG_DEPTH} tag objects")
+
+
+def freeze(
+    *, night: str, image: str, channel: str, repo: str, registry: Registry, github: GitHub, now: datetime
+) -> Candidate:
+    found = problems(night=night)
+    if found:
+        raise CandidateError("; ".join(found))
+    digest = registry.digest(f"{image}:{channel}")
+    tag, commit = build_identity(registry.image(f"{image}@{digest}"))
+    tag_digest = registry.digest(f"{image}:{tag}")
+    if tag_digest != digest:
+        raise CandidateError(
+            f":{channel} is {digest} and names itself {tag}, but {image}:{tag} is {tag_digest}; not freezing"
+        )
+    git_commit = tag_commit(github, repo, tag)
+    if git_commit != commit:
+        raise CandidateError(
+            f"{tag} was built from {commit} by its image, but the git tag {tag} points at {git_commit}; not freezing"
+        )
+    return Candidate(
+        night=night,
+        candidate_tag=tag,
+        candidate_digest=digest,
+        candidate_commit=commit,
+        frozen_at=now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+
+def _required_env(env: Mapping[str, str], names: Sequence[str]) -> dict[str, str]:
+    missing = [name for name in names if not env.get(name, "").strip()]
+    if missing:
+        raise CandidateError(f"the environment has no {', '.join(missing)}")
+    return {name: env[name].strip() for name in names}
+
+
+def _cmd_freeze(args: argparse.Namespace, env: Mapping[str, str]) -> int:
+    if not IMAGE_RE.match(args.image):
+        raise CandidateError(f"image {args.image!r} must be a registry/repository name without a tag")
+    if not CHANNEL_RE.match(args.channel):
+        raise CandidateError(f"channel {args.channel!r} must be a tag name such as rapid")
+    values = _required_env(env, [args.token_env, "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"])
+    candidate = freeze(
+        night=args.night,
+        image=args.image,
+        channel=args.channel,
+        repo=args.repo,
+        registry=Registry(),
+        github=GitHub(args.api_url, values[args.token_env], args.timeout_s),
+        now=datetime.now(UTC),
+    )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(asdict(candidate), indent=2) + "\n", encoding="utf-8")
+    with Path(values["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+        handle.writelines(f"{key}={value}\n" for key, value in asdict(candidate).items())
+    with Path(values["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
+        handle.write(
+            f"### Candidate for night {candidate.night}\n"
+            f"- tag: `{candidate.candidate_tag}` (behind `:{args.channel}`)\n"
+            f"- digest: `{candidate.candidate_digest}`\n"
+            f"- commit: `{candidate.candidate_commit}`\n"
+            f"- frozen at: {candidate.frozen_at}\n"
+        )
+    print(json.dumps(asdict(candidate)))
+    return EXIT_OK
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    found = problems(night=args.night, tag=args.tag, digest=args.digest, commit=args.commit)
+    for problem in found:
+        print(f"::error::{problem}")
+    return EXIT_INVALID if found else EXIT_OK
+
+
+def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Freeze and check the nightly RC candidate.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    frozen = sub.add_parser("freeze", description="Resolve the stable build behind a channel tag into candidate.json.")
+    frozen.add_argument("--night", required=True, help="YYYY-MM-DD, the night the candidate is for")
+    frozen.add_argument("--image", required=True, help="the image repository, e.g. ghcr.io/owner/name")
+    frozen.add_argument("--channel", required=True, help="the channel tag the candidate is taken from, e.g. rapid")
+    frozen.add_argument("--repo", required=True, help="owner/name of the repository holding the git tags")
+    frozen.add_argument("--api-url", required=True, help="the GitHub REST API URL ($GITHUB_API_URL)")
+    frozen.add_argument("--token-env", required=True, help="the environment variable holding the token")
+    frozen.add_argument("--timeout-s", required=True, type=float, help="seconds per GitHub request")
+    frozen.add_argument("--out", required=True, type=Path, help="where to write candidate.json")
+    check = sub.add_parser("check", description="Exit 1 with one ::error:: line per malformed input.")
+    check.add_argument("--night", required=True)
+    check.add_argument("--tag")
+    check.add_argument("--digest")
+    check.add_argument("--commit")
+    args = parser.parse_args(argv)
+    if args.command == "check":
+        return _cmd_check(args)
+    try:
+        return _cmd_freeze(args, os.environ if env is None else env)
+    except (CandidateError, GitHubError) as exc:
+        print(f"::error::freeze: {exc}")
+        return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())
