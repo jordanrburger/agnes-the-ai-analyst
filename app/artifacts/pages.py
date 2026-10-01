@@ -311,10 +311,11 @@ def favicon_file(href: str) -> Path | None:
 
 def _data_uri(path: Path) -> str | None:
     try:
-        if path.stat().st_size > _INLINE_FAVICON_MAX_BYTES:
-            return None
-        raw = path.read_bytes()
+        with path.open("rb") as handle:
+            raw = handle.read(_INLINE_FAVICON_MAX_BYTES + 1)
     except OSError:
+        return None
+    if len(raw) > _INLINE_FAVICON_MAX_BYTES:
         return None
     media_type = mimetypes.guess_type(path.name)[0] or "image/png"
     return f"data:{media_type};base64,{base64.b64encode(raw).decode('ascii')}"
