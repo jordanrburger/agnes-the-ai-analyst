@@ -152,6 +152,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+_AGNES_OWNED_STATIC_PREFIX = "artifacts/"
 
 #: The bundled design-system fonts directory and the name pattern served out
 #: of it: the generated ``fonts.css`` stylesheet, plus ``<family>/<file>.woff2``
@@ -1287,7 +1288,7 @@ def _route_catalogue() -> list[dict]:
 
 
 @router.get("/_static/{name}", dependencies=[Depends(_require_host_scope)])
-def static_asset(name: str) -> Response:
+def static_asset(name: str, request: Request) -> Response:
     """Serve one of the allowlisted assets. Anything else is ``404``.
 
     ``name`` never reaches the filesystem: it is a dictionary key, and the
@@ -1302,8 +1303,16 @@ def static_asset(name: str) -> Response:
     path = _STATIC_ROOT / relative
     if not path.is_file():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
-    response = FileResponse(path, media_type=media_type)
+    response = FileResponse(path, media_type=media_type, stat_result=path.stat())
     apply_static_headers(response)
+    if relative.startswith(_AGNES_OWNED_STATIC_PREFIX):
+        response.headers["cache-control"] = "no-cache"
+        etag = response.headers.get("etag")
+        if etag and etag in request.headers.get("if-none-match", ""):
+            not_modified = Response(status_code=304)
+            for header in ("etag", "cache-control", "x-content-type-options", "referrer-policy", "x-robots-tag"):
+                not_modified.headers[header] = response.headers[header]
+            return not_modified
     return response
 
 
