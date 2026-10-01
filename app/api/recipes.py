@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,7 +30,7 @@ from app.auth.access import can_access, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType
 from src.rbac import get_accessible_ids
-from src.repositories import audit_repo, recipes_repo
+from src.repositories import audit_repo, recipes_repo, table_registry_repo
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +57,12 @@ def _validate_slug(slug: str) -> str:
 class CreateRecipeRequest(BaseModel):
     slug: str
     title: str
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
-    sql_template: Optional[str] = None
-    related_table_ids: Optional[List[str]] = None
-    status: Optional[str] = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    sql_template: str | None = None
+    related_table_ids: list[str] | None = None
+    status: str | None = None
 
     @field_validator("slug")
     @classmethod
@@ -71,32 +71,32 @@ class CreateRecipeRequest(BaseModel):
 
     @field_validator("color")
     @classmethod
-    def _check_color(cls, v: Optional[str]) -> Optional[str]:
+    def _check_color(cls, v: str | None) -> str | None:
         return _validate_color(v)
 
     @field_validator("status")
     @classmethod
-    def _check_status(cls, v: Optional[str]) -> Optional[str]:
+    def _check_status(cls, v: str | None) -> str | None:
         return _validate_status(v)
 
 
 class UpdateRecipeRequest(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
-    sql_template: Optional[str] = None
-    related_table_ids: Optional[List[str]] = None
-    status: Optional[str] = None
+    title: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    sql_template: str | None = None
+    related_table_ids: list[str] | None = None
+    status: str | None = None
 
     @field_validator("color")
     @classmethod
-    def _check_color(cls, v: Optional[str]) -> Optional[str]:
+    def _check_color(cls, v: str | None) -> str | None:
         return _validate_color(v)
 
     @field_validator("status")
     @classmethod
-    def _check_status(cls, v: Optional[str]) -> Optional[str]:
+    def _check_status(cls, v: str | None) -> str | None:
         return _validate_status(v)
 
 
@@ -113,7 +113,7 @@ def _audit(conn, actor_id, action, resource, params=None, before=None):
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
-def _serialize(r: Dict[str, Any]) -> Dict[str, Any]:
+def _serialize(r: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": r["id"],
         "slug": r["slug"],
@@ -137,7 +137,7 @@ def _serialize(r: Dict[str, Any]) -> Dict[str, Any]:
 
 @public_router.get("")
 async def list_recipes(
-    search: Optional[str] = None,
+    search: str | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -156,7 +156,7 @@ async def list_recipes(
     return {"items": [_serialize(r) for r in rows]}
 
 
-def recipe_detail_payload(recipe_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> Dict[str, Any] | None:
+def recipe_detail_payload(recipe_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
     """The recipe Library detail — same shape `GET /recipes/{slug}` returns,
     looked up by id (the Library's `granted_recipes` grant carries the
     recipe id, not its slug — see `app/services/library_grants.py`).
@@ -197,6 +197,59 @@ async def get_recipe(
     return _serialize(r)
 
 
+class RecipeRelatedTable(BaseModel):
+    id: str
+    name: str
+
+
+class RecipeDetail(BaseModel):
+    id: str
+    slug: str
+    title: str
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    sql_template: str | None = None
+    status: str = "prod"
+    related_tables: list[RecipeRelatedTable] = []
+
+
+@public_router.get("/{slug}/detail", response_model=RecipeDetail)
+async def get_recipe_detail(
+    slug: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Recipe detail for the /catalog/r/{slug} page — the recipe plus its related tables resolved to id and name."""
+    repo = recipes_repo()
+    r = repo.get_by_slug(slug)
+    if not r:
+        raise HTTPException(status_code=404, detail="recipe_not_found")
+    is_admin = is_user_admin(user["id"], conn)
+    if not is_admin:
+        if (r.get("status") or "prod") != "prod":
+            raise HTTPException(status_code=404, detail="recipe_not_found")
+        if not can_access(user["id"], ResourceType.RECIPE.value, r["id"], conn):
+            raise HTTPException(status_code=404, detail="recipe_not_found")
+    table_repo = table_registry_repo()
+    related_tables = []
+    for tid in r.get("related_table_ids") or []:
+        full = table_repo.get(tid)
+        if full:
+            related_tables.append({"id": full["id"], "name": full["name"]})
+    return {
+        "id": r["id"],
+        "slug": r["slug"],
+        "title": r["title"],
+        "description": r.get("description"),
+        "icon": r.get("icon"),
+        "color": r.get("color"),
+        "sql_template": r.get("sql_template"),
+        "status": r.get("status") or "prod",
+        "related_tables": related_tables,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Admin endpoints
 # ---------------------------------------------------------------------------
@@ -231,7 +284,7 @@ async def create_recipe(
 
 @admin_router.get("")
 async def admin_list_recipes(
-    search: Optional[str] = None,
+    search: str | None = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

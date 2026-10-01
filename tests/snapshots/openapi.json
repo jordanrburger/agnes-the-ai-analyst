@@ -20180,6 +20180,104 @@
         "title": "ReattachRequest",
         "type": "object"
       },
+      "RecipeDetail": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "related_tables": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RecipeRelatedTable"
+            },
+            "title": "Related Tables",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql Template"
+          },
+          "status": {
+            "default": "prod",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title"
+        ],
+        "title": "RecipeDetail",
+        "type": "object"
+      },
+      "RecipeRelatedTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "RecipeRelatedTable",
+        "type": "object"
+      },
       "RefreshGroupsResponse": {
         "description": "Response shape for ``POST /auth/refresh-groups``.\n\n``applied``: True iff the synced membership set was rewritten. False when\n``soft_failed`` (transient Admin SDK failure / empty fetch \u2014 previous\nsnapshot preserved) or ``denied`` (prefix filter excluded every fetched\ngroup \u2014 caller has no eligible group on this instance).\n\n``added``/``removed``: diff of synced (``source='google_sync'``) rows\nversus the snapshot before the call. Admin- and seed-sourced rows are\nuntouched and excluded from the diff. Reported as group display names\n(Workspace email for synced rows, ``Admin``/``Everyone`` for mapped\nsystem rows).\n\n``current``: every group name the caller is in **after** the refresh\nacross all sources (admin, seed, google_sync). Useful for the CLI to\nshow the user where their access stands.",
         "properties": {
@@ -81851,6 +81949,71 @@
           }
         },
         "summary": "Get Recipe",
+        "tags": [
+          "recipes"
+        ]
+      }
+    },
+    "/api/recipes/{slug}/detail": {
+      "get": {
+        "description": "Recipe detail for the /catalog/r/{slug} page \u2014 the recipe plus its related tables resolved to id and name.",
+        "operationId": "get_recipe_detail_api_recipes__slug__detail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Recipe Detail",
         "tags": [
           "recipes"
         ]

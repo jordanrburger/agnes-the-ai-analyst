@@ -2978,6 +2978,14 @@ _EXEMPT: dict[str, str] = {
         "membership via `agnes stack` and the store/library tools, so this "
         "one page's own hydrated projection needs no separate CLI/MCP path"
     ),
+    "/api/recipes/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/r/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/recipes/{slug}; recipe discovery is already reachable via "
+        "the MCP library/catalog search tool, so this one page's own "
+        "hydrated projection (related tables resolved to id+name) needs no "
+        "separate CLI/MCP path"
+    ),
 }
 
 
