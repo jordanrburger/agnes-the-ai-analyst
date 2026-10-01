@@ -254,6 +254,64 @@ def test_cli_end_to_end_reports_a_missing_fleet_workflow(tmp_path, monkeypatch):
     assert "rc-freeze: done (https://github.com/x/actions/runs/2)" in text
 
 
+@pytest.mark.parametrize("status", ["completed", "in_progress"])
+def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkeypatch, status):
+    agnes = FakeGitHub(
+        {
+            "rc-baseline.yml": [_run(1, "2026-12-04T20:07:00Z", event="schedule")],
+            "rc-freeze.yml": [_run(2, "2026-12-04T22:37:00Z", event="schedule")],
+            "rc-nightly.yml": [_run(5, "2026-12-04T22:50:00Z")],
+        },
+        {
+            1: [
+                {"name": "Clock gate", "conclusion": "success"},
+                {"name": "Run tests/remote on qa-baseline", "conclusion": "success"},
+            ],
+            2: [{"name": "Clock gate", "conclusion": "success"}, {"name": "Freeze", "conclusion": "success"}],
+            5: [{"name": "Semaphore", "conclusion": "success"}],
+        },
+    )
+    release_push = {**_run(4, "2026-12-05T04:41:00Z", event="push"), "status": status}
+    if status != "completed":
+        release_push["conclusion"] = None
+    fleet = FakeGitHub(
+        {
+            "rc-cut.yml": [_run(3, "2026-12-04T22:45:00Z", event="schedule")],
+            "instances.yml": [release_push],
+        },
+        {
+            3: [{"name": "Clock gate", "conclusion": "success"}, {"name": "Cut", "conclusion": "success"}],
+            4: [
+                {"name": "Find the instances to plan", "conclusion": "success"},
+                {"name": "Plan agnes-daily", "conclusion": "success"},
+                {"name": "Apply agnes-daily", "conclusion": "success" if status == "completed" else None},
+            ],
+        },
+    )
+    monkeypatch.setenv("AGNES_TOKEN", "a")
+    monkeypatch.setenv("FLEET_TOKEN", "f")
+    monkeypatch.setattr(runs, "GitHub", lambda api_url, token, timeout_s: agnes if token == "a" else fleet)
+    output = tmp_path / "gh_out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    summary, slack_out = tmp_path / "summary.md", tmp_path / "slack.json"
+    code = wd.main(
+        [
+            "--chain", str(CHAIN_PATH), "--night", "2026-12-05", "--tz", "Europe/Prague", "--night-offset-hours", "3",
+            "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
+            "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
+            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--summary-out", str(summary), "--slack-out", str(slack_out),
+        ]
+    )  # fmt: skip
+    assert code == 0
+    assert output.read_text() == "alert=false\n"
+    text = summary.read_text()
+    assert "Tonight's semaphore and baseline both arrived." in text
+    assert "rc-qa apply: no run of instances.yml in keboola/agnes-fleet for tonight" in text
+    assert "rc-nightly: done (https://github.com/x/actions/runs/5)" in text
+    assert "did not succeed" not in text
+
+
 def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("AGNES_TOKEN", "a")
     monkeypatch.delenv("FLEET_TOKEN", raising=False)

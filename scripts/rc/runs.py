@@ -154,6 +154,10 @@ def did_work(run: dict[str, Any], jobs: Sequence[dict[str, Any]], step: Step, ga
     return any(job.get("name") not in gate_jobs and job.get("conclusion") == "success" for job in jobs)
 
 
+def absent_without_job(step: Step) -> bool:
+    return step.optional and step.job is not None
+
+
 Opener = Callable[[urllib.request.Request, float], Any]
 
 
@@ -237,7 +241,12 @@ def night_runs(
         if step.event is not None and run.get("event") != step.event:
             continue
         worked = False
-        if needs_jobs(run, step):
+        if absent_without_job(step):
+            jobs = github.run_jobs(repo, int(run["id"]))
+            if not any(job.get("name") == step.job for job in jobs):
+                continue
+            worked = did_work(run, jobs, step, gate_jobs)
+        elif needs_jobs(run, step):
             worked = did_work(run, github.run_jobs(repo, int(run["id"])), step, gate_jobs)
         runs.append(
             RunInfo(

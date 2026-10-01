@@ -226,6 +226,33 @@ def test_night_runs_filters_by_event():
     assert [(info.id, info.worked) for info in found] == [(8, True)]
 
 
+def test_an_optional_step_skips_runs_that_have_no_job_of_its_name():
+    step = runs.Step(
+        id="rc-qa apply", repo="fleet", workflow="instances.yml", job="Apply rc-qa", event="push", optional=True
+    )
+    github = FakeGitHub(
+        {
+            "instances.yml": [
+                _run(10, "2026-12-05T04:41:00Z", event="push"),
+                _run(11, "2026-12-05T04:43:00Z", event="push", status="in_progress", conclusion=""),
+                _run(12, "2026-12-04T23:10:00Z", event="push", conclusion="failure"),
+            ]
+        },
+        {
+            10: [
+                {"name": "Plan agnes-daily", "conclusion": "success"},
+                {"name": "Apply agnes-daily", "conclusion": "success"},
+            ],
+            11: [{"name": "Find the instances to plan", "conclusion": None}],
+            12: [{"name": "Apply rc-qa", "conclusion": "failure"}],
+        },
+    )
+    found = runs.night_runs(
+        github, repo="o/f", step=step, gate_jobs=[], night=date(2026, 12, 5), tz=PRAGUE, offset_hours=3
+    )
+    assert [(info.id, info.worked) for info in found] == [(12, False)]
+
+
 class FakeResponse(io.BytesIO):
     def __enter__(self):
         return self
