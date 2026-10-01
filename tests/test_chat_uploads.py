@@ -238,6 +238,7 @@ def test_register_as_table_csv(client: TestClient, data_dir: Path) -> None:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["table_name"] == "my_upload"
+    assert body["registration_error"] is None
 
     from app.chat.workdir import _safe_email_dir
 
@@ -1237,6 +1238,7 @@ def test_register_unreadable_xlsx_keeps_the_upload_and_names_the_failure(client:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["table_name"] is None
+    assert body["registration_error"]
     assert body["workspace_path"].endswith("broken.xlsx")
     assert "registering it as a table failed" in body["hint"]
     assert "Failed to open zip" not in body["hint"]

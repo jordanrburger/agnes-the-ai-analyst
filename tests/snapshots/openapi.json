@@ -8803,6 +8803,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "registration_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Error"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"

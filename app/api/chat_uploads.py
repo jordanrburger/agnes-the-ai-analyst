@@ -126,6 +126,7 @@ class ChatUploadResponse(BaseModel):
     size_bytes: int
     kind: str
     table_name: str | None = None
+    registration_error: str | None = None
     # Slug of the single-file artifact this upload was also saved as, when the
     # file is a document/image (data files stay workspace-only). None when no
     # artifact was created. Reachable at /library/{artefact_slug}.
@@ -807,6 +808,7 @@ async def chat_upload(
             size_bytes=size_bytes,
             kind=kind.value,
             table_name=resolved_table_name,
+            registration_error=registration_error,
             artefact_slug=artefact_slug,
             hint=hint,
             delivery_warning=delivery_warning,
