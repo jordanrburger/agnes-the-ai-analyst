@@ -16,7 +16,7 @@ import {
   DesignSystemsToolbar,
   StarterSystemsCallout,
 } from '../../features/artifacts-design-systems/Toolbar'
-import type { ApiError } from '../../api/errors'
+import { ApiError } from '../../api/errors'
 
 const LIST_QUERY_KEY = ['design-systems'] as const
 const EXAMPLES_QUERY_KEY = ['design-systems', 'examples'] as const
@@ -50,7 +50,9 @@ function DesignSystemsRoute() {
   const hostConfigured = list.data?.reader_host_configured ?? false
   const have = new Set(rows.map((r) => r.slug))
   const missingExamples = (examples.data ?? []).filter((e) => !have.has(e.slug))
-  const showStarterCallout = isAdmin && (examples.isError || missingExamples.length > 0)
+  const examplesUnavailable = examples.error instanceof ApiError && examples.error.status === 503
+  const examplesUnknown = examples.isError && !examplesUnavailable
+  const showStarterCallout = isAdmin && (examplesUnknown || missingExamples.length > 0)
 
   const invalidateList = () => queryClient.invalidateQueries({ queryKey: LIST_QUERY_KEY })
 
@@ -95,7 +97,7 @@ function DesignSystemsRoute() {
       notice={
         showStarterCallout ? (
           <StarterSystemsCallout
-            count={examples.isError ? null : missingExamples.length}
+            count={examplesUnknown ? null : missingExamples.length}
             busy={importExamples.isPending}
             onImport={() => importExamples.mutate()}
           />

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -162,6 +162,20 @@ describe('DesignSystemsRoute', () => {
     await screen.findByText(/could not check which starter systems/)
     await userEvent.click(screen.getByRole('button', { name: 'Import the starter design systems' }))
     await screen.findByText('Imported 1 starter design system(s)')
+  })
+
+  it('hides the import action when the starter bundles are not shipped', async () => {
+    mount({
+      overrides: {
+        'GET /api/admin/design-systems/examples': () =>
+          json({ detail: 'starter design systems are not available' }, 503),
+      },
+    })
+    await screen.findByText('Acme brand')
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/admin/design-systems/examples')).toBe(true),
+    )
+    expect(screen.queryByRole('button', { name: 'Import the starter design systems' })).toBeNull()
   })
 
   it('trims the name before creating', async () => {
