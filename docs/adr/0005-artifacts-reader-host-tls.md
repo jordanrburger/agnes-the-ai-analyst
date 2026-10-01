@@ -34,3 +34,9 @@ block.
   reader host.
 - An instance that already holds a certificate without that SAN must
   re-issue it before enabling Artifacts.
+- Verified with `caddy:2-alpine` and a test CA: a certificate on disk whose
+  SANs cover the main and reader hosts serves both names, and Caddy schedules
+  no automatic certificate for the reader host; the same holds for a
+  certificate whose only SAN is a wildcard one label above both hosts. With a
+  certificate covering only the main host, Caddy tries to obtain one for the
+  reader host.

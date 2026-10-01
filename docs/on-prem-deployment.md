@@ -439,6 +439,9 @@ EOF
 # bare. A --profile flag REPLACES the variable instead of adding to it,
 # so never mix the two — see the table in Phase 9.
 
+# If you chose an Artifacts reader host in Phase 0, add
+# AGNES_ARTIFACTS_HOST=<that name> to .env now, so the first CSR carries it.
+
 # Install the rotator and its fetcher from the host bundle. Re-run this same
 # line after every upgrade — nothing refreshes /usr/local/bin on its own.
 install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
@@ -1156,12 +1159,15 @@ Point the reader host at the same machine as the main host. Then:
   (it logs an `ACTION:` line); submit that CSR to your CA, publish the signed
   fullchain at `TLS_FULLCHAIN_URL`, and the following rotator run installs it.
   Before installing a fetched fullchain, the rotator checks it against the
-  required SANs and logs an `ERROR` naming any missing host. It refuses the
-  new certificate only when it drops a name that the installed, CA-signed,
-  unexpired certificate still covers; it still installs one that replaces a
-  self-signed or expired certificate, so a gap never blocks renewal until the
-  old certificate expires. A wildcard certificate also works where your CA
-  issues one.
+  main host, the reader host and `DOMAIN_ALIAS` (when set), and logs an
+  `ERROR` naming any host it lacks. It keeps the installed certificate only
+  when the fetched one drops a name the installed one covers and the installed
+  one is CA-issued (not the self-signed bring-up certificate), matches the
+  private key on disk and stays valid for at least two more days; in every
+  other case it installs the fetched one anyway, so a gap never blocks
+  renewal. A wildcard certificate also works where your CA issues one: a
+  wildcard SAN covers a host one label below it, and names match
+  case-insensitively.
 - **Caddy may try public ACME until a covering certificate is loaded.** The
   reader-host block has no `tls` directive, so while no loaded certificate
   covers the name, Caddy's automatic HTTPS may attempt a public ACME issuance
@@ -1170,8 +1176,13 @@ Point the reader host at the same machine as the main host. Then:
   Avoid it by having the SAN in the loaded certificate before the host is set,
   or by setting `AGNES_ARTIFACTS_HOST` and recreating `caddy` only after the
   covering certificate is installed. That Caddy then serves the name from the
-  loaded certificate follows Caddy's documented behaviour; it has not been
-  exercised end to end on a live stack.
+  loaded certificate, with no automatic certificate for it, was verified with
+  `caddy:2-alpine` and a test CA, for a certificate listing both names and for
+  a wildcard one ([ADR 0005](adr/0005-artifacts-reader-host-tls.md)). A name
+  that cannot get a public certificate (one under `.internal`, for example)
+  gets one from Caddy's own CA instead of a public ACME attempt; either way
+  the reader sees a certificate error until the covering certificate is
+  loaded.
 - **Your own terminator in front of the multi-tier proxy.** The multi-tier
   Caddyfile has a reader-host block on its plain-HTTP listener; the proxy in
   front of it must terminate TLS for the reader host too.
@@ -1179,7 +1190,7 @@ Point the reader host at the same machine as the main host. Then:
 #### Verify
 
 ```bash
-docker compose up -d
+docker compose up -d --force-recreate app caddy
 docker compose logs app | grep -i artifacts_misconfigured
 agnes admin artifacts store-credentials status
 printf '# First artifact\n\nIt works.\n' > /tmp/first.md
@@ -1188,11 +1199,15 @@ agnes admin artifacts usage --json
 agnes admin artifacts store-probe
 ```
 
-`artifacts_misconfigured` in the boot log names the missing piece. The
-`artifacts_store` check of `/api/health/detailed` is `ok` when a trial listing
-of the store succeeds and a **warning** otherwise (bad credentials never block
-boot); the same result is the `store` field of `agnes admin artifacts usage
---json` (the plain table output omits it). The health detail is for admins only.
+The first line recreates `app`, which reads the static `instance.yaml` edit
+only when it starts, and `caddy`, which reads `AGNES_ARTIFACTS_HOST` from
+`.env` only when it starts; the SeaweedFS overlay's services were started when
+you added it. `artifacts_misconfigured` in the boot log names the missing
+piece. The `artifacts_store` check of `/api/health/detailed` is `ok` when a
+trial listing of the store succeeds and a **warning** otherwise (bad
+credentials never block boot); the same result is the `store` field of
+`agnes admin artifacts usage --json` (the plain table output omits it). The
+health detail is for admins only.
 That check only lists, so a read-only key passes it and publishing then fails;
 `agnes admin artifacts store-probe` (REST `POST /api/admin/artifacts/store-probe`,
 admin only) performs a write check instead. Run it after setting credentials.
@@ -1208,26 +1223,34 @@ the store holds the content, and one without the other restores nothing.
 
 - **Sequence.** Keep blob deletion out of the window, then dump, then copy:
   1. Pick a time away from the scheduler's daily `artifacts-gc` tick (05:45,
-     which drains the blob-delete outbox), or stop the job runners for the
-     window: `docker compose stop scheduler extraction-worker`. If your layout
-     runs jobs inside `app`, schedule the window clear of the tick instead.
-  2. `pg_dump -Fc` of Appendix B.
+     which drains the blob-delete outbox), or stop its trigger for the
+     window: `docker compose stop scheduler`. On this layout `scheduler` only
+     calls the API at 05:45; the job itself runs in `app`'s worker lane, and
+     `extraction-worker` (behind its own profile, extraction only) plays no
+     part. That is enough as long as the morning's run has finished and
+     nobody runs `agnes admin artifacts gc` during the window.
+  2. Dump Postgres:
+     `docker compose exec -T postgres pg_dump -U agnes -Fc agnes > /backup/agnes-$(date +%F).dump`.
   3. Straight after it, copy the store: the `artifacts.object_store.root`
      directory for `local`, or `/data/seaweedfs` for the overlay. Copy
-     SeaweedFS from a filesystem snapshot or cold (stop the `seaweedfs`
-     container), because a running volume copied file by file is not
+     SeaweedFS from a filesystem snapshot or cold (`docker compose stop
+     seaweedfs`), because a running volume copied file by file is not
      consistent.
-  4. `docker compose start scheduler extraction-worker`.
+  4. `docker compose start scheduler`, and `docker compose start seaweedfs`
+     if you stopped it.
 - **Why this order.** Blobs written between the dump and the copy are orphans
   that garbage collection removes later: harmless. A purge followed by a
   blob-delete drain between the dump and the copy is the opposite case: the
   dump still holds the row, the copy no longer holds its blob, and the restored
-  artifact has no content. Keeping the job runners stopped, or the window clear
-  of the tick, closes that.
-- **Restore.** `pg_restore` the dump, copy the store back to the same root (or
-  the SeaweedFS data directory), then bring the stack up. On a scratch host,
-  open one artifact from the restored data in a browser (not only
-  `/api/health`) and confirm `artifacts_store` is `ok`.
+  artifact has no content. Keeping `scheduler` stopped, or the window clear of
+  the tick, closes that.
+- **Restore.** With only `postgres` running (`docker compose up -d postgres`),
+  restore the dump:
+  `docker compose exec -T postgres pg_restore -U agnes -d agnes --clean --if-exists < /backup/agnes-<date>.dump`.
+  Copy the store back to the same root (or the SeaweedFS data directory), then
+  bring the stack up. On a scratch host, open one artifact from the restored
+  data in a browser (not only `/api/health`) and confirm `artifacts_store` is
+  `ok`.
 - **Escrow.** Besides `.env`, `config/instance.yaml` and the vault key, keep
   `/opt/agnes/docker-compose.seaweedfs.yml` and `/opt/agnes/seaweedfs-s3.json`
   (the key pair) off the host. The S3 pair is also in the vault, but the file
@@ -1244,13 +1267,12 @@ SeaweedFS tag deliberately, with a backup of its data directory first. `boto3`
 ships in the `server` extra, so there is no package to add. Re-copy the
 rotator after the host-bundle extract (`install -m 0755
 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/`, see the
-note under [Upgrades](#upgrades)): the reader-host SAN logic and the refusal of
-a fullchain without the required SANs exist only in the new script, and the
-systemd timer runs the copy in `/usr/local/bin`. An instance whose
-certificate predates the reader host regenerates its CSR from the existing key
-on the next rotator run: submit `/data/state/certs/cert.csr` to your CA and
-publish the signed fullchain at `TLS_FULLCHAIN_URL` before Artifacts are
-enabled.
+note under [Upgrades](#upgrades)): the reader-host SAN logic and the fullchain
+check described above exist only in the new script, and the systemd timer runs
+the copy in `/usr/local/bin`. An instance whose certificate predates the reader
+host regenerates its CSR from the existing key on the next rotator run: submit
+`/data/state/certs/cert.csr` to your CA and publish the signed fullchain at
+`TLS_FULLCHAIN_URL` before Artifacts are enabled.
 
 ### Data sources — read this before you promise a date
 
@@ -1445,7 +1467,7 @@ cannot work for them. Templates are in
 | Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
 | Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
-| Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Have the reader host as a SAN in the certificate before setting the host, or set it only after that certificate is installed. |
+| Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
 | Google Fonts API (`fonts.googleapis.com`) | browser, only when a design system's font stylesheet uses the default allowlist | Set `artifacts.design_systems.font_hosts: []`; the bundled self-hosted fonts need no host. |
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
 | Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |

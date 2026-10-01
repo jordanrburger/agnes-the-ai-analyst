@@ -721,9 +721,12 @@ certificate for it (HTTP-01 on `:80`, like the alias) and proxies it to the same
 app. With your own CA (the corporate-PKI path, `CADDY_TLS` unset), the reader
 host must be a subject alternative name of the loaded certificate:
 `agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` to the CSR when it is already
-in `.env`, refuses to install a fullchain that lacks the required names, and
-until a covering certificate is loaded Caddy may attempt public ACME for the
-name; set the host in `.env` before the first CSR. Details:
+in `.env` and logs an `ERROR` for a fetched fullchain that lacks a required
+name; it keeps the installed certificate instead only when that one is
+CA-issued, matches the key, still covers the name and stays valid for two
+more days. Until a covering certificate is loaded Caddy may attempt public
+ACME for the name; set the host in `.env` before the first CSR. Details,
+including the full rule:
 [`on-prem-deployment.md`](on-prem-deployment.md#artifacts). Unset or
 empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
 block adds no framing or content headers — the app sets the reader host's
@@ -1911,7 +1914,7 @@ artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
 tools) is an optional, PG-only feature — off by default. It needs a blob store
 and its own dedicated hostname. The store is one of three backends
 (`artifacts.object_store.backend`): `local` disk, `s3` (SeaweedFS, AWS S3, Ceph
-or any S3-compatible endpoint) or `gcs`; none requires Google Cloud. On GCP the
+or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud. On GCP the
 Terraform module provisions a bucket, an HMAC key pair, and the two Secret
 Manager secrets that reach the VM through the existing `runtime_secret_env`
 mechanism (`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"`
