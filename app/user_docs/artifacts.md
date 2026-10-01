@@ -104,6 +104,13 @@ section of the same document still scroll to it.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
+On a phone the document fills the screen with a bar at the bottom. Tap the
+thread count to read the comments full screen, and **Add comment** to write
+one on the whole document. Select text in the document and the action becomes
+**Comment on selection**. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to thread** returns you to the
+comment. A comment you have not sent yet is kept when you close the dialog.
+
 If {{ brand }} is restarting for an update when you send a comment or reply,
 the review page says so, keeps your text and sends it on its own as soon as
 {{ brand }} is back (it keeps trying for about three minutes).
