@@ -63,8 +63,7 @@
       "title": "Store moderation",
       "chrome": "admin",
       "guard": "store_moderation",
-      "admin": true,
-      "stylesheets": ["css/admin_moderation_hub.css"]
+      "admin": true
     },
     {
       "path": "/admin/store/lint",
