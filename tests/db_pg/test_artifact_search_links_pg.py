@@ -335,3 +335,53 @@ def test_decision_text_is_searchable_and_follows_delete(state_backend, seeded_ap
     assert gone.status_code == 204, gone.text
     run_index_job({"artifact_id": pub["id"]})
     assert not _search(c, me, "zanzibar")
+
+
+def test_huge_decision_history_still_indexes(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Policy log", "Economy class.")
+    for n in range(30):
+        words = " ".join(f"w{n}x{i}" for i in range(2000))
+        made = c.post(
+            f"/api/artifacts/{pub['id']}/decisions",
+            json={"title": f"Decision {n}", "statement": words, "rationale": words},
+            headers=me,
+        )
+        assert made.status_code == 201, made.text
+    c.post(
+        f"/api/artifacts/{pub['id']}/decisions",
+        json={"title": "Newest quokka ruling", "statement": "s", "rationale": "r", "decided_at": "2099-01-01"},
+        headers=me,
+    )
+    assert run_index_job({"artifact_id": pub["id"]}) == {"status": "indexed"}
+    assert [r["id"] for r in _search(c, me, "quokka")] == [pub["id"]]
+
+
+def test_a_decision_edit_during_indexing_is_not_lost(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories.artifact_decisions_pg import ArtifactDecisionsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Doc", "plain body")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/decisions", json={"title": "Old", "statement": "s", "rationale": "r"}, headers=me
+    )
+    assert made.status_code == 201, made.text
+    real = ArtifactDecisionsPgRepository.index_text
+    calls = {"n": 0}
+
+    def racing(self, artifact_id, **kw):
+        out = real(self, artifact_id, **kw)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            r = c.patch(
+                f"/api/artifacts/{pub['id']}/decisions/{made.json()['id']}", json={"title": "Renamed okapi"}, headers=me
+            )
+            assert r.status_code == 200, r.text
+        return out
+
+    monkeypatch.setattr(ArtifactDecisionsPgRepository, "index_text", racing)
+    run_index_job({"artifact_id": pub["id"]})
+    assert calls["n"] >= 2
+    assert [r["id"] for r in _search(c, me, "okapi")] == [pub["id"]]
