@@ -444,3 +444,83 @@ def test_admin_tail_rejection_writes_denied_row(api_client: TestClient, logged_i
     rows, _ = audit_repo().query(action="chat.session.tail_rejected", limit=5)
     assert rows
     assert rows[0]["result"] == "denied"
+
+
+def test_session_list_model_keeps_the_untyped_wire_shape():
+    from app.api.admin_chat import AdminChatSessionList
+
+    legacy_live = {
+        "sessions": [
+            {
+                "id": "c1",
+                "user_email": "alice@test.com",
+                "state": "active",
+                "pid": None,
+                "started_at": "2026-09-30T10:00:00+00:00",
+                "last_activity": "2026-09-30T10:05:00+00:00",
+                "crash_count": 0,
+            },
+            {
+                "id": "c2",
+                "user_email": "bob@test.com",
+                "state": "idle",
+                "pid": 4242,
+                "started_at": "2026-09-30T09:00:00+00:00",
+                "last_activity": "2026-09-30T09:30:00+00:00",
+                "crash_count": 2,
+            },
+        ]
+    }
+    legacy_disabled = {"sessions": [], "warning": "chat_disabled"}
+    for legacy in (legacy_live, legacy_disabled):
+        typed = AdminChatSessionList.model_validate(legacy)
+        assert typed.model_dump(mode="json", exclude_unset=True) == legacy
+
+
+def test_session_list_endpoint_emits_null_pid_and_no_warning_key(api_client: TestClient, logged_in_admin):
+    from datetime import datetime
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    now = datetime(2026, 9, 30, 10, 0, tzinfo=UTC)
+    api_client.app.state.chat_manager._live[chat_id] = LiveSession(
+        chat_id=chat_id,
+        user_email="admin@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
+        sinks=[],
+    )
+    body = api_client.get("/admin/chat", headers={"Accept": "application/json"}).json()
+    assert body == {
+        "sessions": [
+            {
+                "id": chat_id,
+                "user_email": "admin@test.com",
+                "state": SessionState.ACTIVE.value,
+                "pid": None,
+                "started_at": now.isoformat(),
+                "last_activity": now.isoformat(),
+                "crash_count": 0,
+            }
+        ]
+    }
+
+
+def test_session_list_endpoint_reports_chat_disabled(api_client: TestClient, logged_in_admin):
+    api_client.app.state.chat_manager = None
+    body = api_client.get("/admin/chat", headers={"Accept": "application/json"}).json()
+    assert body == {"sessions": [], "warning": "chat_disabled"}
+
+
+def test_tail_ticket_model_keeps_the_untyped_wire_shape(api_client: TestClient, logged_in_admin):
+    from app.api.admin_chat import AdminChatTailTicket
+
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    body = api_client.post(f"/admin/chat/{chat_id}/tail-ticket").json()
+    assert set(body) == {"ticket", "ws_url"}
+    assert body["ws_url"] == f"/admin/chat/{chat_id}/tail?ticket={body['ticket']}"
+    assert AdminChatTailTicket.model_validate(body).model_dump() == body

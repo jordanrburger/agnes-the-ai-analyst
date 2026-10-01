@@ -141,6 +141,54 @@ def test_reader_host_favicon_never_leaves_the_static_root(reader_client, monkeyp
     assert response.headers["content-type"] == "image/png"
 
 
+def test_served_document_carries_an_inline_favicon(reader_client, monkeypatch):
+    monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
+    body = reader_client.get("/p/sharE1").content
+    assert b'<link rel="icon" href="data:image/png;base64,' in body
+    assert body.index(b'rel="icon"') < body.index(b"Hello world")
+
+
+def test_inline_favicon_uses_a_data_uri_instance_favicon(monkeypatch):
+    from app.artifacts import pages
+
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "data:image/svg+xml;base64,PHN2Zy8+")
+    assert pages.favicon_link() == '<link rel="icon" href="data:image/svg+xml;base64,PHN2Zy8+">\n'
+
+
+def test_inline_favicon_falls_back_to_the_small_orb_for_an_external_url(monkeypatch):
+    from app.artifacts import pages
+
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "https://cdn.example.com/icon.png")
+    link = pages.favicon_link()
+    assert link.startswith('<link rel="icon" href="data:image/png;base64,')
+    assert "cdn.example.com" not in link
+
+
+def test_served_pages_inline_a_configured_static_favicon(reader_client, monkeypatch):
+    import base64
+
+    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static"
+    icon = static / "favicon.svg"
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "favicon.svg")
+    expected = b"data:image/svg+xml;base64," + base64.b64encode(icon.read_bytes())
+    assert expected in reader_client.get("/p/sharE1").content
+    review = reader_client.get("/p/sharE1/review")
+    assert review.status_code == 200
+    assert expected in review.content
+
+
+def test_oversized_configured_favicon_falls_back_to_the_small_orb(monkeypatch):
+    from app.artifacts import pages
+
+    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static"
+    big = next(p for p in sorted((static / "img").glob("*.png")) if p.stat().st_size > 16 * 1024)
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", f"img/{big.name}")
+    orb = (static / "img" / "agnes-orb-32.png").read_bytes()
+    import base64
+
+    assert base64.b64encode(orb).decode() in pages.favicon_link()
+
+
 def test_reader_host_does_not_serve_the_main_dashboard(reader_client):
     """Only the reader router answers on this host; everything else is 404.
 
