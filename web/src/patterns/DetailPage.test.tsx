@@ -99,6 +99,7 @@ describe('DetailPage — ready content', () => {
           {
             id: 'facts',
             title: 'Facts',
+            badges: <span>pass</span>,
             meta: '3 items',
             actions: <a href="/edit">Edit</a>,
             body: <p>the body</p>,
@@ -109,6 +110,7 @@ describe('DetailPage — ready content', () => {
     )
     expect(screen.getByText('Facts')).toBeInTheDocument()
     expect(screen.getByText('3 items')).toBeInTheDocument()
+    expect(screen.getByText('pass').closest('.pattern-section__title-row')).not.toBeNull()
     expect(screen.getByRole('link', { name: 'Edit' })).toBeInTheDocument()
     expect(screen.getByText('the body')).toBeInTheDocument()
     expect(screen.getByText('a footnote')).toBeInTheDocument()
