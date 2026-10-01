@@ -311,10 +311,10 @@ def favicon_file(href: str) -> Path | None:
 
 def _data_uri(path: Path) -> str | None:
     try:
+        if path.stat().st_size > _INLINE_FAVICON_MAX_BYTES:
+            return None
         raw = path.read_bytes()
     except OSError:
-        return None
-    if len(raw) > _INLINE_FAVICON_MAX_BYTES:
         return None
     media_type = mimetypes.guess_type(path.name)[0] or "image/png"
     return f"data:{media_type};base64,{base64.b64encode(raw).decode('ascii')}"
@@ -328,7 +328,7 @@ def favicon_link() -> str:
         uri: str | None = href
     else:
         custom = favicon_file(href)
-        uri = _data_uri(custom) if custom and custom.name != Path(DEFAULT_FAVICON).name else None
+        uri = _data_uri(custom) if custom and custom != (_STATIC_ROOT / DEFAULT_FAVICON).resolve() else None
     uri = uri or _data_uri(_STATIC_ROOT / _INLINE_FAVICON)
     if not uri:
         return ""
