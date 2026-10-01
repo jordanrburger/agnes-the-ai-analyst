@@ -33,6 +33,8 @@ function toolFacts(tool: MCPToolDetail): Fact[] {
   }
   if (tool.mode) facts.push({ label: 'Mode', value: tool.mode })
   if (tool.source_id) facts.push({ label: 'Source', value: tool.source_id })
+  if (tool.mutating)
+    facts.push({ label: 'Mutating', value: 'Yes — each group needs its own opt-in' })
   return facts
 }
 
@@ -63,8 +65,12 @@ function MCPToolGrantsRoute() {
 
   const rows: GroupGrantRow[] | undefined = useMemo(() => {
     if (!toolQuery.data || !groupsQuery.data) return undefined
-    const granted = new Set(toolQuery.data.grant_rows.map((g) => g.group_id))
-    return groupsQuery.data.map((group) => ({ group, granted: granted.has(group.id) }))
+    const grants = new Map(toolQuery.data.grant_rows.map((g) => [g.group_id, g.allow_mutating]))
+    return groupsQuery.data.map((group) => ({
+      group,
+      granted: grants.has(group.id),
+      allowMutating: grants.get(group.id) === true,
+    }))
   }, [toolQuery.data, groupsQuery.data])
 
   const combined: QueryLike<GroupGrantRow[]> = {
@@ -88,6 +94,18 @@ function MCPToolGrantsRoute() {
     onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
   })
 
+  const setMutating = useMutation({
+    onMutate: (row: GroupGrantRow) => beginWrite(row.group.id),
+    onSettled: (_r, _e, row: GroupGrantRow) => endWrite(row.group.id),
+    mutationFn: (row: GroupGrantRow) =>
+      client.grant(tool_id, { group_id: row.group.id, allow_mutating: !row.allowMutating }),
+    onSuccess: (result) => {
+      toast(result.allow_mutating ? 'Mutating calls allowed' : 'Mutating calls revoked', 'success')
+      return invalidateTool()
+    },
+    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+  })
+
   const revoke = useMutation({
     onMutate: (groupId: string) => beginWrite(groupId),
     onSettled: (_r, _e, groupId: string) => endWrite(groupId),
@@ -102,10 +120,19 @@ function MCPToolGrantsRoute() {
 
   const toggle = useCallback(
     (row: GroupGrantRow) => {
+      if (writing.includes(row.group.id)) return
       if (row.granted) setRevoking(row.group)
       else grant.mutate(row.group.id)
     },
-    [grant],
+    [grant, writing],
+  )
+
+  const toggleMutating = useCallback(
+    (row: GroupGrantRow) => {
+      if (!row.granted || writing.includes(row.group.id)) return
+      setMutating.mutate(row)
+    },
+    [setMutating, writing],
   )
 
   const closeConfirm = useCallback(() => setRevoking(null), [])
@@ -154,7 +181,11 @@ function MCPToolGrantsRoute() {
           }}
           toolbarLabel="Search user groups"
           body={{
-            columns: groupGrantColumns(toggle, writing),
+            columns: groupGrantColumns(
+              toggle,
+              writing,
+              tool?.mutating ? { onToggle: toggleMutating } : undefined,
+            ),
             rowKey: (row) => row.group.id,
             onRowActivate: toggle,
             messages: {

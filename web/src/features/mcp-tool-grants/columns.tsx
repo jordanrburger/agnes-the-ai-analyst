@@ -45,11 +45,34 @@ export function matchesFilter(row: GroupGrantRow, term: string): boolean {
   )
 }
 
+export interface MutatingGrantColumn {
+  onToggle: (row: GroupGrantRow) => void
+}
+
+function mutatingColumn(
+  mutating: MutatingGrantColumn,
+  pendingIds: readonly string[],
+): Column<GroupGrantRow> {
+  return {
+    id: 'allow_mutating',
+    header: 'Can run mutating calls',
+    cell: (row) => (
+      <Checkbox
+        checked={row.granted && row.allowMutating}
+        disabled={!row.granted || pendingIds.includes(row.group.id)}
+        aria-label={`Allow ${row.group.name} to run mutating calls`}
+        onCheckedChange={() => mutating.onToggle(row)}
+      />
+    ),
+  }
+}
+
 export function groupGrantColumns(
   onToggle: (row: GroupGrantRow) => void,
   pendingIds: readonly string[],
+  mutating?: MutatingGrantColumn,
 ): Column<GroupGrantRow>[] {
-  return [
+  const columns: Column<GroupGrantRow>[] = [
     {
       id: 'access',
       header: '',
@@ -75,4 +98,5 @@ export function groupGrantColumns(
       cell: (row) => <span style={MUTED}>{row.group.description}</span>,
     },
   ]
+  return mutating ? [...columns, mutatingColumn(mutating, pendingIds)] : columns
 }

@@ -165,6 +165,81 @@ describe('MCPToolGrantsPage', () => {
     await screen.findByText('Grant added')
   })
 
+  it('ignores row clicks while that row has a write pending', async () => {
+    let release: (r: Response) => void = () => {}
+    mount({
+      'POST /api/admin/mcp-tools/tool1/grants': () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        }),
+    })
+    await screen.findByText('Analysts')
+    await userEvent.click(screen.getByText('Admins'))
+    await userEvent.click(screen.getByText('Admins'))
+    release(json({ granted: true, tool_id: 'tool1', group_id: 'g2', allow_mutating: false }))
+    await screen.findByText('Grant added')
+    const posts = calls.filter(
+      (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
+    )
+    expect(posts).toHaveLength(1)
+  })
+
+  it('hides the mutating opt-in for a read-only tool', async () => {
+    mount()
+    await screen.findByText('Analysts')
+    expect(screen.queryByText('Can run mutating calls')).toBeNull()
+  })
+
+  it('opts a granted group into a mutating tool', async () => {
+    const mutatingTool = { ...TOOL, mutating: true }
+    mount({
+      'GET /api/admin/mcp-tools/tool1': () => json(mutatingTool),
+      'POST /api/admin/mcp-tools/tool1/grants': () =>
+        json({ granted: true, tool_id: 'tool1', group_id: 'g1', allow_mutating: true }),
+    })
+    await screen.findByText('Analysts')
+    expect(screen.getByText('Can run mutating calls')).toBeInTheDocument()
+    expect(
+      within(rowOf('Admins')).getByRole('checkbox', {
+        name: 'Allow Admins to run mutating calls',
+      }),
+    ).toBeDisabled()
+    await userEvent.click(
+      within(rowOf('Analysts')).getByRole('checkbox', {
+        name: 'Allow Analysts to run mutating calls',
+      }),
+    )
+    await screen.findByText('Mutating calls allowed')
+    const post = calls.find(
+      (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
+    )
+    expect(post?.body).toEqual({ group_id: 'g1', allow_mutating: true })
+  })
+
+  it('shows the stored mutating opt-in and clears it', async () => {
+    const mutatingTool = {
+      ...TOOL,
+      mutating: true,
+      grant_rows: [{ group_id: 'g1', allow_mutating: true }],
+    }
+    mount({
+      'GET /api/admin/mcp-tools/tool1': () => json(mutatingTool),
+      'POST /api/admin/mcp-tools/tool1/grants': () =>
+        json({ granted: true, tool_id: 'tool1', group_id: 'g1', allow_mutating: false }),
+    })
+    await screen.findByText('Analysts')
+    const box = within(rowOf('Analysts')).getByRole('checkbox', {
+      name: 'Allow Analysts to run mutating calls',
+    })
+    expect(box).toBeChecked()
+    await userEvent.click(box)
+    await screen.findByText('Mutating calls revoked')
+    const post = calls.find(
+      (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
+    )
+    expect(post?.body).toEqual({ group_id: 'g1', allow_mutating: false })
+  })
+
   it('filters groups by name or description', async () => {
     mount()
     await screen.findByText('Analysts')

@@ -9,4 +9,5 @@ export type UserGroup = components['schemas']['GroupResponse']
 export interface GroupGrantRow {
   group: UserGroup
   granted: boolean
+  allowMutating: boolean
 }

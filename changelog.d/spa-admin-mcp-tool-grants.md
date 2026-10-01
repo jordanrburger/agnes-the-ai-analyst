@@ -1,6 +1,8 @@
-### Changed
-- Rebuilt `/admin/mcp-tools/{id}/grants` as a React page (composed from the
-  shared index-page patterns), fixing a bug where the page's checkbox state
-  always showed "nothing granted" because it called a grants endpoint that
-  never existed. Group access, filtering and revoke-confirmation are
-  unchanged.
+### Internal
+- Built the React twin of `/admin/mcp-tools/{tool_id}/grants`, composed from
+  the shared index-page patterns. It reads the tool's real grant rows, so a
+  granted group shows as granted, and on a mutating tool it adds a per-group
+  "Can run mutating calls" opt-in (`allow_mutating`). Registered `spa: false`
+  in `web/spa-routes.json`: the Jinja page keeps serving the route until the
+  flip, and stays reachable at `/_legacy/admin/mcp-tools/{tool_id}/grants`
+  for parity checks afterwards.
