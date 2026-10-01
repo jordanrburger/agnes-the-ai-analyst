@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAppToast } from '../../../components/Toaster'
 import { IndexPage, Note } from '../../../patterns'
+import { handoff } from '../../__root'
 import { studioApi } from '../../../features/studio/api'
 import { DOMAIN_COLUMNS, domainCard } from '../../../features/studio/columns'
 import type { StudioDomain } from '../../../features/studio/types'
@@ -55,9 +56,7 @@ function StudioIndexRoute() {
       body={{
         columns: DOMAIN_COLUMNS,
         rowKey: (d: StudioDomain) => d.slug,
-        onRowActivate: (d: StudioDomain) => {
-          window.location.href = `/admin/studio/${d.slug}`
-        },
+        onRowActivate: (d: StudioDomain) => handoff.go(`/admin/studio/${d.slug}`),
         messages: {
           loading: 'Loading…',
           empty: 'No authoring domains available.',

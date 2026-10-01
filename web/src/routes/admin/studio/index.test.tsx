@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
+import { handoff } from '../../__root'
 
 const PILOT = '/admin/studio'
 
@@ -41,7 +42,10 @@ beforeEach(() => {
     return handler(req)
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 const DOMAINS = [
   { slug: 'data-packages', title: 'Data packages', subtitle: 'Build a data package' },
@@ -118,5 +122,14 @@ describe('StudioIndexPage', () => {
       'href',
       '/admin/studio/data-packages',
     )
+  })
+
+  it('navigates when the card padding outside its link is clicked', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mount()
+    await screen.findByText('Data packages')
+    const card = screen.getByText('Data packages').closest('article') as HTMLElement
+    await userEvent.click(card)
+    expect(go).toHaveBeenCalledWith('/admin/studio/data-packages')
   })
 })
