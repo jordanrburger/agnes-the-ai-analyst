@@ -26498,6 +26498,251 @@
         "title": "SemanticSourceCreate",
         "type": "object"
       },
+      "SemanticSourceProjectionReport": {
+        "description": "``ProjectionReport``'s shape (``src/semantic/projection.py``).",
+        "properties": {
+          "columns_written": {
+            "default": 0,
+            "title": "Columns Written",
+            "type": "integer"
+          },
+          "glossary_pruned": {
+            "default": 0,
+            "title": "Glossary Pruned",
+            "type": "integer"
+          },
+          "glossary_written": {
+            "default": 0,
+            "title": "Glossary Written",
+            "type": "integer"
+          },
+          "metrics_pruned": {
+            "default": 0,
+            "title": "Metrics Pruned",
+            "type": "integer"
+          },
+          "metrics_written": {
+            "default": 0,
+            "title": "Metrics Written",
+            "type": "integer"
+          },
+          "name_collisions": {
+            "default": 0,
+            "title": "Name Collisions",
+            "type": "integer"
+          },
+          "skipped": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "warehouse_only": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Warehouse Only",
+            "type": "array"
+          }
+        },
+        "title": "SemanticSourceProjectionReport",
+        "type": "object"
+      },
+      "SemanticSourceSummary": {
+        "description": "``_annotated``'s shape, exactly \u2014 the repository row plus the two\nderived fields (``owned_model_count``, ``scan_scope``), used as the\n``response_model`` for every semantic-sources read/write below.",
+        "properties": {
+          "adapter": {
+            "title": "Adapter",
+            "type": "string"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": true,
+            "title": "Enabled"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync At"
+          },
+          "last_sync_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Error"
+          },
+          "last_sync_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owned_model_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Model Count"
+          },
+          "owned_model_source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Model Source Ref"
+          },
+          "scan_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Scope"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "adapter"
+        ],
+        "title": "SemanticSourceSummary",
+        "type": "object"
+      },
+      "SemanticSourceSyncReport": {
+        "description": "``ImportReport``'s shape (``src/semantic/importer.py``), used as the\n``response_model`` for the manual sync endpoint.",
+        "properties": {
+          "detached_excluded": {
+            "default": false,
+            "title": "Detached Excluded",
+            "type": "boolean"
+          },
+          "invalid": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Invalid",
+            "type": "array"
+          },
+          "models_pruned": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Models Pruned",
+            "type": "array"
+          },
+          "models_unchanged": {
+            "default": 0,
+            "title": "Models Unchanged",
+            "type": "integer"
+          },
+          "models_written": {
+            "default": 0,
+            "title": "Models Written",
+            "type": "integer"
+          },
+          "projection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticSourceProjectionReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SemanticSourceSyncReport",
+        "type": "object"
+      },
       "SemanticSourceUpdate": {
         "properties": {
           "adapter": {
@@ -54780,7 +55025,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SemanticSourceSummary"
+                  },
+                  "title": "Response List Semantic Sources Api Admin Semantic Sources Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -54841,7 +55092,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -54959,7 +55212,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -55029,7 +55284,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -55091,7 +55348,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourceSyncReport"
+                }
               }
             },
             "description": "Successful Response"

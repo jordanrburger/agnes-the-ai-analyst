@@ -35696,6 +35696,132 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * SemanticSourceProjectionReport
+         * @description ``ProjectionReport``'s shape (``src/semantic/projection.py``).
+         */
+        SemanticSourceProjectionReport: {
+            /**
+             * Columns Written
+             * @default 0
+             */
+            columns_written: number;
+            /**
+             * Glossary Pruned
+             * @default 0
+             */
+            glossary_pruned: number;
+            /**
+             * Glossary Written
+             * @default 0
+             */
+            glossary_written: number;
+            /**
+             * Metrics Pruned
+             * @default 0
+             */
+            metrics_pruned: number;
+            /**
+             * Metrics Written
+             * @default 0
+             */
+            metrics_written: number;
+            /**
+             * Name Collisions
+             * @default 0
+             */
+            name_collisions: number;
+            /**
+             * Skipped
+             * @default []
+             */
+            skipped: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Warehouse Only
+             * @default []
+             */
+            warehouse_only: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
+         * SemanticSourceSummary
+         * @description ``_annotated``'s shape, exactly — the repository row plus the two
+         *     derived fields (``owned_model_count``, ``scan_scope``), used as the
+         *     ``response_model`` for every semantic-sources read/write below.
+         */
+        SemanticSourceSummary: {
+            /** Adapter */
+            adapter: string;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Last Sync At */
+            last_sync_at?: string | null;
+            /** Last Sync Error */
+            last_sync_error?: string | null;
+            /** Last Sync Status */
+            last_sync_status?: string | null;
+            /** Name */
+            name: string;
+            /** Owned Model Count */
+            owned_model_count?: number | null;
+            /** Owned Model Source Ref */
+            owned_model_source_ref?: string | null;
+            /** Scan Scope */
+            scan_scope?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * SemanticSourceSyncReport
+         * @description ``ImportReport``'s shape (``src/semantic/importer.py``), used as the
+         *     ``response_model`` for the manual sync endpoint.
+         */
+        SemanticSourceSyncReport: {
+            /**
+             * Detached Excluded
+             * @default false
+             */
+            detached_excluded: boolean;
+            /**
+             * Invalid
+             * @default []
+             */
+            invalid: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Models Pruned
+             * @default []
+             */
+            models_pruned: string[];
+            /**
+             * Models Unchanged
+             * @default 0
+             */
+            models_unchanged: number;
+            /**
+             * Models Written
+             * @default 0
+             */
+            models_written: number;
+            projection?: components["schemas"]["SemanticSourceProjectionReport"] | null;
+        };
         /** SemanticSourceUpdate */
         SemanticSourceUpdate: {
             /** Adapter */
@@ -52313,7 +52439,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -52362,7 +52488,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -52409,7 +52535,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -52460,7 +52586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -52552,7 +52678,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSyncReport"];
                 };
             };
             /** @description Not authenticated */
