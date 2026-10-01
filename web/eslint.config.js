@@ -3,6 +3,36 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
 import globals from 'globals'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const baseline = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'design-system-baseline.json'), 'utf8'),
+)
+
+const innerHtml = {
+  selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+  message: 'Render JSX; untrusted HTML goes through the server-side sanitiser, never innerHTML.',
+}
+
+const designSystemInstead = {
+  select: 'field.SelectField or MultiComboboxField',
+  input: 'TextInput, field.CheckboxField or field.SwitchField',
+  button: 'Button or ButtonInline',
+  table: 'Table, or the IndexBody pattern',
+  textarea: 'Textarea',
+}
+
+const nativeElements = Object.entries(designSystemInstead).map(([tag, replacement]) => ({
+  selector: `JSXOpeningElement[name.name='${tag}']`,
+  message: `Use ${replacement} from @keboola/design (in web/src/features) or a web/src/patterns archetype instead of a native <${tag}> (.claude/rules/frontend-patterns.md).`,
+}))
+
+const pageCss = {
+  selector: 'ImportDeclaration[source.value=/\\.css$/]',
+  message:
+    'Pages are styled by @keboola/design components and web/src/patterns; page CSS belongs in a pattern (.claude/rules/frontend-patterns.md).',
+}
 
 export default defineConfig([
   { ignores: ['node_modules/', 'gates/output/', 'src/routeTree.gen.ts', 'src/api/schema.d.ts'] },
@@ -37,15 +67,15 @@ export default defineConfig([
   },
   {
     files: ['src/routes/**/*.tsx', 'src/patterns/**/*.tsx', 'src/features/**/*.tsx'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
-          message:
-            'Render JSX; untrusted HTML goes through the server-side sanitiser, never innerHTML.',
-        },
-      ],
-    },
+    rules: { 'no-restricted-syntax': ['error', innerHtml] },
+  },
+  {
+    files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', ...baseline.native_elements],
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...nativeElements, pageCss] },
+  },
+  {
+    files: baseline.native_elements,
+    rules: { 'no-restricted-syntax': ['error', innerHtml, pageCss] },
   },
 ])

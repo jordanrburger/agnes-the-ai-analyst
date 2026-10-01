@@ -1,0 +1,31 @@
+{
+  "native_elements": [
+    "src/features/data-package-detail/sections.tsx",
+    "src/features/knowledge-digests/EditDigestModal.tsx",
+    "src/features/knowledge-digests/columns.tsx",
+    "src/features/mcp-sources/columns.tsx",
+    "src/features/store-lint/Toolbar.tsx",
+    "src/features/store-lint/columns.tsx",
+    "src/features/store-submissions/FilterBar.tsx",
+    "src/features/store-submissions/Pagination.tsx",
+    "src/features/store-submissions/columns.tsx",
+    "src/features/studio-suggestions/columns.tsx",
+    "src/features/tokens/columns.tsx"
+  ],
+  "stylesheets": {
+    "/admin/knowledge-digests": ["css/icon_btn.css", "css/knowledge_digests.css"],
+    "/admin/data-packages/{package_id}": ["css/section_card.css", "css/admin_package_detail.css"],
+    "/admin/data-packages": [
+      "css/filter_toolbar.css",
+      "css/catalog_card.css",
+      "css/admin_data_packages.css"
+    ],
+    "/admin/mcp-sources": ["css/icon_btn.css", "css/admin_mcp_sources.css"],
+    "/admin/studio/suggestions": ["css/icon_btn.css", "css/admin_studio_suggestions.css"],
+    "/admin/issues": ["css/filter_toolbar.css", "css/issue_pages.css"],
+    "/admin/store/lint": ["css/admin_store_lint.css"],
+    "/admin/store/submissions": ["css/admin_store_submissions.css"],
+    "/admin/tokens": ["css/admin_tokens.css"],
+    "/me/memory-mining": ["css/section_card.css"]
+  }
+}
