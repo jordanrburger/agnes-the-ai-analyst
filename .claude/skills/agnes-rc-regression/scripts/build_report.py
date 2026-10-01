@@ -111,9 +111,20 @@ def checklist_counts(path: Path) -> dict[str, int] | None:
     return counts
 
 
+BASELINE_CLASSES = {"reproduces": "no", "does-not-reproduce": "yes"}
+
+
+def severity_of(f: dict) -> str:
+    sev = str(f.get("severity") or "").lower()
+    return sev if sev in SEV else "minor"
+
+
 def classify_regression(f: dict, plain: dict) -> str:
     if plain.get("regression") in REG:
         return plain["regression"]
+    baseline = str(f.get("baseline_result") or "").strip().lower()
+    if baseline in BASELINE_CLASSES:
+        return BASELINE_CLASSES[baseline]
     r = str(f.get("regression_of") or "").lower()
     if r.startswith("regression"):
         return "yes"
@@ -172,13 +183,13 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
 
     live = [f for f in findings if f.get("status") not in CLOSED_STATUSES]
     closed = [f for f in findings if f not in live]
-    counts = {s: sum(1 for f in live if str(f.get("severity")).lower() == s) for s in SEV_ORDER}
+    counts = {s: sum(1 for f in live if severity_of(f) == s) for s in SEV_ORDER}
     n_reg = sum(1 for f in live if classify_regression(f, plain_all.get(f["id"], {})) == "yes")
     n_rep2 = sum(1 for f in live if isinstance(f.get("repro_count"), (int, float)) and f["repro_count"] >= 2)
 
     def card(f: dict) -> str:
         p = plain_all.get(f["id"], {})
-        sev = str(f.get("severity", "minor")).lower()
+        sev = severity_of(f)
         reg = classify_regression(f, p)
         conf = f.get("status") == "confirmed"
 
@@ -192,6 +203,7 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
             ("Expected", "expected"),
             ("Actual", "actual"),
             ("Where in code", "suspected_area"),
+            ("Baseline result", "baseline_result"),
             ("Regression analysis", "regression_of"),
             ("Lead note", "lead_note"),
         ):
@@ -199,9 +211,9 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
                 tech.append(f"<dt>{label}</dt><dd>{e(f[key])}</dd>")
         cs_ch, en_ch = CHARTERS.get(f.get("charter"), (f.get("charter"), f.get("charter")))
         rc = f.get("repro_count") if f.get("repro_count") is not None else "?"
-        grp = "reg" if reg == "yes" else ("serious" if sev in ("major", "blocker") else "minor")
+        grp = "serious" if sev in ("major", "blocker") else "minor"
         badges = (
-            f'<span class="badge sev-{sev}">{bi(*SEV.get(sev, SEV["minor"]))}</span>'
+            f'<span class="badge sev-{sev}">{bi(*SEV[sev])}</span>'
             f'<span class="badge reg-{reg}">{bi(*REG[reg])}</span>'
             + f'<span class="badge repro">{bi(f"Zopakováno {rc}×", f"Reproduced {rc}×")}</span>'
             + ("" if conf else f'<span class="badge unconf">{bi("Nepotvrzeno", "Unconfirmed")}</span>')
@@ -232,20 +244,20 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
         if not items:
             continue
         items.sort(
-            key=lambda f: (SEV_ORDER.get(str(f.get("severity")).lower(), 3), f.get("status") != "confirmed", f["id"])
+            key=lambda f: (SEV_ORDER.get(severity_of(f), 3), f.get("status") != "confirmed", f["id"])
         )
         sev_line = " · ".join(
-            f"{sum(1 for f in items if str(f.get('severity')).lower() == s)} {SEV[s][0].lower()}"
+            f"{sum(1 for f in items if severity_of(f) == s)} {SEV[s][0].lower()}"
             for s in SEV_ORDER
-            if any(str(f.get("severity")).lower() == s for f in items)
+            if any(severity_of(f) == s for f in items)
         )
         sev_line_en = " · ".join(
-            f"{sum(1 for f in items if str(f.get('severity')).lower() == s)} {SEV[s][1].lower()}"
+            f"{sum(1 for f in items if severity_of(f) == s)} {SEV[s][1].lower()}"
             for s in SEV_ORDER
-            if any(str(f.get("severity")).lower() == s for f in items)
+            if any(severity_of(f) == s for f in items)
         )
         urgent = any(
-            str(f.get("severity")).lower() == "blocker" or classify_regression(f, plain_all.get(f["id"], {})) == "yes"
+            severity_of(f) == "blocker" or classify_regression(f, plain_all.get(f["id"], {})) == "yes"
             for f in items
         )
         open_attr = " open" if urgent else ""
@@ -272,7 +284,6 @@ def build_document(run_dir: Path, title: str, build_label: str) -> tuple[str, di
 
     now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     doc = f"""<title>{e(title)}</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&family=Fira+Code:wght@400;500&display=swap">
 <style>
 :root {{
   --bg:#f3f5f4; --surface:#fff; --fg:#17201d; --muted:#5d6b66; --line:#d6dedb; --accent:#1d6b57; --code:#e9efed;
@@ -428,7 +439,7 @@ footer {{ font-size:13px; color:var(--muted) }}
   function lang() {{ return document.documentElement.getAttribute('data-lang') === 'en' ? 1 : 0; }}
   function applyFilter(f) {{
     var shown = 0;
-    cards.forEach(function (c) {{ var ok = f === 'all' || c.dataset.grp === f; c.hidden = !ok; if (ok) shown++; }});
+    cards.forEach(function (c) {{ var ok = f === 'all' || (f === 'reg' ? c.dataset.reg === 'yes' : c.dataset.grp === f); c.hidden = !ok; if (ok) shown++; }});
     themes.forEach(function (t) {{
       var any = [].some.call(t.querySelectorAll('details.card'), function (c) {{ return !c.hidden; }});
       t.hidden = !any; if (any && f !== 'all') t.open = true;
@@ -490,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if missing:
         print(f"build_report: {len(missing)} findings have no plain-language text: {missing}", file=sys.stderr)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(doc, encoding="utf-8")
     print(
         f"wrote {args.out} ({stats['open']} open, {stats['closed']} closed, {stats['regressions']} regression findings)"
