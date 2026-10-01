@@ -3592,6 +3592,7 @@ KNOWN_UNTESTED = {
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",
     "GET /api/studio/suggestions/mine",
+    "GET /api/studio/domains",
     "POST /api/studio/suggestions",
     "POST /api/admin/authoring-suggestions/{sid}/approve",
     "POST /api/admin/authoring-suggestions/{sid}/reject",

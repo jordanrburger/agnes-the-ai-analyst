@@ -1323,6 +1323,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.authoring_suggestions --
     "GET /api/admin/authoring-suggestions": "exempt:ui_support",
     "GET /api/studio/suggestions/mine": "exempt:self",
+    "GET /api/studio/domains": "exempt:ui_support",
     # -- app.api.bq_metadata_refresh --
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --

@@ -1289,6 +1289,8 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 `AGNES_STUDIO_ENABLED`), and these endpoints answer `403` while it is off. See
 [feature-flags.md](feature-flags.md).
 
+- /api/studio/domains — read-only summary (slug/title/subtitle) backing the
+  `/admin/studio` landing page's card grid
 - /api/studio/suggestions
 - /api/studio/suggestions/mine
 - /api/admin/authoring-suggestions
