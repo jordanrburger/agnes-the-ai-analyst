@@ -437,7 +437,7 @@ def run_budget_refusal_key(session_id: str) -> str:
     return f"agent-run-budget-refused:{session_id}"
 
 
-def mark_run_budget_refused(session_id: Optional[str]) -> None:
+def mark_run_budget_refused(session_id: str | None) -> None:
     if not session_id:
         return
     try:

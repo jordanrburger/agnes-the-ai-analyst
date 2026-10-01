@@ -28,7 +28,7 @@ The translation, per turn (``user_msg`` stdin frame → one ``POST /api/chat``):
       ... for AskUserQuestion                question_request {questions, ...}
     tool-output-available {toolCallId, out}  tool_result {tool_use_id, result}
     tool-output-error {toolCallId, errText}  tool_result {tool_use_id, result}
-    error {errorText}                        error {kind: engine_error | run_budget_exhausted}
+    error {errorText}                        error {kind: engine_error}
     finish / stream end                      assistant_message + done
 
 ``cancel`` maps to ``POST /api/chat/{id}/stop``; ``approval_decision`` and
@@ -1429,7 +1429,7 @@ class KaiEngineHandle:
                         continue
                     if resp.status_code >= 400:
                         await resp.aread()
-                        self._emit_engine_refusal(state, resp)
+                        await self._emit_engine_refusal(state, resp)
                         return
                     # The engine has the message, so the attachments on it are
                     # in the sandbox and the next turn need not re-send them.
@@ -1523,13 +1523,16 @@ class KaiEngineHandle:
         self.stdout.feed_frame({"type": "error", "kind": kind, "message": message, **extra})
         self._finish_turn(state)
 
-    def _emit_engine_refusal(self, state: _TurnState, resp: httpx.Response) -> None:
+    async def _emit_engine_refusal(self, state: _TurnState, resp: httpx.Response) -> None:
         try:
             body = resp.json()
         except ValueError:
             body = None
         names = _refusal_names(body) if resp.status_code == _RATE_LIMITED_STATUS else set()
         if _RUN_BUDGET_REFUSAL in names:
+            from app.api.broker_agent_policy import consume_run_budget_refusal
+
+            await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
             self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL)
         elif _RATE_LIMIT_REFUSAL in names:
             retry_after = _retry_after_seconds(resp, body)
