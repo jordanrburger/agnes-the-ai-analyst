@@ -1274,6 +1274,8 @@ it</button>
 </div>
 </div>
 <link rel="stylesheet" href="/_static/review.css">
+<script src="/_static/marked.min.js"></script>
+<script src="/_static/markdown-safe.js"></script>
 <script src="/_static/review.js" data-share="{safe_id}"
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""

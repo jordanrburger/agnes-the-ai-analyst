@@ -496,6 +496,25 @@ class TestMeSmoke:
         c.cookies.delete("agnes_elevation")
 
 
+class TestStudioDomainsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/studio/domains",
+    }
+
+    def test_list_domains(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
+        r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body and all(set(d) == {"slug", "title", "subtitle"} for d in body)
+
+    def test_list_domains_403s_when_studio_disabled(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
+        r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["kind"] == "studio_disabled"
+
+
 # ---------------------------------------------------------------------------
 # Me Stats  (DuckDB analytics side — should return 200 even in PG mode)
 # ---------------------------------------------------------------------------
@@ -1710,6 +1729,7 @@ class TestAdminDoctorSmoke:
 class TestAdminStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/store/submissions",
+        "GET /api/admin/store/submissions/{submission_id}/detail",
         "GET /api/admin/store/verification-requests",
         "POST /api/admin/run-reap-stuck-reviews",
     }
@@ -1740,6 +1760,12 @@ class TestAdminStoreSmoke:
     def test_submissions_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
             "/api/admin/store/submissions/nonexistent", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 404
+
+    def test_submissions_detail_full_missing(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/submissions/nonexistent/detail", headers=_admin_headers(seeded_app_both)
         )
         assert r.status_code == 404
 
@@ -2989,7 +3015,8 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated"}
+        assert set(body) == {"data", "count", "truncated", "categorizes"}
+        assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
     def test_show_and_comment(self, seeded_app_both):
@@ -4525,6 +4552,7 @@ KNOWN_UNTESTED = {
     "GET /api/memory/domains/{slug}",
     "GET /api/memory/my-contributions",
     "GET /api/memory/my-votes",
+    "GET /api/memory/overview",
     "GET /api/memory/tree",
     "PATCH /api/memory/admin/{item_id}",
     "POST /api/memory-domain-suggestions",
@@ -5601,6 +5629,33 @@ class TestAgentPromptBindingSmoke:
             return
         assert r.status_code == 200, r.text
         assert "agents" in r.json()
+
+
+class TestAdminAgentsInventorySmoke:
+    COVERED_ROUTES = {"GET /api/admin/agents"}
+
+    def test_inventory_lists_a_foreign_agent(self, seeded_app_both):
+        from src.repositories import agents_repo, users_repo
+
+        s = seeded_app_both
+        client = s["client"]
+        users_repo().create(id="smoke-agent-owner", email="smoke-agent-owner@test.com", name="Smoke Owner")
+        agents_repo().create(
+            id="smoke-foreign-agent",
+            owner_user_id="smoke-agent-owner",
+            name="Smoke foreign agent",
+            slug="smoke-foreign-agent",
+            status="ready",
+        )
+
+        r = client.get("/api/admin/agents", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners"}
+        row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
+        assert row["owner_state"] == "active"
+        assert row["owner_email"] == "smoke-agent-owner@test.com"
+        assert client.get("/api/admin/agents", headers=_analyst_headers(s)).status_code == 403
 
 
 class TestDataPackageOverviewSmoke:

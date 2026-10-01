@@ -162,10 +162,13 @@ the merge queue:
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
 now also triggers on a push to `main` that touches `pyproject.toml`, and its
 `detect` job proceeds only when that push actually **changed** the version, so
-a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
-explicitly rather than main's HEAD, so a PR merging seconds after the cut
-cannot make it tag the wrong commit. Manual dispatch still works and is the
-repair path.
+a dependency bump or a tool-table edit is a no-op. It tags the commit that
+moved the version, found among every commit the push brought to `main`
+(`scripts/ci/find_version_bump.py`), rather than main's HEAD: the merge queue
+can land the cut together with later pull requests in one push, and the head
+commit alone then shows no version change. Manual dispatch still works and is
+the repair path; pass `-f target=<the cut's merge commit>`, since the default
+target is main's HEAD.
 
 **Two releases at once.** Firing automatically makes overlap possible where a
 hand-dispatched workflow made it unlikely, so two details exist for it. The
@@ -337,7 +340,10 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   head "diverged" rather than "ahead" — been analysed by Devin without a new
   issue posted at it (Devin's own "Devin Review" commit status on the head is the
   witness — only a status the Devin app itself created counts, never one merely
-  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
+  named like it). A finding answered without a push (the description, a question,
+  a won't-fix) counts too once Devin's review of the current head has a resolved
+  thread for every finding it counted, so no empty commit is needed. A head Devin
+  never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval. The cut PR is
   approved by `release-cut-approve.yml` instead (its commits are
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
   a person only while that workflow has no token. A blocked PR names that
@@ -378,11 +384,13 @@ The semver tag + GitHub Release are created automatically as well:
 the repair is the manual dispatch the cut PR's body also carries:
 
 ```bash
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z \
+  -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
 
-(`target` defaults to `main`'s current HEAD, which is correct immediately
-after merging the cut PR, as long as nothing else merged in between.)
+(Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
+which is wrong whenever anything merged after the cut, including a PR the
+merge queue landed in the same push; validation then refuses it.)
 `tag-release.yml` validates the tag against `pyproject.toml` and the
 `CHANGELOG.md` section at the target commit before creating anything
 server-side; re-dispatching is safe (see the workflow's own comments for the

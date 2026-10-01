@@ -2290,6 +2290,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Agents
+         * @description Every agent on the instance, whoever owns it, with its owner's state,
+         *     reach, sharing and live token count — the inventory /admin/agents renders.
+         */
+        get: operations["admin_list_agents_api_admin_agents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents/prompt-bindings": {
         parameters: {
             query?: never;
@@ -11035,6 +11056,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/store/submissions/{submission_id}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Get Store Submission Detail
+         * @description Everything the ``/admin/store/submissions/{id}`` detail page renders,
+         *     as one typed read model — the React rebuild's sole data source.
+         */
+        get: operations["admin_get_store_submission_detail_api_admin_store_submissions__submission_id__detail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/store/submissions/{submission_id}/override": {
         parameters: {
             query?: never;
@@ -19464,6 +19506,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Overview
+         * @description Browse/Yours memory-domain overview behind the `/corporate-memory`
+         *     SPA page (issue #3132): the same domain lists and admin pending-review
+         *     count the Jinja page computes, as JSON.
+         *
+         *     Scoped per caller by `StackResolver` (group grants only, admin
+         *     god-mode inside it) — the only gate is authentication, same as
+         *     `GET /api/stack`.
+         */
+        get: operations["memory_overview_api_memory_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/stats": {
         parameters: {
             query?: never;
@@ -21278,6 +21346,23 @@ export interface paths {
          *     every owner regardless of state.
          */
         get: operations["list_owners_api_store_owners_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studio/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Studio Domains */
+        get: operations["list_studio_domains_api_studio_domains_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -26596,6 +26681,115 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** AdminAgentReach */
+        AdminAgentReach: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "all" | "narrowed";
+            /** Knowledge */
+            knowledge: number;
+            /** Plugins */
+            plugins: number;
+        };
+        /** AdminAgentRow */
+        AdminAgentRow: {
+            /** Id */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Live Tokens */
+            live_tokens: number;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /**
+             * Owner State
+             * @enum {string}
+             */
+            owner_state: "unknown" | "missing" | "system" | "active" | "deactivated";
+            reach: components["schemas"]["AdminAgentReach"];
+            /** Role */
+            role: string;
+            /** Shares */
+            shares: components["schemas"]["AdminAgentShare"][];
+            /** Shares Known */
+            shares_known: boolean;
+            /** Slug */
+            slug?: string | null;
+            /** Status */
+            status: string;
+            /** Tokens Known */
+            tokens_known: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** AdminAgentShare */
+        AdminAgentShare: {
+            /** Group */
+            group?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /** Requirement */
+            requirement: string;
+        };
+        /** AdminAgentTokensRevoked */
+        AdminAgentTokensRevoked: {
+            /** Agent Id */
+            agent_id: string;
+            /** Revoked */
+            revoked: number;
+        };
+        /** AdminAgentsInventory */
+        AdminAgentsInventory: {
+            /** Leaver Count */
+            leaver_count: number;
+            /** Leaver Tokens */
+            leaver_tokens: number;
+            /** Owners */
+            owners: number;
+            /** Rows */
+            rows: components["schemas"]["AdminAgentRow"][];
+            /** Total */
+            total: number;
+        };
+        /** AdminChatSession */
+        AdminChatSession: {
+            /** Crash Count */
+            crash_count: number;
+            /** Id */
+            id: string;
+            /** Last Activity */
+            last_activity: string;
+            /** Pid */
+            pid: number | null;
+            /** Started At */
+            started_at: string;
+            /** State */
+            state: string;
+            /** User Email */
+            user_email: string;
+        };
+        /** AdminChatSessionList */
+        AdminChatSessionList: {
+            /** Sessions */
+            sessions: components["schemas"]["AdminChatSession"][];
+            /** Warning */
+            warning?: "chat_disabled" | null;
+        };
+        /** AdminChatTailTicket */
+        AdminChatTailTicket: {
+            /** Ticket */
+            ticket: string;
+            /** Ws Url */
+            ws_url: string;
+        };
         /**
          * AdminDisableResponse
          * @description Return shape of the enable/disable plugin endpoints.
@@ -31065,6 +31259,13 @@ export interface components {
              */
             revoke_grants: boolean;
         };
+        /** DismissResponse */
+        DismissResponse: {
+            /** Dismissed */
+            dismissed: boolean;
+            /** Id */
+            id: string;
+        };
         /** DisplayNameRequest */
         DisplayNameRequest: {
             /**
@@ -32259,7 +32460,9 @@ export interface components {
         };
         /**
          * IssueQueueEnvelope
-         * @description One page of the admin issue queue.
+         * @description ``_envelope``'s shape, shared by the admin queue and a caller's own
+         *     ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+         *     column can ever fill on this instance; ``null`` means unknown.
          */
         IssueQueueEnvelope: {
             /** Categorizes */
@@ -32272,7 +32475,8 @@ export interface components {
         };
         /**
          * IssueQueueRow
-         * @description One report in the admin issue queue.
+         * @description One report, as both ``GET /api/admin/issues`` (every reporter) and
+         *     ``GET /api/issues/mine`` (the caller's own) return it.
          */
         IssueQueueRow: {
             /** Body */
@@ -33261,6 +33465,168 @@ export interface components {
         MemoryActionRequest: {
             /** Action */
             action: string;
+        };
+        /** MemoryDomainDetailResponse */
+        MemoryDomainDetailResponse: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** In Stack Is Local */
+            in_stack_is_local: boolean;
+            /** Items */
+            items: components["schemas"]["MemoryDomainItemSummary"][];
+            /** Name */
+            name?: string | null;
+            /** Required Count */
+            required_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+            /** Slug */
+            slug: string;
+        };
+        /** MemoryDomainItemSummary */
+        MemoryDomainItemSummary: {
+            /** Category */
+            category?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Content */
+            content?: string | null;
+            /**
+             * Contributors
+             * @default []
+             */
+            contributors: components["schemas"]["MemoryItemContributor"][];
+            /**
+             * Dismissed By Me
+             * @default false
+             */
+            dismissed_by_me: boolean;
+            /**
+             * Downvotes
+             * @default 0
+             */
+            downvotes: number;
+            /**
+             * Follow Ups
+             * @default []
+             */
+            follow_ups: components["schemas"]["MemoryItemFollowUp"][];
+            /** Id */
+            id: string;
+            /** Is Required */
+            is_required: boolean;
+            /** Source Type */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
+            /** Title */
+            title?: string | null;
+            /**
+             * Upvotes
+             * @default 0
+             */
+            upvotes: number;
+        };
+        /** MemoryItemContributor */
+        MemoryItemContributor: {
+            /** Initials */
+            initials: string;
+            /** Name */
+            name: string;
+        };
+        /** MemoryItemFollowUp */
+        MemoryItemFollowUp: {
+            /**
+             * Applies To
+             * @default []
+             */
+            applies_to: string[];
+            /** Source */
+            source?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** MemoryOverviewEntry */
+        MemoryOverviewEntry: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** In Stack Is Local */
+            in_stack_is_local: boolean;
+            /** Items Count */
+            items_count: number;
+            /** Name */
+            name?: string | null;
+            /** Required Count */
+            required_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+            /** Slug */
+            slug: string;
+            /** Status */
+            status?: string | null;
+        };
+        /** MemoryOverviewResponse */
+        MemoryOverviewResponse: {
+            /** Entries */
+            entries: components["schemas"]["MemoryOverviewEntry"][];
+            /** Pending Review Count */
+            pending_review_count: number;
+            /** Stack Entries */
+            stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryStatsResponse */
+        MemoryStatsResponse: {
+            /** By Audience */
+            by_audience: {
+                [key: string]: number;
+            };
+            /** By Domain */
+            by_domain: {
+                [key: string]: number;
+            };
+            /** By Source Type */
+            by_source_type: {
+                [key: string]: number;
+            };
+            /** By Status */
+            by_status: {
+                [key: string]: number;
+            };
+            /** By Tag */
+            by_tag: {
+                [key: string]: number;
+            };
+            /** Categories */
+            categories: string[];
+            /** Total */
+            total: number;
         };
         /** MetricCreate */
         MetricCreate: {
@@ -35453,6 +35819,132 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * SemanticSourceProjectionReport
+         * @description ``ProjectionReport``'s shape (``src/semantic/projection.py``).
+         */
+        SemanticSourceProjectionReport: {
+            /**
+             * Columns Written
+             * @default 0
+             */
+            columns_written: number;
+            /**
+             * Glossary Pruned
+             * @default 0
+             */
+            glossary_pruned: number;
+            /**
+             * Glossary Written
+             * @default 0
+             */
+            glossary_written: number;
+            /**
+             * Metrics Pruned
+             * @default 0
+             */
+            metrics_pruned: number;
+            /**
+             * Metrics Written
+             * @default 0
+             */
+            metrics_written: number;
+            /**
+             * Name Collisions
+             * @default 0
+             */
+            name_collisions: number;
+            /**
+             * Skipped
+             * @default []
+             */
+            skipped: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Warehouse Only
+             * @default []
+             */
+            warehouse_only: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
+         * SemanticSourceSummary
+         * @description ``_annotated``'s shape, exactly — the repository row plus the two
+         *     derived fields (``owned_model_count``, ``scan_scope``), used as the
+         *     ``response_model`` for every semantic-sources read/write below.
+         */
+        SemanticSourceSummary: {
+            /** Adapter */
+            adapter: string;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Last Sync At */
+            last_sync_at?: string | null;
+            /** Last Sync Error */
+            last_sync_error?: string | null;
+            /** Last Sync Status */
+            last_sync_status?: string | null;
+            /** Name */
+            name: string;
+            /** Owned Model Count */
+            owned_model_count?: number | null;
+            /** Owned Model Source Ref */
+            owned_model_source_ref?: string | null;
+            /** Scan Scope */
+            scan_scope?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * SemanticSourceSyncReport
+         * @description ``ImportReport``'s shape (``src/semantic/importer.py``), used as the
+         *     ``response_model`` for the manual sync endpoint.
+         */
+        SemanticSourceSyncReport: {
+            /**
+             * Detached Excluded
+             * @default false
+             */
+            detached_excluded: boolean;
+            /**
+             * Invalid
+             * @default []
+             */
+            invalid: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Models Pruned
+             * @default []
+             */
+            models_pruned: string[];
+            /**
+             * Models Unchanged
+             * @default 0
+             */
+            models_unchanged: number;
+            /**
+             * Models Written
+             * @default 0
+             */
+            models_written: number;
+            projection?: components["schemas"]["SemanticSourceProjectionReport"] | null;
+        };
         /** SemanticSourceUpdate */
         SemanticSourceUpdate: {
             /** Adapter */
@@ -36062,6 +36554,33 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** StackItem */
+        StackItem: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** Materialized */
+            materialized: boolean;
+            /** Name */
+            name?: string | null;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+        };
+        /** StackItemsResponse */
+        StackItemsResponse: {
+            /** Items */
+            items: components["schemas"]["StackItem"][];
+        };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
             /** Corpus Ids */
@@ -36178,6 +36697,15 @@ export interface components {
             /** Visibility Status */
             visibility_status?: string | null;
         };
+        /** StoreSubmissionActionStatusResponse */
+        StoreSubmissionActionStatusResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status: string;
+            /** Submission Id */
+            submission_id: string;
+        };
         /**
          * StoreSubmissionAdminItem
          * @description One store submission with its entity lifecycle fields.
@@ -36243,6 +36771,89 @@ export interface components {
             /** Version No */
             version_no?: number | null;
         };
+        /** StoreSubmissionAuditRow */
+        StoreSubmissionAuditRow: {
+            /** Action */
+            action: string;
+            /**
+             * Actor Email
+             * @default
+             */
+            actor_email: string;
+            /** Id */
+            id?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** StoreSubmissionDetailResponse */
+        StoreSubmissionDetailResponse: {
+            /** Delete Blocked Reason */
+            delete_blocked_reason: string;
+            /** Entity Audit Rows */
+            entity_audit_rows: components["schemas"]["StoreSubmissionAuditRow"][];
+            /** Entity Installer Count */
+            entity_installer_count: number;
+            /** Entity Manage Url */
+            entity_manage_url: string;
+            /** Entity Version No */
+            entity_version_no?: number | null;
+            /** Entity Visibility Status */
+            entity_visibility_status?: string | null;
+            /** Guardrails Llm Ready */
+            guardrails_llm_ready: boolean;
+            /** Other Count */
+            other_count: number;
+            /** Override Email */
+            override_email: string;
+            /** Sibling Submissions */
+            sibling_submissions: components["schemas"]["StoreSubmissionSiblingItem"][];
+            sub: components["schemas"]["StoreSubmissionAdminItem"];
+            /** Submission Audit Rows */
+            submission_audit_rows: components["schemas"]["StoreSubmissionAuditRow"][];
+            /**
+             * Submission Delete Scope
+             * @enum {string}
+             */
+            submission_delete_scope: "record" | "gone" | "item" | "elsewhere";
+            /** Submission Version No */
+            submission_version_no?: number | null;
+        };
+        /** StoreSubmissionOverrideResponse */
+        StoreSubmissionOverrideResponse: {
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Submission Id */
+            submission_id: string;
+        };
+        /** StoreSubmissionSiblingItem */
+        StoreSubmissionSiblingItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Is Current */
+            is_current: boolean;
+            /** Reviewed By Model */
+            reviewed_by_model?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Version */
+            version?: string | null;
+            /** Version No */
+            version_no?: number | null;
+        };
         /** StoreSubmissionsListResponse */
         StoreSubmissionsListResponse: {
             /** Items */
@@ -36274,12 +36885,26 @@ export interface components {
             /** Updated By */
             updated_by?: string | null;
         };
+        /** StudioDomainSummary */
+        StudioDomainSummary: {
+            /** Slug */
+            slug: string;
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+        };
         /** SubscribeRequest */
         SubscribeRequest: {
             /** Resource Id */
             resource_id: string;
             /** Resource Type */
             resource_type: string;
+        };
+        /** SubscribeResponse */
+        SubscribeResponse: {
+            /** Subscribed */
+            subscribed: boolean;
         };
         /**
          * SubscriptionTeardownResult
@@ -36327,6 +36952,11 @@ export interface components {
             name: string;
             /** Rationale */
             rationale?: string | null;
+        };
+        /** SuggestionCreatedResponse */
+        SuggestionCreatedResponse: {
+            /** Id */
+            id: string;
         };
         /** SummariesModelInfo */
         SummariesModelInfo: {
@@ -37513,6 +38143,13 @@ export interface components {
              */
             visibility: "instance" | "public";
         };
+        /** VoteCountsResponse */
+        VoteCountsResponse: {
+            /** Downvotes */
+            downvotes: number;
+            /** Upvotes */
+            upvotes: number;
+        };
         /** VoteRequest */
         VoteRequest: {
             /** Vote */
@@ -38273,7 +38910,8 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminChatSessionList"];
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -38469,9 +39107,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AdminChatTailTicket"];
                 };
             };
             /** @description Validation Error */
@@ -40872,6 +41508,51 @@ export interface operations {
             };
         };
     };
+    admin_list_agents_api_admin_agents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAgentsInventory"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get: {
         parameters: {
             query?: never;
@@ -41124,9 +41805,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AdminAgentTokensRevoked"];
                 };
             };
             /** @description Not authenticated */
@@ -52018,7 +52697,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -52067,7 +52746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -52114,7 +52793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -52165,7 +52844,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -52257,7 +52936,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticSourceSyncReport"];
                 };
             };
             /** @description Not authenticated */
@@ -57323,7 +58002,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionAdminItem"];
                 };
             };
             /** @description Not authenticated */
@@ -57443,6 +58122,53 @@ export interface operations {
             };
         };
     };
+    admin_get_store_submission_detail_api_admin_store_submissions__submission_id__detail_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreSubmissionDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_override_store_submission_api_admin_store_submissions__submission_id__override_post: {
         parameters: {
             query?: never;
@@ -57466,7 +58192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionOverrideResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -57513,7 +58239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionActionStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -57560,7 +58286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionActionStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -68623,7 +69349,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -72413,7 +73139,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SuggestionCreatedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -73541,7 +74267,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryDomainDetailResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -73753,6 +74479,51 @@ export interface operations {
             };
         };
     };
+    memory_overview_api_memory_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_stats_api_memory_stats_get: {
         parameters: {
             query?: never;
@@ -73770,7 +74541,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryStatsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -73873,7 +74644,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DismissResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -74067,7 +74838,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["VoteCountsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75652,7 +76423,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StackItemsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75836,7 +76607,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StackItemsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75885,7 +76656,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SubscribeResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -77297,6 +78068,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnerOption"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_studio_domains_api_studio_domains_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioDomainSummary"][];
                 };
             };
             /** @description Not authenticated */

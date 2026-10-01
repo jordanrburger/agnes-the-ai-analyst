@@ -85,6 +85,9 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+Comments and replies are written in Markdown — headings, lists, bold,
+`code`, quotes and links show formatted on the review page.
+
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first asks for your approval;
 nothing lands until you allow it. When it uses its built-in artifact tools,

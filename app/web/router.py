@@ -5800,6 +5800,11 @@ def library_graph_section(
     return templates.TemplateResponse(request, template, ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/t/{{table_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
 async def catalog_table_detail(
     table_id: str,
@@ -6090,12 +6095,17 @@ async def corporate_memory(
     # Per-domain counts (items + required) computed once and indexed by id.
     dom_meta: dict[str, dict] = {}
     try:
+        from app.api.memory import _is_privileged_viewer
+
+        counts = domains_repo.count_items_by_domain(
+            privileged=bool(_is_privileged_viewer(user, conn)),
+            viewer_email=user.get("email"),
+        )
         for d in domains_repo.list(limit=10000):
-            summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
-            required = sum(1 for s in summaries if s.get("is_required"))
+            items_count, required_count = counts.get(d["id"], (0, 0))
             dom_meta[d["id"]] = {
-                "items_count": len(summaries),
-                "required_count": required,
+                "items_count": items_count,
+                "required_count": required_count,
                 "slug": d["slug"],
             }
     except Exception as e:
@@ -11563,6 +11573,11 @@ SCHEDULER_AUDIT_ACTIONS = [
 ]
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store", response_class=HTMLResponse)
 async def admin_moderation_hub_page(
     request: Request,
