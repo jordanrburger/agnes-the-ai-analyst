@@ -5,6 +5,7 @@ import io
 import json
 import re
 import sys
+import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -159,6 +160,87 @@ def test_run_reports_a_failed_command_with_its_last_error_line():
         candidate._run(["/nonexistent/docker-binary"])
 
 
+# --- the rollback marker ------------------------------------------------------------------
+
+DEPRECATED = "deprecated-2026.10.321"
+
+
+class FakeTags:
+    def __init__(self, deprecated: set[str] | Exception = frozenset()):
+        self.deprecated = deprecated
+        self.asked: list[str] = []
+
+    def exists(self, tag):
+        self.asked.append(tag)
+        if isinstance(self.deprecated, Exception):
+            raise self.deprecated
+        return tag in self.deprecated
+
+
+class GhcrOpener:
+    def __init__(self, manifest_status: int | Exception = 404, token_answer: object = None):
+        self.manifest_status = manifest_status
+        self.token_answer = {"token": "pull-t0ken"} if token_answer is None else token_answer
+        self.requests: list = []
+
+    def __call__(self, request, timeout_s):
+        self.requests.append(request)
+        url = urlsplit(request.full_url)
+        assert url.netloc == "ghcr.io"
+        if url.path == "/token":
+            if isinstance(self.token_answer, Exception):
+                raise self.token_answer
+            return _Response(json.dumps(self.token_answer).encode())
+        assert request.get_method() == "HEAD"
+        if isinstance(self.manifest_status, Exception):
+            raise self.manifest_status
+        if self.manifest_status == 200:
+            return _Response(b"")
+        raise urllib.error.HTTPError(request.full_url, self.manifest_status, "x", {}, None)
+
+
+def _ghcr(opener) -> candidate.RegistryTags:
+    return candidate.RegistryTags(IMAGE, "octocat", "t0ken-value", 30, opener)
+
+
+def test_the_rollback_marker_is_named_like_rollback_yml_names_it():
+    assert candidate.deprecated_tag(TAG) == DEPRECATED
+
+
+def test_registry_tags_ask_the_registry_like_promote_daily():
+    opener = GhcrOpener(manifest_status=200)
+    assert _ghcr(opener).exists(DEPRECATED) is True
+    token_request, manifest_request = opener.requests
+    assert urlsplit(token_request.full_url).query == (
+        "scope=repository%3Akeboola%2Fagnes-the-ai-analyst%3Apull&service=ghcr.io"
+    )
+    assert token_request.headers["Authorization"].startswith("Basic ")
+    assert manifest_request.full_url == f"https://ghcr.io/v2/keboola/agnes-the-ai-analyst/manifests/{DEPRECATED}"
+    assert manifest_request.headers["Authorization"] == "Bearer pull-t0ken"
+    assert "application/vnd.oci.image.index.v1+json" in manifest_request.headers["Accept"]
+
+
+def test_only_a_404_proves_the_marker_is_absent():
+    assert _ghcr(GhcrOpener(manifest_status=404)).exists(DEPRECATED) is False
+
+
+@pytest.mark.parametrize(
+    "opener",
+    [
+        GhcrOpener(manifest_status=401),
+        GhcrOpener(manifest_status=500),
+        GhcrOpener(manifest_status=TimeoutError()),
+        GhcrOpener(token_answer={"errors": []}),
+        GhcrOpener(token_answer=urllib.error.HTTPError("https://ghcr.io/token", 403, "x", {}, None)),
+        GhcrOpener(token_answer=TimeoutError()),
+    ],
+)
+def test_an_unknown_answer_about_the_marker_stops_the_freeze(opener):
+    with pytest.raises(candidate.CandidateError) as raised:
+        _ghcr(opener).exists(DEPRECATED)
+    assert "t0ken" not in str(raised.value)
+
+
 # --- the git tag --------------------------------------------------------------------------
 
 
@@ -207,9 +289,16 @@ def test_a_tag_of_a_tree_or_a_loop_is_refused():
 NOW = datetime(2026, 10, 1, 22, 33, 12, 999, tzinfo=UTC)
 
 
-def _freeze(registry, github, night="2026-10-02"):
+def _freeze(registry, github, night="2026-10-02", tags=None):
     return candidate.freeze(
-        night=night, image=IMAGE, channel="rapid", repo=REPO, registry=registry, github=github, now=NOW
+        night=night,
+        image=IMAGE,
+        channel="rapid",
+        repo=REPO,
+        registry=registry,
+        tags=FakeTags() if tags is None else tags,
+        github=github,
+        now=NOW,
     )
 
 
@@ -231,6 +320,27 @@ def test_freeze_refuses_when_the_stable_tag_is_another_build():
     registry, _ = _registry({(f"{IMAGE}:{TAG}", "{{json .Manifest}}"): {"digest": OTHER_DIGEST}})
     with pytest.raises(candidate.CandidateError, match="not freezing"):
         _freeze(registry, _tags())
+
+
+def test_freeze_asks_for_the_rollback_marker_of_the_build_it_found():
+    registry, _ = _registry()
+    tags = FakeTags()
+    _freeze(registry, _tags(), tags=tags)
+    assert tags.asked == [DEPRECATED]
+
+
+def test_freeze_refuses_a_build_a_rollback_marked_deprecated():
+    registry, _ = _registry()
+    github = _tags()
+    with pytest.raises(candidate.CandidateError, match=f"carries :{DEPRECATED}"):
+        _freeze(registry, github, tags=FakeTags({DEPRECATED}))
+    assert github.paths == []
+
+
+def test_freeze_stops_when_the_rollback_marker_cannot_be_read():
+    registry, _ = _registry()
+    with pytest.raises(candidate.CandidateError, match="could not confirm"):
+        _freeze(registry, _tags(), tags=FakeTags(candidate.CandidateError("could not confirm")))
 
 
 def test_freeze_refuses_when_the_git_tag_is_another_commit():
@@ -261,6 +371,7 @@ class _Response(io.BytesIO):
 def _cli_env(tmp_path: Path) -> dict[str, str]:
     return {
         "GH_TOKEN": "t0ken-value",
+        "GITHUB_ACTOR": "octocat",
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
     }
@@ -295,11 +406,16 @@ def served(monkeypatch):
     monkeypatch.setattr(candidate, "Registry", lambda: registry)
     objects = _tags().objects
 
+    ghcr = GhcrOpener(manifest_status=404)
+
     def fake_urlopen(request, timeout):
+        if urlsplit(request.full_url).netloc == "ghcr.io":
+            return ghcr(request, timeout)
         assert request.headers["Authorization"] == "Bearer t0ken-value"
         return _Response(json.dumps(objects[urlsplit(request.full_url).path]).encode())
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    return ghcr
 
 
 def test_cli_writes_candidate_json_outputs_and_summary(tmp_path, served, capsys):
@@ -325,11 +441,20 @@ def test_cli_writes_candidate_json_outputs_and_summary(tmp_path, served, capsys)
     assert "t0ken-value" not in capsys.readouterr().out
 
 
-def test_cli_fails_fast_without_a_token(tmp_path, served, capsys):
+def test_cli_asks_the_registry_for_the_rollback_marker(tmp_path, served):
+    assert candidate.main(_cli_args(tmp_path), _cli_env(tmp_path)) == 0
+    assert [urlsplit(request.full_url).path for request in served.requests] == [
+        "/token",
+        f"/v2/keboola/agnes-the-ai-analyst/manifests/{DEPRECATED}",
+    ]
+
+
+@pytest.mark.parametrize("name", ["GH_TOKEN", "GITHUB_ACTOR"])
+def test_cli_fails_fast_without_a_token(tmp_path, served, capsys, name):
     env = _cli_env(tmp_path)
-    del env["GH_TOKEN"]
+    del env[name]
     assert candidate.main(_cli_args(tmp_path), env) == candidate.EXIT_ERROR
-    assert "GH_TOKEN" in capsys.readouterr().out
+    assert name in capsys.readouterr().out
     assert not (tmp_path / "rc-freeze" / "candidate.json").exists()
 
 
@@ -337,7 +462,11 @@ def test_cli_fails_loudly_when_github_cannot_be_read(tmp_path, monkeypatch, caps
     registry, _ = _registry()
     monkeypatch.setattr(candidate, "Registry", lambda: registry)
 
+    ghcr = GhcrOpener(manifest_status=404)
+
     def fake_urlopen(request, timeout):
+        if urlsplit(request.full_url).netloc == "ghcr.io":
+            return ghcr(request, timeout)
         raise TimeoutError
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)

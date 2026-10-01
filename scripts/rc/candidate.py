@@ -20,19 +20,22 @@ rc-cut.yml accepts, before anything is dispatched with them.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from gh_api import GitHub, GitHubError
+from gh_api import GitHub, GitHubError, Opener
 
 EXIT_OK = 0
 EXIT_INVALID = 1
@@ -45,6 +48,10 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 IMAGE_RE = re.compile(r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+MANIFEST_TYPES = (
+    "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, "
+    "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
+)
 # An annotated tag may point at another tag object; real ones are one level deep.
 MAX_TAG_DEPTH = 5
 
@@ -153,6 +160,57 @@ class Registry:
         return self._inspect(reference, "Image")
 
 
+def _open(request: urllib.request.Request, timeout_s: float) -> Any:
+    return urllib.request.urlopen(request, timeout=timeout_s)
+
+
+class RegistryTags:
+    def __init__(self, image: str, actor: str, token: str, timeout_s: float, opener: Opener = _open) -> None:
+        self._host, self._repository = image.split("/", 1)
+        self._basic = base64.b64encode(f"{actor}:{token}".encode()).decode("ascii")
+        self._timeout_s = timeout_s
+        self._open = opener
+
+    def _bearer(self) -> str:
+        scope = urllib.parse.urlencode({"scope": f"repository:{self._repository}:pull", "service": self._host})
+        request = urllib.request.Request(
+            f"https://{self._host}/token?{scope}", headers={"Authorization": f"Basic {self._basic}"}
+        )
+        try:
+            with self._open(request, self._timeout_s) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise CandidateError(f"{self._host} answered {exc.code} for a pull token") from None
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise CandidateError(f"{self._host} gave no pull token ({type(exc).__name__})") from None
+        token = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(token, str) or not token:
+            raise CandidateError(f"{self._host} gave no pull token")
+        return token
+
+    def exists(self, tag: str) -> bool:
+        request = urllib.request.Request(
+            f"https://{self._host}/v2/{self._repository}/manifests/{urllib.parse.quote(tag)}",
+            headers={"Authorization": f"Bearer {self._bearer()}", "Accept": MANIFEST_TYPES},
+            method="HEAD",
+        )
+        try:
+            with self._open(request, self._timeout_s):
+                return True
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return False
+            raise CandidateError(
+                f"could not confirm whether :{tag} exists ({self._host} answered {exc.code})"
+            ) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise CandidateError(f"could not confirm whether :{tag} exists ({type(exc).__name__})") from None
+
+
+def deprecated_tag(tag: str) -> str:
+    return f"deprecated-{tag.removeprefix('stable-')}"
+
+
 def tag_commit(github: GitHub, repo: str, tag: str) -> str:
     """The commit a git tag points at, peeling annotated tag objects."""
     ref = github.get(f"/repos/{repo}/git/ref/tags/{urllib.parse.quote(tag)}")
@@ -169,7 +227,15 @@ def tag_commit(github: GitHub, repo: str, tag: str) -> str:
 
 
 def freeze(
-    *, night: str, image: str, channel: str, repo: str, registry: Registry, github: GitHub, now: datetime
+    *,
+    night: str,
+    image: str,
+    channel: str,
+    repo: str,
+    registry: Registry,
+    tags: RegistryTags,
+    github: GitHub,
+    now: datetime,
 ) -> Candidate:
     found = problems(night=night)
     if found:
@@ -181,6 +247,8 @@ def freeze(
         raise CandidateError(
             f":{channel} is {digest} and names itself {tag}, but {image}:{tag} is {tag_digest}; not freezing"
         )
+    if tags.exists(deprecated_tag(tag)):
+        raise CandidateError(f"{tag} carries :{deprecated_tag(tag)} from a rollback; not freezing")
     git_commit = tag_commit(github, repo, tag)
     if git_commit != commit:
         raise CandidateError(
@@ -207,13 +275,14 @@ def _cmd_freeze(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         raise CandidateError(f"image {args.image!r} must be a registry/repository name without a tag")
     if not CHANNEL_RE.match(args.channel):
         raise CandidateError(f"channel {args.channel!r} must be a tag name such as rapid")
-    values = _required_env(env, [args.token_env, "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"])
+    values = _required_env(env, [args.token_env, "GITHUB_ACTOR", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"])
     candidate = freeze(
         night=args.night,
         image=args.image,
         channel=args.channel,
         repo=args.repo,
         registry=Registry(),
+        tags=RegistryTags(args.image, values["GITHUB_ACTOR"], values[args.token_env], args.timeout_s),
         github=GitHub(args.api_url, values[args.token_env], args.timeout_s),
         now=datetime.now(UTC),
     )
