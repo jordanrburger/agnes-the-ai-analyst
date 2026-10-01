@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import uuid
 
-from src.db import get_system_db
+from app.auth.dependencies import get_current_user
+from app.auth.session_principal import AgentPrincipal
+from src.repositories import (
+    recipes_repo,
+    resource_grants_repo,
+    table_registry_repo,
+    user_group_members_repo,
+    user_groups_repo,
+)
 
 
 def _auth(token):
@@ -10,26 +18,18 @@ def _auth(token):
 
 
 def _create_table(name: str) -> str:
-    from src.repositories import table_registry_repo
-
-    conn = get_system_db()
-    repo = table_registry_repo()
     tid = str(uuid.uuid4())
-    repo.register(
+    table_registry_repo().register(
         id=tid,
         name=name,
         source_type="local",
         query_mode="local",
     )
-    conn.close()
     return tid
 
 
 def _create_recipe(slug: str, title: str, status: str = "prod", related_table_ids=None) -> str:
-    from src.repositories.recipes import RecipesRepository
-
-    conn = get_system_db()
-    rid = RecipesRepository(conn).create(
+    return recipes_repo().create(
         slug=slug,
         title=title,
         description="A recipe.",
@@ -40,31 +40,34 @@ def _create_recipe(slug: str, title: str, status: str = "prod", related_table_id
         status=status,
         created_by="test",
     )
-    conn.close()
-    return rid
 
 
 def _group_with(user_id: str, name: str) -> str:
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
-
-    conn = get_system_db()
-    g = UserGroupsRepository(conn).create(name=name, description="", created_by="test")
+    g = user_groups_repo().create(name=name, description="", created_by="test")
     gid = g["id"] if isinstance(g, dict) else g
-    UserGroupMembersRepository(conn).add_member(user_id, gid, source="test")
-    conn.close()
+    user_group_members_repo().add_member(user_id, gid, source="test")
     return gid
 
 
 def _grant(group_id: str, recipe_id: str, requirement: str = "available") -> None:
-    conn = get_system_db()
-    conn.execute(
-        "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-        "requirement, assigned_at, assigned_by) "
-        "VALUES (?, ?, 'recipe', ?, ?, CURRENT_TIMESTAMP, 'test')",
-        [str(uuid.uuid4()), group_id, recipe_id, requirement],
+    resource_grants_repo().create(
+        group_id=group_id,
+        resource_type="recipe",
+        resource_id=recipe_id,
+        assigned_by="test",
+        requirement=requirement,
     )
-    conn.close()
+
+
+def _as_agent(seeded_app, recipe_ids):
+    principal = AgentPrincipal(
+        session_id="agent-sess-recipe",
+        agent_id="agent-recipe",
+        owner_user_id="admin1",
+        owner_email="admin@test.com",
+        intersection={"recipe": frozenset(recipe_ids)},
+    )
+    seeded_app["client"].app.dependency_overrides[get_current_user] = lambda: principal
 
 
 class TestRecipeDetailRead:
@@ -125,4 +128,23 @@ class TestRecipeDetailRead:
             "/api/recipes/r-detail-draft/detail",
             headers=_auth(seeded_app["analyst_token"]),
         )
+        assert resp.status_code == 404
+
+    def test_agent_principal_reads_recipe_in_scope(self, seeded_app):
+        rid = _create_recipe("r-detail-agent-in", "Agent In")
+        _as_agent(seeded_app, [rid])
+        try:
+            resp = seeded_app["client"].get("/api/recipes/r-detail-agent-in/detail")
+        finally:
+            seeded_app["client"].app.dependency_overrides.pop(get_current_user, None)
+        assert resp.status_code == 200
+        assert resp.json()["slug"] == "r-detail-agent-in"
+
+    def test_agent_principal_out_of_scope_is_404_even_for_admin_owner(self, seeded_app):
+        _create_recipe("r-detail-agent-out", "Agent Out")
+        _as_agent(seeded_app, [])
+        try:
+            resp = seeded_app["client"].get("/api/recipes/r-detail-agent-out/detail")
+        finally:
+            seeded_app["client"].app.dependency_overrides.pop(get_current_user, None)
         assert resp.status_code == 404
