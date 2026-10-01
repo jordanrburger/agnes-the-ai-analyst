@@ -883,14 +883,15 @@ def test_my_stack_lists_no_artifact_publisher_while_artifacts_are_off(tmp_path, 
 
 def test_every_skill_of_a_feature_gated_builtin_plugin_is_feature_gated_too():
     from app.chat.workdir import _FEATURE_GATED_SKILLS
+    from app.switches import get_switch
     from src.marketplace import _BUILTIN_CONTENT_DIR, BUILTIN_MARKETPLACE_SLUG
     from src.marketplace_filter import _FEATURE_GATED_PLUGINS
 
-    gated = [(slug, name, gate) for (slug, name), gate in _FEATURE_GATED_PLUGINS.items()]
-    assert gated
-    for slug, plugin, gate in gated:
+    assert _FEATURE_GATED_PLUGINS
+    for (slug, plugin), switch_name in _FEATURE_GATED_PLUGINS.items():
         assert slug == BUILTIN_MARKETPLACE_SLUG
+        switch = get_switch(switch_name)
         skills = sorted(p.name for p in (_BUILTIN_CONTENT_DIR / "plugins" / plugin / "skills").iterdir() if p.is_dir())
         assert skills
         for skill in skills:
-            assert _FEATURE_GATED_SKILLS.get(skill) == gate, skill
+            assert _FEATURE_GATED_SKILLS.get(skill) == (*switch.config_keys, switch.env_var, switch.default), skill

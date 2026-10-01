@@ -117,6 +117,31 @@ def test_reader_host_serves_the_artifact(reader_client):
     assert b"Hello world" in response.content
 
 
+def test_reader_host_answers_404_for_an_existing_share_once_the_switch_is_off(reader_client, artifacts_on):
+    assert reader_client.get("/p/sharE1").status_code == 200
+
+    artifacts_on["enabled"] = False
+    for path in ("/p/sharE1", "/p/sharE1/raw", "/p/sharE1/meta", "/p/sharE1/versions", "/context", "/favicon.ico"):
+        assert reader_client.get(path).status_code == 404, path
+    posted = reader_client.post("/p/sharE1/comments", json={"body": "hi"}, headers={"origin": f"https://{HOST}"})
+    assert posted.status_code == 404
+
+    artifacts_on["enabled"] = True
+    assert reader_client.get("/p/sharE1").status_code == 200
+
+
+def test_reader_host_health_stays_up_while_the_switch_is_off(reader_client, artifacts_on):
+    artifacts_on["enabled"] = False
+    assert reader_client.get("/health").status_code == 200
+
+
+def test_reader_host_disabled_answer_is_the_readers_own_error_page(reader_client, artifacts_on):
+    artifacts_on["enabled"] = False
+    response = reader_client.get("/p/sharE1", headers={"accept": "text/html"})
+    assert response.status_code == 404
+    assert "content-security-policy" in response.headers
+
+
 def test_reader_host_serves_the_instance_favicon(reader_client, monkeypatch):
     monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
     response = reader_client.get("/favicon.ico")

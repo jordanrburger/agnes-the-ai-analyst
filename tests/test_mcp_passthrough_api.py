@@ -1109,9 +1109,7 @@ def test_data_app_link_is_hidden_with_its_data_app_siblings(monkeypatch):
     assert "data_app_link" not in feature_hidden_tool_names()
 
 
-_FAMILIES_WITHOUT_A_SWITCH_GATE = {
-    "chat": "chat_* tools describe the chat surface itself, which has its own access gate",
-}
+_FAMILIES_WITHOUT_A_SWITCH_GATE = frozenset({"chat"})
 
 _EXTRA_FAMILY_STEMS = {
     "agent_profiles": ("agent",),

@@ -95,10 +95,14 @@ def require_person(user: Any) -> str:
     return human_id(user)
 
 
-def ensure_artifacts_enabled() -> None:
+def artifacts_enabled() -> bool:
     from app.instance_config import artifacts_config
 
-    if not artifacts_config().get("enabled"):
+    return bool(artifacts_config().get("enabled"))
+
+
+def ensure_artifacts_enabled() -> None:
+    if not artifacts_enabled():
         raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
 
 

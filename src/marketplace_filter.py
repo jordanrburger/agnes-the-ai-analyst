@@ -86,19 +86,18 @@ MAX_MANIFEST_NAME_LEN = 64
 SERVED_FORMAT_VERSION = 3
 
 
-_FEATURE_GATED_PLUGINS: dict[tuple[str, str], tuple[str, str, str, bool]] = {
-    (BUILTIN_MARKETPLACE_SLUG, "artifact-publisher"): ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+_FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {
+    (BUILTIN_MARKETPLACE_SLUG, "artifact-publisher"): "artifacts",
 }
 
 
 def plugin_disabled_on_this_instance(marketplace_id: str, plugin_name: str) -> bool:
-    from app.instance_config import feature_enabled
+    from app.switches import switch_value
 
-    gate = _FEATURE_GATED_PLUGINS.get((marketplace_id, plugin_name))
-    if gate is None:
+    switch_name = _FEATURE_GATED_PLUGINS.get((marketplace_id, plugin_name))
+    if switch_name is None:
         return False
-    section, key, env_var, default = gate
-    return not feature_enabled(section, key, env_var=env_var, default=default)
+    return not switch_value(switch_name)
 
 
 def _contained_plugin_dir(root: Path, slug: str, name: str, source: Any = None) -> Optional[Path]:
