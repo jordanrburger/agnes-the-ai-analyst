@@ -115,8 +115,9 @@ _HOSTILE_REPLIES = {
 
 
 class TestReplyProseIsLinear:
-    """`plain_reply` runs on every builder turn over the model's reply, text whoever writes the
-    prompt steers, and `re` holds the GIL for a whole match (security playbook, section 5).
+    """`plain_reply` runs on every suggestion chip a builder turn returns (the reply itself is
+    no longer stripped). A chip is model text too, steered by whoever writes the prompt, and
+    `re` holds the GIL for a whole match (security playbook, section 5).
 
     `_EMPHASIS_RE` (`(\\*\\*|__)(?=\\S)(.+?)(?<=\\S)\\1`) is a lazy body after an opener whose
     closer a lookbehind can refuse, so an opener that never closes rescans to the end of the
@@ -305,6 +306,23 @@ class TestTheEnvelope:
             extra={"agent": {"id": "a"}},
         )
         assert body["agent"] == {"id": "a"}
+
+    def test_the_reply_keeps_its_markdown_and_chips_stay_plain(self):
+        """Every builder page renders the reply through `AgnesMarkdown.render`,
+        so stripping it server-side only flattened lists, bold and headings —
+        the streamed row showed a list, then the final row swapped in the
+        flattened copy. Chips are plain buttons and are still stripped."""
+        reply = "I would start with 1-4:\n\n1. **First** thing\n2. Second\n- bullet\n## Heading"
+        body = turn_response(
+            {"reply": reply, "suggestions": ["**Just** sales"]},
+            patch={},
+            engine="model",
+            slots=(),
+            draft={},
+            fallback_reply="x",
+        )
+        assert body["reply"] == reply
+        assert body["suggestions"] == ["Just sales"]
 
 
 class TestTheStubGate:

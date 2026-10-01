@@ -99,7 +99,7 @@ agnes admin telemetry export --format parquet --since 30d
 
 ### Retention
 
-`USAGE_EVENTS_RETENTION_DAYS` (default `0` = forever). When set > 0, the daily scheduler prune deletes `usage_events` rows older than that many days. Rollup tables (`usage_marketplace_item_daily`, `usage_marketplace_item_window`, `usage_tool_daily`) are not pruned.
+`USAGE_EVENTS_RETENTION_DAYS` (default `0` = forever). When set > 0, the daily scheduler prune deletes `usage_events` rows older than that many days. Rollup tables (`usage_marketplace_item_daily`, `usage_marketplace_item_window`, `usage_tool_daily`) are not pruned. On the DuckDB app-state backend one prune call deletes at most 50,000 expired rows, oldest first, so a larger backlog drains over several daily runs (`capped: true` in the response and the audit row says a call stopped at that limit, so there may be more); an instance on that backend that expires more than 50,000 rows a day should run the prune more often (`SCHEDULER_USAGE_PRUNE_INTERVAL`, below). Postgres deletes every expired row in one call.
 
 Manual prune:
 ```bash
@@ -130,7 +130,7 @@ agnes admin telemetry reprocess
 POST /api/admin/telemetry/reprocess
 ```
 
-This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window` in one transaction, then triggers fresh extraction. The verification processor is untouched.
+This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window`, then triggers fresh extraction. On Postgres this is one transaction; on the DuckDB app-state backend `usage_events` is cleared first, in batches (avoiding a crash a single DELETE causes once it holds a few hundred thousand rows), and the remaining tables are cleared together afterward. The verification processor is untouched.
 
 ## 6. Privacy posture
 

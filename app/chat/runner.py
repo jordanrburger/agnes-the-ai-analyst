@@ -900,6 +900,12 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
+    #: The call's raw arguments (MCP and unknown-builtin classes; a Bash
+    #: command has none beyond `command`). The manager derives the card's
+    #: readable preview from them server-side (app/chat/approval_preview.py)
+    #: and drops the key before the fan-out — `command` stays the truncated
+    #: text every older client renders.
+    arguments: dict | None = None
 
 
 class ApprovalGate:
@@ -913,12 +919,6 @@ class ApprovalGate:
     ``approval_request`` frame, suspend the tool call on a future, and
     resolve to allow/deny when the user's ``approval_decision`` frame
     arrives on stdin (or the timeout / a cancel fires — both deny).
-
-    Why here and not in the CLI: under ``permission_mode=
-    "bypassPermissions"`` the CLI executes a file-hook ``ask`` without
-    prompting anyone (verified empirically — the bundled hook's ask rules
-    were silently inert in cloud chat). An SDK-level PreToolUse hook runs
-    in-process, so it CAN block the call while a human answers.
 
     MCP tools take the same round-trip, routed from their own behaviour
     annotations rather than from a per-tool policy rule: a tool the
@@ -988,11 +988,6 @@ class ApprovalGate:
             out = json.loads(proc.stdout or "{}")
             if not isinstance(out, dict):
                 return {}
-            # Claude Code allows the verdict either at the top level or
-            # nested under hookSpecificOutput. The bundled hook emits the
-            # flat shape, but an operator override written against the
-            # nested spec shape would otherwise read as "no opinion" and
-            # have its ask/deny rules silently ignored (review on #1145).
             if "permissionDecision" not in out:
                 nested = out.get("hookSpecificOutput")
                 if isinstance(nested, dict) and "permissionDecision" in nested:
@@ -1270,6 +1265,7 @@ class ApprovalGate:
                 session_key=f"{tool_name} {arguments}",
                 copy=_UNKNOWN_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1301,6 +1297,7 @@ class ApprovalGate:
                 session_key=f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1373,8 +1370,13 @@ class ApprovalGate:
             # id have none, and a null would make the manager's "did this
             # pair with a tool row" check meaningless.
             "tool_use_id": req.tool_use_id,
+            # The raw arguments, for the manager's server-side preview of an
+            # artifact write (app/chat/approval_preview.py) — same literal-
+            # then-delete shape; the manager removes the key before any
+            # sink sees the frame.
+            "arguments": req.arguments,
         }
-        for optional in ("plan", "tool_use_id"):
+        for optional in ("plan", "tool_use_id", "arguments"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
@@ -2961,18 +2963,6 @@ async def _real_agent_loop(
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
-    # Question gate (SDK can_use_tool callback). The AskUserQuestion tool's
-    # permission check is unconditionally "ask" — bypassPermissions does NOT
-    # swallow it the way it swallows ordinary tools' prompts, so every
-    # AskUserQuestion call routes to this callback (and with no callback
-    # registered the SDK raises "canUseTool callback is not provided" and the
-    # tool call dies — the pre-gate behavior). Ordinary tools never reach the
-    # callback under bypassPermissions; the passthrough allow below only
-    # covers a hypothetical future unconditional-ask tool, preserving bypass
-    # semantics for it. Registering can_use_tool makes the SDK pass
-    # ``--permission-prompt-tool stdio`` to the CLI, which requires streaming
-    # mode — ClaudeSDKClient always is. Same degrade-not-crash posture as the
-    # hooks probe above for older sandbox-template SDKs.
     _can_use_tool_supported = "can_use_tool" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {})
     if question_gate is not None:
         try:
@@ -2995,10 +2985,6 @@ async def _real_agent_loop(
 
             async def _can_use_tool(tool_name, tool_input, context):
                 if tool_name != "AskUserQuestion":
-                    # Never reached for ordinary tools under bypassPermissions;
-                    # keep bypass semantics if some other unconditional-ask
-                    # tool ever lands here. No updated_input → the SDK echoes
-                    # the original input.
                     return PermissionResultAllow()
                 outcome, answers = await question_gate.ask(tool_input)
                 if outcome == "answered":
@@ -3104,6 +3090,35 @@ async def _real_agent_loop(
         # user_msg, an _eof) — processed in order before the queue is read
         # again, preserving the pre-concurrency single-consumer semantics.
         pending_frames: list[dict] = []
+        # Whether a turn is executing, the manager's id for it (the
+        # ``turn_id`` its ``user_msg`` carried; ``None`` from a manager that
+        # sends none), and the ids of queued turns a turn-targeted cancel
+        # already dropped.
+        turn_active = False
+        running_turn_id: str | None = None
+        dropped_turn_ids: set[str] = set()
+
+        def _cancel_action(cancel: dict) -> str:
+            """What a ``cancel`` frame does: ``interrupt`` the executing turn,
+            ``drop`` a queued one before it starts, or ``ignore`` it.
+
+            An untargeted cancel (the Stop button, an older manager) — or one
+            arriving while the running turn carries no id — interrupts
+            whatever runs, as before. A targeted one never touches ANOTHER
+            turn: a cancel meant for a message still waiting in
+            ``pending_frames`` used to interrupt the turn ahead of it, which
+            then let the cancelled one run to completion anyway; and one for
+            a turn that already sent its ``done`` is ignored.
+            """
+            target = cancel.get("turn_id")
+            if not target:
+                return "interrupt"
+            if turn_active and (running_turn_id is None or target == running_turn_id):
+                return "interrupt"
+            if any(f.get("type") == "user_msg" and f.get("turn_id") == target for f in pending_frames):
+                return "drop"
+            return "ignore"  # that turn already finished
+
         # Persistent queue.get() task. NEVER cancelled — cancelling a
         # Queue.get() that has already been handed an item loses the frame;
         # instead the outstanding task is carried across turns and awaited by
@@ -3128,6 +3143,12 @@ async def _real_agent_loop(
                 return
 
             if t == "cancel":
+                action = _cancel_action(frame)
+                if action == "drop":
+                    dropped_turn_ids.add(frame["turn_id"])
+                    continue
+                if action == "ignore":
+                    continue
                 # Between turns: nothing is running, but the interrupt may
                 # still race a just-finished turn — best-effort.
                 if gate is not None:
@@ -3154,7 +3175,17 @@ async def _real_agent_loop(
             if t != "user_msg":
                 continue
 
+            if frame.get("turn_id") in dropped_turn_ids:
+                # Cancelled while it waited: never started, but still answered
+                # with its own `done` so the manager's in-order count of
+                # outstanding turns stays exact.
+                dropped_turn_ids.discard(frame["turn_id"])
+                _emit({"type": "done"})
+                continue
+
             text = frame.get("text", "")
+            running_turn_id = frame.get("turn_id")
+            turn_active = True
 
             await client.query(text)
 
@@ -3223,7 +3254,12 @@ async def _real_agent_loop(
                     if ft.done():
                         next_frame_task = None
                         mid = ft.result()
-                        if mid.get("type") == "cancel":
+                        mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
+                        if mid_action == "drop":
+                            dropped_turn_ids.add(mid["turn_id"])
+                        elif mid_action == "ignore":
+                            pass
+                        elif mid.get("type") == "cancel":
                             # Interrupt the LIVE turn; receive_response() then
                             # winds down and turn_task completes. Pending
                             # approvals/questions must resolve too — the SDK
@@ -3282,6 +3318,9 @@ async def _real_agent_loop(
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
             _emit({"type": "done"})
+            # Between turns: a late cancel for the turn just finished is moot.
+            turn_active = False
+            running_turn_id = None
 
 
 async def _consume_turn(

@@ -349,8 +349,9 @@ def _seed_library_rows(client, admin_headers, everyone_group_id: str) -> None:
 
 
 def _make_unagented_session(app, *, user_email: str) -> str:
-    """A chat session with no `agent_id`, so chats.html's Agent column falls
-    back to the "Default agent" label (app/web/router.py:11163)."""
+    """A chat session with no `agent_id`, so chats.html's Agent column reads
+    it as the DEFAULT agent's and labels it with the instance's short brand
+    (see the `agent_kind == "default"` branch of the /chats route)."""
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
     from src.db import get_system_db
@@ -545,6 +546,15 @@ def _brand() -> str:
     return get_instance_brand()
 
 
+def _brand_short() -> str:
+    """The instance's SHORT brand — what the conversation list calls the
+    default agent (its own row is literally named "Default", which answers
+    "who am I talking to" with the mechanism)."""
+    from app.instance_config import get_instance_brand_short
+
+    return get_instance_brand_short()
+
+
 def _escape_collapsing_whitespace(literal: str) -> str:
     """`re.escape`, but any run of whitespace in the literal becomes `\\s+`.
 
@@ -557,8 +567,8 @@ def _escape_collapsing_whitespace(literal: str) -> str:
 
 
 def _pattern(text: str) -> re.Pattern:
-    """Turn a catalog string into a regex: `{brand}` becomes the real
-    instance brand (known and stable within a test run), every other
+    """Turn a catalog string into a regex: `{brand}` / `{brand_short}` become
+    the real instance brand (known and stable within a test run), every other
     `{var}` becomes a wildcard (its value is runtime data — a session id,
     a first name, a count — that this test has no reason to predict)."""
     brand = _brand()
@@ -570,6 +580,8 @@ def _pattern(text: str) -> re.Pattern:
             out.append(_escape_collapsing_whitespace(part))
         elif m.group(1) == "brand":
             out.append(_escape_collapsing_whitespace(brand))
+        elif m.group(1) == "brand_short":
+            out.append(_escape_collapsing_whitespace(_brand_short()))
         else:
             out.append(r".*?")
     return re.compile("".join(out), re.DOTALL)

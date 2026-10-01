@@ -1,6 +1,7 @@
 {% extends "base_index.html" %}
 {% from "macros/_page_notice.html" import page_notice %}
 {% import "macros/_icon.html" as ico %}
+{% import "macros/_agent_tabs.html" as agent_tabs %}
 {# Agents — build a focused assistant out of the caller's own stack (#draft
    prototype: evviku.github.io/agnes-the-ai-analyst, Build Agent module).
 
@@ -32,6 +33,8 @@
    inlined here. What stays in the <style> below is this page's own: the
    agent LIST (cards, bands, template picker) and its page head. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+{# `.msg-body` markdown typography, shared with /chat. #}
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# The Library's faceted filter, unmodified — the picker's pool is the same
    kind of thing the Library lists, and a second filter idiom in one product is
    one too many. See the FilterToolbar.init call in the script below. #}
@@ -51,8 +54,6 @@
      identity (avatar chip, preview greeting) uses the --ds-agnes assistant
      accent; actions stay on --ds-primary; entity-kind tags keep the
      categorical --ds-kind-* palette. */
-  .ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
-  .ag-head h1 { display: flex; align-items: center; gap: 10px; }
 
   /* ── List view ── */
   /* The list is two bands — ready first, drafts under — because a card's
@@ -69,24 +70,85 @@
      treatment (on `.ag-card` below) rather than a state-dependent one. */
   .ag-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-card:hover { border-color: var(--ds-primary); box-shadow: var(--ds-shadow-md); }
-  .ag-card-top { display: flex; align-items: center; gap: 11px; }
+  .ag-card-top { display: flex; align-items: flex-start; gap: 11px; }
+  /* The name block is the mark's height whether or not it has a meta line
+     under it: a one-line name centres against the mark, a name with a meta
+     line fills the same box — so the role line starts at the same height on
+     every card in a row. */
+  .ag-card-id { min-width: 0; flex: 1; min-height: 38px; display: flex; flex-direction: column; justify-content: center; }
+  /* What is different about this agent, under its name — owner, default,
+     draft — and nothing when nothing is. */
+  .ag-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); line-height: 1.3; }
+  .ag-card-metaitem { white-space: nowrap; }
+  /* The row menu's slot: pulled into the card's padding so the trigger's hit
+     area is 26px without pushing the name down, and sized here because the
+     shared component leaves its trigger for each host to size. Same metrics
+     as the Activity table's, so it is the same control. */
+  /* The header's right side — the Draft pill and the menu — is the MARK's
+     height and centres in it, so pill, menu, mark and a one-line name all sit
+     on one axis. (It used to hang off the top with a negative margin, which
+     put the pill a few pixels above the name it labels.) Only the horizontal
+     margin pulls the 26px trigger into the card's padding. */
+  .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 38px; margin: 0 -8px 0 0; }
+  .ag-card-side .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
+  .ag-card-menu { flex: 0 0 auto; display: flex; align-items: center; }
+  /* A draft card as a whole: a dashed outline says "not finished yet" before
+     the pill is read, in the same surface as every other card — a different
+     fill read as a different KIND of thing, and a draft is the same kind of
+     thing, unfinished. Hover keeps the solid primary edge its neighbours get. */
+  .ag-card.is-draft { border-style: dashed; }
+  .ag-card.is-draft:hover { border-style: solid; }
+  .ag-card-menu .chat-rowmenu-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: none; border-radius: 7px; background: none; color: var(--ds-text-muted); line-height: 1; cursor: pointer; }
+  .ag-card-menu .chat-rowmenu-btn svg { width: 15px; height: 15px; }
+  .ag-card-menu .chat-rowmenu-btn:hover,
+  .ag-card-menu .chat-rowmenu-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--ds-text-primary) 8%, transparent); color: var(--ds-text-primary); }
+  .ag-card-menu .chat-rowmenu-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .ag-ava { width: 38px; height: 38px; border-radius: 10px; background: var(--ds-agnes-soft); color: var(--ds-agnes); display: grid; place-items: center; flex-shrink: 0; }
+  /* Holding the shared agent mark, which brings its own fill and ink — the
+     tile is only a 38px slot here, so a second background would sit behind it
+     as a ring the other surfaces do not have. */
+  .ag-ava--mark { background: none; }
+  .ag-ava--mark .agent-mark { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
+  .ag-ava--mark .agent-mark-ico { width: 18px; height: 18px; }
   .ag-ava svg { width: 21px; height: 21px; }
-  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; }
+  /* Two lines at most, the full name on hover: the name gets the width the
+     status pill used to take, and a long one no longer pushes the role and
+     footer down a card-height. */
+  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .ag-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
-  .ag-card-count { font-size: 12.5px; color: var(--ds-text-muted); font-weight: 500; }
-  /* Occupies the slot the delete control would hold on the seeded default
-     agent, which cannot be deleted — a label, not a disabled button, since
-     there is no state in which pressing it would work. */
-  .ag-card-locked { font-size: 12.5px; color: var(--ds-text-muted); font-weight: 500; padding: 2px 6px; }
+  .ag-card-count { min-width: 0; }
+  .ag-facts { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+  .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ag-fact .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); flex: 0 0 auto; }
+  /* Visible, muted: a zero says "nothing yet", and an absent slot would say
+     "this card is missing something". */
+  .ag-fact.is-zero { color: var(--ds-text-muted); font-weight: 500; opacity: 0.6; }
+  .ag-chat-arrow { margin-left: 4px; font-weight: 500; }
+  .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
+  .ag-card-attn:hover, .ag-card-attn:focus-visible { color: var(--ds-text-primary); text-decoration: underline; }
+  .ag-card-attn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-primary); flex: 0 0 auto; }
   .ag-card-acts { display: flex; align-items: center; gap: 4px; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
   .ag-chat { font-size: 13px; font-weight: 600; color: var(--ds-primary); text-decoration: none; padding: 2px 8px; border-radius: 8px; }
+  /* The same slot carries a <button> on a draft card (Preview), which has to
+     be stripped of the UA's own button chrome to sit beside the anchor as one
+     control rather than two. */
+  button.ag-chat { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
   .ag-chat:hover { background: var(--ds-primary-light); }
   .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
+  .ag-sch-history { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+  .ag-sch-history:hover, .ag-sch-history:focus-visible { text-decoration: underline; }
+  .ag-sch-needs { color: var(--ds-text-primary); font-weight: 600; }
+  .ag-cad { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ag-cad select, .ag-cad input { width: auto; min-width: 0; }
+  .ag-cad input[type="number"] { width: 64px; }
+  .ag-cad-txt { font-size: 13px; color: var(--ds-text-secondary); }
+  .ag-sch-cadence-label { font-size: 12.5px; font-weight: 400; color: var(--ds-text-secondary); }
+  .ag-edit { border: none; background: none; color: var(--ds-text-secondary); cursor: pointer; font-size: 13px; font-weight: 600; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
+  .ag-edit:hover, .ag-edit[aria-pressed="true"] { color: var(--ds-text-primary); background: var(--ds-surface-dim); }
   .ag-del:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
   .ag-new { border: 1.5px dashed var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); border-radius: 14px; padding: 16px 18px; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 14px; font-weight: 600; cursor: pointer; min-height: 158px; font-family: inherit; transition: color var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-new:hover { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); }
@@ -114,11 +176,8 @@
   .ag-empty .ag-ava { margin: 0 auto 12px; width: 46px; height: 46px; }
   .ag-empty h3 { margin: 0 0 6px; font-size: 16px; color: var(--ds-text-primary); }
   .ag-empty p { margin: 0 0 16px; color: var(--ds-text-secondary); font-size: 14px; }
-  /* The work-in-progress caveat rides the shared `.pnote` component
-     (macros/_page_notice.html, styled in style-custom.css). In the page head
-     it needs to stand clear of the lede above it; the builder's own copy
-     (rendered in JS, the head is hidden there) sits after the columns. */
-  .ag-head + .pnote { margin-top: 16px; }
+  /* The builder's own copy of a notice (rendered in JS) sits after the
+     columns; the page-level one rides `.idx-band-inner > .pnote`. */
   #ag-builder-view .pnote { margin: 18px 0 0; }
 
   /* ── Autonomy sections (js/agents_autonomy.js): Triggers · Unattended
@@ -132,7 +191,9 @@
   .aa-muted { color: var(--ds-text-muted); }
   .aa-mono { font-family: var(--ds-font-mono); font-size: 12px; }
   .aa-loading { padding: 12px 0; }
-  .aa-err-text { color: var(--ds-accent-danger-ink); }
+  /* Body ink: the run's red "failed" chip already carries the colour — red on
+     the sentence too made one failure read as two (the Schedules tab rule). */
+  .aa-err-text { color: var(--ds-text-primary); }
   .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
   .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
   .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
@@ -181,12 +242,14 @@
 {% endblock %}
 
 {% block page_head %}
-<div class="ag-head" id="ag-page-head">
-  <div>
-    <h1 class="page-title">Agents</h1>
-    <p class="page-lede">An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready.</p>
-  </div>
-</div>
+{{ agent_tabs.head(active_tab, agent_attention_count) }}
+{% endblock %}
+
+{% block page_surface %}
+{# Page-level notices sit FIRST under the tab strip — on both tabs, the same
+   slot (see agents_schedules.html). Wrapped so the builder view can hide it
+   along with the head. #}
+<div id="ag-list-notice">
 {# The "not wired to the surfaces yet" caveat is gone: agents run from here now
    (each card's Chat action opens a session as that agent). The other
    surfaces are still a per-surface rollout, but "you cannot use what you
@@ -200,6 +263,18 @@
    `can_chat_here` is the same `can_access` the runtime enforces, so the two
    cannot disagree; an admin passes it by god-mode exactly as they pass the
    route (TCRD-283). #}
+{#- Where the rail badge lands (decision D2 of the scheduled-agents UX plan):
+    the badge says a number beside the word Agents, so this page says what the
+    number is and hands the reader straight to it. Server-rendered from the
+    same count the badge shows, and only changes on a page load — a Dismiss
+    happens on the Schedules tab — so it never moves the page under a reader. -#}
+{% if agent_attention_count %}
+  {{ page_notice(('1 schedule needs you' if agent_attention_count == 1 else agent_attention_count ~ ' schedules need you'),
+                 'A scheduled run failed or asked a question while nobody was watching. See what happened, fix it or dismiss it on the Schedules tab.',
+                 label='Schedules that need you',
+                 cta_label='Review', cta_href='/agents/schedules?show=attention',
+                 id='ag-attention-notice') }}
+{% endif %}
 {% if not can_chat_here %}
   {% if chat_enabled %}
   {{ page_notice('You can build agents here, but you cannot chat with them yet',
@@ -211,16 +286,20 @@
                  label='Chat access') }}
   {% endif %}
 {% endif %}
-{% endblock %}
-
-{% block page_surface %}
+</div>
 {# Server-rendered, RBAC-scoped ingredients for the builder. #}
 <script type="application/json" id="ag-knowledge-data">{{ knowledge_sources | tojson }}</script>
+{# `{agent_id: schedules that need you}` — the badge's number split by agent. #}
+<script type="application/json" id="ag-attention-data">{{ (agent_attention_by_agent or {}) | tojson }}</script>
 {# Instance switches the autonomy sections (js/agents_autonomy.js) word
    themselves around. `inbound_triggers_enabled` is exposed by no API — the
    management routes work either way, only the public fire URL is gated — so
    the page is the one place an owner learns their fire URL will 404. #}
 <script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none)} | tojson }}</script>
+{# The viewer's daily spend cap and their spend against it — the limit that
+   actually stops a builder turn, which no API reports (Boundaries section,
+   js/components/agent_boundaries.js). #}
+<script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -233,12 +312,23 @@
 {# NOT deferred: the builder renders on boot, so BuilderShell has to exist
    before the page script below runs. Same reason modal.js loads eagerly. #}
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
+<script src="{{ static_url('js/components/cadence_time.js') }}"></script>
+<script src="{{ static_url('js/components/run_status.js') }}"></script>
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+{# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
+   before the shell, which renders assistant rows through it. #}
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
+<script src="{{ static_url('js/components/agent_boundaries.js') }}"></script>
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
+{# The card's "⋮" is the same row menu the chat list and the Activity table
+   use — one component, so Delete sits behind the same control everywhere. #}
+<script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script>
 (function () {
   'use strict';
@@ -253,6 +343,7 @@
      the API returns, which is why it needed no reshaping when the registry
      replaced the old localStorage store. */
   var KNOWLEDGE = JSON.parse(document.getElementById('ag-knowledge-data').textContent || '[]');
+  var LIMITS = JSON.parse(document.getElementById('ag-limits-data').textContent || 'null');
   var SURFACE_DEFS = [
     { id: 'web',      name: 'Web chat',       hint: 'The chat on this site', base: true },
     { id: 'slack',    name: 'Slack',          hint: 'As a Slack app in your workspace' },
@@ -281,10 +372,16 @@
      in B's panel. Every loadSchedules takes the next number and only writes
      `schedules`/`schedulesErr` while it is still the current one. */
   var schedGen = 0;
+  var schedRunsAvailable = true;
   var skills = null;            // /api/v2/marketplace/skills, RBAC-filtered, page-wide
   var schedForm = null;         // create-form working copy, survives re-renders
   function blankSchedForm() {
-    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false };
+    // `editing` holds the id of the schedule the form is editing (null = the
+    // add form); `original` is that schedule as loaded, so Save sends only
+    // what changed.
+    // `cad` is the cadence picker's state, derived from `schedule` on first
+    // render (see parseCadence).
+    return { name: '', schedule: '', prompt: '', enabled: true, skill: '', busy: false, editing: null, original: null, cad: null };
   }
 
   /* ── Editing is explicit ──
@@ -325,6 +422,8 @@
     var a = current();
     if (a) a.updated = new Date().toISOString();
     syncHeaderState();
+    // Every edit path comes through here, so the stale banner cannot miss one.
+    mirrorStale();
     /* A field changed — by hand, by a turn, by a picker. A standing file
        proposal or undo about that field now describes a panel that no longer
        exists; take it down at once, with its one-line reason, rather than
@@ -356,6 +455,10 @@
   function saveAgent() {
     var a = current();
     if (!a || !a.id) return Promise.resolve(null);
+    /* What this request sends, taken now: an edit typed while the PUT is in
+       flight never reaches the server, so it must still read as unsaved
+       when the save resolves (see the baseline below). */
+    var sentSnap = snapshot(a);
     saving = true; syncHeaderState();
     // `PUT /api/v1/agents/{id}` — re-pointed from this page's own now-deleted
     // `PATCH /api/agents/{id}` (Task C1.2). v1 takes the same builder wire
@@ -382,7 +485,12 @@
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
-      setBaseline();
+      /* The baseline is what was SENT, not the live object: re-snapshotting
+         here marked an edit made during the PUT as saved. `snapshot` covers
+         the editable fields only, so the slug the server re-derived does not
+         read as a change. Only for the agent this save was for — the owner
+         may have opened another one meanwhile. */
+      if (current() === a) baseline = sentSnap;
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -470,18 +578,78 @@
     };
   }
   function agentCounts(a) {
-    // Only web chat runs; a planned surface is counted as planned, not as one
-    // the agent is reachable on (see surfacesBody).
+    /* The card's footprint: THREE FIXED SLOTS — knowledge, tools, schedules —
+       each an icon and a number, plus a fourth for planned surfaces only when
+       there is one. Fixed, so every card has the same scaffold and two cards
+       can be compared at a glance; a footer that listed only non-zero facts
+       made "4 tools" and "3 knowledge · 2 tools · 3 schedules" the same slot
+       in two shapes and left a new agent with an empty bar. Icons, so the
+       line never wraps at 280px or at "48 · 17 · 20". A zero stays visible
+       but muted: it reads as "nothing yet", never as "nothing here". The
+       slot's name is on hover and for a screen reader — the icon is the one
+       the builder section of the same name wears, which is what makes it
+       learnable in a single visit. "web chat" is gone from the line: it is
+       true of every agent there is, so on a card it said nothing. */
     var c = cardOf(a).counts;
     var planned = plannedSurfaces(a);
-    return c.knowledge + ' knowledge · ' + c.tools + ' tool' + (c.tools === 1 ? '' : 's') +
-      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
+    function slot(n, key, one, many) {
+      var label = n + ' ' + (n === 1 ? one : many);
+      // `data-tip`, the shared fast tooltip (js/components/tooltip.js), never
+      // `title`: the browser's own bubble arrives 600ms+ late and looks like
+      // nothing else in the product, and for an icon-only slot the tooltip IS
+      // the label.
+      return '<span class="ag-fact' + (n ? '' : ' is-zero') + '" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
+        FACT_ICONS[key] + '<span class="ag-fact-n">' + n + '</span></span>';
+    }
+    var out = slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
+      slot(c.tools, 'tools', 'tool', 'tools') +
+      slot(c.schedules || 0, 'schedules', 'schedule', 'schedules');
+    if (planned) out += slot(planned, 'planned', 'planned surface', 'planned surfaces');
+    return '<span class="ag-facts">' + out + '</span>';
+  }
+
+  /* The agent's mark and its display name, both from the shared component
+     (js/components/agent_mark.js) so a card, a chat row and an activity row
+     cannot disagree about what an agent looks like or is called. */
+  function agentMarkHtml(a) {
+    // `typeof window` first: tests/test_agents_page_card_parity.py runs this
+    // renderer under node, where `window` is not merely empty but undefined.
+    if (typeof window !== 'undefined' && window.agentMark && window.agentMark.forAgent) {
+      var node = window.agentMark.forAgent(a);
+      if (node) return '<span class="ag-ava ag-ava--mark">' + node.outerHTML + '</span>';
+    }
+    return '<span class="ag-ava">' + AVA_SVG + '</span>';
+  }
+
+  function agentName(a) {
+    if (typeof window !== 'undefined' && window.agentMark && window.agentMark.agentLabel) {
+      return window.agentMark.agentLabel(a) || 'Untitled';
+    }
+    return a.name || 'Untitled';
   }
 
   var AVA_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>';
   /* Rendered from the shared icon macro rather than hand-copied path data, so
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
+  var ATTENTION_BY_AGENT = (function () {
+    try {
+      var el = document.getElementById('ag-attention-data');
+      return el ? JSON.parse(el.textContent || '{}') : {};
+    } catch (e) {
+      return {};
+    }
+  })();
+  /* The card footer's three slots, in the icons the builder's own sections
+     wear (Data & resources → database, Capabilities → tools, Schedules →
+     clock), so a slot is learnable from the page it points at. From the
+     shared registry, never hand-copied path data. */
+  var FACT_ICONS = {
+    knowledge: {{ ico.icon('database', 14) | tojson }},
+    tools: {{ ico.icon('tools', 14) | tojson }},
+    schedules: {{ ico.icon('clock', 14) | tojson }},
+    planned: {{ ico.icon('layers', 14) | tojson }}
+  };
   function statusPill(a) {
     return cardOf(a).status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
@@ -495,11 +663,28 @@
      from the same list/read responses (absent on the caller's own rows). */
   function ownedByHtml(a) {
     var ownerName = cardOf(a).ownership.owner_name;
-    return '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">' +
+    return '<span class="ag-card-metaitem" title="Shared with you — only the owner can edit or delete it">' +
       (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
+  /* The line under the name — IDENTITY, present only when something is not
+     the default: whose the agent is when it is not yours, that it is the
+     default one. A Ready agent you own gets no line; a card that states its
+     defaults says nothing about the one thing that is different. State
+     (Draft) is not identity and does not live here — see `trailingControlHtml`. */
+  function metaLineHtml(a) {
+    var card = cardOf(a);
+    var items = [];
+    if (card.ownership.kind === 'shared') items.push(ownedByHtml(a));
+    if (card.ownership.kind === 'default') {
+      items.push('<span class="ag-card-metaitem" title="Every chat is attributed to this agent">Default agent</span>');
+    }
+    if (!items.length) return '';
+    return '<div class="ag-card-meta">' + items.join('<span class="ag-card-metadot" aria-hidden="true">·</span>') + '</div>';
+  }
+
   var pageHead = document.getElementById('ag-page-head');
+  var pageNotice = document.getElementById('ag-list-notice');
   // Collapse the whole .idx-head band (not just its content) so the builder
   // view doesn't leave an empty grey strip above the white surface band.
   var pageHeadBand = pageHead ? pageHead.closest('.idx-head') : null;
@@ -508,6 +693,7 @@
      because they are the same question asked twice. */
   function setPageHead(show) {
     if (pageHead) pageHead.hidden = !show;
+    if (pageNotice) pageNotice.hidden = !show;
     if (pageHeadBand) pageHeadBand.hidden = !show;
     document.body.classList.toggle('ag-building', !show);
   }
@@ -551,8 +737,14 @@
        still a draft. */
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
     listView.innerHTML = readyHtml +
+      // Names BOTH actions, as the Ready band's line does. A band that
+      // explains only the card click, beside a band that explains its
+      // footer action too, reads as though the draft card's second
+      // control were an afterthought — and Preview is where a draft is
+      // meant to be tried.
       group('Drafts', 'Still being built — click one to keep going.', drafts,
             readyHtml ? '' : newCard());
+    wireCardMenus();
   }
 
   /* The dashed "add one here" affordance — a peer of the cards beside it in
@@ -582,34 +774,75 @@
     '</section>';
   }
 
+  /* "2 schedules need you", on the card of the agent the rail badge is
+     about — so a reader who followed the badge here sees WHICH agent, not
+     only the notice above. A link straight to the Schedules tab's Needs-you
+     view; the card click handler leaves it alone (`.ag-card-attn`). Read with
+     a `typeof` guard: the card renderers also run under node in tests. */
+  function attentionLineHtml(a) {
+    var map = (typeof ATTENTION_BY_AGENT !== 'undefined' && ATTENTION_BY_AGENT) || {};
+    var n = map[a.id] || 0;
+    if (!n) return '';
+    return '<a class="ag-card-attn" href="/agents/schedules?show=attention">' +
+      '<span class="ag-card-attn-dot" aria-hidden="true"></span>' +
+      (n === 1 ? '1 schedule needs you' : n + ' schedules need you') + '</a>';
+  }
+
   function agentCard(a) {
     // The card IS the builder affordance, in both states: this page configures
-    // agents, and the card stands for the configuration. (`statusPill` below is
-    // what says WHICH state it is in — the card's behaviour no longer differs,
-    // so nothing here reads the status itself.)
+    // agents, and the card stands for the configuration. Its anatomy, top to
+    // bottom: who (mark, name, a meta line only when something is not the
+    // default, the row menu), what (the role), then a footer that is FACTS on
+    // the left and ONE action on the right. The footer used to hold three
+    // kinds of thing — counts, surfaces and two peer buttons, one of them
+    // Delete — and wrapped into itself on a 280px card.
     var open = 'data-ag-open="' + esc(a.id) + '"';
-    /* The counterpart action, on every card: Chat — every agent stays
-       talk-to-able, `draft` included and regardless of `surfaces.web`, because
-       that field is descriptive today (the agent-as-API surface and
-       Slack/Telegram routing read the same JSON blob and act on it just as
-       little), so gating only this button would be partial enforcement, not
-       real. Without a slug there is no session to open, so the card carries no
-       Chat action rather than a dead one. */
-    var alt = a.slug
-      ? '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat</a>'
-      : '';
-    return '<div class="ag-card" ' + open + ' role="button" tabindex="0">' +
+    /* The one action, in the register the agent is actually in. `surfaces.web`
+       is deliberately NOT consulted: that field is descriptive today, so
+       gating on it would be a claim of enforcement the product does not make.
+
+       `status` is different — it IS enforced, in the two places that matter.
+       The composer's agent picker withholds drafts (`_refreshAgents` in
+       chat.js) and the scheduler refuses to dispatch them
+       (`_dispatch_if_due`). A draft's action is EDIT — the builder, where
+       the unfinished work is. It offered Preview for a while: a door into the
+       same builder named after its least likely next step, since someone with
+       a half-built agent is far more often going back to build than to try.
+       Preview stays one tab inside.
+
+       A draft someone else owns gets no action: not theirs to finish. Without
+       a slug there is no session to open at all, so a ready card carries no
+       action rather than a dead one. The arrow is a separate, presentational
+       span so the label stays the one word the vocabulary catalog knows. */
+    var alt = '';
+    if (a.status === 'draft') {
+      alt = a.mine === false ? ''
+        : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
+    } else if (a.slug) {
+      alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+    }
+    var facts = agentCounts(a);
+    var name = agentName(a);
+    // A draft is unfinished, and the card says so as a whole: a sunken surface
+    // under the pill, so the difference reads from across the room and not
+    // only from the tag.
+    return '<div class="ag-card' + (cardOf(a).status !== 'ready' ? ' is-draft' : '') + '" ' + open + ' role="button" tabindex="0">' +
       '<div class="ag-card-top">' +
-        '<span class="ag-ava">' + AVA_SVG + '</span>' +
-        '<div style="min-width:0;flex:1"><h3>' + (esc(a.name) || 'Untitled') + '</h3></div>' +
-        statusPill(a) +
+        // The agent's OWN mark — initials for one you named, the neutral glyph
+        // for the default — so the agent you recognise as "DH" in the chat list
+        // is the same agent here. `agentMarkHtml` falls back to the old glyph
+        // if the shared component has not loaded.
+        agentMarkHtml(a) +
+        // The name gets the whole width and clamps to two lines (the full name
+        // is the hover title); the meta line sits under it.
+        '<div class="ag-card-id"><h3 title="' + esc(name) + '">' + esc(name) + '</h3>' + metaLineHtml(a) + '</div>' +
+        trailingControlHtml(a) +
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
+      attentionLineHtml(a) +
       '<div class="ag-card-foot">' +
-        '<span class="ag-card-count">' + agentCounts(a) + '</span>' +
-        '<span class="ag-card-acts">' + alt +
-          trailingControlHtml(a) +
-        '</span>' +
+        '<span class="ag-card-count">' + facts + '</span>' +
+        '<span class="ag-card-acts">' + alt + '</span>' +
       '</div>' +
     '</div>';
   }
@@ -627,12 +860,76 @@
      attributed to it. Render the reason in place of a control that cannot
      work. Shared with a foreign group's control in `headActionsHtml`. */
   function trailingControlHtml(a) {
+    // Destructive actions live one click behind a "⋮" everywhere else in the
+    // product (the chat list, the Activity table); the card was the exception,
+    // with Delete sitting beside Chat as a peer. The slot is filled with the
+    // shared row menu after the list renders (`wireCardMenus`). Only an agent
+    // you may delete gets one: the seeded default (`default_agent_undeletable`)
+    // and an agent shared with you have no menu rather than a menu of nothing
+    // — the meta line under the name already says why.
+    var card = cardOf(a);
+    // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
+    // re-derived from `a.mine`/`a.is_default`, which can disagree with it for
+    // a shared row. The seeded default ('default') refuses deletion with 400;
+    // a shared agent ('shared') is its owner's to delete.
     var kind = cardOf(a).ownership.kind;
-    if (kind === 'shared') return ownedByHtml(a);
-    if (kind === 'default') {
-      return '<span class="ag-card-locked" title="Every chat is attributed to this agent">Default</span>';
+    var deletable = kind !== 'default' && kind !== 'shared';
+    var menu = deletable
+      ? '<span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span>'
+      : '';
+    // STATE sits top right, where a status pill conventionally lives, and only
+    // when the state is the exceptional one: a draft wears the same pill the
+    // builder's header wears, a ready card wears nothing (the band says it).
+    // Not in the meta line under the name — that line is identity, and a
+    // bordered pill inside a 12px line of muted text read as a misplaced tag.
+    var pill = card.status !== 'ready' ? statusPill(a) : '';
+    if (!pill && !menu) return '';
+    return '<span class="ag-card-side">' + pill + menu + '</span>';
+  }
+
+  function wireCardMenus() {
+    if (!window.chatRowMenu) return;
+    Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
+      var id = slot.getAttribute('data-ag-menu');
+      slot.appendChild(window.chatRowMenu.trigger({
+        label: slot.getAttribute('data-ag-menu-name') || 'this agent',
+        actions: [
+          { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } },
+        ],
+      }));
+    });
+  }
+
+  /* Delete an agent — from the card's menu or the builder's own button. One
+     implementation, so the two cannot drift about what deleting means.
+     `confirm` asks first: both doors sit near other things a person means to
+     click, and an agent cannot be un-deleted. */
+  function deleteAgent(id, opts) {
+    var removed = agents.filter(function (x) { return x.id === id; })[0];
+    if (opts && opts.confirm &&
+        !window.confirm('Delete "' + ((removed && removed.name) || 'Untitled') + '"? This cannot be undone.')) return;
+    // Optimistic removal: the row disappears at once, and a failed DELETE
+    // restores it rather than leaving the list lying about what exists.
+    agents = agents.filter(function (x) { return x.id !== id; });
+    if (currentId === id) {
+      // Deleting the agent whose builder is open IS leaving it, so go out
+      // through the same door. Clearing `currentId` by hand left the
+      // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
+      // that no longer exists. No unsaved-changes question here — the
+      // agent is going away, and the caller already confirmed.
+      closeBuilder({ replaceUrl: true });
+    } else {
+      renderList();
     }
-    return '<button type="button" class="ag-del" data-ag-del="' + esc(a.id) + '">Delete</button>';
+    fetch('/api/v1/agents/' + encodeURIComponent(id), {
+      method: 'DELETE', credentials: 'same-origin'
+    }).then(function (r) {
+      if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
+    }).catch(function (err) {
+      console.error('agents: delete failed', err);
+      if (removed) { agents.push(removed); renderList(); }
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not delete the agent: ' + err.message });
+    });
   }
 
   /* ── Builder view ── */
@@ -708,16 +1005,47 @@
     currentId = id;
     if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
+    // `opts.tab` opens straight on a pane — the draft card's Preview action,
+    // which would otherwise land on Create and leave the reader to find the
+    // tab that does the thing they clicked. Set AFTER resetBuilderPanes()
+    // above, which clears it back to 'create'.
+    if (opts && opts.tab) builderTab = opts.tab;
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
     AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
+    /* `opts.section` opens one section instead of the default Identity — the
+       row menu's "Edit schedule", which named a section it then did not open.
+       Identity collapses so the named one is the first thing on screen rather
+       than the second. Set AFTER the defaults above, and ignored when the key
+       is not a real section. */
+    if (opts && opts.section && Object.prototype.hasOwnProperty.call(collapsed, opts.section)) {
+      collapsed.identity = true;
+      collapsed[opts.section] = false;
+      // A link to one SCHEDULE scrolls to its form instead (focusScheduleForm);
+      // two smooth scrolls in a row cancel each other out.
+      if (!(opts.schedule || opts.newSchedule)) pendingSection = opts.section;
+    }
     schedForm = blankSchedForm();
-    loadPlugins().then(renderBuilder);
-    loadSchedules(current()).then(renderBuilder);
+    var pluginsLoaded = loadPlugins().then(renderBuilder);
+    // `opts.schedule` (a deep link's `&schedule=<id>` — the Schedules tab's
+    // "Edit schedule") opens that schedule's edit form; `opts.newSchedule`
+    // (`&new_schedule=1`) focuses the add form. Both once the list is in,
+    // since the form needs the row it edits — and the FOCUS waits for the
+    // plugins render too, which would otherwise replace the form (and the
+    // caret in it) a moment after it was focused.
+    loadSchedules(current()).then(function () {
+      var focus = false;
+      if (opts && opts.schedule) focus = startScheduleEdit(opts.schedule);
+      else if (opts && opts.newSchedule) focus = true;
+      renderBuilder();
+      var field = opts && opts.focus;
+      var focusIt = function () { focusScheduleForm(field); };
+      if (focus) pluginsLoaded.then(focusIt, focusIt);
+    });
     // The autonomy sections refresh their own bodies as each load lands, so
     // no renderBuilder here — a full re-render would take the caret.
-    AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -727,6 +1055,30 @@
     restoreConversation(id);
     renderBuilder();
     window.scrollTo(0, 0);
+    /* …then bring the named section into view, if one was asked for. After the
+       scroll-to-top rather than instead of it, so the builder still opens at a
+       predictable place when the section is not found. One-shot. */
+    if (pendingSection) {
+      var want = pendingSection;
+      pendingSection = null;
+      // Again after the autonomy sections have drawn: they load on their own,
+      // and a section below them (Boundaries) moved down past the fold after
+      // the first scroll. Not once the reader has scrolled themselves.
+      var moved = false;
+      var mark = function () { moved = true; };
+      ['wheel', 'touchmove', 'keydown'].forEach(function (ev) { window.addEventListener(ev, mark, { once: true, passive: true }); });
+      var bring = function (smooth) {
+        if (moved) return;
+        var el = document.querySelector('[data-sec="' + want + '"]');
+        if (!el) return;
+        el.scrollIntoView({
+          block: 'start',
+          behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto',
+        });
+      };
+      requestAnimationFrame(function () { bring(true); });
+      [600, 1500].forEach(function (ms) { setTimeout(function () { bring(false); }, ms); });
+    }
   }
   function closeBuilder(opts) {
     resetBuilderPanes();
@@ -823,7 +1175,7 @@
        agent is for — so the form opens on the thing itself and closes on
        what to call it. Safe to reorder: the section summary already renders
        `Unnamed`, so an un-named draft was never gated. */
-    return '<label class="ag-field"><span>Role <em>— one line</em></span>' +
+    return '<label class="ag-field"><span>Role <em>— one line, for people choosing the agent; the agent never sees it</em></span>' +
         '<input type="text" data-ag-field="role" value="' + esc(a.role) + '" placeholder="e.g. Answers revenue questions from our governed metrics." maxlength="90" autocomplete="off"></label>' +
       /* A git-bound prompt is owned by the template repo: the field is
          read-only and says where to edit it, rather than offering a
@@ -840,13 +1192,13 @@
             '</code> in the template repository — edit it there. Ask an admin to unbind it to edit here.</small>'
           : '') +
         '</label>' +
-      '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
+      '<div class="ag-field"><span>Tone <em>— how the agent speaks</em></span><div class="ag-chips">' +
         TONES.map(function (t) {
           // `aria-pressed` is the selected state assistive tech reads; the
           // `.on` class only ever changed the font weight (TCRD-283).
           return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" aria-pressed="' + (a.tone === t[0] ? 'true' : 'false') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
         }).join('') + '</div></div>' +
-      '<label class="ag-field"><span>Greeting</span>' +
+      '<label class="ag-field"><span>Greeting <em>— its first line; the agent knows it opened with it</em></span>' +
         '<textarea rows="2" data-ag-field="greeting" placeholder="Hi, I&#39;m …">' + esc(a.greeting) + '</textarea></label>' +
       '<label class="ag-field"><span>Name <em>— last, once you know what it is</em></span>' +
         '<input type="text" data-ag-field="name" value="' + esc(a.name) + '" placeholder="e.g. Revenue Analyst" maxlength="40" autocomplete="off"></label>' +
@@ -1261,28 +1613,64 @@
       }).join('');
   }
 
-  function boundariesBody() {
-    var a = current() || {};
-    /* "Scoped to each user's permissions" was false, and false in the
-       direction that matters: scope resolves against the GRANTER's access,
-       defaulting to the owner, and the broker deliberately runs a turn under
-       the owner-derived principal "regardless of who mentioned the bot". An
-       owner who read the old line and then bound this agent to a Slack
-       channel had been told the opposite of what happens. Model and budget
-       read from the row instead of being asserted — both are settable
-       through the API and were displayed as unset whatever they held. */
-    return '<div class="ag-bnd">' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Model</span><span class="ag-bnd-v">' +
-          esc(a.model || 'Workspace default') + '</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Monthly tokens</span><span class="ag-bnd-v">' +
-          (a.token_budget_monthly ? esc(String(a.token_budget_monthly)) : 'No cap') + '</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Data access</span>' +
-          '<span class="ag-bnd-v">Your access, narrowed to what you attach above</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Sensitive actions</span><span class="ag-bnd-v">Require confirmation</span></div>' +
-      '</div>' +
-      '<div class="ag-note">This agent runs on <strong>your</strong> permissions, never anyone else’s — including ' +
-      'when a teammate talks to it. It reaches only what you attached under Data &amp; resources, and it loses that ' +
-      'the moment you do.</div>';
+  /* Boundaries — model, monthly token cap, the viewer's daily AI spend
+     limit and the permission model. Copy lives in
+     js/components/agent_boundaries.js (run under node by
+     tests/test_agent_boundaries_copy.py); LIMITS is the server-rendered
+     `ag-limits-data`. */
+  function boundariesBody() { return AgentBoundaries.body(current(), LIMITS); }
+
+  function boundariesSection(no) {
+    return section('boundaries', no, 'Boundaries', AgentBoundaries.note(),
+      AgentBoundaries.sub(), AgentBoundaries.summary(current(), LIMITS), boundariesBody());
+  }
+
+  /* Refresh ONLY the Boundaries readout, in place: the header's summary text
+     and the section body. The header itself — a keyboard-focusable toggle —
+     is left as the same element, and nothing else in the panel is touched,
+     so neither a field being edited nor a focused toggle loses its place
+     (a renderCfgPane() or a whole-section swap would; Devin review on
+     #3048). The fresh markup still comes from boundariesSection(), so the
+     section has one template. */
+  function redrawBoundaries() {
+    var el = document.querySelector('.ag-sec[data-sec="boundaries"]');
+    if (!el || !current()) return;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = boundariesSection('');
+    var fresh = tmp.firstElementChild;
+    if (!fresh) return;
+    [['.ag-sec-sum', 'textContent'], ['.ag-sec-body', 'innerHTML']].forEach(function (p) {
+      var from = fresh.querySelector(p[0]), to = el.querySelector(p[0]);
+      if (from && to) to[p[1]] = from[p[1]];
+    });
+  }
+
+  /* The gate refused a turn on the daily limit (builder_preview.js raises
+     this from the `daily_budget` frame). LIMITS is a page-load snapshot that
+     may still show headroom — take the gate's word and redraw, so the page
+     never promises a turn the gate has just refused. */
+  window.addEventListener('agnes:daily-limit-reached', function () {
+    if (!LIMITS || !(Number(LIMITS.daily_cap_usd) > 0)) return;
+    LIMITS.limit_reached = true;
+    LIMITS.as_of = new Date().toISOString();
+    redrawBoundaries();
+  });
+
+  /* The counter clears at midnight UTC, and AgentBoundaries drops a figure
+     from an earlier UTC day — but only when it renders. Redraw just after
+     each UTC midnight, and whenever the tab comes back into view (a
+     sleeping laptop may run the timer late), so an idle tab never keeps
+     yesterday's amount or "Daily limit reached". */
+  function scheduleMidnightRedraw() {
+    var now = Date.now(), d = new Date(now);
+    var next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 5);
+    setTimeout(function () { redrawBoundaries(); scheduleMidnightRedraw(); }, next - now);
+  }
+  if (LIMITS && Number(LIMITS.daily_cap_usd) > 0) {
+    scheduleMidnightRedraw();
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') redrawBoundaries();
+    });
   }
 
   /* ── Schedules — unattended runs on a cadence. CRUD rides the agent-schedules
@@ -1305,6 +1693,9 @@
         if (r.ok) return r.json().then(function (d) {
           if (gen !== schedGen) return;
           schedules = d.data || [];
+          // Without run history (a DuckDB-backed deployment) Run now always
+          // answers 501: the rows do not offer it, as the Schedules tab does not.
+          schedRunsAvailable = d.runs_available !== false;
         });
         // 403 {"kind": "agent_profiles_disabled"} = the instance-level toggle
         // is off — the whole /api/v1/agents* surface is closed, so say that
@@ -1373,7 +1764,7 @@
   /* Server error codes -> owner-readable messages. Anything unmapped falls
      back to the server's own message text. */
   var SCHED_ERR = {
-    invalid_name: 'Name must be a single label — letters, digits, dashes or underscores, max 64 characters (e.g. morning-briefing).',
+    invalid_name: 'Give the schedule a name of up to 64 characters, on one line (e.g. Morning briefing).',
     invalid_schedule: 'Cadence not recognized. Use "every 30m" / "every 2h", "daily 07:00" (comma-separate several times), or "cron 0 7 * * 1-5" — note the literal "cron " prefix. All times are UTC.',
     invalid_prompt: 'Prompt is required — it is what the agent is asked to do on every run.',
     invalid_enabled: 'Enabled must be on or off.',
@@ -1387,21 +1778,58 @@
     return 'Could not save the schedule — try again.';
   }
 
-  function fmtSchedTs(v) {
-    // DuckDB and Postgres serialize timestamps differently ("2026-08-18
-    // 07:00:00.123" vs ISO with a T) — normalize to "YYYY-MM-DD HH:MM".
-    return String(v).replace('T', ' ').slice(0, 16);
-  }
+  // The same three words the Schedules tab uses for the same fact (its
+  // `_dispatch` map): the two surfaces are one click apart, and a status
+  // that reads "backlogged" here and "Still queued" there is two vocabularies
+  // for one thing. The titles keep the distinction that matters — whether
+  // Agnes got the job onto the queue, never whether the agent then succeeded.
   function schedStatusBadge(row) {
     var st = row.last_status;
     if (!st) return '';
     if (st === 'backlogged') {
-      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">backlogged</span>';
+      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">Still queued</span>';
     }
     if (st === 'failed_enqueue') {
-      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">enqueue failed</span>';
+      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">Could not queue</span>';
     }
-    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + esc(st) + '</span>';
+    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + (st === 'enqueued' ? 'Queued' : esc(st)) + '</span>';
+  }
+
+  /* The reader's own time beside a UTC cadence — the shared helper
+     (components/cadence_time.js) when it has loaded, the label as-is if not. */
+  function localizeCadence(label) {
+    return (typeof window !== 'undefined' && window.cadenceLocal) ? window.cadenceLocal(label) : label;
+  }
+
+  /* How this schedule's last run went — the same facts, in the same words, as
+     its row on the Schedules tab: the list endpoint carries `last_run` and
+     `attention_count` from the assembly that tab renders. It used to say
+     "Last fired <time>" from the dispatch record alone, so a schedule that
+     queued fine and failed every night read as healthy here.
+
+     `last_run_at` is deliberately NOT read: it is the cadence ANCHOR, stamped
+     at creation and moved when a cadence is edited, so it is not "when it
+     last ran". */
+  function agoText(iso) {
+    var t = Date.parse(iso || '');
+    if (isNaN(t)) return '';
+    var n = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (n < 60) return 'just now';
+    if (n < 3600) return Math.round(n / 60) + 'm ago';
+    if (n < 86400) return Math.round(n / 3600) + 'h ago';
+    return Math.round(n / 86400) + 'd ago';
+  }
+  function scheduleLastHtml(s) {
+    var history = '<a class="ag-sch-history" href="/agents/schedules#schedule-' + encodeURIComponent(s.id) + '">History →</a>';
+    if (s.last_run) {
+      var badge = window.runStatus ? window.runStatus.badgeHtml(s.last_run.status) : esc(s.last_run.status);
+      var n = s.attention_count || 0;
+      return badge + ' <span>' + esc(agoText(s.last_run.started_at)) + '</span>' +
+        (n ? ' · <strong class="ag-sch-needs">' + n + ' need' + (n === 1 ? 's' : '') + ' you</strong>' : '') +
+        ' · ' + history;
+    }
+    if (s.last_status) return 'No outcome recorded yet · ' + history;
+    return 'Hasn’t run yet — its first run is the next time on its cadence';
   }
 
   function scheduleRows() {
@@ -1409,21 +1837,23 @@
       return '<p class="ag-emptyrows">No scheduled runs yet — add one below to run this agent unattended.</p>';
     }
     return schedules.map(function (s) {
-      // `last_run_at` is stamped at CREATION to anchor the cadence (a new
-      // schedule never fires an immediate catch-up run), so it is only a real
-      // "last fired" once a dispatch recorded a status.
-      var fired = s.last_status
-        ? 'Last fired ' + esc(fmtSchedTs(s.last_run_at)) + ' UTC'
-        : 'Hasn’t fired yet — first run is the next cadence tick';
+      var fired = scheduleLastHtml(s);
       return '<div class="ag-row' + (s.enabled ? '' : ' ag-row--sch-off') + '">' +
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(s.name) +
-            ' <code class="ag-sch-cadence">' + esc(s.schedule) + '</code> ' +
-            schedStatusBadge(s) + '</div>' +
+            // The cadence as a person says it (`schedule_label`, from the same
+            // server function the Schedules tab uses), the stored expression
+            // as its tooltip; a code chip only when there is no plainer way.
+            ((s.schedule_label && s.schedule_label !== s.schedule)
+              ? ' <span class="ag-sch-cadence-label" title="' + esc(s.schedule) + '" data-act-cadence>' + esc(localizeCadence(s.schedule_label)) + '</span> '
+              : ' <code class="ag-sch-cadence">' + esc(s.schedule) + '</code> ') +
+            (s.last_run ? '' : schedStatusBadge(s)) + '</div>' +
           '<div class="ag-row-desc" title="' + esc(s.prompt) + '">' + esc(s.prompt) + '</div>' +
           '<div class="ag-sch-last">' + fired + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
+          (schedRunsAvailable ? '<button type="button" class="ag-edit" data-ag-sch-run="' + esc(s.id) + '" title="Run it once now, to test it. The next scheduled run is not moved.">Run now</button>' : '') +
+          '<button type="button" class="ag-edit" data-ag-sch-edit="' + esc(s.id) + '"' + (schedForm && schedForm.editing === s.id ? ' aria-pressed="true"' : '') + '>Edit</button>' +
           '<button type="button" class="ag-tglbtn' + (s.enabled ? ' on' : '') + '" data-ag-sch-toggle="' + esc(s.id) + '">' + (s.enabled ? '✓ On' : 'Off') + '</button>' +
           '<button type="button" class="ag-del" data-ag-sch-del="' + esc(s.id) + '">Delete</button>' +
         '</span>' +
@@ -1431,25 +1861,143 @@
     }).join('');
   }
 
+  /* ── Cadence presets ──
+     The four shapes nearly every schedule is written in, as controls, with
+     Custom for everything else (the free-text field and its format hint, as
+     before). Each preset writes the SAME expression someone would have typed
+     ("every 4h", "daily 07:00", "cron 0 7 * * 1-5", "cron 0 9 * * 1"), so the
+     server, the CLI and every existing schedule speak one grammar.
+
+     An existing schedule opens on a preset only when composing the preset
+     back gives its exact stored text: otherwise it opens on Custom. Save
+     sends only what changed, and a cadence that changed re-anchors the next
+     run — so opening an edit must never rewrite "cron 00 07 * * 1-5" into
+     "cron 0 7 * * 1-5" behind the owner's back. */
+  var CAD_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function parseCadence(expr) {
+    var x = String(expr || '').trim(), m;
+    var out = null;
+    if (!x) return { kind: 'daily', n: 1, time: '07:00', day: 1 };
+    if ((m = /^every (\d+)h$/.exec(x)) && +m[1] >= 1 && +m[1] <= 23) out = { kind: 'hourly', n: +m[1], time: '07:00', day: 1 };
+    else if ((m = /^daily (\d{2}):(\d{2})$/.exec(x))) out = { kind: 'daily', n: 1, time: m[1] + ':' + m[2], day: 1 };
+    else if ((m = /^cron (\d{1,2}) (\d{1,2}) \* \* 1-5$/.exec(x))) out = { kind: 'weekdays', n: 1, time: pad2(+m[2]) + ':' + pad2(+m[1]), day: 1 };
+    else if ((m = /^cron (\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(x))) out = { kind: 'weekly', n: 1, time: pad2(+m[2]) + ':' + pad2(+m[1]), day: +m[3] };
+    if (!out || composeCadence(out) !== x) return { kind: 'custom', n: 1, time: '07:00', day: 1 };
+    return out;
+  }
+  function composeCadence(c) {
+    var hm = String(c.time || '07:00').split(':'), h = +hm[0] || 0, mi = +hm[1] || 0;
+    if (c.kind === 'hourly') return 'every ' + Math.max(1, Math.min(23, +c.n || 1)) + 'h';
+    if (c.kind === 'daily') return 'daily ' + pad2(h) + ':' + pad2(mi);
+    if (c.kind === 'weekdays') return 'cron ' + mi + ' ' + h + ' * * 1-5';
+    if (c.kind === 'weekly') return 'cron ' + mi + ' ' + h + ' * * ' + (+c.day || 0);
+    return null;
+  }
+  /* The preset in words — the same wording the server's describe_schedule
+     writes, so the preview says what the row will say once saved. */
+  function cadenceWords(c) {
+    var n = Math.max(1, Math.min(23, +c.n || 1));
+    if (c.kind === 'hourly') return n === 1 ? 'Every hour' : 'Every ' + n + ' hours';
+    if (c.kind === 'daily') return 'Every day at ' + c.time + ' UTC';
+    if (c.kind === 'weekdays') return 'Weekdays at ' + c.time + ' UTC';
+    if (c.kind === 'weekly') return CAD_DAYS[+c.day || 0] + 's at ' + c.time + ' UTC';
+    return '';
+  }
+  function cadenceHtml() {
+    if (!schedForm.cad) {
+      schedForm.cad = parseCadence(schedForm.schedule);
+      var composed = composeCadence(schedForm.cad);
+      if (composed && !schedForm.schedule) schedForm.schedule = composed;
+    }
+    var c = schedForm.cad;
+    function opt(v, label, sel) { return '<option value="' + v + '"' + (sel ? ' selected' : '') + '>' + label + '</option>'; }
+    var html = '<div class="ag-cad">' +
+      '<select data-ag-cad="kind" aria-label="How often">' +
+        opt('hourly', 'Every few hours', c.kind === 'hourly') +
+        opt('daily', 'Every day at', c.kind === 'daily') +
+        opt('weekdays', 'Weekdays at', c.kind === 'weekdays') +
+        opt('weekly', 'Every week on', c.kind === 'weekly') +
+        opt('custom', 'Custom…', c.kind === 'custom') +
+      '</select>';
+    if (c.kind === 'hourly') {
+      html += '<span class="ag-cad-txt">every</span><input type="number" min="1" max="23" step="1" data-ag-cad="n" value="' + esc(String(c.n)) + '" aria-label="Hours between runs"><span class="ag-cad-txt">' + (+c.n === 1 ? 'hour' : 'hours') + '</span>';
+    }
+    if (c.kind === 'weekly') {
+      html += '<select data-ag-cad="day" aria-label="Day of the week">' + CAD_DAYS.map(function (d, i) { return opt(String(i), d, i === +c.day); }).join('') + '</select><span class="ag-cad-txt">at</span>';
+    }
+    if (c.kind === 'daily' || c.kind === 'weekdays' || c.kind === 'weekly') {
+      html += '<input type="time" step="60" data-ag-cad="time" value="' + esc(c.time) + '" aria-label="Time of day (UTC)">';
+    }
+    html += '</div>';
+    if (c.kind === 'custom') {
+      html += '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 1 * *" autocomplete="off" aria-label="Cadence">' +
+        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code> — note the literal <code>cron </code> prefix. All times UTC.</span>';
+    } else {
+      html += '<span class="ag-hint" data-ag-cad-preview>' + esc(localizeCadence(cadenceWords(c))) + '</span>';
+    }
+    return html;
+  }
+  /* A preset control changed: recompose the expression, then redraw only the
+     cadence block (the fields shown depend on the kind) — never the whole
+     form, which would take the caret out of the prompt someone is typing. */
+  function onCadenceControl(el, commit) {
+    if (!schedForm || !schedForm.cad) return;
+    var key = el.getAttribute('data-ag-cad');
+    schedForm.cad[key] = key === 'kind' ? el.value : (key === 'time' ? el.value : +el.value);
+    var composed = composeCadence(schedForm.cad);
+    if (composed) schedForm.schedule = composed;
+    if (key === 'kind' || commit) {
+      var block = document.querySelector('[data-ag-cad-block]');
+      if (block) block.innerHTML = cadenceHtml();
+      var again = block && block.querySelector('[data-ag-cad="' + key + '"]');
+      if (again && key !== 'kind') again.focus();
+    } else {
+      var prev = document.querySelector('[data-ag-cad-preview]');
+      if (prev) prev.textContent = localizeCadence(cadenceWords(schedForm.cad));
+    }
+  }
+
+  /* The question this schedule's last run asked, over the prompt that can
+     answer it: "Edit the prompt" (Schedules tab) lands here, and editing a
+     prompt to answer a question you no longer see on screen means going back
+     to find it. Only while that run still asks. */
+  function askedHtml(editing) {
+    if (!editing) return '';
+    var row = (schedules || []).find(function (s) { return s.id === editing; });
+    var last = row && row.last_run;
+    if (!last || last.status !== 'needs_input' || !last.attention_reason || last.acknowledged_at) return '';
+    return '<div class="ag-sch-asked" role="note"><strong>Its last run asked:</strong> “' + esc(last.attention_reason) + '”' +
+      '<span>Answer it in the prompt, so the next run doesn’t need to ask. The question stops asking for you once a run succeeds.</span></div>';
+  }
+
   function scheduleFormHtml(a) {
-    var atLimit = schedules && schedules.length >= 20;
-    return '<div class="ag-sch-form">' +
-      '<h4>Add a scheduled run</h4>' +
+    var editing = schedForm.editing;
+    var atLimit = !editing && schedules && schedules.length >= 20;
+    var editedName = editing && schedForm.original ? schedForm.original.name : '';
+    return '<div class="ag-sch-form' + (editing ? ' ag-sch-form--edit' : '') + '">' +
+      '<h4>' + (editing ? 'Edit “' + esc(editedName) + '”' : 'Add a scheduled run') + '</h4>' +
       '<label class="ag-field"><span>Name <em>— unique per agent</em></span>' +
-        '<input type="text" data-ag-sch-field="name" value="' + esc(schedForm.name) + '" placeholder="e.g. morning-briefing" maxlength="64" autocomplete="off"></label>' +
-      '<label class="ag-field"><span>Cadence <em>— all times UTC</em></span>' +
-        '<input type="text" data-ag-sch-field="schedule" value="' + esc(schedForm.schedule) + '" placeholder="e.g. cron 0 7 * * 1-5" autocomplete="off">' +
-        '<span class="ag-hint">Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code> (comma-separate several times) · <code>cron 0 7 * * 1-5</code> — note the literal <code>cron </code> prefix.</span></label>' +
+        '<input type="text" data-ag-sch-field="name" value="' + esc(schedForm.name) + '" placeholder="e.g. Morning briefing" maxlength="64" autocomplete="off"></label>' +
+      '<div class="ag-field"><span>How often <em>— times are UTC</em></span>' +
+        '<div data-ag-cad-block>' + cadenceHtml() + '</div></div>' +
       '<label class="ag-field"><span>Skill <em>— optional; picking one drafts the prompt for you</em></span>' +
         '<select id="ag-sch-skill" data-ag-sch-skill class="ds-dropdown-native">' + skillOptionsHtml(a) + '</select>' +
         '<div class="ds-dropdown" data-ds-dropdown-target="ag-sch-skill"></div></label>' +
+      askedHtml(editing) +
       '<label class="ag-field"><span>Prompt <em>— what the agent is asked on every run</em></span>' +
         '<textarea rows="3" data-ag-sch-field="prompt" placeholder="e.g. Prepare the morning briefing from the latest data.">' + esc(schedForm.prompt) + '</textarea></label>' +
       '<label class="ag-sch-en"><input type="checkbox" data-ag-sch-enabled' + (schedForm.enabled ? ' checked' : '') + '> Enabled</label>' +
       '<div class="ag-sch-err" data-sch-err hidden></div>' +
       '<div class="ag-sch-foot">' +
-        '<button type="button" class="cc-btn cc-btn--primary" data-ag-sch-create' + (schedForm.busy || atLimit ? ' disabled' : '') + '>' + (atLimit ? 'Limit reached (20)' : 'Add schedule') + '</button>' +
-        '<p class="ag-sch-fine">A new schedule doesn’t fire immediately — its first run is the next cadence tick.</p>' +
+        (editing
+          ? '<button type="button" class="cc-btn cc-btn--primary" data-ag-sch-save' + (schedForm.busy ? ' disabled' : '') + '>Save changes</button>' +
+            '<button type="button" class="cc-btn" data-ag-sch-cancel>Cancel</button>' +
+            // Said because it is the one surprising part of an edit: a new
+            // cadence counts from now, so an edit never fires a catch-up run.
+            '<p class="ag-sch-fine">A changed cadence counts from now — the next run is its next tick, never an immediate one.</p>'
+          : '<button type="button" class="cc-btn cc-btn--primary" data-ag-sch-create' + (schedForm.busy || atLimit ? ' disabled' : '') + '>' + (atLimit ? 'Limit reached (20)' : 'Add schedule') + '</button>' +
+            '<p class="ag-sch-fine">A new schedule doesn’t fire immediately — its first run is the next cadence tick.</p>') +
       '</div>' +
     '</div>';
   }
@@ -1461,7 +2009,17 @@
     }
     if (schedulesErr) return '<div class="ag-note ag-note--err">Could not load this agent’s schedules right now — try reloading the page.</div>';
     if (schedules === null) return '<p class="ag-row-desc" style="padding:12px 0">Loading schedules…</p>';
-    return '<div class="ag-rows" data-rows="schedules">' + scheduleRows() + '</div>' +
+    /* A draft is not run unattended — the sweep skips it
+       (`_dispatch_if_due`). Schedules are still authorable here on purpose:
+       cadence is part of designing an agent, and making someone mark it Ready
+       first just to come back and add one would break the builder's one pass
+       through the sections. So the section says it plainly instead, at the
+       moment someone is writing the thing that won't fire. */
+    var notReady = a.status === 'draft'
+      ? '<div class="ag-note">This agent is still a draft, so nothing here runs yet. ' +
+        'Mark it <strong>Ready</strong> at the top and its schedules start on their own cadence.</div>'
+      : '';
+    return notReady + '<div class="ag-rows" data-rows="schedules">' + scheduleRows() + '</div>' +
       scheduleFormHtml(a) +
       '<div class="ag-note">Each run sends the prompt as a fresh background job, on your identity and ' +
       'the agent’s usual scope. Results land in its job history and webhooks.</div>';
@@ -1473,6 +2031,10 @@
     if (schedules === null) return '…';
     if (!schedules.length) return 'None yet';
     var on = schedules.filter(function (s) { return s.enabled; }).length;
+    /* The collapsed summary is what most people read; "3 of 3 on" over a draft
+       agent reads as "running", which is the opposite of true. */
+    var a = current();
+    if (a && a.status === 'draft') return schedules.length + ' · none run while draft';
     return on + ' of ' + schedules.length + ' on';
   }
 
@@ -1606,6 +2168,10 @@
      the attachment marker, never the file itself. */
   var ATTACHED_MARK = '\n\n(Attached material';
   var builderTab = 'create';
+  /* Set by `openBuilder({section})`, consumed once by the scroll below: the
+     section is expanded during render, and bringing it into view can only
+     happen after the DOM exists. */
+  var pendingSection = null;
   var DEFAULT_CHIPS = [
     'An agent for pipeline questions',
     'Something that answers HR policy questions',
@@ -1638,13 +2204,89 @@
      header stops claiming unsaved changes for edits that were just saved. */
   var preview = BuilderPreview({
     label: 'agents',
+    resolveLabel: 'Saving configuration…',
+    /* Nothing picks a preview session up again, so a reload or a navigation
+       archives it like Restart does. Not the builder conversation below: its
+       session is re-adopted when this agent is reopened. */
+    archiveOnLeave: true,
+    /* The agent, not its slug: a draft rename re-derives the slug, and a
+       slug key opened a second session under the first one's transcript.
+       The server binds a session to the agent's id, so a send while stale
+       keeps its session — only Restart replaces it. */
+    sessionKey: function () { var a = current(); return a ? a.id : ''; },
     resolveSlug: function () {
       var a = current(); if (!a) return null;
-      return saveAgent().then(function () { return a.slug; });
+      /* What the save SENDS, copied before it is sent: an edit made while
+         the PUT is in flight never reached the server, so it must read as a
+         change rather than be folded into the snapshot. */
+      var sent = deepCopy(a);
+      return saveAgent().then(function (saved) {
+        /* `saveAgent` resolves null on failure, and the server is then still
+           on the previous configuration — a preview OPENED on it would run
+           that while the pane shows the new one, so a fresh open fails and
+           the message comes back to the composer. A session that is already
+           running ON AN OPEN SOCKET keeps taking messages: it runs its own
+           snapshot anyway, and the stale banner already says the edits are
+           not in it. A session whose socket dropped is refused too — its
+           reticket can fail and fall through to a fresh session on the
+           previous configuration. */
+        if (!saved && !(preview.state.session && preview.state.socket)) {
+          throw new Error('The configuration could not be saved, so the preview did not start.');
+        }
+        /* The slug is the one the save returned (a draft's is re-derived
+           from its name). The snapshot is only COMMITTED when the service
+           reports a fresh session (`onSession`): a send on a live session
+           must not move what the banner compares against. */
+        if (saved) {
+          sent.slug = a.slug;
+          pendingConfigKey = runtimeFingerprint(sent);
+        }
+        return a.slug;
+      });
     },
+    onSession: function (session, o) { if (o.fresh) previewConfigKey = pendingConfigKey; },
+    onHandBack: function (text) { handBack('preview', text); },
     onUpdate: function () { renderConvPane(); },
   });
   var pv = preview.state;
+
+  /* ── Is the preview still running what is on the right? ──
+     The fingerprint is every field that reaches the persona, one rule with
+     no exceptions: the slug (which agent), the name (the agent-context
+     skill materialized at spawn names it, and a READY agent keeps its slug
+     on a rename), the instructions, the tone and the greeting
+     (build_profile tells the model both), and the knowledge and plugins
+     (its scope). `role` is deliberately NOT in it: it describes the agent
+     to the people choosing it — cards, pickers, the builder assistant — and
+     never reaches the model, so changing it changes nothing the preview is
+     running. `surfaces` and `status` are out for the same reason. */
+  function runtimeFingerprint(a) {
+    return JSON.stringify({
+      slug: a.slug, name: a.name, instructions: a.instructions, tone: a.tone, greeting: a.greeting,
+      knowledge: a.knowledge, plugins: a.plugins,
+    });
+  }
+  /* The snapshot a preview session was opened with, and the one the open in
+     flight will commit. Page state, not the service's: the service contract
+     is "read it, never write it". Cleared on Restart and on an agent switch. */
+  var previewConfigKey = null;
+  var pendingConfigKey = null;
+  /* Compared with the WORKING copy, not the saved row — every send saves
+     anyway, and "changed since the preview started" is true either way.
+     Sending while stale keeps the session (the persona the transcript was
+     built with); only Restart clears the banner. */
+  function previewStale(a) {
+    return !!pv.session && previewConfigKey !== null && runtimeFingerprint(a) !== previewConfigKey;
+  }
+  /* The greeting the preview shows at the head of its transcript: the one
+     its session opened with while that session is live — that is the
+     greeting the model was told it said — and the field as it is being
+     typed otherwise. Gated on the session, not on the snapshot alone: a
+     socket that fails before it opens clears the session but leaves the
+     snapshot, and the empty pane must keep following the field. */
+  function previewGreeting(a) {
+    return pv.session && previewConfigKey !== null ? JSON.parse(previewConfigKey).greeting : (a.greeting || '');
+  }
 
   /* ── Builder conversation on the chat engine ──
      A REAL session too — the same service as the preview — opened AS THE
@@ -1672,7 +2314,9 @@
   var builderEngine = BuilderPreview({
     label: 'agent-builder',
     noun: 'The assistant',
+    resolveLabel: 'Preparing the assistant…',
     resolveSlug: function () { return ''; },
+    onHandBack: function () {},   // sendEngineTurn's catch does it — or falls back
     sessionKey: function () { var a = current(); return a ? a.id : ''; },
     sessionExtras: function () {
       var a = current(); if (!a) return {};
@@ -1691,7 +2335,7 @@
       var back = lastEngineSend; lastEngineSend = null;
       if (!back) return;
       if (conv.length && conv[conv.length - 1].role === 'user' && conv[conv.length - 1].text === back.shown) conv.pop();
-      if (!convDraft) convDraft = back.text;
+      if (back.text) handBack('create', back.text);
       if (back.file && !convFile) convFile = back.file;
       turnAnswered = true;   // refused, not silent: the service reports the reason
     },
@@ -1792,13 +2436,17 @@
       var shown = BuilderShell.clipMsg(body.reply || '');
       conv.push({ role: 'assistant', text: shown });
       conv = BuilderShell.trimHistory(conv);
+      /* Before the merge, not after: `mergePatch` → `touch()` repaints the
+         pane when it withdraws a turn card, and the service keeps the
+         streamed text through `processing` — a repaint while still busy
+         would draw this final row AND the busy row with the same text. */
+      convBusy = false;
       mergePatch(a, body.patch || {}, sent);
       noteIfFileTurnChangedNothing();
       /* What the session actually saw this turn: the dispatched draft plus
          its own writes — NOT an edit the owner made meanwhile, which the
          next hand-edit note therefore relays. */
       lastSentCfg = deepCopy(sent); turnSent = null;
-      convBusy = false;
       return shown;
     }, function (err) {
       /* The reply reached the page and only its parsing failed: show it as
@@ -1969,14 +2617,22 @@
       .catch(function (err) { console.warn('agents: could not restore the builder conversation', err); });
   }
 
+  /* The conversation is only reset: it belongs to the agent and is
+     re-adopted when its builder is reopened (restoreConversation). The
+     preview is RESTARTED — its session archived — because nothing picks a
+     preview session up again, and a live one would hold a slot in the
+     per-user concurrency cap until its idle timeout. It goes after the
+     conversation's reset, so the repaint it triggers draws the blank state
+     rather than the agent being left. */
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
-    builderTab = 'create'; touched = {};
-    preview.reset();
-    pv = preview.state;
+    builderTab = 'create'; touched = {}; pendingSection = null;
     builderEngine.reset();
     be = builderEngine.state;
+    preview.restart();
+    pv = preview.state;
+    previewConfigKey = null; pendingConfigKey = null;
     engineTransport = true; fallbackShown = false; convResumed = false;
     qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {}; turnSent = null;
     patchQueue = Promise.resolve();   // a request still pending for the previous agent must not hold this one
@@ -2030,25 +2686,35 @@
        under it, and a live composer — all of which fail identically. */
     if (llmUnavailable) {
       return BuilderShell.noModelNotice('configuration on the right') +
-        BuilderShell.conversation({ id: 'ag-conv', rows: conv, busy: false, err: null, about: aboutHtml() });
+        BuilderShell.conversation({ id: 'ag-conv', rows: BuilderShell.replies(conv), busy: false, err: null, about: aboutHtml() });
     }
     /* A parked card replaces the busy row: the turn is waiting on the
        reader, not on the model. The streaming text shows in the busy row
        with a half-open fence withheld (the trailer is for the panel). */
     var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
                 (be.approval ? BuilderShell.approval(be.approval) : '');
-    var rows = [{ role: 'assistant', text: openingMessage() }].concat(conv);
+    /* Replies render as markdown through the one sanitizer, as they do on
+       the Preview tab and in /chat; the owner's own rows stay escaped text. */
+    var rows = BuilderShell.replies([{ role: 'assistant', text: openingMessage() }].concat(conv));
     var streamed = BuilderShell.visibleStream(be.stream);
     /* What the assistant had said BEFORE it parked on the card stays on
        screen as a plain row — "Before I set the tone, one question." is the
        question's own lead-in, and hiding it with the busy row would make
        the card appear out of nowhere. */
-    if (cards && streamed) rows.push({ role: 'assistant', text: streamed });
+    if (cards && streamed) rows.push({ role: 'assistant', text: streamed, markdown: true });
+    /* The busy row: streamed prose (markdown) once it arrives, the
+       session's phase until then — "Opening a session…", "Starting the
+       agent…" — so a slow first start says what it is doing. The one-shot
+       transport has no phases to report. */
+    if (convBusy && !cards) {
+      rows.push(streamed
+        ? { role: 'assistant', text: streamed, markdown: true, busy: true }
+        : { role: 'assistant', text: be.busy ? BuilderPreview.phaseLabel(be.phase) : 'Thinking…', busy: true });
+    }
     return (fallbackShown ? BuilderShell.fallbackNotice() : '') + BuilderShell.conversation({
       id: 'ag-conv',
       rows: rows,
-      busy: convBusy && !cards,
-      busyText: streamed || 'Thinking…',
+      busy: false,
       cards: cards,
       about: aboutHtml(),
       err: convErr,
@@ -2062,33 +2728,34 @@
       '</div>';
   }
 
-  /* Chips are a create-tab affordance only, and never while a turn is in
-     flight — a suggestion you cannot click is noise. */
-  function composerHtml(kind, value, placeholder, busy) {
-    return BuilderShell.composer({
-      kind: kind, value: value, busy: busy,
-      // readOnly, not disabled: a disabled textarea is unselectable in Chrome,
-      // so a restored message would be visible and impossible to copy out.
-      readOnly: kind === 'create' && llmUnavailable,
-      placeholder: (kind === 'create' && llmUnavailable)
-        ? 'No AI is configured here — fill the configuration on the right by hand.'
-        // Sending a file with nothing typed is a complete request; say so.
-        : (kind === 'create' && convFile ? 'Add a note, or just send it.' : placeholder),
-      chips: (kind === 'create' && !convBusy && !llmUnavailable && startersApply()) ? DEFAULT_CHIPS : [],
-      prefillChips: true,
-      /* While a turn runs, Send becomes Stop. Every builder routes through
-         BuilderShell.turn, so every one of them can be got out of. */
-      stoppable: true,
-      /* The paperclip, on the conversation only — the Preview talks to the
-         agent itself, which is a different question. Shown even with no
-         model (disabled with Send via `readOnly`) so the composer does not
-         change shape with an instance setting nobody can see. */
-      attach: kind === 'create' ? {
-        label: 'Attach a file to the conversation',
-        file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
-          note: 'Read as notes to build from.' } : null,
-      } : null,
-    });
+  /* The Create composer. `readonly`, not `locked`, with no model: a disabled
+     textarea is unselectable in Chrome, so a restored message would be
+     visible and impossible to copy out. While a turn runs it is `busy` — Send
+     becomes Stop, and the author can keep typing. */
+  function createComposerState() {
+    return convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle');
+  }
+  function createPlaceholder() {
+    return llmUnavailable
+      ? 'No AI is configured here — fill the configuration on the right by hand.'
+      // Sending a file with nothing typed is a complete request; say so.
+      : (convFile ? 'Add a note, or just send it.' : 'Tell me what this agent should do — or attach a file…');
+  }
+  /* Starters only, and never while a turn is in flight — a suggestion you
+     cannot click is noise. */
+  function createChips() {
+    return (!convBusy && !llmUnavailable && startersApply()) ? DEFAULT_CHIPS : [];
+  }
+  /* The paperclip, on the conversation only — the Preview talks to the
+     agent itself, which is a different question. Shown even with no model
+     (disabled with Send by the `readonly` state) so the composer does not
+     change shape with an instance setting nobody can see. */
+  function createAttach() {
+    return {
+      label: 'Attach a file to the conversation',
+      file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
+        note: 'Read as notes to build from.' } : null,
+    };
   }
 
   /* Which engine answered the last turn, so the pane can say when it is the
@@ -2099,37 +2766,40 @@
      four builders word it identically. */
   var convEngine = null;
 
-  function createPaneHtml() {
-    return BuilderShell.engineNotice(convEngine) + convHtml() +
-      composerHtml('create', convDraft, 'Tell me what this agent should do — or attach a file…', convBusy);
+  /* Each pane is the part ABOVE its composer, which is redrawn on every
+     update, and the composer, which is mounted once per tab and never
+     rebuilt mid-turn (see renderConvPane). */
+  function createPaneParts() {
+    return {
+      above: BuilderShell.engineNotice(convEngine) + convHtml(),
+      composer: BuilderShell.composer({
+        kind: 'create', value: convDraft, state: createComposerState(),
+        placeholder: createPlaceholder(), chips: createChips(), prefillChips: true,
+        attach: createAttach(),
+      }),
+    };
   }
 
-  function previewPaneHtml(a) {
-    var ready = (a.name || '').trim();
-    if (!ready) {
-      return BuilderShell.conversationEmpty({
-        id: 'ag-pv-conv', icon: CUBE_SVG, text: 'Start by defining your agent.',
-      }) + composerHtml('preview', '', 'Start by defining your agent.', true);
-    }
-    var rows = pv.msgs.slice();
-    if (pv.stream) rows.push({ role: 'assistant', text: pv.stream });
-    var body = rows.length || pv.err || pv.busy
-      ? BuilderShell.conversation({ id: 'ag-pv-conv', rows: rows, busy: pv.busy, err: pv.err })
-      : BuilderShell.conversationEmpty({
-          id: 'ag-pv-conv', icon: CUBE_SVG,
-          text: 'Talk to ' + a.name + ' the way your team will.',
-        });
-    /* Answers render as plain text (this page has no HTML sanitizer, and an
-       unsanitized model answer is exactly the innerHTML the security
-       playbook forbids). The full chat page has the real renderer — tables,
-       code blocks, tool cards — so link to the same session rather than
-       reimplementing it in the drawer. */
-    var full = pv.session
-      ? ' <a href="/chat?session=' + encodeURIComponent(pv.session.id) + '">Open in full chat →</a>'
-      : '';
-    return body +
-      '<p class="ag-live-note">A real session with this agent, using the configuration on the right.' + full + '</p>' +
-      composerHtml('preview', pv.draft, 'Ask ' + (a.name || 'your agent') + '…', pv.busy);
+  /* The Preview tab: the shared preview view (BuilderShell.previewPane, the
+     same one /skills renders), fed with what only this page knows. An
+     un-named draft has no slug worth previewing, so the composer is locked
+     with the reason as its placeholder rather than accepting a message that
+     would go nowhere. */
+  function previewPaneParts(a) {
+    var parts = BuilderShell.previewPane({
+      pv: pv,
+      id: 'ag-pv-conv',
+      icon: CUBE_SVG,
+      emptyText: 'Talk to ' + a.name + ' the way your team will.',
+      greeting: previewGreeting(a),
+      noteText: 'A real session with this agent, using the configuration on the right.',
+      stale: previewStale(a),
+      placeholder: 'Ask ' + a.name + '…',
+      locked: (a.name || '').trim()
+        ? null
+        : { text: 'Start by defining your agent.', placeholder: 'Start by defining your agent.' },
+    });
+    return { above: parts.transcriptHtml + parts.noteHtml, composer: parts.composerHtml };
   }
 
   function cfgBodyHtml(a) {
@@ -2159,9 +2829,7 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy +
-      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', 'set by admin',
-        'Guardrails managed by your workspace admin — you build within them.',
-        'Admin-managed', boundariesBody());
+      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length : 6);
   }
 
   /* ── Header actions ──
@@ -2217,7 +2885,14 @@
       '<button type="button" class="cc-btn" data-ag-status' + markOff + '>' +
         (a.status === 'ready' ? 'Revert to draft' : 'Mark ready') + '</button>' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +
-        (saving || !dirty ? ' disabled' : '') + '>' + (saving ? 'Saving…' : 'Save') + '</button>';
+        (saving || !dirty ? ' disabled' : '') +
+        // Which Save saves what: this one is the agent's own fields; the
+        // sections with a Save of their own (schedules, approvals, credentials,
+        // execution) saved already, and a disabled Save beside them read as
+        // "your change was not kept".
+        ' title="' + (dirty ? 'Save your changes to this agent' :
+          'Nothing to save here. Schedules, Unattended approvals, Credentials and Execution save with their own buttons.') + '"' +
+        '>' + (saving ? 'Saving…' : 'Save') + '</button>';
   }
 
   /* Repaint ONLY the header actions. Called on every keystroke (via touch()),
@@ -2237,7 +2912,7 @@
     /* A full rebuild replaces the panel node, so the reader's place in the
        configuration column is restored around it — otherwise picking a tone
        two thirds of the way down throws you back to the top. */
-    BuilderShell.keepCfgScroll('ag-cfg-body', function () {
+    BuilderShell.keepCfgScroll('ag-cfg-body', function () { BuilderShell.keepFocus(function () {
     builderView.innerHTML =
       BuilderShell.head({
         backLabel: 'All agents',
@@ -2251,33 +2926,195 @@
         left: BuilderShell.tabs({
           active: builderTab,
           tabs: [{ id: 'create', label: 'Create' }, { id: 'preview', label: 'Preview' }],
-        }) + (builderTab === 'create' ? createPaneHtml() : previewPaneHtml(a)),
+        }) + leftPaneHtml(a),
         cfgTitle: 'Configuration',
         cfgSub: 'what this agent is, editable by hand',
         cfgBodyId: 'ag-cfg-body',
         cfg: cfgBodyHtml(a),
       }) +
       '<div id="ag-picker"></div>';
-    });
+    }); });
     syncSkillDropdown();
     flagTouchedFields();
     scrollConvToEnd();
     renderPicker();
   }
 
-  /* Re-render ONLY the pane that changed. A full renderBuilder on every
-     keystroke or streamed token would pull the caret out of whichever
-     composer the owner is typing in, and rebuild the other pane for nothing. */
+  /* The open tab's pane, and what it was drawn from. `mounted` names the
+     composer that is on screen — its tab and its state, busy folded into
+     idle because busy is an attribute flip, not a different composer — so
+     renderConvPane can tell an update from a change of composer. `mirrored`
+     is what the preview last drew from the configuration, so an edit on the
+     right repaints the preview only when it changed something there. */
+  var mounted = null;
+  var mirrored = { name: null, greeting: null, stale: null };
+  function paneParts(a) {
+    var parts = builderTab === 'create' ? createPaneParts() : previewPaneParts(a);
+    var state = builderTab === 'create' ? createComposerState() : ((a.name || '').trim() ? 'idle' : 'locked');
+    parts.mount = builderTab + '|' + (state === 'busy' ? 'idle' : state);
+    mirrored = { name: a.name, greeting: previewGreeting(a), stale: previewStale(a) };
+    return parts;
+  }
+  function leftPaneHtml(a) {
+    var parts = paneParts(a);
+    mounted = parts.mount;
+    return parts.above + parts.composer;
+  }
+
+  /* Re-render ONLY what changed, and never the composer mid-turn. A streamed
+     token, a phase change, a landed reply: the part above the composer is
+     redrawn, the composer's Send/Stop is flipped (`setComposerBusy`), its
+     chips and placeholder are refreshed in place — and the textarea, with
+     whatever the owner is typing into it and the caret, is left alone. A
+     different composer (the other tab, a draft that just got a name, a
+     latched no-model state) is a full rebuild of the pane, which keeps the
+     focus where it was. */
   function renderConvPane() {
     var a = current(); if (!a) return;
     var pane = builderView.querySelector('.ag-pane');
     if (!pane) { renderBuilder(); return; }
     var tabs = pane.querySelector('.ag-tabs');
     if (!tabs) { renderBuilder(); return; }
-    // Keep the tab strip; replace everything after it.
-    while (tabs.nextSibling) pane.removeChild(tabs.nextSibling);
-    pane.insertAdjacentHTML('beforeend', builderTab === 'create' ? createPaneHtml() : previewPaneHtml(a));
+    var parts = paneParts(a);
+    var comp = pane.querySelector('.ag-comp');
+    if (!comp || parts.mount !== mounted) {
+      BuilderShell.keepFocus(function () {
+        // Keep the tab strip; replace everything after it.
+        while (tabs.nextSibling) pane.removeChild(tabs.nextSibling);
+        pane.insertAdjacentHTML('beforeend', parts.above + parts.composer);
+      });
+      mounted = parts.mount;
+    } else {
+      while (tabs.nextSibling && tabs.nextSibling !== comp) pane.removeChild(tabs.nextSibling);
+      comp.insertAdjacentHTML('beforebegin', parts.above);
+      var p = paneFor(builderTab);
+      BuilderShell.setComposerBusy(pane, builderTab, p.busy());
+      var chips = pane.querySelector('[data-ag-chips="' + builderTab + '"]');
+      if (chips) {
+        chips.outerHTML = BuilderShell.composerChips({
+          kind: builderTab, chips: builderTab === 'create' ? createChips() : [],
+          attach: builderTab === 'create' ? createAttach() : null,
+        });
+      }
+      /* The paperclip is off while a turn runs and while a file is already
+         attached (BuilderShell.composer); the composer is not rebuilt for
+         either, so its state is set here. */
+      var clip = pane.querySelector('[data-ag-attach="' + builderTab + '"]');
+      if (clip) {
+        clip.disabled = createComposerState() !== 'idle' || !!convFile;
+        clip.title = convFile ? 'One file at a time' : 'Attach a file to the conversation';
+      }
+      var box = pane.querySelector('[data-ag-comp="' + builderTab + '"]');
+      if (box) box.placeholder = builderTab === 'create' ? createPlaceholder() : 'Ask ' + a.name + '…';
+    }
     scrollConvToEnd();
+  }
+
+  /* The two tabs as one table, so the handlers below are written once. They
+     used to branch on `kind === 'create'` in four places, and the Stop
+     branch that fell through to the one-shot aborter is how Stop on the
+     Preview ended up doing nothing at all. */
+  function paneFor(kind) {
+    if (kind === 'create') {
+      return {
+        busy: function () { return convBusy; },
+        send: sendBuilderTurn,
+        stop: stopBuilderTurn,
+        setDraft: function (v) { convDraft = v; },
+      };
+    }
+    return {
+      busy: function () { return pv.busy; },
+      /* A render-only caller: a failed open is already on screen (the
+         error, the message handed back), so the rejection is ignored on
+         purpose rather than left unhandled. */
+      send: function (text) { preview.send(text).catch(function () { /* pane state already says what happened */ }); },
+      stop: function () { preview.cancel(); },
+      setDraft: function (v) { preview.setDraft(v); },
+    };
+  }
+
+  /* Send what is in the composer. Enter (or Send) while a turn is in flight
+     does nothing — the text stays, and the Stop button in the same corner is
+     the answer to "what now". Nothing is queued: a message queued behind a
+     turn the owner may be about to restart fires into a persona they have
+     already moved past. The box is cleared here because it is no longer
+     rebuilt on send. */
+  function submitComposer(kind) {
+    var p = paneFor(kind);
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    var text = box ? box.value.trim() : '';
+    if (p.busy()) return;
+    // On Create, a file with nothing typed is a complete request.
+    if (!text && !(kind === 'create' && convFile)) return;
+    /* Cleared only once the pane has TAKEN the message: an oversized one
+       that cannot become an attachment is refused with a toast, and must
+       still be in the box to shorten. */
+    p.setDraft('');
+    if (p.send(text) === false) { p.setDraft(text); return; }
+    if (box) { box.value = ''; box.style.height = 'auto'; }
+  }
+
+  /* A click on Send or Stop focuses that button, which the busy toggle then
+     hides (`data-busy`), so the focus fell to the page body and the author
+     could no longer type the next message while the agent worked (#2823).
+     Enter never moved it. Called only from those two clicks: a message
+     handed back (`handBack`) deliberately takes no focus. */
+  function focusComposer(kind) {
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    if (box && !box.disabled) box.focus();
+  }
+
+  /* A message that never reached its turn comes back into the composer —
+     as it was into an empty one, or ahead of whatever the owner has typed
+     since, so neither is lost. No focus: the owner may be in the
+     configuration by now. */
+  function handBack(kind, text) {
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    var typed = box ? box.value : '';
+    var v = typed.trim() ? text + '\n\n' + typed : text;
+    paneFor(kind).setDraft(v);
+    if (box) {
+      box.value = v;
+      box.style.height = 'auto';
+      box.style.height = Math.min(box.scrollHeight, 140) + 'px';
+    }
+  }
+
+  /* Stop the Create turn. On the engine transport the turn is the session's:
+     `cancel` asks the engine to stop and the pane clears on its end-of-turn
+     frames (or, before the socket is open, fails the open and the message
+     comes back). On the one-shot transport the shell rejects the in-flight
+     promise with kind `stopped`; the catch hands the message back like any
+     other failure. */
+  function stopBuilderTurn() {
+    if (engineTransport) {
+      // A turn the owner ended is accounted for, whether or not the engine
+      // gets a last word in — the "ended without an answer" notice is for a
+      // turn that stopped on its own.
+      turnAnswered = true;
+      builderEngine.cancel();
+      return;
+    }
+    BuilderShell.abortTurn();
+  }
+
+  /* Restart the preview: a fresh session with the configuration as it is
+     now. Works mid-turn — the service stops the turn before it closes the
+     socket — and archives the old session so it stops holding a slot in the
+     per-user concurrency cap (its transcript is kept). No confirmation: a
+     preview conversation is disposable, and a dialog in the edit→test loop is
+     exactly the friction this pane exists to remove. */
+  function restartPreview() {
+    preview.restart();
+    pv = preview.state;
+    previewConfigKey = null; pendingConfigKey = null;
+    /* The composer survives the restart (it is not rebuilt), and so does
+       what is in it — including a message a mid-open restart just handed
+       back. The fresh state has to know, or the next full render empties it. */
+    var box = builderView.querySelector('[data-ag-comp="preview"]');
+    if (box) preview.setDraft(box.value);
+    renderConvPane();
   }
 
   function renderCfgPane() {
@@ -2692,28 +3529,28 @@
     var applied = Object.keys(touched).length > 0;
     touch();
     renderCfgPane();
-    syncPreview();
+    mirrorTitle(); mirrorGreeting();
     // Whether anything of the model's actually reached the draft — a patch
     // whose every field the owner was holding changes nothing, and must not
     // be reported as though it had.
     return applied;
   }
 
-  /* One builder turn. The reply is inserted as TEXT (see .ag-msg-text) — the
-     model's output is untrusted and this page has no HTML sanitizer. */
+  /* One builder turn. The reply is model output, so it reaches the page only
+     through the one markdown sanitizer (BuilderShell.message). */
   function sendBuilderTurn(text) {
     /* The file leaves the composer with the turn that carries it, and comes
        back to it if that turn fails (see `handBack`). */
-    if (convBusy || !current()) return;
+    if (convBusy || !current()) return false;
     /* Typed (or pasted before a file was attached) past the message limit:
        the same conversion a long paste gets, rather than a refusal on the
        fallback path and an unbounded wall of text on the engine one. */
     if (text.length > BuilderShell.MAX_MSG_CHARS) {
-      if (!longTextToFile(text)) return;
+      if (!longTextToFile(text)) return false;
       text = ''; convDraft = '';
     }
     var file = convFile;
-    if (!text && !file) return;
+    if (!text && !file) return false;
     convFile = null;
     turnSeq++;
     turnFile = file ? file.name : null;
@@ -2727,8 +3564,9 @@
        cleared at send, a turn that then FAILED took the only way back with
        it. The card is hidden while a turn runs, so keeping it costs nothing
        on screen. */
-    if (engineTransport) return sendEngineTurn(text, file);
-    return sendOneShotTurn(text, file);
+    if (engineTransport) sendEngineTurn(text, file);
+    else sendOneShotTurn(text, file);
+    return true;
   }
 
   /* What the transcript shows for a message that carried a file: the owner's
@@ -2968,6 +3806,9 @@
     var directive = (startersApply() && !file) ? OPENING_DIRECTIVE : '';
     var shown = visibleText(text, file);
     lastEngineSend = { text: text, file: file, shown: shown };
+    /* TODO: this pane pushes and pops its own optimistic row on `conv`, so
+       the service's pending row in `be.msgs` doubles it — harmless, since
+       `be.msgs` is never rendered. */
     conv.push({ role: 'user', text: shown });
     convBusy = true; convErr = null; convDraft = ''; turnAnswered = false; turnProposed = false;
     turnSent = deepCopy(agentPayload(a));
@@ -2986,8 +3827,10 @@
         return sendOneShotTurn(text, file);
       }
       /* Hand the message back, as the one-shot path does on a failure —
-         and the file with it, which existed nowhere else. */
-      convErr = err.message; convDraft = text;
+         and the file with it, which existed nowhere else. Stop before the
+         session opened is the owner's own doing, not an error. */
+      convErr = err.kind === 'stopped' ? null : err.message;
+      if (text) handBack('create', text);
       if (file) convFile = file;
       renderConvPane();
     });
@@ -3034,7 +3877,9 @@
       mergePatch(a, body.patch || {}, sent);
       noteIfFileTurnChangedNothing();
     }).catch(function (err) {
-      console.error('agents: builder turn failed', err);
+      /* A Stop is the author's own doing (kind `stopped`), not a failure:
+         nothing for the console. The message still comes back below. */
+      if (err.kind !== 'stopped') console.error('agents: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = err.message;
       /* The author's own doing, not a failure to report back at them — the
@@ -3045,7 +3890,7 @@
          unless there is no model to read it, where parking it would offer
          what cannot succeed. */
       if (text || file) {
-        convDraft = text;
+        if (text) handBack('create', text);
         if (conv.length && conv[conv.length - 1].role === 'user') conv.pop();
       }
       if (file && !llmUnavailable) convFile = file;
@@ -3068,12 +3913,29 @@
 
 
 
-  /* Light-touch header sync while typing (no re-render → keeps focus). */
-  function syncPreview() {
+  /* Light-touch sync while typing in the configuration — the caret there is
+     never touched. Three concerns, three functions, rather than one grab-bag
+     that grows. */
+  /* The header title and the Identity summary; and the preview's own name
+     (its empty state, its placeholder, whether it is locked at all). */
+  function mirrorTitle() {
     var a = current(); if (!a) return;
     var el;
     if ((el = document.getElementById('ag-build-title'))) el.textContent = a.name || 'New agent';
     if ((el = document.querySelector('[data-sec="identity"] .ag-sec-sum'))) el.textContent = (a.name || 'Unnamed') + ' · ' + a.tone;
+    if (builderTab === 'preview' && a.name !== mirrored.name) renderConvPane();
+  }
+  /* The greeting at the head of an unopened preview follows the field as it
+     is typed (once a session exists it shows the greeting that session
+     opened with, and this changes nothing). */
+  function mirrorGreeting() {
+    var a = current(); if (!a) return;
+    if (builderTab === 'preview' && previewGreeting(a) !== mirrored.greeting) renderConvPane();
+  }
+  /* The stale banner, in the note line's fixed slot — only when it flips. */
+  function mirrorStale() {
+    var a = current(); if (!a) return;
+    if (builderTab === 'preview' && previewStale(a) !== mirrored.stale) renderConvPane();
   }
 
   /* Mint a blank agent and open its builder. The server owns the id, so
@@ -3186,13 +4048,22 @@
   document.addEventListener('click', function (e) {
     // "Chat" sits INSIDE the card, whose own handler opens the builder — so
     // without this the click both navigated and swapped the view underneath it.
-    // Let the anchor do what an anchor does.
-    if (e.target.closest('.ag-chat')) return;
+    // Let the anchor do what an anchor does. Only the ANCHOR: a draft card
+    // carries a Preview BUTTON in the same slot, which has nothing to navigate
+    // to and needs the delegated handler below to run.
+    var _alt = e.target.closest('.ag-chat');
+    if (_alt && _alt.tagName === 'A') return;
+    // The card's row menu (and the menu it opens) is the shared component's
+    // own; a click there must not also open the builder underneath it.
+    if (e.target.closest('.chat-rowmenu-btn, .chat-rowmenu')) return;
+    // The card's "N schedules need you" is a plain link to another page; it
+    // must not also open the builder underneath it.
+    if (e.target.closest('.ag-card-attn')) return;
     // Backdrop click closes the picker — but only when the click is ON the
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
@@ -3235,29 +4106,19 @@
         // Carry the half-typed line across the switch — losing it is the
         // cheapest possible way to make a tab feel destructive.
         var live = builderView.querySelector('[data-ag-comp]');
-        if (live) { if (builderTab === 'create') convDraft = live.value; else pv.draft = live.value; }
+        if (live) paneFor(builderTab).setDraft(live.value);
         builderTab = tab;
         renderBuilder();
       }
       return;
     }
     if (t.hasAttribute('data-ag-stop')) {
-      /* On the engine transport the turn is the session's: `cancel` asks
-         the engine to stop and the pane clears on its end-of-turn frames.
-         On the one-shot transport the shell rejects the in-flight promise
-         with kind `stopped`; the catch hands the message back like any
-         other failure. */
-      if (t.getAttribute('data-ag-stop') === 'create' && engineTransport && convBusy) {
-        // A turn the owner ended is accounted for, whether or not the engine
-        // gets a last word in — the "ended without an answer" notice below is
-        // for a turn that stopped on its own.
-        turnAnswered = true;
-        builderEngine.cancel();
-        return;
-      }
-      BuilderShell.abortTurn();
+      var stopKind = t.getAttribute('data-ag-stop');
+      if (paneFor(stopKind).busy()) paneFor(stopKind).stop();
+      focusComposer(stopKind);
       return;
     }
+    if (t.hasAttribute('data-ag-restart')) { restartPreview(); return; }
     if (t.hasAttribute('data-ag-attach')) {
       var ci = document.getElementById('ag-chat-file-input');
       if (ci) { ci.setAttribute('accept', CHAT_FILE_ACCEPT); ci.value = ''; ci.click(); }
@@ -3281,12 +4142,8 @@
       return;
     }
     if (t.hasAttribute('data-ag-send')) {
-      var kind = t.getAttribute('data-ag-send');
-      var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
-      var text = box ? box.value.trim() : '';
-      if (kind === 'create') { sendBuilderTurn(text); return; }
-      if (!text) return;
-      preview.send(text);
+      submitComposer(t.getAttribute('data-ag-send'));
+      focusComposer(t.getAttribute('data-ag-send'));
       return;
     }
     if (t.hasAttribute('data-ag-new')) {
@@ -3310,36 +4167,7 @@
       closeTemplatePicker();
     } else if (t.hasAttribute('data-ag-del')) {
       e.stopPropagation();
-      var id = t.getAttribute('data-ag-del');
-      var removed = agents.filter(function (x) { return x.id === id; })[0];
-      // From the builder the caller is deleting the agent they are looking at,
-      // one button away from "Mark ready" — ask first. The list card keeps its
-      // unconfirmed click: there the row is just a summary and the button is
-      // not adjacent to a primary action.
-      if (t.classList.contains('ag-del-btn') &&
-          !window.confirm('Delete "' + ((removed && removed.name) || 'Untitled') + '"? This cannot be undone.')) return;
-      // Optimistic removal: the row disappears at once, and a failed DELETE
-      // restores it rather than leaving the list lying about what exists.
-      agents = agents.filter(function (x) { return x.id !== id; });
-      if (currentId === id) {
-        // Deleting the agent whose builder is open IS leaving it, so go out
-        // through the same door. Clearing `currentId` by hand left the
-        // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
-        // that no longer exists. No unsaved-changes question here — the
-        // agent is going away, and the caller already confirmed.
-        closeBuilder({ replaceUrl: true });
-      } else {
-        renderList();
-      }
-      fetch('/api/v1/agents/' + encodeURIComponent(id), {
-        method: 'DELETE', credentials: 'same-origin'
-      }).then(function (r) {
-        if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
-      }).catch(function (err) {
-        console.error('agents: delete failed', err);
-        if (removed) { agents.push(removed); renderList(); }
-        if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not delete the agent: ' + err.message });
-      });
+      deleteAgent(t.getAttribute('data-ag-del'), { confirm: true });
     } else if (t.hasAttribute('data-ag-open')) {
       openBuilder(t.getAttribute('data-ag-open'));
     } else if (t.hasAttribute('data-ag-back')) {
@@ -3394,6 +4222,15 @@
       deleteSchedule(a, t.getAttribute('data-ag-sch-del'));
     } else if (t.hasAttribute('data-ag-sch-create') && a) {
       createSchedule(a, t);
+    } else if (t.hasAttribute('data-ag-sch-edit') && a) {
+      if (startScheduleEdit(t.getAttribute('data-ag-sch-edit'))) { renderBuilder(); focusScheduleForm(); }
+    } else if (t.hasAttribute('data-ag-sch-run') && a) {
+      runScheduleNow(a, t.getAttribute('data-ag-sch-run'), t);
+    } else if (t.hasAttribute('data-ag-sch-save') && a) {
+      saveScheduleEdit(a, t);
+    } else if (t.hasAttribute('data-ag-sch-cancel')) {
+      schedForm = blankSchedForm();
+      renderBuilder();
     }
   });
 
@@ -3416,6 +4253,19 @@
     });
   }
 
+  /* A PATCH answers with the schedule itself, not how its runs went: the
+     outcome fields (`last_run`, the counts) come from the list read. Replacing
+     the row with the bare answer made a schedule that had run show "Hasn't run
+     yet" until the next reload. An edit does not change the runs, so they are
+     carried over from the row being replaced. */
+  function withOutcome(updated, prev) {
+    var out = Object.assign({}, updated);
+    ['last_run', 'attention_count', 'run_count'].forEach(function (k) {
+      if (!(k in updated) && prev && k in prev) out[k] = prev[k];
+    });
+    return out;
+  }
+
   function toggleSchedule(a, id, btn) {
     var row = (schedules || []).find(function (s) { return s.id === id; });
     if (!row) return;
@@ -3430,7 +4280,7 @@
       // in flight — `loadSchedules` resets `schedules` to null, and mapping
       // over that throws into the catch arm below as "Could not update".
       if (!Array.isArray(schedules)) return;
-      schedules = schedules.map(function (s) { return s.id === id ? updated : s; });
+      schedules = schedules.map(function (s) { return s.id === id ? withOutcome(updated, s) : s; });
     }).catch(function (err) {
       console.error('agents: schedule toggle failed', err);
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not update the schedule: ' + err.message });
@@ -3461,6 +4311,143 @@
         console.error('agents: schedule delete failed', err);
         if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not delete the schedule: ' + err.message });
       });
+  }
+
+  /* Edit = the add form, filled with the schedule as it is. One form, not two:
+     the fields, their hints and SCHED_ERR's messages are the same whichever
+     you are doing, and a second editor would be a second set of rules. */
+  function startScheduleEdit(id) {
+    var row = (schedules || []).find(function (s) { return s.id === id; });
+    if (!row) return false;
+    var original = { name: row.name, schedule: row.schedule, prompt: row.prompt || '', enabled: !!row.enabled };
+    schedForm = {
+      name: original.name, schedule: original.schedule, prompt: original.prompt, enabled: original.enabled,
+      skill: '', busy: false, editing: id, original: original, cad: null
+    };
+    return true;
+  }
+
+  /* Bring the schedule form into view and put the caret in its first field.
+     Re-applied twice more shortly after: the builder re-renders as its other
+     loads land (plugins, skills, the restored conversation), and each render
+     replaces the form, taking the caret with it. It only re-applies while
+     nothing else has focus, so it never pulls the caret away from a field
+     the owner has since clicked into. */
+  function focusScheduleForm(field) {
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    field = field === 'prompt' ? 'prompt' : 'name';
+    function go(scroll) {
+      var form = document.querySelector('.ag-sch-form');
+      if (!form) return;
+      var first = form.querySelector('[data-ag-sch-field="' + field + '"]');
+      if (scroll) (field === 'prompt' && first ? first : form).scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+      if (first) first.focus({ preventScroll: true });
+    }
+    requestAnimationFrame(function () { go(true); });
+    [400, 1200].forEach(function (ms) {
+      setTimeout(function () {
+        var ae = document.activeElement;
+        if (!ae || ae === document.body) go(true);
+      }, ms);
+    });
+  }
+
+  /* Run now (scheduled-agents UX plan, Task 8): the schedule once, outside
+     its cadence, which the server leaves untouched. The button says Running…
+     until the run lands, then the result arrives as a toast and the rows
+     refresh; the whole history is on the Schedules tab. */
+  function runScheduleNow(a, id, btn) {
+    var row = (schedules || []).find(function (s) { return s.id === id; });
+    var name = row ? row.name : 'the schedule';
+    btn.disabled = true;
+    btn.textContent = 'Running…';
+    function done(label) {
+      btn.disabled = false;
+      btn.textContent = label || 'Run now';
+    }
+    fetch(schedUrl(a, id) + '/runs', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; });
+    }).then(function (res) {
+      if (res.status === 409) { done(); if (window.appToast) window.appToast({ kind: 'info', msg: name + ' is already running.' }); return; }
+      if (res.status === 501) {
+        done();
+        if (window.appToast) window.appToast({ kind: 'info', msg: 'Run now needs run history, which this deployment doesn’t keep. Ask an admin.' });
+        return;
+      }
+      if (res.status !== 202 || !res.body.run_id) {
+        done();
+        if (window.appToast) window.appToast({ kind: 'error', msg: 'Couldn’t start ' + name + ' — try again.' });
+        return;
+      }
+      var tries = 0;
+      (function tick() {
+        tries += 1;
+        fetch('/api/v1/agents/' + encodeURIComponent(a.slug) + '/runs/' + encodeURIComponent(res.body.run_id), { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (run) {
+            var terminal = run && ['succeeded', 'failed', 'needs_attention', 'needs_input', 'cancelled', 'expired'].indexOf(run.status) >= 0;
+            if (!terminal) { if (tries < 200) setTimeout(tick, 3000); else done(); return; }
+            done();
+            var ok = run.status === 'succeeded';
+            if (window.appToast) {
+              window.appToast({
+                kind: ok ? 'success' : 'error',
+                msg: ok ? name + ' succeeded.' : name + ' ' + String(run.status).replace(/_/g, ' ') + (run.error_message ? ': ' + run.error_message : '.')
+              });
+            }
+            loadSchedules(a).then(refreshSchedulesRows);
+            // A success clears earlier failures server-side; the rail badge follows.
+            if (window.runStatus) window.runStatus.refreshAttentionCount();
+          })
+          .catch(function () { if (tries < 200) setTimeout(tick, 3000); else done(); });
+      })();
+    }).catch(function () {
+      done();
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Couldn’t start ' + name + ' — try again.' });
+    });
+  }
+
+  /* Save sends only what changed — the server re-anchors a schedule whose
+     cadence changed (so an edit never fires a catch-up run), and re-sending
+     an unchanged cadence would needlessly delay its next run. */
+  function saveScheduleEdit(a, btn) {
+    var id = schedForm.editing, o = schedForm.original || {};
+    var next = {
+      name: (schedForm.name || '').trim(),
+      schedule: (schedForm.schedule || '').trim(),
+      prompt: (schedForm.prompt || '').trim(),
+      enabled: !!schedForm.enabled
+    };
+    if (!next.name || !next.schedule || !next.prompt) {
+      setSchedErr('Name, cadence and prompt are all required.');
+      return;
+    }
+    var body = {};
+    Object.keys(next).forEach(function (k) { if (next[k] !== o[k]) body[k] = next[k]; });
+    if (!Object.keys(body).length) { schedForm = blankSchedForm(); renderBuilder(); return; }
+    schedForm.busy = true;
+    btn.disabled = true;
+    setSchedErr('');
+    var gen = schedGen;
+    schedFetch(schedUrl(a, id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body)
+    }).then(function (updated) {
+      if (gen !== schedGen) return;
+      schedules = schedules.map(function (s) { return s.id === id ? withOutcome(updated, s) : s; });
+      schedForm = blankSchedForm();
+      renderBuilder();
+      if (window.appToast) window.appToast({ kind: 'success', msg: 'Schedule saved.' });
+    }).catch(function (err) {
+      if (gen !== schedGen) return;
+      schedForm.busy = false;
+      btn.disabled = false;
+      setSchedErr(err.message);
+    });
   }
 
   function createSchedule(a, btn) {
@@ -3526,6 +4513,8 @@
       if (ta) ta.value = schedForm.prompt;
     } else if (el.hasAttribute('data-ag-sch-enabled')) {
       if (schedForm) schedForm.enabled = !!el.checked;
+    } else if (el.hasAttribute('data-ag-cad')) {
+      onCadenceControl(el, true);
     }
   });
 
@@ -3563,12 +4552,13 @@
     // loses the caret; values survive re-renders triggered elsewhere.
     var sf = e.target.getAttribute && e.target.getAttribute('data-ag-sch-field');
     if (sf) { if (schedForm) schedForm[sf] = e.target.value; return; }
+    if (e.target.getAttribute && e.target.getAttribute('data-ag-cad')) { onCadenceControl(e.target, false); return; }
     // Composer text is state, not just DOM: the config panel re-renders the
     // whole conversation pane whenever a turn lands, and a draft that only
     // lived in the textarea would vanish under the owner mid-sentence.
     var comp = e.target.getAttribute && e.target.getAttribute('data-ag-comp');
     if (comp) {
-      if (comp === 'create') convDraft = e.target.value; else pv.draft = e.target.value;
+      paneFor(comp).setDraft(e.target.value);
       e.target.style.height = 'auto';
       e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px';
       return;
@@ -3578,7 +4568,9 @@
     var a = current(); if (!a) return;
     a[f] = e.target.value;
     a.updated = new Date().toISOString();
-    touch(); syncPreview();
+    touch();
+    if (f === 'name') mirrorTitle();
+    if (f === 'greeting') mirrorGreeting();
   });
 
   /* The in-page "← All agents" is not the only way out — a nav click, a
@@ -3701,6 +4693,7 @@
         var asNotes = fits ? pasted : box.value.slice(0, start) + pasted + box.value.slice(end);
         if (longTextToFile(asNotes)) {
           convDraft = fits ? kept : '';
+          box.value = convDraft;
           renderConvPane();
           var again = builderView.querySelector('[data-ag-comp="create"]');
           if (again) again.focus();
@@ -3720,10 +4713,7 @@
     var kind = e.target.getAttribute && e.target.getAttribute('data-ag-comp');
     if (!kind || e.key !== 'Enter' || e.shiftKey) return;
     e.preventDefault();
-    var text = (e.target.value || '').trim();
-    if (kind === 'create') { sendBuilderTurn(text); return; }
-    if (!text) return;
-    preview.send(text);
+    submitComposer(kind);
   });
 
   /* Keyboard access for the div-based cards/section headers. The Chat link is
@@ -3737,7 +4727,7 @@
     // Escape handler in _app_scripts.html does not see it.
     if (e.key === 'Escape' && picker) { e.preventDefault(); closePicker(); return; }
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    if (e.target.closest && e.target.closest('.ag-chat')) return;
+    if (e.target.closest && e.target.closest('.ag-chat, .chat-rowmenu-btn, .chat-rowmenu')) return;
     // Space in the picker's search box is a space, not a section toggle.
     if (e.target.matches && e.target.matches('input,textarea')) return;
     var t = e.target.closest && e.target.closest('[data-ag-open],[data-ag-toggle-sec]');
@@ -3783,17 +4773,43 @@
        template", not which one. `?template=<id>` remains the form that names
        one, for any caller that already has it. */
     var wantPicker = params.get('from_template');
+    /* `?section=<key>` — open the builder with that section already expanded.
+       /agents/schedules's row menu has always SENT `&section=schedules`; nothing
+       read it, so "Edit schedule" landed on Identity and left the reader to
+       scroll to a collapsed accordion five sections down — the exact hunt the
+       parameter was added to remove. Unknown keys are ignored rather than
+       erroring, so a stale link opens the builder plainly. */
+    var wantSection = params.get('section');
+    /* `&schedule=<id>` opens that schedule's edit form; `&new_schedule=1`
+       focuses the add form. Both imply the Schedules section. */
+    var wantSchedule = params.get('schedule');
+    var wantNewSchedule = params.get('new_schedule');
+    /* `&focus=prompt` — the Schedules tab's "Edit the prompt": the caret goes
+       to the Prompt, not the Name. */
+    var wantFocus = params.get('focus');
+    /* `&tool=<name>` — "Allow the tool it needed": the approvals list opens
+       on the tool the run had refused. */
+    var wantTool = params.get('tool');
     if (!openId && !wantNew && !wantTemplate && !wantPicker) return false;
     params.delete('open');
     params.delete('new');
     params.delete('template');
     params.delete('from_template');
+    params.delete('section');
+    params.delete('schedule');
+    params.delete('new_schedule');
+    params.delete('focus');
+    params.delete('tool');
     var qs = params.toString();
     try {
       history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
     } catch (e) { /* history unavailable — non-fatal */ }
     if (openId && agents.some(function (a) { return a.id === openId; })) {
-      openBuilder(openId);
+      var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;
+      if (wantSchedule || wantNewSchedule) {
+        openOpts = { section: 'schedules', schedule: wantSchedule || null, newSchedule: !!wantNewSchedule, focus: wantFocus };
+      }
+      openBuilder(openId, openOpts);
       return true;
     }
     if (wantTemplate) { createAgent(null, wantTemplate); return true; }

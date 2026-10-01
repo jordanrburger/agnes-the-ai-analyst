@@ -63,6 +63,9 @@ def test_artifact_tools_registered():
         "artifact_refresh",
         "artifact_data_settings",
         "artifact_reads",
+        "artifact_links",
+        "artifact_link_add",
+        "artifact_link_remove",
         "artifact_webhook_add",
         "artifact_webhook_test",
         "design_system_list",
@@ -339,6 +342,21 @@ class TestArtifactCommentsTools:
             "selector": {"exact": "the revenue total", "prefix": "as shown in ", "suffix": " above"},
             "version": 2,
         }
+
+    def test_comment_and_reply_send_mentions(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "pct_3"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_comment("pub1", "hi @Bob", mentions=["bob@example.com"]))
+            assert mock_post.call_args[1]["json"] == {"body": "hi @Bob", "mentions": ["bob@example.com"]}
+            _run(mod.artifact_comment_reply("pub1", "pct_3", "ok @Bob", mentions=["bob@example.com"]))
+            assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/comments/pct_3/replies")
+            assert mock_post.call_args[1]["json"] == {"body": "ok @Bob", "mentions": ["bob@example.com"]}
+            _run(mod.artifact_comment_reply("pub1", "pct_3", "no mention"))
+            assert mock_post.call_args[1]["json"] == {"body": "no mention"}
 
     def test_open_thread_defaults_prefix_suffix_empty(self):
         mod = _import_mod()
@@ -680,6 +698,47 @@ class TestArtifactReadsTool:
 
         assert result == data
         assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/reads")
+
+
+class TestArtifactLinkTools:
+    def test_links_calls_the_links_route(self):
+        mod = _import_mod()
+        data = {"related": [], "references": [], "referenced_by": []}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.artifact_links("pub1"))
+
+        assert result == data
+        assert mock_get.call_args[0][0].endswith("/api/artifacts/pub1/links")
+
+    def test_link_add_posts_the_target(self):
+        mod = _import_mod()
+        data = {"id": "pub2", "title": "T", "status": "draft", "created": True}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            result = _run(mod.artifact_link_add("pub1", "pub2"))
+
+        assert result == data
+        assert mock_post.call_args[0][0].endswith("/api/artifacts/pub1/related")
+        assert mock_post.call_args[1]["json"] == {"target": "pub2"}
+
+    def test_link_remove_deletes_the_pair(self):
+        mod = _import_mod()
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_delete = AsyncMock(return_value=_mock_resp({}, status=204))
+            MC.return_value.__aenter__.return_value.delete = mock_delete
+            result = _run(mod.artifact_link_remove("pub1", "pub2"))
+
+        assert result == {"artifact_id": "pub1", "target": "pub2", "removed": True}
+        assert mock_delete.call_args[0][0].endswith("/api/artifacts/pub1/related/pub2")
 
 
 # ── artifact_webhook_add ──────────────────────────────────────────────────────
@@ -1378,6 +1437,17 @@ def test_settings_chat_enabled_and_agent():
 def test_settings_chat_agent_none_clears():
     result, client = _call("artifact_settings", REF, chat_agent="none", responses={"patch": {"id": "P1"}})
     assert client.patch.call_args[1]["json"] == {"chat_agent_id": None}
+
+
+def test_settings_chat_suggested_questions_ride_the_patch():
+    """Issue #2983: the list is passed through as-is (the server validates
+    it); an empty list clears."""
+    _result, client = _call(
+        "artifact_settings", REF, chat_suggested_questions=["Why?", "How?"], responses={"patch": {"id": "P1"}}
+    )
+    assert client.patch.call_args[1]["json"] == {"chat_suggested_questions": ["Why?", "How?"]}
+    _result, client = _call("artifact_settings", REF, chat_suggested_questions=[], responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"chat_suggested_questions": []}
 
 
 def test_share_get_resolves_group_names():

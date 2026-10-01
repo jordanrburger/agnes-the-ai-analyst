@@ -78,6 +78,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `expiry_reminder_agent_id` | `--remind-agent` | agent slug or id, or `none` | An agent that receives the reminder digest; owner or admin only (it runs as the owner). |
 | `chat_enabled` | `--chat` / `--no-chat` | bool, default off | "Ask Agnes" on this artifact: the reader menu's Ask Agnes item and the companion page. Needs the instance switch `artifacts.chat.enabled` (`409 artifact_chat_disabled` otherwise). |
 | `chat_agent` | `--chat-agent` | agent slug or id, or `none` | An agent YOU own whose instructions the companion adopts (`chat_agent_id` in the row); it lends only its instructions, the reader's own access applies. `403 chat_agent_not_owned` for someone else's, `422 invalid_chat_agent` for none of yours. |
+| `chat_suggested_questions` | `--chat-question` (repeatable) / `--no-chat-questions` | list of up to 5 strings, `[]` clears | Questions readers are offered as chips on the Ask Agnes page and in a Discuss conversation until the conversation starts; a click puts the question in the composer for the reader to send. One line each, at most 200 characters, duplicates dropped (`422 invalid_chat_questions`). Write 2-4 short, concrete questions a reader would actually ask about THIS document ("Which region drove the Q3 drop?"), not generic ones. |
 
 ## Comments
 
@@ -89,6 +90,45 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `artifact_comment_reply` | `agnes artifact comment ID --thread T --body TEXT` | `POST /api/artifacts/{id}/comments/{tid}/replies` |
 | `artifact_comment_status` | `agnes artifact comment-status ID T --addressed-in N \| --dismiss [--note] \| --reopen` | `PATCH /api/artifacts/{id}/comments/{tid}` |
 | `artifact_comment_delete` | `agnes artifact comment ID --thread T --delete` | `DELETE /api/artifacts/{id}/comments/{tid}` |
+
+`artifact_comment` and `artifact_comment_reply` also take `mentions`: a
+list of emails (REST: emails or user ids; CLI: `--mention EMAIL`,
+repeatable). Only a person who can read that thread can be mentioned
+(`422 mention_not_allowed` names the person and nothing is written); they
+get an email and a live hint with the link. Threads and replies carry a
+`url`: `…/review#rv-thread-<id>` and `…/review#rv-reply-<id>` (the reply
+link scrolls to and highlights it). A link grants no access.
+
+## Decisions
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_decisions` | `agnes artifact decision list ID` | `GET /api/artifacts/{id}/decisions` | readers |
+| `artifact_decision_add` | `agnes artifact decision add ID TITLE [--statement ...]` | `POST /api/artifacts/{id}/decisions` | Editors |
+| `artifact_decision_update` | `agnes artifact decision update ID DECISION_ID ...` | `PATCH /api/artifacts/{id}/decisions/{did}` | Editors |
+| `artifact_decision_delete` | `agnes artifact decision delete ID DECISION_ID` | `DELETE /api/artifacts/{id}/decisions/{did}` | Editors |
+| `artifact_decision_suggest` | `agnes artifact decision suggest ID [--version N]` | `POST /api/artifacts/{id}/versions/{n}/decision-suggestions` | Editors |
+
+A decision: `title`, `statement`, `rationale`, `outcome` (`accepted`
+default, `rejected`, `deferred`), `decided_by_name` / `decided_by_user_id`,
+`decided_at`, `version_number`, `source_thread_ids`, `supersedes_id`.
+`suggest` (MCP `number=N`) returns drafts and saves nothing; save one with `add` only after
+the user approved it. Decisions can be written on a `final` artifact, not
+in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
+`502 llm_failed`, `429 rate_limited`, `429 quota_exceeded`.
+
+## Links between artifacts
+
+| MCP tool | CLI | REST | Who |
+|---|---|---|---|
+| `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
+| `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
+
+`artifact_list` with `q` also searches the text of the current version;
+each row may carry `search_snippet` and the default sort is `relevance`.
+A link to another artifact inside a document is recorded as a reference
+automatically.
 
 A passage comment is `{"body", "selector": {"exact", "prefix", "suffix"},
 "version"}` over REST; `quote`/`prefix`/`suffix`/`version` in MCP. Limits:

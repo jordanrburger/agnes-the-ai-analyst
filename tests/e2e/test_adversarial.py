@@ -127,7 +127,7 @@ def _run_hook(payload: dict) -> dict:
         timeout=5,
     )
     assert proc.returncode == 0, f"hook crashed: rc={proc.returncode} stderr={proc.stderr!r}"
-    return json.loads(proc.stdout)
+    return json.loads(proc.stdout).get("hookSpecificOutput", {})
 
 
 def test_pre_tool_use_refuses_rm_against_workspace_snapshots() -> None:

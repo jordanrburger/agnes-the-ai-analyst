@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from app.branding import DEFAULT_BRAND_PATH
+from app.branding import DEFAULT_BRAND_PATH, _load_cached, brand_spa_tokens_css
 from app.web import spa
 from app.web.spa import (
     ENTITIES,
@@ -76,11 +76,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
-        # The field the frontend plan discusses but nothing implements: a React page that keeps
-        # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
-        # registered and both legacy gates comparing against it, with the route list saying
-        # otherwise -- so the contract says no, in the one place that can.
-        ({"path": "/x", "spa": True, "legacy": False}, r"unknown field\(s\) \['legacy'\]"),
+        ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
     ],
 )
 def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
@@ -88,6 +84,14 @@ def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, need
     p.write_text(json.dumps({"routes": [entry]}))
     with pytest.raises(ValueError, match=needle):
         spa.load_spa_routes(p)
+
+
+def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a", "spa": True}, {"path": "/b", "spa": True, "legacy": False}]}))
+    by_path = {r.path: r for r in spa.load_spa_routes(p)}
+    assert by_path["/a"].legacy is True
+    assert by_path["/b"].legacy is False
 
 
 def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
@@ -180,6 +184,43 @@ def test_brand_tokens_css_emits_tokens_for_the_bundled_default_brand(monkeypatch
     protect, so the bundled default drives it exactly as an operator brand
     would — never "" just because no operator configured a brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    assert spa.brand_tokens_css() == brand_spa_tokens_css(_load_cached(DEFAULT_BRAND_PATH))
+
+
+@pytest.mark.parametrize(
+    ("instance_theme", "light_file", "dark_file"),
+    [
+        ("paper", "agnes-paper.json", "agnes-paper.json"),
+        ("blue", "agnes-blue.json", "agnes-blue.json"),
+        ("navy", "agnes-navy.json", "agnes-navy.json"),
+        # `auto` in light mode is the bare `:root` cascade — the navy look.
+        ("auto", "agnes-navy.json", "agnes-navy.json"),
+        # A `dark` instance flipped to light renders blue; its dark mode is the
+        # plain dark palette, which is navy's (no variant is stamped).
+        ("dark", "agnes-blue.json", "agnes-navy.json"),
+    ],
+)
+def test_brand_tokens_css_follows_the_instance_theme_without_an_operator_brand(
+    monkeypatch: pytest.MonkeyPatch, instance_theme: str, light_file: str, dark_file: str
+) -> None:
+    """A legacy-theme instance's SPA paints that theme, not paper's palette."""
+    assets = DEFAULT_BRAND_PATH.parent
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: instance_theme)
+    light = json.loads((assets / light_file).read_text())["theme"]
+    dark = json.loads((assets / dark_file).read_text())["theme"]["colorsDark"]
+    css = spa.brand_tokens_css()
+    light_block, dark_block = css.split("\n")
+    assert f"--primary: {light['colors']['primary']};" in light_block
+    assert f"--background: {light['colors']['background']};" in light_block
+    assert f"--primary: {dark['primary']};" in dark_block
+    assert f"--background: {dark['background']};" in dark_block
+
+
+def test_an_operator_brand_wins_over_the_instance_theme(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "navy")
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
 
@@ -381,11 +422,12 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
         "csrf_token": "tok",
-        "instance": {"name": "Acme Analyst"},
+        "instance": {"name": "Acme Analyst", "brand": "Agnes"},
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True},
@@ -494,9 +536,10 @@ def test_shell_emits_brand_tokens_for_the_bundled_default_too(
     """The bundled default brand drives the SPA the same as an operator's would —
     `#agnes-spa`'s override is never gated on a configured brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "spa_theme_tokens_css", lambda theme, selector=None: "#agnes-spa{--bundled:1}")
     body = shell_app.get("/admin/widgets").text
     assert body.startswith("ADMIN|Widgets|")
-    assert "#agnes-spa{--x:1}" in body
+    assert "#agnes-spa{--bundled:1}" in body
 
 
 def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:

@@ -804,6 +804,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # Owner-wide schedule listing — triple-surface with
+    # GET /api/v1/agent-schedules + `agnes agent schedule list`.
+    "agent_schedules",
     # External outcomes (autonomous-coding-agents design §G) — triple-surface
     # with POST /api/v1/agents/{slug}/runs/{run_id}/outcome +
     # `agnes agent run outcome`. The retrospective loop's write.
@@ -911,6 +914,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_read",
     "artifact_query",
     "artifact_reads",
+    "artifact_links",
+    "artifact_link_add",
+    "artifact_link_remove",
     "artifact_webhook_add",
     "artifact_webhook_test",
     "design_system_list",
@@ -933,6 +939,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_pin_head",
     "artifact_comment_reply",
     "artifact_comment_delete",
+    "artifact_decisions",
+    "artifact_decision_add",
+    "artifact_decision_update",
+    "artifact_decision_delete",
+    "artifact_decision_suggest",
     "artifact_webhook_list",
     "artifact_webhook_remove",
     "artifact_tag_list",
@@ -1098,6 +1109,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_runs",
         "agent_run_get",
         "agent_attention",
+        "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
@@ -1256,6 +1268,33 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
             payload["markdown_source"] = markdown_source
     if markdown is not None:
         payload["markdown"] = markdown
+    return payload
+
+
+def _artifact_comment_payload(
+    *,
+    body: str,
+    quote: str | None,
+    version: int | None,
+    title: str | None,
+    prefix: str,
+    suffix: str,
+    mentions: list[str] | None = None,
+) -> dict:
+    """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
+    a passage comment (``selector`` = exact + context); without one the
+    ``prefix``/``suffix`` context has nothing to anchor and is NOT sent.
+    Shared with the approval card (``app/chat/approval_preview.py``), which
+    previews this EFFECTIVE payload rather than the raw arguments."""
+    payload: dict[str, Any] = {"body": body}
+    if quote is not None:
+        payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
+    if version is not None:
+        payload["version"] = version
+    if title is not None:
+        payload["title"] = title
+    if mentions:
+        payload["mentions"] = mentions
     return payload
 
 
@@ -3033,12 +3072,14 @@ def register_foundation_tools(
 
         The detail fields depend on the row's ``kind`` (a plugin's version
         and inner skills/agents, a data package's tables and sync state, a
-        hosted app's state and URL, and so on) — use ``library_list`` first
-        to find the ``kind``/``item_id`` pair.
+        hosted app's state and URL, a connection's tools and sign-in state,
+        and so on) — use ``library_list`` first to find the
+        ``kind``/``item_id`` pair.
 
         Args:
             kind:    The row's ``kind`` from ``library_list`` (e.g.
-                     ``data_package``, ``plugin``, ``skill``, ``recipe``).
+                     ``data_package``, ``plugin``, ``skill``, ``recipe``,
+                     ``mcp_source`` for a connection to an external system).
             item_id: The row's ``id`` from ``library_list``.
 
         Returns ``{"row", "detail", "access"}`` — the same body
@@ -5691,11 +5732,15 @@ def register_foundation_tools(
 
         The owner is looking at a configuration panel next to the
         conversation; this is the one way to change it. ``patch`` holds ONLY
-        the fields you are changing: ``name``, ``role``, ``instructions``
-        (the agent's system prompt), ``tone`` (concise|friendly|formal|
-        playful), ``greeting``, ``knowledge`` (list of knowledge-source ids
-        from the session context), ``plugins`` (list of capability ids),
-        ``surfaces`` (object of web/slack/telegram/cli/mcp to booleans).
+        the fields you are changing: ``name``, ``role`` (a one-line
+        description for the people choosing the agent on cards and pickers —
+        the agent never sees it), ``instructions`` (the agent's system
+        prompt), ``tone`` (one of concise, friendly, formal, playful and is
+        passed to the agent), ``greeting`` (the agent's first line to its
+        users; the agent is told it opened with it), ``knowledge`` (list of
+        knowledge-source ids from the session context), ``plugins`` (list of
+        capability ids), ``surfaces`` (object of web/slack/telegram/cli/mcp
+        to booleans).
         Anything else — ``status``, scope modes, budgets — is the owner's
         decision and is dropped. Ids the owner cannot reach are dropped too.
 
@@ -5969,6 +6014,36 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/runs/{_path_segment(run_id)}/outcome",
                 json=body,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_schedules() -> dict:
+        """What you have scheduled, across every agent you own.
+
+        Each row says when it next runs and how it went LAST time — and keeps
+        those two facts about "last time" apart, because they are different
+        questions: ``last_dispatch_status`` is whether Agnes managed to queue a
+        job, ``last_run`` is whether the agent actually succeeded. A schedule
+        that queues fine every night and fails every night looks healthy on the
+        first and is not.
+
+        ``next_run_at`` is null when the schedule has no next run: it is
+        paused, or ``agent_is_draft`` is true — a draft agent is not run
+        unattended at all, whatever its schedules' own switches say.
+        ``runs_available`` is false on an instance whose app-state backend
+        cannot record run outcomes, in which case every ``last_run`` is null
+        because nothing was recorded, NOT because nothing ran.
+
+        Mirrors ``GET /api/v1/agent-schedules`` and
+        ``agnes agent schedule list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-schedules",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -7069,7 +7144,7 @@ def register_foundation_tools(
         offset: int = 0,
         keyword: str | None = None,
         owner: str | None = None,
-        sort: Literal["updated", "created", "opens", "title"] = "updated",
+        sort: Literal["updated", "created", "opens", "title", "relevance"] | None = None,
         has_live_data: bool | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
@@ -7082,9 +7157,11 @@ def register_foundation_tools(
                     reachable through one of your groups, a Commenter/Editor
                     role or instance-wide visibility), ``"all"`` (both,
                     default), ``"instance"`` (every artifact — admins only).
-            q:      Search title, owner name/email, your own tags and the
-                    current version's summary and keywords
-                    (case-insensitive substring).
+            q:      Search title, owner name/email, your own tags, the
+                    current version's summary and keywords and the text of
+                    the current document. Ranked by relevance; each row then
+                    carries ``search_snippet`` (an HTML-escaped excerpt with
+                    the matches in ``<mark>``).
             tag:    Only artifacts carrying this one of your private tags
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
@@ -7094,8 +7171,9 @@ def register_foundation_tools(
             owner:  Only artifacts owned by exactly this user id
                     (``owner_user_id`` from a row) — unlike ``q``, an exact
                     match, not a substring search of the owner's name/email.
-            sort:   ``"updated"`` (default, newest change first),
-                    ``"created"``, ``"opens"`` (most-read first) or ``"title"``.
+            sort:   ``"updated"`` (default without ``q``, newest change first),
+                    ``"relevance"`` (default with ``q``), ``"created"``,
+                    ``"opens"`` (most-read first) or ``"title"``.
             has_live_data: ``True`` for only artifacts that carry live-data
                     queries (the list page's "Live data" filter), ``False``
                     for only those without. Omit for both.
@@ -7123,7 +7201,7 @@ def register_foundation_tools(
             params["keyword"] = keyword
         if owner:
             params["owner"] = owner
-        if sort != "updated":
+        if sort is not None:
             params["sort"] = sort
         if has_live_data is not None:
             params["has_live_data"] = has_live_data
@@ -7426,6 +7504,7 @@ def register_foundation_tools(
         title: str | None = None,
         prefix: str = "",
         suffix: str = "",
+        mentions: list[str] | None = None,
     ) -> dict:
         """Comment on an artifact — ONE document comment, or a comment on one quoted passage.
 
@@ -7454,19 +7533,23 @@ def register_foundation_tools(
                              (max 200 characters).
             prefix:         A few dozen characters immediately before the quote.
             suffix:         A few dozen characters immediately after the quote.
+            mentions:       Emails (or user ids) of people to notify. Each
+                             must be able to read the new thread, else the
+                             call fails with ``mention_not_allowed`` naming
+                             them; you are never notified of your own.
+                             Write ``@Name`` in the body too.
 
         Returns the created thread — ``{"id", "kind", "version_number",
-        "status": "open", ...}``. Mirrors ``POST /api/artifacts/{id}/comments``
-        and ``agnes artifact comment``.
+        "status": "open", "artifact_title", "url", ...}``. Confirm it to
+        your user by ``artifact_title`` and ``url`` (the review page opened
+        on this thread) — "Your comment is on [<title>](<url>) (version N)"
+        — never by the bare thread id. Mirrors ``POST
+        /api/artifacts/{id}/comments`` and ``agnes artifact comment``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload: dict[str, Any] = {"body": body}
-        if quote is not None:
-            payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
-        if version is not None:
-            payload["version"] = version
-        if title is not None:
-            payload["title"] = title
+        payload = _artifact_comment_payload(
+            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix, mentions=mentions
+        )
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",
@@ -7818,6 +7901,76 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True, title="Get Artifact Links")
+    async def artifact_links(artifact_id: str) -> dict:
+        """List what an artifact is connected to: related artifacts, those it references and those that reference it.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"related": [...], "references": [...], "referenced_by":
+        [...]}``, each item ``{"id", "title", "status", "kind",
+        "source_version", "created_at"}``. A reference is found in the
+        document's own links; a related link is added by an Editor. Artifacts
+        you cannot read are left out entirely. Mirrors
+        ``GET /api/artifacts/{id}/links`` and ``agnes artifact connections``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/links", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Link Related Artifact")
+    async def artifact_link_add(artifact_id: str, target: str) -> dict:
+        """Link another artifact as related — Editor of ``artifact_id``, and you must be able to read ``target``.
+
+        Args:
+            artifact_id: The artifact to add the link on (id, share id or link).
+            target:      The artifact to relate it to (id, share id or link).
+
+        Returns ``{"id", "title", "status", "created"}`` for the target;
+        ``created`` is ``false`` when they were already linked. The link
+        shows on both artifacts. Mirrors ``POST /api/artifacts/{id}/related``
+        and ``agnes artifact link add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/related",
+                json={"target": target},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Unlink Related Artifact")
+    async def artifact_link_remove(artifact_id: str, target: str) -> dict:
+        """Remove a related link between two artifacts — Editor of ``artifact_id``.
+
+        Args:
+            artifact_id: The artifact to remove the link from (id, share id or link).
+            target:      The linked artifact (id, share id or link).
+
+        Returns ``{"artifact_id", "target", "removed": true}``. A reference
+        found in a document cannot be removed here; edit the document.
+        Mirrors ``DELETE /api/artifacts/{id}/related/{target}`` and
+        ``agnes artifact link remove``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        target_id = await _artifact_id(target)
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/related/{_path_segment(target_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return {"artifact_id": artifact_id, "target": target_id, "removed": True}
 
     @tool(read_only=False)
     async def artifact_webhook_add(
@@ -8290,6 +8443,7 @@ def register_foundation_tools(
         expiry_reminder_agent_id: str | None = None,
         chat_enabled: bool | None = None,
         chat_agent: str | None = None,
+        chat_suggested_questions: list[str] | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
@@ -8358,6 +8512,18 @@ def register_foundation_tools(
                                    access applies. ``403 chat_agent_not_owned``
                                    for someone else's agent, ``422
                                    invalid_chat_agent`` for none of yours.
+            chat_suggested_questions: Up to 5 short, concrete questions a
+                                   reader would ask about this artifact,
+                                   offered as chips on the Ask Agnes page
+                                   and in a Discuss conversation — a click
+                                   puts the question in the composer for the
+                                   reader to send (one line each, at most
+                                   200 characters). ``[]`` clears them.
+                                   While the instance switch
+                                   ``artifacts.chat.enabled`` is off readers
+                                   are offered none, setting a non-empty
+                                   list is ``409 artifact_chat_disabled``,
+                                   and clearing is still allowed.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
@@ -8411,6 +8577,9 @@ def register_foundation_tools(
         if chat_agent is not None:
             # Same "none" sentinel: an explicit JSON null clears the pin.
             fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
+        if chat_suggested_questions is not None:
+            # A list, possibly empty (which clears); the server validates it.
+            fields["chat_suggested_questions"] = list(chat_suggested_questions)
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
@@ -8616,7 +8785,9 @@ def register_foundation_tools(
         return await _artifact_call("put", f"/api/artifacts/{_path_segment(artifact_id)}/head", json=body)
 
     @tool(read_only=False, title="Add Artifact Comment Reply")
-    async def artifact_comment_reply(artifact_id: str, thread_id: str, body: str) -> dict:
+    async def artifact_comment_reply(
+        artifact_id: str, thread_id: str, body: str, mentions: list[str] | None = None
+    ) -> dict:
         """Reply to an existing comment thread (passage or document).
 
         Read the thread first (``artifact_comments``). Refused once the
@@ -8626,16 +8797,20 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
+            mentions:       Emails (or user ids) of people to notify; each
+                             must be able to read this thread, else the call
+                             fails with ``mention_not_allowed`` naming them.
 
-        Returns the created reply. Mirrors
-        ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
+        Returns the created reply, with ``artifact_title`` and ``url`` (the
+        review page opened on the reply) to confirm it by title and link.
+        Mirrors ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
             "post",
             f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}/replies",
-            json={"body": body},
+            json={"body": body, **({"mentions": mentions} if mentions else {})},
         )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Comment Status")
@@ -8692,6 +8867,173 @@ def register_foundation_tools(
         return await _artifact_call(
             "delete", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
         )
+
+    @tool(read_only=True, title="List Artifact Decisions")
+    async def artifact_decisions(artifact_id: str) -> dict:
+        """List the decisions recorded on an artifact — the paper trail of what was decided.
+
+        Read it before proposing a change: a decision says what was accepted,
+        rejected or deferred, who decided, when and why. Every reader of the
+        artifact may list them.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "title", "statement", "rationale",
+        "outcome", "decided_by_name", "decided_at", "version_number",
+        "superseded", "superseded_by_id", "supersedes_id", "source_threads":
+        [{"available", "id", "label", "url"}], ...}], "may_manage"}``. A source
+        comment you may not see is ``{"available": false}``. Mirrors
+        ``GET /api/artifacts/{id}/decisions`` and ``agnes artifact decision list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/decisions")
+
+    @tool(read_only=False, title="Add Artifact Decision")
+    async def artifact_decision_add(
+        artifact_id: str,
+        title: str,
+        statement: str = "",
+        rationale: str = "",
+        outcome: Literal["accepted", "rejected", "deferred"] = "accepted",
+        decided_by_name: str | None = None,
+        decided_by_user_id: str | None = None,
+        decided_at: str | None = None,
+        version_number: int | None = None,
+        source_thread_ids: list[str] | None = None,
+        supersedes_id: str | None = None,
+    ) -> dict:
+        """Record a decision on an artifact — Editors only, also while it is final.
+
+        Args:
+            artifact_id:        The artifact's id, share id, or reader link.
+            title:              One line: what was decided.
+            statement:          Markdown: the decision itself.
+            rationale:          Markdown: why.
+            outcome:            ``"accepted"`` | ``"rejected"`` | ``"deferred"``.
+            decided_by_name:    Who decided, as text (e.g. ``"CEO"``).
+            decided_by_user_id: The deciding account, when there is one.
+            decided_at:         ISO 8601 date or timestamp; now when omitted.
+            version_number:     The version it belongs to.
+            source_thread_ids:  Comment threads it came from (``artifact_comments``).
+            supersedes_id:      The accepted decision this one replaces.
+
+        Returns the created decision. Mirrors ``POST /api/artifacts/{id}/decisions``
+        and ``agnes artifact decision add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {"title": title, "statement": statement, "rationale": rationale, "outcome": outcome}
+        optional = {
+            "decided_by_name": decided_by_name,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": source_thread_ids,
+            "supersedes_id": supersedes_id,
+        }
+        payload.update({k: v for k, v in optional.items() if v is not None})
+        return await _artifact_call("post", f"/api/artifacts/{_path_segment(artifact_id)}/decisions", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Update Artifact Decision")
+    async def artifact_decision_update(
+        artifact_id: str,
+        decision_id: str,
+        title: str | None = None,
+        statement: str | None = None,
+        rationale: str | None = None,
+        outcome: Literal["accepted", "rejected", "deferred"] | None = None,
+        decided_by_name: str | None = None,
+        decided_by_user_id: str | None = None,
+        decided_at: str | None = None,
+        version_number: int | None = None,
+        source_thread_ids: list[str] | None = None,
+        supersedes_id: str | None = None,
+    ) -> dict:
+        """Edit a decision, or supersede an older one by setting ``supersedes_id`` — Editors only.
+
+        Only the fields you pass change. Superseding marks the older accepted
+        decision as superseded; it stays on the record.
+
+        Args:
+            artifact_id:  The artifact's id, share id, or reader link.
+            decision_id:  The decision's ``id`` (from ``artifact_decisions``).
+            Other fields: as in ``artifact_decision_add``.
+
+        Returns the updated decision. Mirrors
+        ``PATCH /api/artifacts/{id}/decisions/{decision_id}`` and
+        ``agnes artifact decision update``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        given = {
+            "title": title,
+            "statement": statement,
+            "rationale": rationale,
+            "outcome": outcome,
+            "decided_by_name": decided_by_name,
+            "decided_by_user_id": decided_by_user_id,
+            "decided_at": decided_at,
+            "version_number": version_number,
+            "source_thread_ids": source_thread_ids,
+            "supersedes_id": supersedes_id,
+        }
+        return await _artifact_call(
+            "patch",
+            f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}",
+            json={k: v for k, v in given.items() if v is not None},
+        )
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Decision")
+    async def artifact_decision_delete(artifact_id: str, decision_id: str) -> dict:
+        """Delete a decision — Editors only. A decision it superseded becomes current again.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            decision_id: The decision's ``id``.
+
+        Returns ``{"ok": true}``. Mirrors
+        ``DELETE /api/artifacts/{id}/decisions/{decision_id}`` and
+        ``agnes artifact decision delete``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "delete", f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}"
+        )
+
+    @tool(read_only=False, title="Get Artifact Decision Suggestions")
+    async def artifact_decision_suggest(artifact_id: str, number: int | None = None) -> dict:
+        """Ask the server-side model to draft decisions for a version — Editors only.
+
+        Reads the diff to the previous version, the version note and the
+        comments resolved in it. Returns ``{version, drafts: [{title,
+        statement, rationale, outcome, source_thread_ids}]}`` and saves
+        NOTHING: show the drafts to the user, then record the ones they accept
+        with ``artifact_decision_add``. Errors: ``llm_not_configured``,
+        ``nothing_to_suggest``, ``llm_failed``, ``rate_limited``. Mirrors
+        ``POST /api/artifacts/{id}/versions/{n}/decision-suggestions`` and
+        ``agnes artifact decision suggest``.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            number:      The version; omit for the current head.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            if number is None:
+                head = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                _raise_for_status_with_detail(head)
+                number = head.json().get("head_version")
+                if number is None:
+                    raise ValueError("this artifact has no live version yet — pass `number` explicitly")
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/versions/{_path_segment(number)}/decision-suggestions",
+                json={},
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True, title="List Artifact Webhooks")
     async def artifact_webhook_list(artifact_id: str) -> dict:

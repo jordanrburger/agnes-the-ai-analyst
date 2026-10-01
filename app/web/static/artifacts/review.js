@@ -54,6 +54,9 @@
   var docScrollY = null;
   var docLoadedAt = Date.now();
   var liveSnapshot = null;
+  var mentionStores = {};
+  var targetReplyId = null;
+  var MENTION_DEBOUNCE_MS = 200;
 
   function $(id) { return document.getElementById(id); }
   function show(node, on) { if (node) { node.hidden = !on; } }
@@ -127,6 +130,147 @@
         return data;
       });
     });
+  }
+
+  function threadLink(threadId) {
+    return location.origin + PATH + "/review#rv-thread-" + threadId;
+  }
+
+  function replyLink(replyId) {
+    return location.origin + PATH + "/review#rv-reply-" + replyId;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var field = document.createElement("textarea");
+      field.value = text;
+      document.body.appendChild(field);
+      field.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      document.body.removeChild(field);
+      if (ok) { resolve(); } else { reject(new Error("copy failed")); }
+    });
+  }
+
+  function copyButton(getLink) {
+    var node = el("button", "btn btn-sm", "Copy link");
+    node.type = "button";
+    node.addEventListener("click", function (event) {
+      event.stopPropagation();
+      copyText(getLink()).then(function () {
+        node.textContent = "Link copied";
+      }, function () {
+        node.textContent = "Copy failed";
+      }).then(function () {
+        window.setTimeout(function () { node.textContent = "Copy link"; }, 1500);
+      });
+    });
+    return node;
+  }
+
+  function attachMentions(box, storeKey, threadId) {
+    var store = mentionStores[storeKey] || (mentionStores[storeKey] = {});
+    var popup = null;
+    var options = [];
+    var selected = 0;
+    var timer = null;
+    var token = null;
+
+    function close() {
+      if (popup) { popup.remove(); popup = null; }
+      options = [];
+      token = null;
+    }
+
+    function tokenBeforeCaret() {
+      var upto = box.value.slice(0, box.selectionStart);
+      var match = /(^|\s)@([^\s@]{1,40})$/.exec(upto);
+      if (!match) { return null; }
+      return { query: match[2], start: upto.length - match[2].length - 1 };
+    }
+
+    function choose(person) {
+      var label = String(person.name || person.email || "");
+      Object.keys(store).forEach(function (other) {
+        if (other !== person.user_id && store[other] === label) { label = label + " (" + person.email + ")"; }
+      });
+      var end = box.selectionStart;
+      box.value = box.value.slice(0, token.start) + "@" + label + " " + box.value.slice(end);
+      var caret = token.start + label.length + 2;
+      box.setSelectionRange(caret, caret);
+      store[person.user_id] = label;
+      box.dispatchEvent(new Event("input"));
+      close();
+      box.focus();
+    }
+
+    function paint() {
+      if (!popup) {
+        popup = el("ul", "rv-mentions");
+        box.parentNode.insertBefore(popup, box.nextSibling);
+      }
+      popup.textContent = "";
+      options.forEach(function (person, index) {
+        var row = el("li", "rv-mention" + (index === selected ? " is-selected" : ""));
+        row.appendChild(el("span", "rv-who", person.name || person.email));
+        row.appendChild(el("span", "rv-when", person.email));
+        row.addEventListener("mousedown", function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          choose(person);
+        });
+        popup.appendChild(row);
+      });
+    }
+
+    function search() {
+      var found = tokenBeforeCaret();
+      if (!found) { close(); return; }
+      token = found;
+      var path = "/comments/mentionable?q=" + encodeURIComponent(found.query) +
+        (threadId ? "&thread=" + encodeURIComponent(threadId) : "");
+      call(path).then(function (data) {
+        var current = tokenBeforeCaret();
+        if (!current || current.query !== found.query || current.start !== found.start) { return; }
+        token = current;
+        options = (data && data.data) || [];
+        selected = 0;
+        if (options.length) { paint(); } else { close(); }
+      }, close);
+    }
+
+    box.addEventListener("input", function () {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(search, MENTION_DEBOUNCE_MS);
+    });
+    box.addEventListener("click", function (event) { event.stopPropagation(); });
+    box.addEventListener("blur", function () { window.setTimeout(close, 150); });
+    box.addEventListener("keydown", function (event) {
+      if (!popup || !options.length) { return; }
+      if (event.key === "ArrowDown") { selected = (selected + 1) % options.length; paint(); event.preventDefault(); }
+      else if (event.key === "ArrowUp") { selected = (selected + options.length - 1) % options.length; paint(); event.preventDefault(); }
+      else if (event.key === "Enter" || event.key === "Tab") { choose(options[selected]); event.preventDefault(); }
+      else if (event.key === "Escape") { close(); event.preventDefault(); }
+    });
+
+    return {
+      collect: function () {
+        var remaining = box.value;
+        return Object.keys(store).sort(function (a, b) {
+          return store[b].length - store[a].length;
+        }).filter(function (userId) {
+          var at = remaining.indexOf("@" + store[userId]);
+          if (at === -1) { return false; }
+          remaining = remaining.slice(0, at) + remaining.slice(at + store[userId].length + 1);
+          return true;
+        });
+      },
+      reset: function () { mentionStores[storeKey] = {}; store = mentionStores[storeKey]; }
+    };
   }
 
   /* --------------------------------------------- message schema checks */
@@ -206,9 +350,12 @@
       var replyList = el("ul", "rv-replies");
       replies.forEach(function (reply) {
         var row = document.createElement("li");
+        row.id = "rv-reply-" + reply.id;
+        if (targetReplyId === reply.id) { row.classList.add("is-target"); }
         var head = el("div", "rv-thread-top");
         head.appendChild(el("span", "rv-who", who(reply)));
         head.appendChild(el("span", "rv-when", when(reply.created_at)));
+        head.appendChild(copyButton(function () { return replyLink(reply.id); }));
         row.appendChild(head);
         row.appendChild(el("p", "rv-text", reply.body || ""));
         replyList.appendChild(row);
@@ -219,7 +366,7 @@
     /* The SERVER decides what each caller may actually do (an Editor moves
        any thread, an author withdraws or deletes their own) and says so in
        the error line; these buttons only follow what it told us. */
-    if (canComment || canModerate || thread.mine) { item.appendChild(threadActions(thread)); }
+    item.appendChild(threadActions(thread));
     item.addEventListener("click", function () { activeId = thread.id; renderThreads(); });
     return item;
   }
@@ -254,6 +401,7 @@
 
     var actions = el("div", "rv-actions");
     var base = "/comments/" + encodeURIComponent(thread.id);
+    var replyMentions = canComment ? attachMentions(box, "reply:" + thread.id, thread.id) : null;
 
     function button(label, cls, onClick) {
       var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
@@ -278,11 +426,19 @@
         var text = box.value.trim();
         if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
         run(node, function () {
-          return call(base + "/replies", { method: "POST", body: { body: text.slice(0, MAX_BODY) } })
-            .then(function () { box.value = ""; delete drafts[thread.id]; return loadThreads(); });
+          return call(base + "/replies", {
+            method: "POST",
+            body: { body: text.slice(0, MAX_BODY), mentions: replyMentions.collect() }
+          }).then(function () {
+            box.value = "";
+            delete drafts[thread.id];
+            replyMentions.reset();
+            return loadThreads();
+          });
         });
       });
     }
+    actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
       if (thread.status === "open") {
         if (headVersion) {
@@ -333,6 +489,7 @@
 
   function closeComposer() {
     selection = null;
+    passageMentions.reset();
     $("rv-comment").value = "";
     show($("rv-composer"), false);
   }
@@ -355,7 +512,8 @@
         exact: selection.exact,
         prefix: selection.prefix,
         suffix: selection.suffix,
-        body: text.slice(0, MAX_BODY)
+        body: text.slice(0, MAX_BODY),
+        mentions: passageMentions.collect()
       }
     }).then(function () {
       closeComposer();
@@ -376,8 +534,12 @@
     var button = $("rv-doc-post");
     button.disabled = true;
     setError(errBox, "");
-    call("/comments", { method: "POST", body: { version: headVersion, body: text } }).then(function () {
+    call("/comments", {
+      method: "POST",
+      body: { version: headVersion, body: text, mentions: documentMentions.collect() }
+    }).then(function () {
       box.value = "";
+      documentMentions.reset();
       return loadThreads();
     }).catch(function (err) {
       setError(errBox, err.message);
@@ -513,6 +675,9 @@
 
   /* ----------------------------------------------------------- wiring */
 
+  var passageMentions = attachMentions($("rv-comment"), "passage", null);
+  var documentMentions = attachMentions($("rv-doc-comment"), "document", null);
+
   $("rv-post").addEventListener("click", submitComment);
   $("rv-doc-post").addEventListener("click", submitDocumentComment);
   $("rv-cancel").addEventListener("click", closeComposer);
@@ -524,6 +689,34 @@
 
   /* ------------------------------------------------------------ start */
 
-  loadVersions().then(loadThreads);
+  /* A link straight to one thread: `/review#rv-thread-<id>` (the head's
+     page — the composer posts to the head, so the link must not open an
+     older version) is what a comment's creation result (`url`) and the chat
+     agent's confirmation hand a reader. The threads load after the page, so
+     the browser's own fragment jump finds nothing — focus it here, once,
+     when they are in. */
+  function focusThreadFromHash() {
+    var hash = location.hash || "";
+    var reply = /^#rv-reply-([A-Za-z0-9_-]+)$/.exec(hash);
+    if (reply) {
+      var owner = threads.filter(function (t) {
+        return (t.replies || []).some(function (r) { return String(r.id) === reply[1]; });
+      })[0];
+      if (!owner) { return; }
+      targetReplyId = reply[1];
+      focusThread(owner.id);
+      var row = $("rv-reply-" + reply[1]);
+      if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
+      return;
+    }
+    var match = /^#rv-thread-([A-Za-z0-9_-]+)$/.exec(hash);
+    if (!match) { return; }
+    var wanted = match[1];
+    targetReplyId = null;
+    if (threads.some(function (t) { return String(t.id) === wanted; })) { focusThread(wanted); }
+  }
+
+  window.addEventListener("hashchange", focusThreadFromHash);
+  loadVersions().then(loadThreads).then(focusThreadFromHash);
   window.setInterval(pollLive, LIVE_INTERVAL_MS);
 })();

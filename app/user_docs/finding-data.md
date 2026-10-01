@@ -12,7 +12,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 Open [Library](/library). It has two tabs:
 
 - **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
-- **Capabilities**: what your agents can *do*. That means skills, plugins and agent templates (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
 
@@ -79,6 +79,20 @@ With live (`remote`) tables, the question you ask is what counts:
 
 - Give a time range and the columns you care about ("last 30 days, by country"). Don't ask for "everything".
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
+
+## Files and the knowledge graph
+
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+
+- the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
+- the relationships the file states, such as which client an engagement is for
+- **Quote** on each row: click the row to see the exact sentence from the file behind it
+
+Everything in this section comes from this file alone. When another document you can open gives a different value, the row says **differs elsewhere** and names that document, so you can check which one is right.
+
+If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
+
+The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
 ## When a table is missing
 

@@ -24,7 +24,9 @@ CSS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "
 def _block(selector: str) -> str:
     """The declaration block for an exact selector in chat.css."""
     src = CSS.read_text(encoding="utf-8")
-    m = re.search(re.escape(selector) + r"\s*\{(.*?)\}", src, re.S)
+    # Anchored at a line start: `.msg-body .cloud-chat-table-wrap {` is a
+    # different rule that merely ends in the same selector.
+    m = re.search(r"^" + re.escape(selector) + r"\s*\{(.*?)\}", src, re.S | re.M)
     assert m, f"{selector} not found in chat.css"
     # Strip comments so a word inside prose cannot satisfy an assertion.
     return re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)

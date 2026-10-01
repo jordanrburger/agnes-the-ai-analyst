@@ -18,8 +18,6 @@ Design constraints:
   The bundle's file routes must match it (guarded by web/src/spa-routes.test.ts).
 - The bootstrap JSON is the only server→client channel; ``<`` is escaped so a
   value can never close the ``<script>`` element.
-- Every flipped page keeps its Jinja twin at ``/_legacy<path>`` (registered in
-  app/web/router.py, not here) so the parity gates have a reference rendering.
 - A missing, unreadable or malformed bundle manifest renders a visible
   ``role="alert"`` message, never a 500.
 """
@@ -43,10 +41,22 @@ from starlette.routing import compile_path
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
-from app.branding import brand_spa_tokens_css, get_brand
-from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.instance_config import (
+    get_instance_brand,
+    get_instance_name,
+    get_instance_theme,
+    get_knowledge_digests_ui_enabled,
+    get_studio_enabled,
+)
 from app.web.admin_nav import resolve_section_tabs
-from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
+from app.web.router import (
+    _build_context,
+    _get_or_mint_web_csrf,
+    _issue_reporting_available,
+    _set_web_csrf_cookie,
+    templates,
+)
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +77,11 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
-GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
+GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge_digests": get_knowledge_digests_ui_enabled,
+    "studio": get_studio_enabled,
+    "issue_reports": _issue_reporting_available,
+}
 CHROMES: Final = frozenset({"admin", "app"})
 
 # A dev-server value that is a plain http(s) origin (+ optional path), host
@@ -98,18 +112,11 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
+    legacy: bool = True
 
 
-# Every field an entry may carry. A key outside this set is refused rather than
-# ignored: the fields below are the WHOLE contract this file offers, and a key
-# that looks like one it does not have -- ``stylesheet`` for ``stylesheets``, or
-# a field from the plan that was never built, such as a per-route opt-out of the
-# Jinja twin at ``/_legacy<path>`` -- is silently dropped otherwise. The author
-# gets the default behaviour while reading a file that says they asked for
-# something else, and the first symptom is somewhere downstream: the gates
-# visiting a twin the route no longer keeps, a stylesheet the page never loads.
 _ROUTE_KEYS: Final = frozenset(
-    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs"}
+    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs", "legacy"}
 )
 
 # A `{name}` path parameter: FastAPI's own spelling, so the template a route
@@ -198,6 +205,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
+            legacy=_typed(raw, "legacy", bool, True, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -490,7 +498,7 @@ def build_bootstrap(
             "is_admin": bool(user.get("is_admin", False)),
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name()},
+        "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
@@ -519,13 +527,17 @@ def brand_tokens_css() -> str:
     instance's SPA now matches its own Jinja chrome instead of the design
     system's stock Keboola-blue look.
 
-    `data-theme="blue"`/`"navy"` are unaffected either way: the SPA always
-    paints from the brand file's light/dark palette, so an instance opted
-    into one of those two legacy Jinja themes gets a Jinja chrome in that
-    theme and an SPA body in the brand's own (paper, by default) look — a
-    known mismatch out of scope for this pass; see docs/branding.md.
+    Without an operator brand the bundled brand follows `instance.theme`:
+    `blue` and `navy` each have their own file, generated from the same
+    stylesheet blocks that paint that theme's Jinja chrome
+    (`scripts/brand_from_tokens.py`), so an instance on a legacy theme gets an
+    SPA in that theme too (`branding.bundled_spa_theme`). An operator brand
+    wins over the theme, as it does on the chrome.
     """
-    return brand_spa_tokens_css(get_brand())
+    brand = get_brand()
+    if is_operator_brand(brand):
+        return brand_spa_tokens_css(brand)
+    return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:

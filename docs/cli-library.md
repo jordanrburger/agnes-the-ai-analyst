@@ -78,7 +78,7 @@ agnes library show <kind> <item_id> [--json]
 ```
 
 `kind` is one of `data_package | memory_domain | files | data_app | recipe |
-skill | plugin | agent_template` — the row's own `kind` field from
+skill | plugin | agent_template | mcp_source` — the row's own `kind` field from
 `agnes library list`. `item_id` is the row's `id`; a plugin's id is
 `<marketplace_id>/<plugin_name>` (a literal `/`), every other kind's id has
 none.
@@ -86,6 +86,10 @@ none.
 Prints the row's name, description, owner, sharing and access state, plus
 its kind-specific detail fields (a plugin's version and inner skills/agents,
 a data package's tables and sync state, a hosted app's URL, and so on).
+For a connection (`mcp_source`) it lists every tool by name, marked
+`read-only` or `changes data` (with `not allowed for your groups` when an
+admin has not allowed writes for you), and says where to sign in when the
+connection runs on your own sign-in and you have not signed in yet.
 `--json` prints `{row, detail, access}` verbatim — `access.actions` is what
 tells you whether `library add`/`library remove` would work on this row, and
 why not when they wouldn't.
@@ -126,7 +130,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 | `not_member` | (not a refusal — `remove` on a row not in your stack returns it unchanged) |
 | `admin_only` | Only an admin can add or remove this row. |
 | `required_by_admin` | An admin grant makes this row required; it cannot be dropped by you. |
-| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` — a hosted app has no membership action; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`required_by_admin`, never this one). |
+| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` — a hosted app has no membership action — or on an `mcp_source`, which an admin grants and nobody adds; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`required_by_admin`, never this one). |
 | `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run, a co-drive session) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
 
 ## `agnes library upload <path>`

@@ -841,3 +841,70 @@ def _message_count(repo, session_id: str, on_postgres: bool) -> int:
             ).scalar()
             or 0
         )
+
+
+# ---------------------------------------------------------------------------
+# find_profile_session — the artifact-bound Discuss lookup (#2983):
+# `subject_aliases` + `artifact_bound`. PG stores the binding; the frozen
+# DuckDB backend refuses it and answers None to the lookup.
+# ---------------------------------------------------------------------------
+
+_BOUND = {"kind": "artifact_chat", "artifact_id": "shr_abc", "agent_id": None, "pin_fingerprint": None}
+
+
+def _is_duckdb(repo) -> bool:
+    from app.chat.persistence import ChatRepository
+
+    return isinstance(repo, ChatRepository)
+
+
+def _create_bound(repo, *, subject="shr_abc", user="reader@x.com"):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        profile="artifact-discuss",
+        profile_subject_id=subject,
+        profile_context={**_BOUND, "artifact_id": subject},
+    )
+
+
+def test_a_bound_discuss_binding_is_stored_on_pg_and_refused_on_duckdb(repo):
+    from src.repositories import RequiresPostgresBackend
+
+    if _is_duckdb(repo):
+        with pytest.raises(RequiresPostgresBackend):
+            _create_bound(repo)
+        assert repo.list_sessions("reader@x.com", include_profiled=True) == []
+        return
+    s = _create_bound(repo)
+    assert repo.get_session(s.id).profile_context == _BOUND
+
+
+def test_the_bound_lookup_matches_aliases_and_answers_the_newest(repo):
+    if _is_duckdb(repo):
+        assert (
+            repo.find_profile_session(
+                "reader@x.com", "artifact-discuss", "shr_abc", subject_aliases=["art-1"], artifact_bound=True
+            )
+            is None
+        )
+        return
+    older = _create_bound(repo, subject="shr_abc")
+    newer = _create_bound(repo, subject="art-1")
+    for subject, aliases in (("shr_abc", ["art-1"]), ("art-1", ["shr_abc"])):
+        found = repo.find_profile_session(
+            "reader@x.com", "artifact-discuss", subject, subject_aliases=aliases, artifact_bound=True
+        )
+        assert found is not None and found.id == newer.id
+    alone = repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True)
+    assert alone is not None and alone.id == older.id
+
+
+def test_the_bound_lookup_never_answers_an_unbound_or_foreign_row(repo):
+    # An unbound Discuss conversation (no binding) exists on both backends.
+    repo.create_session(
+        user_email="reader@x.com", surface=Surface.WEB, profile="artifact-discuss", profile_subject_id="shr_abc"
+    )
+    if not _is_duckdb(repo):
+        _create_bound(repo, user="someone.else@x.com")
+    assert repo.find_profile_session("reader@x.com", "artifact-discuss", "shr_abc", artifact_bound=True) is None

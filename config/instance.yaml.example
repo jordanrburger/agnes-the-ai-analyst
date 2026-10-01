@@ -396,7 +396,7 @@ auth:
 #   sampling:
 #     chat.tool_call: 0.1   # keep 1 in 10 chat tool-call rows
 
-# --- Observability: content export policy (LLM observability design, 2026-09-08) ---
+# --- Observability: OTLP trace export and the content export policy (LLM observability design, 2026-09-08) ---
 # Prompt and completion TEXT leaves this instance (on OTLP spans, and through
 # the embedded engine's telemetry relay) only under a recorded decision. Sizes
 # and token counts are always exported; text never is unless `mode` is set AND
@@ -405,6 +405,14 @@ auth:
 # no longer enables content on its own. The effective policy is written to the
 # audit trail once per start (`observability.content_export`).
 # observability:
+#   otlp:
+#     endpoint: ""          # OTLP/HTTP trace collector base URL (/v1/traces is
+#                           # appended); blank = no trace export. Editable in
+#                           # /admin/server-config, read per span and per batch,
+#                           # so no restart. Its auth headers are the vault row
+#                           # `otlp/headers` (`agnes admin telemetry otlp-headers
+#                           # set`), never a key here. Wins over the deprecated
+#                           # OTEL_EXPORTER_OTLP_* env fallback.
 #   content_export:
 #     mode: off             # off | pseudonymized | full
 #                           # pseudonymized = every exported text goes through
@@ -911,14 +919,24 @@ issues:
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
 # --- Jira integration (optional) ---
-# NOT configured here. connectors/jira/service.py reads JIRA_* environment
-# variables directly (os.environ) — there is no instance.yaml wiring for this
-# connector at all. Set in .env: JIRA_DOMAIN, JIRA_EMAIL, JIRA_API_TOKEN,
-# JIRA_WEBHOOK_SECRET, JIRA_REFRESH_FIELDS (custom fields to refresh onto
-# tickets — field_id or field_id:column, comma-separated; discover with
-# `python -m connectors.jira.scripts.verify_sla_access --list-fields`),
-# JIRA_CLOUD_ID (only for a scoped API token / gateway URL). See
-# docs/CONFIGURATION.md's ".env infrastructure variables".
+# Non-secret settings, editable in /admin/server-config and read on every
+# call (no restart). The API token and the webhook secret are NOT set here:
+# they live in the server vault (`agnes admin jira-secret set api_token|
+# webhook_secret`, or the Jira secrets card in /admin/server-config).
+# While a key is empty here (or the vault holds nothing), the legacy JIRA_*
+# environment variable of the same meaning is read as a fallback; that
+# fallback is being retired.
+# jira:
+#   domain: your-org.atlassian.net   # Atlassian site host. Env fallback: JIRA_DOMAIN.
+#   email: integration@example.com   # Account the API token belongs to. Env fallback: JIRA_EMAIL.
+#   cloud_id: ""                     # Only for a scoped API token (api.atlassian.com
+#                                    # gateway). Env fallback: JIRA_CLOUD_ID.
+#   refresh_fields: ""               # Custom fields refreshed onto tickets: field_id or
+#                                    # field_id:column, comma-separated; discover with
+#                                    # `python -m connectors.jira.scripts.verify_sla_access --list-fields`.
+#                                    # Env fallback: JIRA_REFRESH_FIELDS.
+#   org_detail_fields: ""            # JSM organization details: detail_key or
+#                                    # detail_key:column. Env fallback: JIRA_ORG_DETAIL_FIELDS.
 
 # --- Corporate Memory AI (optional) ---
 # Extracts shared knowledge from team members' CLAUDE.local.md files.

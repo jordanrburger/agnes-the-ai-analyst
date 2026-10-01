@@ -48,6 +48,8 @@ def _node(script: str) -> dict:
     harness = (
         "const events = [];\n"
         "const _chatMessages = { innerHTML: '' };\n"
+        # The redraw announces itself so the file chips can come back on it.
+        "const dispatched = [];\nconst document = { dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
         "const _endToolGroup = () => {};\n"
         "const clearThinkingPlaceholder = () => {};\n"
@@ -76,6 +78,11 @@ def _node(script: str) -> dict:
         "const _paintHistoryLoading = () => events.push('paint');\n"
         "const _clearHistoryLoading = () => events.push('clear');\n"
         "const _markConversationStarted = () => events.push('markStarted');\n"
+        # The empty branch offers an artifact discussion's suggested questions
+        # (issue #2983) from the sidebar row; no row here, and the chips are
+        # tests/test_suggested_questions_chips.py's concern.
+        "let _sessionsCache = [];\n"
+        "const _syncArtifactStarterChips = () => 0;\n"
         "let lastAssistantArticle = null;\n"
         "let lastUserText = '';\n"
         "const renderedMessages = [];\n"

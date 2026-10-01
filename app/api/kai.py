@@ -75,7 +75,7 @@ import time
 import uuid
 from base64 import urlsafe_b64encode
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -83,11 +83,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
-from app.auth.access import can_access, require_resource_access
+from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.chat import sandbox_uploads
-from app.chat.artifact_companion import CompanionRefused, is_companion_session
-from app.chat.artifact_companion import validate_session as validate_companion_session
+from app.chat.artifact_chat import is_artifact_bound
+from app.chat.artifact_chat import validate_bound_session as validate_companion_session
+from app.chat.artifact_companion import CompanionRefused
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
@@ -95,23 +96,12 @@ from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 
+if TYPE_CHECKING:
+    from app.chat.marketplace_payload import PluginRoots
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/kai", tags=["kai"])
-
-#: The SAME gate every native chat route carries (`app/api/chat.py`, 13 call
-#: sites): cloud chat is an RBAC resource, denied to everyone by default and
-#: granted to a group on `/admin/access`. `POST /api/kai/sessions` creates an
-#: ordinary `chat_sessions` row and hands back a 12 h session token plus the
-#: `kai_session` credential behind it — which mints `llm` tickets and drives
-#: `/api/broker/anthropic/*` on the instance's LLM budget. So it decides who
-#: may run an agent at all, and an authenticated user an admin deliberately
-#: left out of the chat grant must not reach it merely because this instance
-#: sets `KAI_HOST_JWT_SECRET`. Not a cross-user escalation either way (the
-#: turn runs as the caller and downstream RBAC still applies) — it is the
-#: entry gate itself. The resource is a singleton, so the path template is
-#: the fixed id "chat"; admins short-circuit via god-mode.
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 #: Lifetime of a Kai session token *and* of the credential it carries. The
 #: engine hard-caps ``exp`` at 24 h and rejects anything longer (there is no
@@ -1331,6 +1321,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return {}
+    # Read outside the best-effort block: a session with no surface is a
+    # caller bug, not a degraded overlay — the persona's greeting paragraph
+    # depends on it (`agent_profile.GREETING_SURFACES`).
+    surface = session.surface
     try:
         from app.chat import agent_profile
         from src.repositories import agents_repo
@@ -1341,7 +1335,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
 
         members: dict[str, bytes] = {}
         profile = agent_profile.build_profile(
-            agent, advertise_memory_write=False, user_email=getattr(session, "user_email", None)
+            agent,
+            surface=surface,
+            advertise_memory_write=False,
+            user_email=getattr(session, "user_email", None),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
@@ -1615,6 +1612,53 @@ def _marketplace_components(
         return empty
 
 
+def _marketplace_plugin_roots(conn: Any, owner: dict[str, Any] | None) -> PluginRoots | None:
+    if owner is None:
+        return None
+    try:
+        from app.chat.config import load_chat_config
+        from app.chat.marketplace_payload import materialize_plugin_roots
+        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+        from app.secrets import _state_dir
+
+        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
+            return None
+        return materialize_plugin_roots(conn, owner)
+    except Exception:
+        logger.warning("kai workspace: plugin roots unavailable, shipping flattened components only", exc_info=True)
+        return None
+
+
+def _plugin_root_members(
+    plugin_roots: PluginRoots,
+    overlay: dict[str, Path],
+    paths: dict[str, Path],
+    synthesized: dict[str, bytes],
+) -> dict[str, bytes]:
+    rendered = {
+        arcname: payload
+        for arcname, payload in plugin_roots.rendered.items()
+        if arcname in overlay and paths.get(arcname) == overlay[arcname]
+    }
+    return {
+        arcname: payload
+        for arcname, payload in {**plugin_roots.members, **rendered}.items()
+        if arcname not in synthesized and not _is_workspace_junk(arcname)
+    }
+
+
+def _workspace_member_bytes(paths: dict[str, Path], synthesized: dict[str, bytes]) -> int:
+    total = sum(len(payload) for payload in synthesized.values())
+    for arcname, path in paths.items():
+        if arcname in synthesized or _is_workspace_junk(arcname):
+            continue
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[str, Any]) -> bytes | None:
     """The template's JSON file with ``additions`` merged under ``key``.
 
@@ -1622,16 +1666,6 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
     template's own file untouched. A template file that is not a JSON object is
     left alone too — overwriting an operator's settings with a synthesized one
     would be a worse failure than not delivering hooks.
-
-    ``sort_keys`` so the bytes do not depend on the order the plugins were
-    merged in. ``resolve_user_marketplace`` does document a deterministic order
-    (admin entries by registration time + name, then Store entries by entity
-    id), but the engine re-fetches this archive on every SDK respawn and
-    compares bytes — resting that on an ordering guarantee three modules away is
-    the kind of coupling that breaks quietly. Sorting here makes the stability
-    local and unconditional. List order inside a block is untouched: a hook
-    array's order is the author's execution order. Found by Devin Review on
-    #1552.
     """
     if not additions:
         return None
@@ -1647,7 +1681,12 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
         base = parsed
     block = base.get(key)
     merged = dict(block) if isinstance(block, dict) else {}
-    merged.update(additions)
+    for name, value in additions.items():
+        existing = merged.get(name)
+        if isinstance(existing, list) and isinstance(value, list):
+            merged[name] = [*existing, *value]
+        else:
+            merged[name] = value
     base[key] = merged
     return (json.dumps(base, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -1776,12 +1815,14 @@ def _build_workspace_archive(
     failing someone's turn. Directories are implicit.
     """
     started = time.monotonic()
-    # An `artifact-companion` is validated BEFORE the missing-root early
+    # An artifact-bound session (an `artifact-companion`, or a bound
+    # `artifact-discuss` conversation — `is_artifact_bound`) is validated
+    # BEFORE the missing-root early
     # return below (B6): "no workspace" (204 → the engine's bare defaults)
     # is a plain chat, which a companion may never become. Refused when the
     # binding no longer holds, refused when there is no tree to carry its
     # persona; both reach the engine as a fatal status, never as silence.
-    companion = is_companion_session(session)
+    companion = is_artifact_bound(session)
     if companion:
         validate_companion_session(session, owner)
     root, override_active = _workspace_source()
@@ -1830,7 +1871,9 @@ def _build_workspace_archive(
 
     # Resolved for the session's effective identity: a narrowing agent gets
     # the intersection-filtered set, not its caller's whole stack.
-    overlay, hooks, mcp_servers = _marketplace_components(conn, _marketplace_identity(session, owner))
+    marketplace_identity = _marketplace_identity(session, owner)
+    overlay, hooks, mcp_servers = _marketplace_components(conn, marketplace_identity)
+    plugin_roots = _marketplace_plugin_roots(conn, marketplace_identity)
     if profile_members:
         # A profiled session drops the workspace's BUNDLED skills — they are
         # written for a chat user and out-shout the persona — exactly as
@@ -1905,6 +1948,20 @@ def _build_workspace_archive(
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    executable_members: frozenset[str] = frozenset()
+    if plugin_roots is not None and plugin_roots.members:
+        from app.chat.marketplace_payload import plugin_path_hooks
+
+        root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
+        budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
+        if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
+            logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")
+        else:
+            synthesized.update(root_members)
+            executable_members = plugin_roots.executables
+            for event, groups in plugin_path_hooks(plugin_roots.executable_dirs).items():
+                existing = settings_additions.get(event)
+                settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
     for arcname, key, additions in (
         (_MCP_ARCNAME, "mcpServers", mcp_servers),
         (_SETTINGS_ARCNAME, "hooks", settings_additions),
@@ -1939,14 +1996,7 @@ def _build_workspace_archive(
     # bound, so they are the ones that yield; a base tree that alone exceeds
     # the ceiling is an operator problem and is raised as one, here, rather
     # than as an opaque engine-side failure per turn.
-    base_bytes = sum(len(payload) for payload in synthesized.values())
-    for arcname, path in paths.items():
-        if arcname in synthesized or _is_workspace_junk(arcname):
-            continue
-        try:
-            base_bytes += path.stat().st_size
-        except OSError:
-            continue
+    base_bytes = _workspace_member_bytes(paths, synthesized)
     if base_bytes > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
     upload_entries = sandbox_uploads.selected_archive_uploads(
@@ -1985,7 +2035,7 @@ def _build_workspace_archive(
                 payload = synthesized[arcname]
                 info = tarfile.TarInfo(name=arcname)
                 info.size = len(payload)
-                info.mode = 0o644
+                info.mode = 0o755 if arcname in executable_members else 0o644
                 body: Any = io.BytesIO(payload)
             else:
                 path = paths[arcname]

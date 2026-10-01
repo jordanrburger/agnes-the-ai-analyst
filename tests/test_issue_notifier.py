@@ -27,7 +27,8 @@ def _row(**over):
     return base
 
 
-def test_text_names_number_kind_title_page_version_and_links():
+def test_text_names_number_kind_title_page_version_and_links(monkeypatch):
+    monkeypatch.setattr(n, "_issue_reporting_page_available", lambda: True)
     text = n.build_text(_row(), public_base_url="https://agnes.example.com")
     assert text.startswith("New issue #42 from analyst@example.com")
     # The kind is deliberately absent: nothing sets it any more, so printing
@@ -47,7 +48,33 @@ def test_text_names_number_kind_title_page_version_and_links():
     assert len(excerpt_line) <= 305 and "\n" not in excerpt_line
 
 
-def test_report_link_survives_a_report_with_no_screenshot():
+def test_show_line_drops_the_dead_admin_link_when_the_page_is_gated(monkeypatch):
+    """TCRD-396: with `issue_reports` off (its default), the API this
+    notifier fires from keeps accepting reports, but `/admin/issues` 302s
+    home — a mirrored link an operator cannot follow. The CLI command needs
+    neither the switch nor a Postgres-backed UI, so it stays."""
+    monkeypatch.setattr(n, "_issue_reporting_page_available", lambda: False)
+    text = n.build_text(_row(), public_base_url="https://agnes.example.com")
+    show = next(line for line in text.splitlines() if line.startswith("Show: "))
+    assert show == "Show: agnes admin issue show 42  (admin)"
+    assert "/admin/issues" not in text
+
+
+def test_issue_reporting_page_available_requires_switch_and_postgres(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    assert n._issue_reporting_page_available() is True
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    assert n._issue_reporting_page_available() is False
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    assert n._issue_reporting_page_available() is False
+
+
+def test_report_link_survives_a_report_with_no_screenshot(monkeypatch):
     """The link follows the screenshot line's base rule, not a second one.
 
     ``base`` is never empty (``_public_base_url`` falls back to the request's
@@ -55,6 +82,7 @@ def test_report_link_survives_a_report_with_no_screenshot():
     screenshot line emits unconditionally — but the screenshot itself is
     optional, and the link must not inherit that.
     """
+    monkeypatch.setattr(n, "_issue_reporting_page_available", lambda: True)
     text = n.build_text(_row(screenshot_path=None), public_base_url="https://agnes.example.com")
     assert "https://agnes.example.com/admin/issues?report=42" in text
 

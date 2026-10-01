@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -79,14 +79,17 @@ from app.artifacts.reader_auth import (
     OriginRefused,
     PasswordChallenge,
     ReaderContext,
+    cookie_name,
     csrf_ok,
     data_token_ttl,
+    delete_reader_cookie,
     mint_csrf,
     mint_data_token,
     renew_data_token,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
+    set_reader_cookie,
     unlock_cookie_name,
     verify_data_token,
     verify_data_token_or_public_snapshot,
@@ -288,7 +291,9 @@ def reader_error_response(request: Request, status_code: int, message: str = "")
     error page links stylesheets and scripts this host does not serve.
     """
     response = HTMLResponse(
-        pages.error_page(status_code, message, signed_in=bool(request.cookies.get(VIEWER_COOKIE))),
+        pages.error_page(
+            status_code, message, signed_in=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE)))
+        ),
         status_code=status_code,
     )
     apply_chrome_headers(response)
@@ -439,14 +444,14 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
         status_code=401,
     )
     response.headers["www-authenticate"] = _WWW_AUTHENTICATE
-    response.set_cookie(
+    set_reader_cookie(
+        response,
+        request,
         HANDOFF_NONCE_COOKIE,
         challenge.nonce,
         max_age=HANDOFF_NONCE_TTL_SECONDS,
         httponly=True,
-        secure=request.url.scheme == "https",
         samesite="lax",
-        path="/",
     )
     # Remember where the reader was going, so the handoff lands on the page
     # they opened (a review page, a version, its query) rather than the
@@ -459,19 +464,19 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
         path = path[len(INTERNAL_PREFIX) :]
     target = path + (f"?{request.url.query}" if request.url.query else "")
     if safe_return_path(target, challenge.share_id):
-        response.set_cookie(
+        set_reader_cookie(
+            response,
+            request,
             HANDOFF_RETURN_COOKIE,
             # Percent-encoded so the value is a plain cookie token, never a
             # quoted string (`?`, `=`, `/` are not cookie-safe).
             quote(target, safe=""),
             max_age=HANDOFF_NONCE_TTL_SECONDS,
             httponly=True,
-            secure=request.url.scheme == "https",
             samesite="lax",
-            path="/",
         )
     else:
-        response.delete_cookie(HANDOFF_RETURN_COOKIE, path="/")
+        delete_reader_cookie(response, request, HANDOFF_RETURN_COOKIE)
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
     return response
@@ -832,6 +837,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
+                "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
                     {
@@ -839,6 +845,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
+                        "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -1025,7 +1032,7 @@ def agent() -> Response:
 
 
 @router.get("/context", dependencies=[Depends(_require_host_scope)])
-def context() -> Response:
+def context(request: Request) -> Response:
     """The machine-readable manifest: routes, auth and the LIVE limits.
 
     The limits are read at request time, not baked in, because an operator can
@@ -1052,7 +1059,7 @@ def context() -> Response:
         "external_access": config.get("external_access"),
         "authentication": {
             "anonymous": "public artifacts only",
-            "viewer_cookie": VIEWER_COOKIE,
+            "viewer_cookie": cookie_name(request, VIEWER_COOKIE),
             "bearer": "Authorization: Bearer <personal access token>",
             "personal_access_token_page": f"{main}{pages.PAT_PAGE_PATH}" if main else pages.PAT_PAGE_PATH,
             "password_header": "X-Artifact-Password",
@@ -1384,7 +1391,7 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     except (TypeError, ValueError):
         return failure
 
-    nonce = request.cookies.get(HANDOFF_NONCE_COOKIE) or ""
+    nonce = request.cookies.get(cookie_name(request, HANDOFF_NONCE_COOKIE)) or ""
     if not nonce or nonce_hash(nonce) != ticket.get("nonce_hash"):
         return failure
     if str(ticket.get("host") or "") != _host():
@@ -1433,9 +1440,14 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     # Back to the page the reader opened, when it is still inside THIS
     # artifact (the cookie is host-writable, so it is checked against the
     # share id the redeemed code names, never taken on trust).
-    target = safe_return_path(unquote(request.cookies.get(HANDOFF_RETURN_COOKIE) or ""), share_id) or f"/p/{share_id}"
+    target = (
+        safe_return_path(unquote(request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""), share_id)
+        or f"/p/{share_id}"
+    )
     response = RedirectResponse(target, status_code=302)
-    response.set_cookie(
+    set_reader_cookie(
+        response,
+        request,
         VIEWER_COOKIE,
         mint_viewer_cookie(
             user_id,
@@ -1448,12 +1460,10 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
         ),
         max_age=ttl_s,
         httponly=True,
-        secure=request.url.scheme == "https",
         samesite="lax",
-        path="/",
     )
-    response.delete_cookie(HANDOFF_NONCE_COOKIE, path="/")
-    response.delete_cookie(HANDOFF_RETURN_COOKIE, path="/")
+    delete_reader_cookie(response, request, HANDOFF_NONCE_COOKIE)
+    delete_reader_cookie(response, request, HANDOFF_RETURN_COOKIE)
     apply_chrome_headers(response)
     log_safe(
         user_id=user_id,
@@ -1479,7 +1489,7 @@ def _sign_out_next(value: str) -> str:
 def _signed_in_here(request: Request) -> bool:
     from src.artifacts.secrets import read_viewer_claims
 
-    return read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host()) is not None
+    return read_viewer_claims(request.cookies.get(cookie_name(request, VIEWER_COOKIE)) or "", _host()) is not None
 
 
 @router.get("/_signout", dependencies=[Depends(_require_host_scope)])
@@ -1526,7 +1536,7 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
         return reader_error_response(request, 403, "This sign-out did not come from this site.")
     if not csrf_ok(request, csrf_token):
         return reader_error_response(request, 403, "This sign-out form expired. Open it again.")
-    session = read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host())
+    session = read_viewer_claims(request.cookies.get(cookie_name(request, VIEWER_COOKIE)) or "", _host())
     if session is not None:
         from app.artifacts.reader_auth import end_reader_session
 
@@ -1534,8 +1544,8 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
     response = HTMLResponse(
         pages.sign_out_page(csrf_token="", next_path=_sign_out_next(next), signed_in=False, done=True)
     )
-    response.delete_cookie(VIEWER_COOKIE, path="/", secure=request.url.scheme == "https", httponly=True)
-    response.delete_cookie(HANDOFF_NONCE_COOKIE, path="/")
+    delete_reader_cookie(response, request, VIEWER_COOKIE)
+    delete_reader_cookie(response, request, HANDOFF_NONCE_COOKIE)
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
     if session is not None:
@@ -2203,15 +2213,16 @@ def _embed_code_context(
         return None
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return None
-    # Ask mode needs BOTH gates to hold NOW, not only when the code was
-    # minted: a code lives 120 s, and chat turned off (the instance switch
-    # or the artifact's opt-in) in between renders the plain preview —
-    # no data tail, no selection helper — exactly as a non-ask request.
+    # Ask mode needs the gate to hold NOW, not only when the code was
+    # minted: a code lives 120 s, and the instance switch turned off in
+    # between renders the plain preview — no data tail, no selection helper
+    # — exactly as a non-ask request. The artifact's own chat opt-in is NOT
+    # a gate here (the mint's `_ask_embed_allowed`, #2983 PM decision 2): a
+    # reader who can read the artifact may dock it live beside a
+    # conversation; the level re-checked above is what bounds them.
     from app.instance_config import artifact_chat_enabled
 
-    ask_mode = (
-        bool(ask) and ticket.get("purpose") == "ask" and bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
-    )
+    ask_mode = bool(ask) and ticket.get("purpose") == "ask" and artifact_chat_enabled()
     if not ask_mode:
         return ReaderContext(
             artifact=artifact, actor={"id": human_id(user), "level": level}, level=level, read_only=True
@@ -2469,7 +2480,23 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
         # Same visibility gate as the frame, the version page and the
         # exports: readership rows carry no version foreign key, so without
         # it a guessed or hidden ``v`` was counted (and webhooked) as a read.
-        _require_version_visibility(ctx, int(number))
+        try:
+            _require_version_visibility(ctx, int(number))
+        except NotFound:
+            if v is None:
+                raise
+            # A ``?v=N`` that is not live any more — a link saved while a
+            # comment's ``url`` still carried ``?v=<its version>`` (#2983;
+            # it now points at the head's page), or any hand-made one —
+            # and an Editor may have deleted that version since (only OPEN
+            # PASSAGE comments pin one). The thread is still listed on the
+            # head's review page, so send the reader there;
+            # browsers carry the fragment across a redirect whose Location
+            # has none, so the thread stays focused. Nothing is recorded
+            # for the number asked for.
+            redirect = RedirectResponse(f"/p/{ctx.share_id}/review", status_code=302)
+            apply_chrome_headers(redirect)
+            return redirect
         _record_read(ctx, int(number), source="review")
     token = mint_csrf(request)
     response = HTMLResponse(
@@ -2549,6 +2576,18 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
     return response
 
 
+@router.get("/p/{share_id}/comments/mentionable", dependencies=[Depends(_require_host_scope)])
+def mentionable_people(
+    q: str = "", thread: str | None = Query(default=None, max_length=64), ctx: ReaderContext = _READ
+) -> Response:
+    people = _service().mentionable_people(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, query=q, thread_id=thread
+    )
+    response = JSONResponse({"data": people})
+    apply_chrome_headers(response)
+    return response
+
+
 def _require_comment_gate(ctx: ReaderContext) -> None:
     """Refuse a write the reader plainly may not make, before the service.
 
@@ -2584,6 +2623,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     version = raw_version if isinstance(raw_version, int) and not isinstance(raw_version, bool) else None
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
+    mentions = body.get("mentions")
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -2601,6 +2641,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                     "prefix": body.get("prefix") or "",
                     "suffix": body.get("suffix") or "",
                 },
+                mentions=mentions,
             )
         else:
             thread = _service().create_comment(
@@ -2609,8 +2650,11 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 body=text,
                 version_number=version,
                 title=body.get("title") if isinstance(body.get("title"), str) else None,
+                mentions=mentions,
             )
-        _audit_comment(ctx, "artifact.comment.create", thread["id"], kind=thread["kind"])
+        _audit_comment(
+            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
+        )
         return thread
 
     thread = await asyncio.to_thread(_create)
@@ -2634,8 +2678,9 @@ async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) ->
             artifact_id=ctx.artifact_id,
             thread_id=thread_id,
             body=body.get("body") or "",
+            mentions=body.get("mentions"),
         )
-        _audit_comment(ctx, "artifact.comment.reply", thread_id)
+        _audit_comment(ctx, "artifact.comment.reply", thread_id, mentions=len(row.get("mentions") or []))
         return row
 
     row = await asyncio.to_thread(_reply)
@@ -2972,14 +3017,16 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
     epoch = int(artifact.get("password_epoch") or 0)
     response = RedirectResponse(f"/p/{share_id}", status_code=303)
-    response.set_cookie(
+    # Path=/ (a __Host- cookie may carry no other path); the name is per share,
+    # so several unlocked artifacts still coexist.
+    set_reader_cookie(
+        response,
+        request,
         unlock_cookie_name(share_id),
         mint_unlock_cookie(share_id, epoch),
         max_age=DEFAULT_COOKIE_TTL_SECONDS,
         httponly=True,
-        secure=request.url.scheme == "https",
         samesite="lax",
-        path=f"/p/{share_id}",
     )
     apply_chrome_headers(response)
     log_safe(

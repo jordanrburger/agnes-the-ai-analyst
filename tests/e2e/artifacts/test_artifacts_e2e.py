@@ -201,7 +201,7 @@ def test_publish_markdown_and_open_on_host(artifacts_e2e, api, page):
     assert "Hello" in page.content()
     doc_response = next(r for r in responses if r.url == url)
     csp = doc_response.headers.get("content-security-policy", "")
-    assert "sandbox allow-scripts allow-popups allow-downloads" in csp
+    assert "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads" in csp
     assert "frame-ancestors 'none'" in csp
     assert doc_response.headers.get("x-robots-tag") == "noindex, nofollow"
     assert doc_response.headers.get("cache-control") == "private, no-store"
@@ -380,14 +380,18 @@ def test_instance_handoff_round_trip(artifacts_e2e, api, page):
     assert "Private" in page.content()
 
     cookies = {c["name"]: c for c in page.context.cookies()}
-    assert "pub_session" in cookies, "handoff did not mint the viewer cookie"
-    session_cookie = cookies["pub_session"]
+    # Behind TLS the reader host prefixes its cookies with ``__Host-``.
+    session_name = next((n for n in ("__Host-pub_session", "pub_session") if n in cookies), None)
+    assert session_name, "handoff did not mint the viewer cookie"
+    session_cookie = cookies[session_name]
     assert session_cookie["domain"].lstrip(".") == "hub.localhost"
     # Host-only: never the main origin's domain, and never shared with it —
     # the whole point of the handoff is that the reader host cannot see the
     # main-origin session cookie by construction.
     assert "localhost" != session_cookie["domain"]
-    assert "pub_hs" not in cookies, "the one-time handoff nonce cookie should be cleared after redemption"
+    assert not {"pub_hs", "__Host-pub_hs"} & cookies.keys(), (
+        "the one-time handoff nonce cookie should be cleared after redemption"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -767,7 +771,7 @@ def test_compare_side_by_side_renders_instance_only_without_reader_cookie(artifa
     assert "Beta paragraph" in newer, newer
     assert page.is_hidden("#pd-compare-gate")
     names = {c["name"] for c in page.context.cookies()}
-    assert "pub_session" not in names, "the embed code must not mint a reader-host session"
+    assert not {"pub_session", "__Host-pub_session"} & names, "the embed code must not mint a reader-host session"
 
     # Single use: the code the frame spent cannot be replayed.
     src = page.get_attribute("#pd-compare-frame-from", "src") or ""

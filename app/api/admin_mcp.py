@@ -32,13 +32,15 @@ the four connector helpers (introspect/classify/test/materialize).
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+import re
 import uuid
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
@@ -334,6 +336,13 @@ class UpdateToolRequest(BaseModel):
     schedule: str | None = None
     enabled: bool | None = None
 
+    @field_validator("source_id")
+    @classmethod
+    def _check_source_id(cls, v: str | None) -> str:
+        if v is None or not v.strip():
+            raise ValueError("source_id must be a non-empty string when provided")
+        return v
+
     @field_validator("mode")
     @classmethod
     def _check_mode(cls, v: str | None) -> str | None:
@@ -499,11 +508,45 @@ def _url_policy_report(row: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+class UrlPolicyVerdict(BaseModel):
+    """``_url_policy_report``'s shape — ``None`` for a ``stdio`` source."""
+
+    verdict: str
+    reasons: list[str] = []
+
+
+class MCPSourceSummary(BaseModel):
+    """``_serialize_source``'s shape, exactly — used as the list/update
+    ``response_model``. Every field but ``id`` carries a default so the rare
+    ``update_mcp_source`` fallback (``{"id": source_id}``, when the row
+    vanished between the write and the re-read) still validates."""
+
+    id: str
+    name: str | None = None
+    transport: str | None = None
+    command: str | None = None
+    args: list[str] = []
+    env: dict[str, str] = {}
+    url: str | None = None
+    auth_method: str | None = None
+    auth_secret_env: str | None = None
+    enabled: bool = True
+    scope: str = "shared"
+    connect_hint: str | None = None
+    has_vault_secret: bool = False
+    vault_secret_updated_at: str | None = None
+    url_policy_verdict: UrlPolicyVerdict | None = None
+    tool_count: int = 0
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
 def _serialize_source(
     row: dict[str, Any],
     *,
     has_vault_secret: bool = False,
     vault_secret_updated_at: str | None = None,
+    tool_count: int = 0,
 ) -> dict[str, Any]:
     """Project a ``mcp_sources`` row to the API shape (timestamps as ISO).
 
@@ -512,7 +555,11 @@ def _serialize_source(
     back into the API). ``vault_secret_updated_at`` is that same secret's
     last-rotated timestamp (ISO-8601, or ``None`` when unset/not computed by
     the caller) — distinct from ``updated_at`` below, which is the SOURCE
-    row's own last-edit time, not the secret's.
+    row's own last-edit time, not the secret's. ``tool_count`` is the number
+    of ``tool_registry`` rows (materialize + passthrough) registered against
+    this source; every caller passes it explicitly (default 0 is only for a
+    caller that genuinely has none to count) — the legacy admin list page
+    reads ``s.tool_count`` and, before this field existed, always rendered 0.
     """
     return {
         "id": row.get("id"),
@@ -530,9 +577,41 @@ def _serialize_source(
         "has_vault_secret": has_vault_secret,
         "vault_secret_updated_at": vault_secret_updated_at,
         "url_policy_verdict": _url_policy_report(row),
+        "tool_count": tool_count,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
+
+
+class ToolGrantRow(BaseModel):
+    """One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it."""
+
+    group_id: str
+    allow_mutating: bool
+
+
+class MCPToolDetail(BaseModel):
+    """``_serialize_tool``'s shape plus the detail-only grant fields —
+    used as ``get_mcp_tool``'s ``response_model``."""
+
+    tool_id: str
+    source_id: str | None = None
+    original_name: str | None = None
+    exposed_name: str | None = None
+    mode: str | None = None
+    table_id: str | None = None
+    input_schema: dict[str, Any] | None = None
+    description: str | None = None
+    mutating: bool = False
+    pii_fields: list[str] = []
+    rate_limit_pm: int | None = None
+    schedule: str | None = None
+    projection_map: dict[str, str] | None = None
+    enabled: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+    grants: list[str] = []
+    grant_rows: list[ToolGrantRow] = []
 
 
 def _serialize_tool(row: dict[str, Any]) -> dict[str, Any]:
@@ -876,7 +955,7 @@ async def create_mcp_source(
     return {"id": source_id}
 
 
-@router.get("/mcp-sources")
+@router.get("/mcp-sources", response_model=list[MCPSourceSummary])
 async def list_mcp_sources(
     enabled_only: bool = False,
     user: dict = Depends(require_admin),
@@ -885,7 +964,15 @@ async def list_mcp_sources(
     repo = mcp_sources_repo()
     rows = repo.list_all(enabled_only=enabled_only)
     secrets = shared_secrets_repo()
-    return [_serialize_source(r, has_vault_secret=secrets.has(r["id"])) for r in rows]
+    # One query across every tool, grouped in Python — not one `list_for_source`
+    # call per row, which would turn a list endpoint into an N+1.
+    tool_counts: dict[str, int] = {}
+    for t in tool_registry_repo().list_all():
+        tool_counts[t["source_id"]] = tool_counts.get(t["source_id"], 0) + 1
+    return [
+        _serialize_source(r, has_vault_secret=secrets.has(r["id"]), tool_count=tool_counts.get(r["id"], 0))
+        for r in rows
+    ]
 
 
 @router.get("/mcp-sources/{source_id}")
@@ -910,6 +997,7 @@ async def get_mcp_source(
         src,
         has_vault_secret=secrets.has(source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
+        tool_count=len(tools),
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
@@ -943,7 +1031,7 @@ async def get_mcp_source(
     return out
 
 
-@router.put("/mcp-sources/{source_id}")
+@router.put("/mcp-sources/{source_id}", response_model=MCPSourceSummary)
 async def update_mcp_source(
     source_id: str,
     payload: UpdateMCPSourceRequest,
@@ -1172,7 +1260,13 @@ async def update_mcp_source(
         params_before={"before": before},
     )
     return (
-        _serialize_source(fresh, has_vault_secret=shared_secrets_repo().has(source_id)) if fresh else {"id": source_id}
+        _serialize_source(
+            fresh,
+            has_vault_secret=shared_secrets_repo().has(source_id),
+            tool_count=len(tool_registry_repo().list_for_source(source_id)),
+        )
+        if fresh
+        else {"id": source_id}
     )
 
 
@@ -1715,6 +1809,19 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 
 
+_AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
+
+
+def _redact_secret(text: str, secret: str | None) -> str:
+    text = _AUTH_HEADER_VALUE.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
+    if not secret:
+        return text
+    forms = {secret, base64.b64encode(secret.encode()).decode()}
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "[redacted]")
+    return text
+
+
 class PreviewIntrospectRequest(BaseModel):
     """A connection the admin has typed but not yet registered."""
 
@@ -1725,6 +1832,7 @@ class PreviewIntrospectRequest(BaseModel):
     env: dict[str, str] | None = None
     auth_method: str | None = None
     auth_secret_env: str | None = None
+    secret_value: str | None = Field(default=None, repr=False)
 
     @field_validator("transport")
     @classmethod
@@ -1758,11 +1866,12 @@ async def preview_introspect_mcp_source(
     attached, so it takes the configuration-time url check whether or not a row
     exists yet.
 
-    The secret is NOT in this payload and never should be: ``auth_secret_env``
-    names an environment variable, and the credential resolves out of the vault
-    exactly as it does for a registered source. A connection whose secret is not
-    stored yet fails here with the reason, which is the truthful answer — store
-    it, then check.
+    The optional ``secret_value`` is the credential the admin typed and has not
+    saved yet (Save is what stores it, and Save requires this check to pass).
+    It rides in the JSON body, is attached to the one dial and then dropped —
+    never persisted, logged, audited or echoed. Without it the credential
+    resolves from the env var ``auth_secret_env`` names; a stored vault secret
+    is never borrowed.
 
     Audited like its registered sibling above, and for the same reason rather
     than for symmetry: writing nothing is what would make this endpoint the
@@ -1788,6 +1897,8 @@ async def preview_introspect_mcp_source(
         "scope": "shared",
         "enabled": True,
     }
+    if payload.secret_value:
+        row["_preview_secret"] = payload.secret_value
     await _check_source_url_or_400(row)
     # Audited BEFORE the dial, unlike the registered sibling, which records the
     # tool count it got back. A probe that hangs or crashes the upstream is
@@ -1809,8 +1920,9 @@ async def preview_introspect_mcp_source(
     try:
         tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
     except Exception as exc:
-        logger.warning("preview introspect failed: %s", _exc_summary(exc))
-        raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
+        summary = _redact_secret(_exc_summary(exc), payload.secret_value)
+        logger.warning("preview introspect failed: %s", summary)
+        raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
     return {"tools": tools}
 
 
@@ -2156,7 +2268,7 @@ async def list_mcp_tools(
     return [_serialize_tool(r) for r in rows]
 
 
-@router.get("/mcp-tools/{tool_id}")
+@router.get("/mcp-tools/{tool_id}", response_model=MCPToolDetail)
 async def get_mcp_tool(
     tool_id: str,
     user: dict = Depends(require_admin),
@@ -2449,7 +2561,18 @@ async def remove_mcp_source_grant(
     )
 
 
-@router.post("/mcp-tools/{tool_id}/grants")
+class MCPToolGrantResult(BaseModel):
+    """``add_mcp_tool_grant``'s response shape — the STORED grant, not the
+    request (an omitted ``allow_mutating`` leaves an existing grant's flag
+    untouched, and this reports what ended up on the row)."""
+
+    granted: bool
+    tool_id: str
+    group_id: str
+    allow_mutating: bool
+
+
+@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult)
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,

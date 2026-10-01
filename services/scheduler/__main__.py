@@ -229,11 +229,6 @@ _DEFAULTS = {
     # Daily prune of usage_events older than USAGE_EVENTS_RETENTION_DAYS
     # (default 0 = forever). Rollups are not pruned.
     "SCHEDULER_USAGE_PRUNE_INTERVAL": 86400,
-    # Jira self-healing pair (parity with the legacy Data Broker
-    # jira-sla-poll.timer / jira-consistency.timer). Both endpoints
-    # short-circuit when JIRA_* env vars are unset, so customers without
-    # Jira ingest pay no cost for these jobs running on the default schedule.
-    #
     # Consistency still matches its systemd unit (30min); the SLA poll
     # deliberately does not match its 15min one. The poll walks every open
     # ticket serially (connectors/jira/scripts/poll_sla.py), so on a busy
@@ -1189,16 +1184,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             900,
         ),
-        # Usage event retention pruning. Reads USAGE_EVENTS_RETENTION_DAYS
-        # on the server side; short-circuits when unset or 0. Runs daily
-        # (default 86400s). Rollup tables untouched.
-        ("usage-prune", _seconds_to_schedule(usageprune), "/api/admin/usage/prune", "POST", 60),
-        # Jira self-healing pair (parity with the legacy Data Broker
-        # ``jira-sla-poll.timer`` and ``jira-consistency.timer`` systemd
-        # units). Both endpoints short-circuit when the JIRA_* env vars
-        # are not set, so a customer without Jira ingest pays nothing
-        # for these scheduler entries.
-        #
+        # Usage event retention pruning. The server reads the window from
+        # USAGE_EVENTS_RETENTION_DAYS or `retention.usage_events_days` and
+        # short-circuits when it is unset or 0. Runs daily (default 86400s).
+        # On the DuckDB app-state backend one run deletes a bounded batch of
+        # rows, so a big backlog drains over several runs. Rollup tables
+        # untouched. The route sits under the admin telemetry router
+        # (`/api/admin/telemetry`), not `/api/admin/usage`.
+        ("usage-prune", _seconds_to_schedule(usageprune), "/api/admin/telemetry/prune", "POST", 60),
         # poll-sla: refreshes elapsed_millis + status on open tickets
         # whose snapshot would otherwise stagnate between webhooks.
         # consistency-check: compares Jira API ↔ raw JSON ↔ parquet and

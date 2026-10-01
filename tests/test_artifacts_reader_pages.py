@@ -132,8 +132,11 @@ def test_review_page_embeds_the_sandboxed_frame_and_nothing_else():
     # `allow-scripts` WITHOUT `allow-same-origin` is what makes the frame an
     # opaque origin (spec §8.4); adding the latter would hand author script
     # the review page's DOM and the reader's session with it.
-    assert 'sandbox="allow-scripts"' in body
+    # `allow-popups-to-escape-sandbox` makes a link the helper sends to a new
+    # tab an ordinary tab rather than a second opaque-origin sandbox.
+    assert 'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"' in body
     assert "allow-same-origin" not in body
+    assert "allow-top-navigation" not in body
     assert 'src="/_static/review.js"' in body
     assert f'data-origin="{BASE_URL}"' in body
 
@@ -142,6 +145,8 @@ def test_visual_diff_embeds_frames_not_author_html():
     body = pages.visual_diff_page(SHARE, 1, 2)
     assert body.count(f'src="/p/{SHARE}/review/frame?v=') == 2
     assert "srcdoc" not in body
+    assert body.count('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"') == 2
+    assert "allow-same-origin" not in body
 
 
 def test_pages_escape_author_controlled_text():
@@ -305,13 +310,11 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
 
 
 def test_menu_js_discuss_link_has_no_target_blank():
-    """Regression: a link opened with ``target="_blank"`` from a sandboxed
-    artifact document (CSP ``sandbox allow-scripts allow-popups`` without
-    ``allow-popups-to-escape-sandbox``) inherits the sandbox in the new tab —
-    origin null — so the Agnes chat it points at loads nothing. Same-tab
-    navigation (no ``target`` at all) gives the new document its own headers
-    and no inherited sandbox, so "Open in Agnes chat" must navigate the top
-    document instead of opening a new tab."""
+    """"Open in Agnes chat" navigates the top document rather than opening a
+    new tab (spec §5.7, PM decision). It was also the workaround for a tab
+    opened from the sandboxed document inheriting origin null, which
+    ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab
+    behaviour stays as the product choice."""
     js = _code(STATIC / "reader-menu.js")
     discuss_section = js[js.index('"Open in " + brand + " chat"') :]
     end = discuss_section.index("groupRow(aiGroup, discussLink")
@@ -937,6 +940,24 @@ def test_review_helper_posts_only_to_its_data_origin():
     assert 'postMessage(message, "*")' not in js
     # No origin attribute means the script stays silent rather than broadcast.
     assert "if (!ORIGIN) { return; }" in js
+
+
+def test_review_helper_opens_document_links_in_a_new_tab():
+    """A link that navigated the review frame landed on a page that refuses
+    to be framed ("refused to connect"). The helper sends every http(s) link
+    that is not a same-document fragment to a new tab; fragments still
+    scroll in place."""
+    js = _code(STATIC / "review-helper.js")
+    assert 'link.setAttribute("target", "_blank")' in js
+    assert 'raw.charAt(0) === "#"' in js
+    assert 'url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0' in js
+    # SVG anchors (lower-case nodeName, SVGAnimatedString `href`) count too.
+    assert "String(node.nodeName).toLowerCase()" in js
+    assert '"xlink:href"' in js
+    # A link inside a highlighted quote is rewritten BEFORE the highlight
+    # branch returns, or it would still navigate the frame.
+    click = js[js.index('document.addEventListener("click"') :]
+    assert click.index("linkOf(event.target)") < click.index('post({ type: "pub-open"')
 
 
 def test_review_helper_never_reads_a_credential():
@@ -1729,23 +1750,21 @@ def test_ask_helper_bounds_every_field_it_posts():
     assert "ask-error" not in js and "spike" not in js
 
 
-def test_ask_helper_makes_no_image_of_any_kind():
-    """Chart picks carry the chart's series, label and value and the bound
-    data — never a picture: no canvas read-back, no serialiser, no `data:`
-    image. The overlay is a fixed div in this frame; Escape abandons a
-    drag."""
+def test_ask_helper_reads_canvas_pixels_only_and_never_rasterises_markup():
     js = _code(STATIC / "ask-helper.js")
     for forbidden in (
-        "toDataURL",
-        "getImageData",
         "XMLSerializer",
-        "data:image/",
         "cloneNode(true)",
         "new Image(",
-        "image_error",
-        "images",
+        "createObjectURL",
+        "foreignObject",
+        "image/svg",
+        "fetch(",
+        "XMLHttpRequest",
     ):
         assert forbidden not in js, forbidden
+    assert 'toDataURL("image/png")' in js
+    assert '{ error: "svg_not_captured" }' in js
     assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
     assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 

@@ -57,6 +57,7 @@ __all__ = [
     "facts_pass_lock",
     "file_state_path",
     "get",
+    "get_doc_entry",
     "list_kinds",
     "merge_docs",
     "put",
@@ -178,6 +179,33 @@ def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
         connection_id,
     )
     return imported
+
+
+def get_doc_entry(kind: str, connection_id: str, doc_key: str) -> Optional[Dict[str, Any]]:
+    """ONE document's entry from this connection's ``kind`` ledger ``docs``
+    map, or ``None``. The per-file read the Library file page uses to say
+    whether a document was extracted (TEAG-237): on Postgres the entry is
+    picked out server-side, never the whole ledger.
+
+    Read-only, so unlike :func:`get` it performs no legacy-file IMPORT — but
+    it does READ the legacy file when Postgres has no row for this
+    connection yet. An instance that moved to Postgres keeps its pre-move
+    ledger on disk until the next extraction pass calls :func:`get` and
+    imports it; without this, every file of that connection would read "not
+    extracted yet" until then, although the ledger says otherwise."""
+    from src.repositories import use_pg
+
+    def _from_file() -> Optional[Dict[str, Any]]:
+        entry = ((_read_file(kind, connection_id) or {}).get("docs") or {}).get(doc_key)
+        return dict(entry) if isinstance(entry, dict) else None
+
+    if not use_pg():
+        return _from_file()
+    repo = _pg_repo()
+    entry = repo.doc_entry(connection_id, kind, doc_key)
+    if entry is None and kind in _SUBDIR_BY_KIND and not repo.has_row(connection_id, kind):
+        return _from_file()
+    return entry
 
 
 def put(kind: str, connection_id: str, payload: Dict[str, Any]) -> None:

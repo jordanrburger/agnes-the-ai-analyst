@@ -278,6 +278,21 @@ def test_comment_replies_to_thread(runner, api):
     assert api.calls[-1][2]["json"] == {"body": "+1"}
 
 
+def test_comment_sends_mentions_on_a_thread_and_a_reply(runner, api):
+    api.route("POST", "/api/artifacts/p1/comments", httpx.Response(201, json={"id": "pct_1", "kind": "document"}))
+    api.route("POST", "/api/artifacts/p1/comments/pct_1/replies", httpx.Response(201, json={"id": "pcr_1"}))
+    opened = runner.invoke(
+        app, ["artifact", "comment", "p1", "--body", "hi @Bob", "--mention", "bob@example.com", "--mention", "c@example.com"]
+    )
+    assert opened.exit_code == 0, opened.output
+    assert api.calls[-1][2]["json"]["mentions"] == ["bob@example.com", "c@example.com"]
+    replied = runner.invoke(
+        app, ["artifact", "comment", "p1", "--thread", "pct_1", "--body", "hi", "--mention", "bob@example.com"]
+    )
+    assert replied.exit_code == 0, replied.output
+    assert api.calls[-1][2]["json"] == {"body": "hi", "mentions": ["bob@example.com"]}
+
+
 def test_comment_delete_thread(runner, api):
     api.route("DELETE", "/api/artifacts/p1/comments/pct_1", httpx.Response(204))
     result = runner.invoke(app, ["artifact", "comment", "p1", "--thread", "pct_1", "--delete"])
@@ -1349,6 +1364,37 @@ def test_settings_chat_agent_none_clears(runner, api):
     assert result.exit_code == 0, result.output
     patch_call = next(c for c in api.calls if c[0] == "PATCH")
     assert patch_call[2]["json"] == {"chat_agent_id": None}
+
+
+def test_settings_chat_questions_repeatable_and_clear(runner, api):
+    """Issue #2983: `--chat-question` repeats into one list that REPLACES the
+    stored one; `--no-chat-questions` sends an empty list; both at once is a
+    usage error."""
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(
+        app, ["artifact", "settings", "p1", "--chat-question", "Why?", "--chat-question", "How much?"]
+    )
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"chat_suggested_questions": ["Why?", "How much?"]}
+
+    api.calls.clear()
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--no-chat-questions"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"chat_suggested_questions": []}
+
+    api.calls.clear()
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--no-chat-questions", "--chat-question", "Why?"])
+    assert result.exit_code == 2
+    assert not [c for c in api.calls if c[0] == "PATCH"]
+
+
+def test_settings_readout_names_the_chat_questions(runner, api):
+    api.route("GET", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "chat_suggested_questions": ["Why?"]}))
+    result = runner.invoke(app, ["artifact", "settings", "p1"])
+    assert result.exit_code == 0, result.output
+    assert "chat_suggested_questions=['Why?']" in result.output
 
 
 def test_settings_readout_names_the_chat_fields(runner, api):

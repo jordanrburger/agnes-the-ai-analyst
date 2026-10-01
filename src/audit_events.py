@@ -473,6 +473,13 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
+    "jira.secret.clear": AuditEvent(
+        "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
+    ),
+    "jira.secret.read": AuditEvent(
+        "jira.secret.read", "read", "The Jira connector's secret and setting sources were read."
+    ),
     "support.secret.set": AuditEvent(
         "support.secret.set", "mutation", "A support-mirror shared secret was set/rotated in the vault."
     ),
@@ -691,15 +698,18 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.companion_denied": AuditEvent(
         "chat.companion_denied",
         "system",
-        "An artifact companion conversation was refused a turn, spawn, resume, "
-        "workspace or continuation (access, switch, chat_enabled, version, pin, sender).",
+        "An artifact companion conversation, or a Discuss conversation bound to an "
+        "artifact's chat settings, was refused a turn, spawn, resume, workspace or "
+        "continuation (access, switch, chat_enabled, version, pin, sender).",
     ),
     "chat.companion_selection": AuditEvent(
         "chat.companion_selection",
         "mutation",
         "A reader's highlighted passage was grounded against the artifact version an "
-        "artifact companion conversation is bound to and sent with their question "
-        "(verdict and lengths only — never the quote).",
+        "artifact companion conversation is bound to — or, in a Discuss conversation "
+        "bound to an artifact, the docked artifact version the selection names — and "
+        "sent with their question (verdict, lengths and the target's id only — never "
+        "the quote).",
     ),
     "chat.artifact_attached": AuditEvent(
         "chat.artifact_attached",
@@ -968,6 +978,16 @@ CATALOG: dict[str, AuditEvent] = {
         "agent_run.acknowledge",
         "mutation",
         "A human marked an agent run's question or failure as seen.",
+    ),
+    "agent_schedule.run_now": AuditEvent(
+        "agent_schedule.run_now",
+        "mutation",
+        "A person ran an agent schedule once, outside its cadence (Run now).",
+    ),
+    "agent_run.acknowledge_bulk": AuditEvent(
+        "agent_run.acknowledge_bulk",
+        "mutation",
+        "A human dismissed every agent run asking for them, or every run of one schedule, in one action.",
     ),
     "agent.run_outcome.record": AuditEvent(
         "agent.run_outcome.record",
@@ -2059,6 +2079,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
     ),
+    "artifact.related.add": AuditEvent(
+        "artifact.related.add", "mutation", "An Editor linked an artifact to another as related."
+    ),
+    "artifact.related.remove": AuditEvent(
+        "artifact.related.remove", "mutation", "An Editor removed a related link between two artifacts."
+    ),
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
     ),
@@ -2108,6 +2134,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A version's author or an artifact manager asked the server-side model for a summary "
         "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
+    ),
+    "artifact.decision.create": AuditEvent(
+        "artifact.decision.create", "mutation", "An Editor recorded a decision on an artifact."
+    ),
+    "artifact.decision.update": AuditEvent(
+        "artifact.decision.update", "mutation", "An Editor edited or superseded a decision recorded on an artifact."
+    ),
+    "artifact.decision.delete": AuditEvent(
+        "artifact.decision.delete", "mutation", "An Editor deleted a decision recorded on an artifact."
+    ),
+    "artifact.decision.suggest": AuditEvent(
+        "artifact.decision.suggest",
+        "mutation",
+        "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
+        "the model call itself is in the llm_calls ledger).",
     ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
@@ -2175,6 +2216,31 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.status.read",
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
+    "observability.otlp_headers.set": AuditEvent(
+        "observability.otlp_headers.set",
+        "mutation",
+        "The OTLP trace collector's auth headers were set/rotated in the vault.",
+    ),
+    "observability.otlp_headers.clear": AuditEvent(
+        "observability.otlp_headers.clear",
+        "mutation",
+        "The OTLP trace collector's auth headers were cleared from the vault.",
+    ),
+    "observability.otlp_headers.read": AuditEvent(
+        "observability.otlp_headers.read",
+        "read",
+        "The OTLP trace collector's auth headers' presence was read (never a value).",
+    ),
+    "observability.otlp_test": AuditEvent(
+        "observability.otlp_test",
+        "mutation",
+        "An admin sent one synthetic span to the configured OTLP trace collector (an outbound request).",
+    ),
+    "observability.otlp_status.read": AuditEvent(
+        "observability.otlp_status.read",
+        "read",
+        "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
 }
 

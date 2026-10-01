@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
+import { ToggleGroup } from '@keboola/design'
+import {
+  appliedCount,
+  chipValues,
+  facetOptions,
+  type ExclusiveFacet,
+  type Facet,
+  type FacetSelection,
+} from './facets'
 
 export interface FacetMenu {
   open: boolean
@@ -428,5 +436,105 @@ export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChip
         Clear all
       </button>
     </div>
+  )
+}
+
+export interface ExclusiveFacetFilterProps {
+  facet: ExclusiveFacet
+  value: string
+  onChange: (next: string) => void
+  /** The single element this control's options describe — `aria-controls`
+      on every option, as the legacy `.sug-tab` toolbar's `aria-controls`
+      names one shared `#sug-list` for all three tabs
+      (`admin_studio_suggestions.html`). Omit it for a facet with nothing
+      single to point at. */
+  controls?: string
+  variant?: 'segmented' | 'cards'
+}
+
+export function ExclusiveFacetFilter({
+  facet,
+  value,
+  onChange,
+  controls,
+  variant = 'segmented',
+}: ExclusiveFacetFilterProps) {
+  const has = (v: string) => facet.options.some((o) => o.value === v)
+  const current = has(value)
+    ? value
+    : has(facet.defaultValue)
+      ? facet.defaultValue
+      : facet.options[0]?.value
+  useEffect(() => {
+    if (current !== undefined && current !== value) onChange(current)
+  }, [current, value, onChange])
+
+  const toItem = (v: string) => String(facet.options.findIndex((o) => o.value === v))
+  const fromItem = (item: string) => facet.options[Number(item)]?.value
+
+  const handleValueChange = (next: string) => {
+    const picked = next ? fromItem(next) : undefined
+    if (picked !== undefined) onChange(picked)
+    else if (variant === 'cards') onChange(facet.defaultValue)
+  }
+
+  if (variant === 'cards') {
+    return (
+      <ToggleGroup
+        type="single"
+        className="fbar-exclusive-cards"
+        aria-label={facet.label}
+        value={current === undefined ? undefined : toItem(current)}
+        onValueChange={handleValueChange}
+      >
+        {facet.options.map((o, i) => (
+          <ToggleGroup.Item
+            key={o.value}
+            value={String(i)}
+            className="fbar-exclusive-cards__opt"
+            aria-controls={controls}
+            disabled={o.disabled}
+          >
+            {o.tone && (
+              <span
+                className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
+                aria-hidden="true"
+              />
+            )}
+            <span className="fbar-exclusive-cards__text">
+              <span className="fbar-exclusive-cards__value">{o.count}</span>
+              <span className="fbar-exclusive-cards__label">{o.label}</span>
+            </span>
+          </ToggleGroup.Item>
+        ))}
+      </ToggleGroup>
+    )
+  }
+
+  return (
+    <ToggleGroup
+      type="single"
+      size="small"
+      className="fbar-exclusive"
+      aria-label={facet.label}
+      value={current === undefined ? undefined : toItem(current)}
+      onValueChange={handleValueChange}
+    >
+      {facet.options.map((o, i) => (
+        <ToggleGroup.Item
+          key={o.value}
+          value={String(i)}
+          className="fbar-exclusive__opt"
+          aria-controls={controls}
+          disabled={o.disabled}
+          onFocus={() => {
+            if (o.value !== current) onChange(o.value)
+          }}
+        >
+          {o.label}
+          {o.count !== undefined && <span className="fbar-exclusive__count">{o.count}</span>}
+        </ToggleGroup.Item>
+      ))}
+    </ToggleGroup>
   )
 }

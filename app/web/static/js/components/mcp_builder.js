@@ -381,6 +381,8 @@
 
   /* ── Check connection ──────────────────────────────────────────────── */
 
+  var secretRev = 0;
+
   function checkConnection() {
     if (checking) return;
     checking = true; checkErr = null;
@@ -391,8 +393,10 @@
     // never the secret value.
     var probedOver = JSON.stringify(connectionPayload(), function (k, v) {
       return typeof v === 'string' ? v.trim() : v;
-    });
-    postJson(SOURCES_API + '/preview-introspect', connectionPayload())
+    }) + '|secret-rev:' + secretRev;
+    var probeBody = connectionPayload();
+    if (draft.secret_value && draft.secret_value.trim()) probeBody.secret_value = draft.secret_value;
+    postJson(SOURCES_API + '/preview-introspect', probeBody)
       .then(function (body) {
         var tools = (body && body.tools) || [];
         draft.tools = tools.map(function (t) {
@@ -1239,25 +1243,26 @@
       : window.BuilderShell.engineNotice(convEngine);
     return notice +
       window.BuilderShell.conversation({
-        id: 'mcp-conv', rows: llmUnavailable && !conv.length ? [] : rows, busy: convBusy,
+        // Replies as markdown, the author's own rows as typed.
+        id: 'mcp-conv', rows: window.BuilderShell.replies(llmUnavailable && !conv.length ? [] : rows), busy: convBusy,
         busyText: conv.length ? 'Thinking…' : 'Getting started…',
         about: aboutHtml(),
         err: llmUnavailable ? null : convErr,
       }) +
       (convPatchNote && !convBusy ? '<p class="sk-patch-note">' + esc(convPatchNote) + '</p>' : '') +
       window.BuilderShell.composer({
-        kind: 'create', value: convDraft, busy: convBusy,
-        // readOnly, not disabled: a disabled textarea is unselectable in
-        // Chrome, so a restored message would be visible and uncopyable.
-        readOnly: llmUnavailable,
+        kind: 'create', value: convDraft,
+        /* `busy` while a turn runs — Send becomes Stop (every builder routes
+           through BuilderShell.turn, so every one of them can be got out
+           of). `readonly`, not `locked`, with no model: a disabled textarea
+           is unselectable in Chrome, so a restored message would be visible
+           and uncopyable. */
+        state: convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle'),
         placeholder: llmUnavailable
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : (editing ? 'Tell me what should change…' : 'Tell me what you are connecting…'),
         chips: (convBusy || llmUnavailable || !startersApply()) ? [] : STARTERS,
         prefillChips: true,
-        /* While a turn runs, Send becomes Stop. Every builder routes through
-           BuilderShell.turn, so every one of them can be got out of. */
-        stoppable: true,
       });
   }
 
@@ -1374,6 +1379,7 @@
       }
       var f = el.getAttribute && el.getAttribute('data-mcp-field');
       if (f) {
+        if (f === 'secret_value') secretRev += 1;
         draft[f] = f === 'args' ? el.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean)
                                 : el.value;
         // Typed values change what Save would do, not what the panel looks

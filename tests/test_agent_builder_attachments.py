@@ -221,7 +221,20 @@ class TestThePageHalf:
 
     def test_the_composer_offers_the_paperclip_on_the_conversation_only(self):
         """The Preview tab talks to the agent itself — a different question."""
-        assert "attach: kind === 'create' ?" in PAGE
+        create = re.search(r"function createPaneParts\(\) \{(.*?)\n  \}", PAGE, re.DOTALL)
+        preview = re.search(r"function previewPaneParts\(a\) \{(.*?)\n  \}", PAGE, re.DOTALL)
+        assert create and "attach: createAttach()," in create.group(1)
+        assert preview and "attach" not in preview.group(1)
+        # The Preview composer itself is built in the shared view, so the
+        # page-side check above cannot see it: pin the shell's call too.
+        shell = (Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js").read_text(
+            encoding="utf-8"
+        )
+        pane = re.search(r"function previewPane\(o\) \{(.*?)\n  \}", shell, re.DOTALL)
+        assert pane, "BuilderShell.previewPane not found"
+        call = re.search(r"composerHtml: composer\(\{(.*?)\}\)", pane.group(1), re.DOTALL)
+        assert call and "kind: 'preview'" in call.group(1)
+        assert "attach" not in call.group(1), "the Preview composer has no paperclip"
         assert 'id="ag-chat-file-input"' in PAGE
 
 
@@ -314,7 +327,7 @@ class TestTheCardReportsOnlyWhatHappened:
         assert "retirePreviousUndo();" in _page_fn("engineReplyText")
         assert (
             "retirePreviousUndo"
-            not in PAGE[PAGE.index(".catch(function (err) {\n      console.error('agents: builder turn failed'") :][
+            not in PAGE[PAGE.index("console.error('agents: builder turn failed'") :][
                 :900
             ]
         )
@@ -376,6 +389,7 @@ def _merge(a: dict, patch: dict, *, file: str | None, origin: dict | None = None
         "const document = { querySelector: () => null, activeElement: null };\n"
         "function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }\n"
         "function touch() {} function renderCfgPane() {} function syncPreview() {} function renderConvPane() {}\n"
+        "function mirrorTitle() {} function mirrorGreeting() {}\n"
         "var touched = {}, convKept = [], handKept = {}, undoDiffOpen = false, offerPeekOpen = false, convTurnNote = null;\n"
         + _page_const("EDITABLE")
         + _page_const("OFFERABLE")
@@ -580,6 +594,7 @@ def test_two_proposals_in_one_turn_keep_the_original_before_state():
         "const document = { querySelector: () => null, activeElement: null };\n"
         "function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }\n"
         "function renderCfgPane() {} function syncPreview() {} function renderConvPane() {}\n"
+        "function mirrorTitle() {} function mirrorGreeting() {}\n"
         "var touched = {}, convKept = [], handKept = {}, undoDiffOpen = false, offerPeekOpen = false, convTurnNote = null;\n"
         "var convOffer = null, convUndo = null, turnSeq = 1, turnFile = 'o.md';\n"
         + _page_const("EDITABLE")

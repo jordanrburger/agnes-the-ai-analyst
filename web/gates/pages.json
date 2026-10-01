@@ -209,7 +209,10 @@
     {
       "path": "/admin/store/lint",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [
+        ".data-table thead"
+      ],
+      "reason": "The React page flattens the legacy per-entity cards into one table and prints its column captions (Entity / Severity / Finding / Actions); the card layout had no caption row, so `thead` is the one record the twins differ on by design."
     },
     {
       "path": "/admin/store/submissions",
@@ -264,6 +267,11 @@
     },
     {
       "path": "/agents",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/agents/schedules",
       "maxDiffRatio": 0.001,
       "masks": []
     },

@@ -39,22 +39,25 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactContentResponse,
+    ArtifactContextResponse,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
     ArtifactDiffJson,
     ArtifactEmbedCodesResponse,
+    ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
     ArtifactPeopleSearchResponse,
     ArtifactQueryResult,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
+    ArtifactRelatedCreated,
     ArtifactSummarySuggestion,
     ArtifactTagsResponse,
     ArtifactTagsUpdateResponse,
@@ -66,12 +69,15 @@ from app.api.artifacts_models import (
     DeliveryTestResult,
 )
 from app.artifacts import access as pub_access
+from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
+from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import public_webhook
 from src.audit_helpers import log_safe
+from src.repositories import RequiresPostgresBackend
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -258,6 +264,15 @@ class SettingsUpdate(BaseModel):
     # `422 invalid_chat_agent`.
     chat_enabled: bool | None = None
     chat_agent_id: str | None = None
+    # Suggested questions (issue #2983): up to five one-line questions a
+    # reader is offered as chips (a click prefills the composer). An empty list or an explicit `null` clears
+    # them; an omitted key leaves them. `422 invalid_chat_questions` on a
+    # bad list, `409 artifact_chat_disabled` while the switch is off.
+    # `SkipValidation`: the shape is documented as `list[str]` (that is what
+    # the OpenAPI schema says) but checked by `normalize_chat_questions`, so
+    # a non-string element is the typed `invalid_chat_questions` the caller
+    # can act on, not FastAPI's generic validation error.
+    chat_suggested_questions: SkipValidation[list[str]] | None = None
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}
@@ -269,6 +284,8 @@ class SettingsUpdate(BaseModel):
             result["expiry_reminder_agent_id"] = None
         if "chat_agent_id" in self.model_fields_set and self.chat_agent_id is None:
             result["chat_agent_id"] = None
+        if "chat_suggested_questions" in self.model_fields_set and self.chat_suggested_questions is None:
+            result["chat_suggested_questions"] = None
         return result
 
 
@@ -286,6 +303,10 @@ class PasswordUpdate(BaseModel):
     password: str
 
 
+class RelatedAdd(BaseModel):
+    target: str = Field(min_length=1, max_length=2000, description="Artifact id, share id or link.")
+
+
 class HeadUpdate(BaseModel):
     mode: Literal["latest", "pinned"]
     number: int | None = None
@@ -295,7 +316,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance"]
 
 
 def _normalized_tag_or_400(tag: str) -> str:
@@ -368,7 +389,7 @@ def list_artifacts(
     owner: str | None = Query(default=None, max_length=200),
     has_live_data: bool | None = None,
     include_trashed: bool = True,
-    sort: ListSort = "updated",
+    sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     user: Any = Depends(get_current_user),
@@ -380,7 +401,9 @@ def list_artifacts(
     Commenter/Editor role or instance-wide visibility, not owned), ``all``
     (both — the default), ``instance`` (every artifact; admins only, ``403``
     otherwise). ``q`` searches title, owner name/email, the caller's own
-    tags and the head version's summary and keywords; ``tag`` filters to one
+    tags, the head version's summary and keywords and the text of the head
+    document, ranked by relevance unless ``sort`` says otherwise (each row
+    then carries ``search_snippet``); ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -395,6 +418,10 @@ def list_artifacts(
     is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
     narrowed = {} if scope is None else {"principal_ids": scope[0], "principal_agent_id": scope[1]}
+    searching = bool(q and q.strip())
+    sort = sort or ("relevance" if searching else "updated")
+    if searching and svc.repo.has_stale_index():
+        enqueue_index()
     if view == "instance" and not is_admin:
         raise HTTPException(
             status_code=403,
@@ -430,6 +457,7 @@ def list_artifacts(
         **narrowed,
     )
     for row in rows:
+        row["search_snippet"] = snippet_html(row.get("search_snippet"))
         # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
         # repository's ``_EDITS``); a restricted principal is narrowed again
         # by its own level in ``_principal_row`` — the same manage-or-better
@@ -848,6 +876,54 @@ def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = D
     return updated
 
 
+@router.get("/{artifact_id}/links", response_model=ArtifactLinksResponse, response_model_exclude_unset=True)
+def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """The artifact's related links, the artifacts it references and those that reference it.
+
+    Only artifacts the caller may read appear; an unreadable one is left out
+    entirely, with no title and no count.
+    """
+    user, pub, _level = ctx
+    return links_view.public_links(links_view.visible_links(svc.repo, user, pub["id"]))
+
+
+@router.get("/{artifact_id}/context", response_model=ArtifactContextResponse, response_model_exclude_unset=True)
+def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """One-hop graph around the artifact: nodes and edges over the links the caller may read."""
+    user, pub, _level = ctx
+    try:
+        decisions = svc.decisions.repo.list_for_graph(pub["id"], links_view.MAX_CONTEXT_DECISIONS)
+    except RequiresPostgresBackend:
+        decisions = []
+    return links_view.context_graph(svc.repo, user, pub, decisions)
+
+
+@router.post(
+    "/{artifact_id}/related",
+    status_code=201,
+    response_model=ArtifactRelatedCreated,
+    response_model_exclude_unset=True,
+)
+def add_related(body: RelatedAdd, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Link another artifact as related. Editor of this artifact; the caller must be able to read the target."""
+    user, pub, _level = ctx
+    try:
+        svc._refuse_if_trashed(pub)
+        return links_view.add_related(svc.repo, user, pub, body.target, human_id(user))
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.delete("/{artifact_id}/related/{target_id}", status_code=204)
+def remove_related(target_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+    """Remove a related link between this artifact and another."""
+    _user, pub, _level = ctx
+    try:
+        links_view.remove_related(svc.repo, pub, target_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
 @router.get("/{artifact_id}/diff/{spec}", response_model=ArtifactDiffJson, response_model_exclude_unset=True)
 def diff_versions(
     spec: str,
@@ -912,19 +988,23 @@ class EmbedCodesBody(BaseModel):
 def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
     """May ``user`` mint an ``ask`` code for ``artifact``?
 
-    The ONE place the ask-mode gates live, so that a code and the companion
-    session are refused by the same rule: the instance switch
-    ``artifacts.chat.enabled`` (read per call, never cached) AND the
-    artifact's own ``chat_enabled`` opt-in (spec §5.2). Who may ask at all is
-    settled before this is called — the caller has passed
+    The ONE place the ask-mode gate lives: the instance switch
+    ``artifacts.chat.enabled`` (read per call, never cached). NOT the
+    artifact's own ``chat_enabled`` opt-in: an ask frame is a live view of
+    an artifact the caller can already read — its data and its text are
+    theirs through the API anyway — so a conversation may dock ANY readable
+    artifact beside it (#2983, PM decision 2). The per-artifact toggle keeps
+    governing the Ask Agnes entry point, the pinned agent and the suggested
+    questions, which the conversation's own binding checks. Who may ask at
+    all is settled before this is called — the caller has passed
     ``_embed_read_ctx`` and the restricted-principal refusal — so ``user``
-    is not consulted here; it stays in the signature for the rule that will
-    narrow it.
+    and ``artifact`` are not consulted here; they stay in the signature for
+    the rule that will narrow it.
     """
     from app.instance_config import artifact_chat_enabled
 
-    del user
-    return bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
+    del user, artifact
+    return artifact_chat_enabled()
 
 
 def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tuple[Any, dict, str]:
@@ -971,7 +1051,8 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     default) or ``ask``: the companion page's frame, which the reader host
     renders with the reading page's live-data tail and the selection helper
     — see ``version_embed``. An ``ask`` code names exactly one version and
-    passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
+    passes ``_ask_embed_allowed`` — the instance switch, not the artifact's
+    own chat opt-in (``409 artifact_chat_disabled`` otherwise).
 
     The reader host re-checks the caller's CURRENT access and that the
     artifact is not trashed when the code is spent, so a code outlives

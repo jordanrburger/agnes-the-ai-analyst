@@ -384,7 +384,7 @@ def test_the_deep_link_pins_the_prefill_to_the_session_new_chat_created():
     `currentChatId` happens to name when the promise settles."""
     js = CHAT_JS.read_text(encoding="utf-8")
     code = _code_only(js)
-    new_chat = code[code.index("async function newChat(agentSlug, artifactId) {") :]
+    new_chat = code[code.index("async function newChat(agentSlug, artifactId") :]
     new_chat = new_chat[: new_chat.index("\n}\n")]
     assert "return created.id;" in new_chat
     deep_link = code[code.index("const _artifactId = _takeArtifactIdFromUrl();") :]
@@ -449,6 +449,9 @@ def _run_prefill(
             f"let _composerInputGen = {int(gen_before_call)};",
             f"let _sessionHasTurns = {json.dumps(has_turns)};",
             f"let _turnInFlight = {json.dumps(in_flight)};",
+            "let _starterPrefillGen = null;",
+            "function _artifactStarterChipsShown() { return false; }",
+            "function _sessionCarriesSuggestedQuestions() { return false; }",
             "let notes = [];",
             "function _setFoldCommentNote(chatId, label) { notes.push([chatId, label]); }",
             "let release;",
@@ -530,9 +533,7 @@ def test_a_session_opened_before_new_chat_settled_gets_neither_starter_nor_reque
     """The artifact session `s1` was created, then the reader clicked `s2`
     while `newChat` still awaited the sidebar. Its composer is theirs: no
     starter, no fold request, no note."""
-    out = _run_prefill(
-        switch_session=False, fold={"text": "Incorporate…", "label": "R"}, current_at_call="s2"
-    )
+    out = _run_prefill(switch_session=False, fold={"text": "Incorporate…", "label": "R"}, current_at_call="s2")
     assert out["afterStarter"] == ""
     assert out["composer"] == ""
     assert out["notes"] == []
@@ -737,6 +738,9 @@ def _note_harness(steps: str) -> dict:
             "let _composerInputGen = 0;",
             "let _sessionHasTurns = false;",
             "let _turnInFlight = false;",
+            "let _starterPrefillGen = null;",
+            "function _artifactStarterChipsShown() { return false; }",
+            "function _sessionCarriesSuggestedQuestions() { return false; }",
             "let _composerHeld = false;",
             f"const REQUEST = {json.dumps(REQUEST_TEXT)};",
             "function loadFoldCommentPrefill() { return Promise.resolve({ text: REQUEST, label: 'Round 1' }); }",
@@ -838,7 +842,8 @@ def test_every_composer_change_path_resyncs_the_note():
 _SHIPPED_QUERY_GUIDANCE = [
     REPO / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-publisher/SKILL.md",
     REPO / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-live-data/SKILL.md",
-    REPO / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-publisher/references/errors-and-limits.md",
+    REPO
+    / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-publisher/references/errors-and-limits.md",
     REPO / "app/api/mcp/foundation_tools.py",
     REPO / "cli/commands/artifact.py",
     REPO / "app/chat/profiles.py",

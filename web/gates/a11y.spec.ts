@@ -23,6 +23,7 @@ const allowlist = loadAllowlist()
 /** Routes already flipped to React. Empty until the first `spa: true` lands in web/spa-routes.json. */
 const spaRoutes = loadSpaRoutes().filter((r) => r.spa)
 const spaPaths = new Set(spaRoutes.map((r) => r.path))
+const legacyPairs = spaRoutes.filter((r) => r.legacy)
 const recorded: Record<string, { id: string; target: string; reason: string }[]> = {}
 
 /** Render `path` (a concrete path — the caller has already run any seed) under `entry`'s
@@ -119,10 +120,10 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
 
 test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
   test.skip(
-    spaRoutes.length === 0,
+    legacyPairs.length === 0,
     'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
   )
-  for (const route of spaRoutes) {
+  for (const route of legacyPairs) {
     const entry = manifest.pages.find((p) => p.path === route.path)
     test(`${route.path} adds no violation over /_legacy${route.path}`, async ({ page }) => {
       // The per-page allowlist is what RECORD writes; this comparison has no baseline of its

@@ -649,6 +649,7 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
@@ -737,6 +738,9 @@ class TestToolRegistration:
             "artifact_read",
             "artifact_query",
             "artifact_reads",
+            "artifact_links",
+            "artifact_link_add",
+            "artifact_link_remove",
             "artifact_webhook_add",
             "artifact_webhook_test",
             "design_system_list",
@@ -760,6 +764,11 @@ class TestToolRegistration:
             "artifact_comment_get",
             "artifact_comment_status",
             "artifact_comment_delete",
+            "artifact_decisions",
+            "artifact_decision_add",
+            "artifact_decision_update",
+            "artifact_decision_delete",
+            "artifact_decision_suggest",
             "artifact_webhook_list",
             "artifact_webhook_remove",
             "artifact_tag_list",

@@ -684,9 +684,11 @@ from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifact_comments import router as artifact_comments_router
+from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
@@ -723,6 +725,7 @@ from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
+from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
@@ -1183,9 +1186,8 @@ async def lifespan(app):
 
     validate_artifacts()
 
-    # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
-    # export"). Idempotent: setup_logging already tried at import; this
-    # repeat catches an endpoint that only reached the environment later.
+    # OTLP trace export (docs/observability.md → "OpenTelemetry export").
+    # Idempotent: setup_logging already installed the provider at import.
     from src.observability.otel import configure_otel
 
     configure_otel(role=os.environ.get("AGNES_ROLE") or "app")
@@ -3026,6 +3028,12 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ViewAsReadOnlyMiddleware)
 
+    # Refuse an oversized Artifacts write body before it is buffered (the
+    # `max_html_bytes` check only runs after the JSON is parsed).
+    from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware
+
+    app.add_middleware(ArtifactsBodyLimitMiddleware)
+
     # Baseline security response headers (non-breaking CSP subset,
     # X-Frame-Options, nosniff, Referrer-Policy, HSTS on https) — set at the app
     # layer so protection is independent of which TLS terminator is deployed,
@@ -3382,6 +3390,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
@@ -3513,11 +3522,13 @@ def create_app() -> FastAPI:
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
+    app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_otlp_headers_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.

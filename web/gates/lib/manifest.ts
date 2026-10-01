@@ -43,6 +43,7 @@ export interface Manifest {
 export interface SpaRoute {
   path: string
   spa: boolean
+  legacy: boolean
 }
 
 export function loadManifest(): Manifest {
@@ -53,7 +54,11 @@ export function loadManifest(): Manifest {
 export function loadSpaRoutes(): SpaRoute[] {
   if (!existsSync(SPA_ROUTES_JSON)) return []
   const parsed = JSON.parse(readFileSync(SPA_ROUTES_JSON, 'utf8')) as { routes?: SpaRoute[] }
-  return (parsed.routes ?? []).map((r) => ({ path: r.path, spa: Boolean(r.spa) }))
+  return (parsed.routes ?? []).map((r) => ({
+    path: r.path,
+    spa: Boolean(r.spa),
+    legacy: r.legacy !== false,
+  }))
 }
 
 export function slugForPath(path: string): string {

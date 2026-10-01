@@ -30,6 +30,11 @@
 - **A brand now reaches the React design system's own components**, not
   only the page around them: each component re-declared the stock colours and
   fonts on its own root, so it kept the default look inside a branded page.
+- **React pages on the `blue` and `navy` themes now use that theme's
+  colours**, not the default `paper` palette, in light and dark mode. Two new
+  bundled brands (`app/brand_assets/agnes-blue.json`, `agnes-navy.json`) are
+  generated from the same stylesheet blocks as those themes' server-rendered
+  pages; an operator brand still takes precedence.
 - **Primary actions on detail pages keep a readable label** on a light
   operator primary colour, including on hover.
 
