@@ -136,6 +136,29 @@ class ArtifactDecisionsPgRepository:
             )
         return [row for row in (_row(r) for r in rows) if row is not None]
 
+    def index_text(self, artifact_id: str, *, field_chars: int, limit: int) -> str:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT left(title, :n), left(statement, :n), left(rationale, :n) FROM artifact_decisions "
+                    "WHERE artifact_id = :artifact_id ORDER BY decided_at DESC, created_at DESC LIMIT :limit"
+                ),
+                {"artifact_id": artifact_id, "n": field_chars, "limit": limit},
+            ).all()
+        return " ".join(" ".join(part or "" for part in row) for row in rows)
+
+    def index_stamp(self, artifact_id: str) -> str:
+        with self._engine.connect() as conn:
+            return str(
+                conn.execute(
+                    sa.text(
+                        "SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM artifact_decisions "
+                        "WHERE artifact_id = :artifact_id"
+                    ),
+                    {"artifact_id": artifact_id},
+                ).scalar_one()
+            )
+
     def count(self, artifact_id: str) -> int:
         with self._engine.connect() as conn:
             return int(
