@@ -43,7 +43,7 @@ export async function extractStructure(
       // block-level newlines a connected node gets. Masking therefore hides elements
       // in the LIVE, connected root (restored immediately after) rather than removing
       // them from a clone, so innerText keeps reading real layout throughout.
-      const maskSelector = masks.join(',')
+      const maskSelector = [...masks, '[aria-hidden="true"]'].join(',')
       const masked = maskSelector ? Array.from(root.querySelectorAll(maskSelector)) : []
       const previousDisplay = masked.map((el) => (el as HTMLElement).style.display)
       masked.forEach((el) => {

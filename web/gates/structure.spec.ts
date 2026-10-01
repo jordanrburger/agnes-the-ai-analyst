@@ -20,6 +20,25 @@ test.describe('structure: extraction', () => {
     expect(wrapped.actions).toEqual([{ role: 'field', name: 'Kind', kind: 'select' }])
     expect(linked.actions).toEqual(wrapped.actions)
   })
+
+  test('an aria-hidden subtree is neither a record nor an action', async ({ page }) => {
+    await page.setContent(`
+      <div id="root">
+        <p>Tokens</p>
+        <select id="flt-status" class="sr-only" tabindex="-1" aria-hidden="true">
+          <option>Active</option><option>Revoked</option>
+        </select>
+        <span aria-hidden="true"><button>Hidden</button></span>
+        <button>Revoke</button>
+      </div>
+    `)
+    const structure = await extractStructure(page, '#root', [])
+    expect(structure.records).toEqual(['Tokens', 'Revoke'])
+    expect(structure.actions).toEqual([{ role: 'button', name: 'Revoke' }])
+    expect(
+      await page.locator('#flt-status').evaluate((el) => (el as HTMLElement).style.display),
+    ).toBe('')
+  })
 })
 
 test.describe('structure: React page matches its Jinja mirror', () => {
