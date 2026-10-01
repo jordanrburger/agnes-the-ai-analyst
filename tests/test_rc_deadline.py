@@ -90,7 +90,7 @@ def test_nonsense_limits_are_refused(overrides, message):
 
 def test_naive_now_is_refused():
     with pytest.raises(dl.DeadlineError, match="timezone-aware"):
-        _budget(datetime(2026, 10, 2, 1, 0))  # noqa: DTZ001 - the naive value under test
+        _budget(datetime(2026, 10, 2, 1, 0))  # noqa: DTZ001
 
 
 @pytest.mark.parametrize("text", ["5:3x", "0530", "25:00"])

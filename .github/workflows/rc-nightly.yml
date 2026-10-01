@@ -116,7 +116,7 @@ jobs:
         run: |
           set -euo pipefail
           scripts/ci/install-from-lock.sh dev server
-          # shellcheck disable=SC2046 # one word per browser
+          # shellcheck disable=SC2046
           python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
 
       - name: Work out the time left before the deadline
