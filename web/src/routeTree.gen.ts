@@ -19,6 +19,7 @@ import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
+import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
 import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
 import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
 
@@ -73,6 +74,11 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   path: '/admin/studio/suggestions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
+  id: '/catalog/t/$table_id',
+  path: '/catalog/t/$table_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminStoreSubmissionsIndexRoute =
   AdminStoreSubmissionsIndexRouteImport.update({
     id: '/admin/store/submissions/',
@@ -95,6 +101,7 @@ export interface FileRoutesByFullPath {
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
@@ -124,6 +132,7 @@ export interface FileRoutesById {
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
@@ -140,6 +149,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
+    | '/catalog/t/$table_id'
     | '/admin/data-packages/'
     | '/admin/store/'
     | '/admin/store/submissions/$submission_id'
@@ -154,6 +164,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
+    | '/catalog/t/$table_id'
     | '/admin/data-packages'
     | '/admin/store'
     | '/admin/store/submissions/$submission_id'
@@ -168,6 +179,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
+    | '/catalog/t/$table_id'
     | '/admin/data-packages/'
     | '/admin/store/'
     | '/admin/store/submissions/$submission_id'
@@ -183,6 +195,7 @@ export interface RootRouteChildren {
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
+  CatalogTTable_idRoute: typeof CatalogTTable_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
   AdminStoreSubmissionsSubmission_idRoute: typeof AdminStoreSubmissionsSubmission_idRoute
@@ -261,6 +274,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStudioSuggestionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/catalog/t/$table_id': {
+      id: '/catalog/t/$table_id'
+      path: '/catalog/t/$table_id'
+      fullPath: '/catalog/t/$table_id'
+      preLoaderRoute: typeof CatalogTTable_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/submissions/': {
       id: '/admin/store/submissions/'
       path: '/admin/store/submissions'
@@ -287,6 +307,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
+  CatalogTTable_idRoute: CatalogTTable_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
   AdminStoreSubmissionsSubmission_idRoute:

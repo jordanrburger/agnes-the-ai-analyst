@@ -3015,7 +3015,8 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated"}
+        assert set(body) == {"data", "count", "truncated", "categorizes"}
+        assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
     def test_show_and_comment(self, seeded_app_both):

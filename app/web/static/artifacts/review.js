@@ -10,8 +10,6 @@
  *     check — the source identity can.
  *   - every field is schema-checked (`readSelection` / `readAnchored`): the
  *     right type, a length bound, and nothing else carried through.
- *   - nothing from a message is ever assigned to innerHTML. Thread bodies,
- *     quotes and author names are set with textContent, on this side only.
  *
  * And the part that makes a forged selection harmless: the SERVER verifies
  * that `selector.exact` occurs in the referenced version's text before it
@@ -72,6 +70,21 @@
     var node = document.createElement(tag);
     if (cls) { node.className = cls; }
     if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  function openLinksOutside(fragment) {
+    fragment.querySelectorAll("a[href]").forEach(function (link) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    });
+  }
+
+  function markdownBody(text) {
+    var source = text || "";
+    if (!window.AgnesMarkdown) { return el("p", "rv-text", source); }
+    var node = el("div", "rv-text rv-md");
+    node.innerHTML = window.AgnesMarkdown.render(source, openLinksOutside, { breaks: true });
     return node;
   }
 
@@ -378,6 +391,12 @@
     show($("rv-closed"), !canComment);
   }
 
+  function selectionWithin(node) {
+    var selection = window.getSelection ? window.getSelection() : null;
+    if (!node || !selection || selection.isCollapsed || !selection.rangeCount || !String(selection)) { return false; }
+    return selection.getRangeAt(0).intersectsNode(node);
+  }
+
   function threadCard(thread) {
     var item = el("li", "rv-thread");
     item.id = "rv-thread-" + thread.id;
@@ -405,9 +424,7 @@
       }
     }
     if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
-    /* textContent, never innerHTML: a comment body is Markdown authored by
-       somebody else and this is the trusted document. */
-    item.appendChild(el("p", "rv-text", thread.body || ""));
+    item.appendChild(markdownBody(thread.body));
 
     var replies = thread.replies || [];
     if (replies.length) {
@@ -421,7 +438,7 @@
         head.appendChild(el("span", "rv-when", when(reply.created_at)));
         head.appendChild(copyButton(function () { return replyLink(reply.id); }));
         row.appendChild(head);
-        row.appendChild(el("p", "rv-text", reply.body || ""));
+        row.appendChild(markdownBody(reply.body));
         replyList.appendChild(row);
       });
       item.appendChild(replyList);
@@ -432,6 +449,7 @@
        the error line; these buttons only follow what it told us. */
     item.appendChild(threadActions(thread));
     item.addEventListener("click", function (event) {
+      if (selectionWithin(item)) { return; }
       var control = event.target && event.target.closest && event.target.closest("textarea, input, button, a");
       activeId = thread.id;
       renderThreads();
@@ -757,6 +775,7 @@
       var next = data ? String(data.head_version) + "/" + String(data.comment_threads) : "";
       if (liveSnapshot === null) { liveSnapshot = next; return; }
       if (next === liveSnapshot) { return; }
+      if (selectionWithin($("rv-threads"))) { return; }
       var headMoved = !data || String(data.head_version) !== String(headVersion);
       liveSnapshot = next;
       loadThreads();

@@ -32460,7 +32460,9 @@ export interface components {
         };
         /**
          * IssueQueueEnvelope
-         * @description One page of the admin issue queue.
+         * @description ``_envelope``'s shape, shared by the admin queue and a caller's own
+         *     ``/api/issues/mine`` list. ``categorizes`` says whether the Category
+         *     column can ever fill on this instance; ``null`` means unknown.
          */
         IssueQueueEnvelope: {
             /** Categorizes */
@@ -32473,7 +32475,8 @@ export interface components {
         };
         /**
          * IssueQueueRow
-         * @description One report in the admin issue queue.
+         * @description One report, as both ``GET /api/admin/issues`` (every reporter) and
+         *     ``GET /api/issues/mine`` (the caller's own) return it.
          */
         IssueQueueRow: {
             /** Body */
@@ -69346,7 +69349,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */

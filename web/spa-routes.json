@@ -105,6 +105,14 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "spa": false,
+      "title": "Table",
+      "chrome": "app",
+      "admin": false,
+      "entity": "table"
     }
   ]
 }

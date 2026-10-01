@@ -5800,6 +5800,11 @@ def library_graph_section(
     return templates.TemplateResponse(request, template, ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/t/{{table_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
 async def catalog_table_detail(
     table_id: str,
