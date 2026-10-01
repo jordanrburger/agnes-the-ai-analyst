@@ -84,6 +84,13 @@ ratchet tests (step 10).
   a difference that explains a result is named in that finding.
 - Nothing else is tested on it. It exists to answer "did `<prev>` do the same?"
   for the deterministic suite and for exploratory findings, nothing more.
+- Both instances converge on `tests/remote/profiles/regression.yaml` (feature
+  switches, non-secret chat and model settings, required groups). With
+  `AGNES_RC_URL` and `AGNES_RC_TOKEN` set for one instance,
+  `python3 scripts/rc/apply_profile.py` prints what differs and `--apply`
+  writes only that, then verifies it. Locked or env-pinned switches,
+  infrastructure and secrets are outside the profile; it reports them as
+  blocked instead of changing them.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 

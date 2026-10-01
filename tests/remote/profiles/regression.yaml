@@ -1,0 +1,96 @@
+name: regression
+switches:
+  chat:
+    path: chat.enabled
+    value: true
+  chat_approvals:
+    path: chat.approvals_enabled
+    value: true
+  chat_bootstrap_marketplace:
+    path: chat.bootstrap_marketplace
+    value: true
+  chat_broker_admin_reads:
+    path: chat.broker_admin_reads
+    value: true
+  chat_provider:
+    path: chat.provider
+    value: kai-agent
+  agent_profiles:
+    path: agent_profiles.enabled
+    value: true
+  stack_auto_membership:
+    path: features.stack_auto_membership
+    value: true
+  library_auto_share_admin_uploads:
+    path: library.auto_share_admin_uploads
+    value: false
+  access_policies:
+    path: access_policies.enabled
+    value: false
+  artifacts:
+    path: artifacts.enabled
+    value: false
+  data_apps:
+    path: data_apps.enabled
+    value: false
+  agent_inbound_triggers:
+    path: agents.inbound_triggers.enabled
+    value: false
+  issue_reports:
+    path: features.issue_reports_enabled
+    value: false
+  studio:
+    path: studio.enabled
+    value: false
+  news:
+    path: features.news_enabled
+    value: false
+  knowledge_digests:
+    path: features.knowledge_digests_enabled
+    value: false
+  contribute_skill:
+    path: features.contribute_skill_enabled
+    value: false
+  store_moderation:
+    path: features.store_moderation_enabled
+    value: false
+  rail_library_bands:
+    path: library.rail_bands
+    value: false
+  named_browse_destinations:
+    path: instance.named_browse_destinations
+    value: false
+  activity_leaderboard:
+    path: instance.activity_leaderboard
+    value: false
+  graph:
+    path: graph.enabled
+    value: false
+  sharepoint:
+    path: sharepoint.enabled
+    value: false
+  extraction_facts:
+    path: extraction.facts.enabled
+    value: false
+  mcp_query_param_token:
+    path: mcp.allow_query_param_token
+    value: false
+  mcp_source_url_strict:
+    path: mcp.source_url_strict
+    value: false
+  mcp_source_url_runtime_enforce:
+    path: mcp.source_url_runtime_enforce
+    value: false
+settings:
+  ai.provider: vertex
+  ai.model: claude-opus-4-8
+  ai.vertex.region: eu
+  chat.llm.provider: vertex
+  chat.llm.vertex.region: eu
+  chat.concurrency_per_user: 3
+  chat.rate_messages_per_hour: 100
+  chat.daily_anthropic_spend_usd: 20
+  chat.max_session_tokens: 2000000
+required_groups:
+  - Admin
+  - Everyone

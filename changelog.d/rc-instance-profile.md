@@ -1,0 +1,2 @@
+### Internal
+- Add `tests/remote/profiles/regression.yaml`, the instance configuration the release regression relies on (feature switches, non-secret chat and model settings, required groups), and `scripts/rc/apply_profile.py`, which prints the plan of what differs on an instance and, with `--apply`, writes only those differences through the admin server-config API and verifies them. It reads the URL and admin token from the environment, never writes a null or a danger-zone edit, and reports what it cannot set (locked or env-pinned switches) instead of changing it.
