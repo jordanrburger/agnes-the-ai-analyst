@@ -127,6 +127,8 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 
 `artifact_list` with `q` also searches the text of the current version;
 each row may carry `search_snippet` and the default sort is `relevance`.
+A link to another artifact inside a document is recorded as a reference
+automatically.
 
 A passage comment is `{"body", "selector": {"exact", "prefix", "suffix"},
 "version"}` over REST; `quote`/`prefix`/`suffix`/`version` in MCP. Limits:
@@ -143,17 +145,6 @@ title 200 characters, note 500 characters.
 | `artifact_code_review` | `agnes artifact code-review ID [--version N] [--rerun]` | `GET /api/artifacts/{id}/code-review`, `POST .../code-review/rerun` | Editors, admins |
 
 How to use them: the `artifact-live-data` skill.
-
-## Links between artifacts
-
-| MCP tool | CLI | REST |
-|---|---|---|
-| `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` |
-| `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` |
-| `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target}` |
-
-`artifact_list(q=...)` also searches the document text. A link to another
-artifact inside a document is recorded as a reference automatically.
 
 ## Readership, webhooks, watches
 
