@@ -12531,6 +12531,10 @@ async def unregister_table(
 ):
     """Unregister a table from the system.
 
+    A row ingested from a collection file (`source_type='collection'`) is
+    refused with 409 `collection_owned_table`: the file owns the table, so it
+    is removed by deleting the file from its collection.
+
     For BQ rows, schedules a background rebuild so the dropped row's
     master view is removed from analytics.duckdb (rather than hanging
     around until the next scheduled sync).
@@ -12594,6 +12598,17 @@ async def unregister_table(
         was_materialized = existing.get("query_mode") == "materialized"
         source_type = existing.get("source_type") or ""
         name = existing.get("name") or table_id
+
+        if source_type == "collection":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "reason": "collection_owned_table",
+                    "table_id": table_id,
+                    "collection_id": existing.get("bucket"),
+                    "fix": "delete the file from its collection to remove the table it was ingested into",
+                },
+            )
 
         # #1979 (PR #2023 review, finding 3) — purge the table's access-policy
         # revision bodies BEFORE dropping the registry row, not after. Table ids
