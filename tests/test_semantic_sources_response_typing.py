@@ -1,17 +1,3 @@
-"""Pins the ``response_model`` added to the ``/api/admin/semantic-sources*``
-routes the ``/admin/semantic-sources`` page consumes (list, create, update,
-sync) to the exact wire shape the untyped routes used to emit.
-
-Each test builds a representative row/report the way the route's own
-``_annotated`` / ``ImportReport``/``ProjectionReport`` dataclasses would, runs
-it through ``fastapi.encoders.jsonable_encoder`` with the app's own datetime
-encoder (``app.serialization.encode_datetime`` — what ``AgnesJSONResponse``
-actually emits for an untyped return value, in production and not just in a
-test process that happens to not have imported ``app.serialization`` yet) and
-through the new Pydantic model, and asserts the two dumps are identical — so
-adding the model could not have changed a field.
-"""
-
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -57,9 +43,6 @@ class TestSemanticSourceSummaryTyping:
         assert typed == old_untyped
 
     def test_a_never_synced_row_with_unresolved_ownership_round_trips_unchanged(self):
-        """``owned_model_count``/``owned_model_source_ref``/``scan_scope`` are
-        ``None`` when a provenance or scope could not be resolved (#1707,
-        #1821) — the null case, not just the happy path."""
         row = {
             "id": "ss_def987654321",
             "kind": "git",
