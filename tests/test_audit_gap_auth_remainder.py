@@ -92,7 +92,13 @@ def select_env(seeded_app, monkeypatch):
             "owner": {"id": int(self.token.split("-", 1)[1]), "name": "P"},
         },
     )
-    return seeded_app
+    tails = []
+
+    async def record_tail(summary):
+        tails.append(summary)
+
+    monkeypatch.setattr(kprov, "finish_login_provisioning", record_tail)
+    return {**seeded_app, "tails": tails}
 
 
 class TestKeboolaProjectsImportAudit:
@@ -113,3 +119,4 @@ class TestKeboolaProjectsImportAudit:
         assert rows, "POST /api/auth/keboola/projects did not write a keboola.projects_import row"
         assert rows[0]["user_id"] == "analyst1"
         assert json.loads(rows[0]["params"]).get("project_ids") == ["516"]
+        assert len(select_env["tails"]) == 1

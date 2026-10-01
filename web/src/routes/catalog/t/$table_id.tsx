@@ -5,6 +5,7 @@ import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { tableDetailApi } from '../../../features/catalog-table-detail/api'
 import { asideSections, mainSections } from '../../../features/catalog-table-detail/sections'
+import { HeaderActions } from '../../../features/catalog-table-detail/HeaderActions'
 import { SamplePreviewModal } from '../../../features/catalog-table-detail/SamplePreviewModal'
 import type { CatalogTableDetail } from '../../../features/catalog-table-detail/types'
 
@@ -43,23 +44,11 @@ function CatalogTableDetailRoute() {
             }
           : { href: '/catalog?kind=data', label: 'All data' },
         actions: (
-          <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setPreviewOpen(true)}
-            >
-              Preview data
-            </button>
-            {canChat && (
-              <a
-                className="detail-ask"
-                href={`/chat?q=${encodeURIComponent(`Show me a sample of the ${table.name} table and what I can query from it.`)}`}
-              >
-                Ask Agnes
-              </a>
-            )}
-          </>
+          <HeaderActions
+            tableName={table.name}
+            canChat={canChat}
+            onPreview={() => setPreviewOpen(true)}
+          />
         ),
       })}
       sections={(t) => mainSections(t, canChat)}

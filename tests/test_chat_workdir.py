@@ -880,3 +880,29 @@ def test_a_passing_mention_of_the_fence_is_not_the_contract():
     taught = "# Ops\n\nEnd with:\n\n```sources\ntable: t\n```\n"
     assert ensure_provenance_rails(taught) == taught
     assert ensure_provenance_rails("").endswith(PROVENANCE_RAILS)
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
+def test_prepare_ephemeral_session_dir_refuses_an_unsafe_id_before_touching_disk(
+    workdir_mgr: WorkdirManager, tmp_path: Path, bad
+):
+    data_dir = tmp_path / "data"
+    (data_dir / "ephemeral_sessions").mkdir(parents=True)
+    sentinel = data_dir / "sentinel.txt"
+    sentinel.write_text("keep")
+    with pytest.raises(ValueError):
+        workdir_mgr.prepare_ephemeral_session_dir(bad, ["a@x", "b@x"], {})
+    assert sentinel.read_text() == "keep"
+    assert not (data_dir / "CLAUDE.md").exists()
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
+def test_prepare_session_dir_refuses_an_unsafe_id_before_touching_disk(
+    workdir_mgr: WorkdirManager, tmp_path: Path, bad
+):
+    user_root = workdir_mgr.user_sessions_root("u@x").parent
+    user_root.mkdir(parents=True)
+    before = sorted(p.name for p in user_root.iterdir())
+    with pytest.raises(ValueError):
+        workdir_mgr.prepare_session_dir("u@x", bad)
+    assert sorted(p.name for p in user_root.iterdir()) == before

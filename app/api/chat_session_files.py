@@ -81,7 +81,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from app.api.artifacts_models import ArtifactOut
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.chat.artifact_harvest import sanitize_filename
 from app.chat.kai_engine_files import (
     ENGINE_SANDBOX_PROVIDERS,
@@ -92,8 +92,14 @@ from app.chat.kai_engine_files import (
     open_engine_download,
 )
 from app.chat.sandbox_uploads import visible_upload_names
-from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir, user_uploads_dir
-from app.resource_types import ResourceType
+from app.chat.types import validate_chat_session_id
+from app.chat.workdir import (
+    UPLOADS_DIRNAME,
+    WORKSPACE_LINK_ENTRIES,
+    _safe_email_dir,
+    session_dir_for,
+    user_uploads_dir,
+)
 from app.utils import get_data_dir
 from src import deck_preview
 from src.audit_helpers import log_safe
@@ -175,10 +181,6 @@ def _first_engine_listing_failure(chat_id: str) -> bool:
     return first
 
 
-# Same resource gate as the rest of the chat API (app/api/chat.py): the caller
-# must have the "Cloud chat" feature grant (or be an Admin).
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
-
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -201,6 +203,17 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: dot-directories for the same reason, so a deliverable under ``.claude/``
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
+#:
+#: This set is deliberately the SHIPPED inventory and nothing more, unlike
+#: the engine walk (``app/chat/kai_engine_files.py``), which derives its set
+#: from the template it packs. The two differ because what lands in the
+#: session differs: ``WorkdirManager.prepare_session_dir`` links exactly these
+#: entries into a host session dir, so an operator's own top-level tree (a
+#: ``docs/`` the ``initial_workspace`` ships) never appears there — and when a
+#: name like ``docs/`` DOES appear at the top of a host session, the turn
+#: created it, and it is the deliverable this listing exists to show. The
+#: engine sandbox, by contrast, receives the whole template tarball, the
+#: operator's own trees included, which is why it needs the wider set.
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
@@ -619,6 +632,10 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise HTTPException(status_code=403, detail="co_session cannot browse session files")
+    try:
+        validate_chat_session_id(chat_id)
+    except ValueError:
+        raise HTTPException(status_code=404) from None
 
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
@@ -630,8 +647,10 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
 
 
 def _session_dir(email: str, chat_id: str) -> Path:
-    slug = _safe_email_dir(email)
-    return get_data_dir() / "users" / slug / "sessions" / chat_id
+    try:
+        return session_dir_for(email, chat_id)
+    except ValueError:
+        raise HTTPException(status_code=404) from None
 
 
 def _containment_bases(email: str, chat_id: str) -> tuple[Path, ...]:
@@ -639,10 +658,8 @@ def _containment_bases(email: str, chat_id: str) -> tuple[Path, ...]:
     the caller's own workspace (the session dir symlinks ``.claude``,
     ``snapshots`` etc. into it — deliverables written through those links
     physically live there)."""
-    slug = _safe_email_dir(email)
-    sdir = get_data_dir() / "users" / slug / "sessions" / chat_id
-    ws = get_data_dir() / "users" / slug / "workspace"
-    return (sdir.resolve(), ws.resolve())
+    ws = get_data_dir() / "users" / _safe_email_dir(email) / "workspace"
+    return (_session_dir(email, chat_id), ws.resolve())
 
 
 def _is_contained(resolved: Path, bases: tuple[Path, ...]) -> bool:
@@ -741,11 +758,13 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
 
-    The workspace-template trees (``_TEMPLATE_ENTRIES``) are excluded at the
-    top level — they are the operator's bundled skills/scaffolds, present in
-    every session for every provider, and listing them buried the actual
-    deliverable. Within what remains, ``outputs/`` sorts ahead of everything
-    else and the rest is newest-first.
+    The workspace-template trees (``_TEMPLATE_ENTRIES`` — exactly what
+    ``prepare_session_dir`` links into a host session, see the comment there
+    for why this is NOT the engine's wider, workspace-derived set) are
+    excluded at the top level — they are the operator's bundled
+    skills/scaffolds, present in every session for every provider, and listing
+    them buried the actual deliverable. Within what remains, ``outputs/`` sorts
+    ahead of everything else and the rest is newest-first.
     """
     sdir = _session_dir(email, chat_id)
     if not sdir.is_dir():

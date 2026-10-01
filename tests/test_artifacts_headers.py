@@ -186,7 +186,7 @@ def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
 def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
-    snippet = pages.ai_head_snippet(SHARE, 1).encode()
+    snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
     assert body.count(snippet) == 1
     return body.replace(snippet, b"")
 

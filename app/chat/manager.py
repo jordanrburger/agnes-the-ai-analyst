@@ -3103,9 +3103,7 @@ class ChatManager:
             reason = "companion_persona_changed"
             self._audit_companion_denied(self._repo.get_session(chat_id), reason, stage=stage)
             if on_limit is not None:
-                await on_limit(
-                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)}
-                )
+                await on_limit(companion_refusal_frame(reason))
             raise CompanionTurnRefused(reason)
         return resolution
 
@@ -5962,10 +5960,7 @@ class ChatManager:
                 # told — recovery never retries it as an ordinary chat (B6).
                 refreshed_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
             except CompanionRefused as refused:
-                await self._broadcast(
-                    live,
-                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(refused.reason)},
-                )
+                await self._broadcast(live, companion_refusal_frame(refused.reason))
                 live.state = SessionState.DEAD
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
@@ -9297,6 +9292,15 @@ def companion_refusal_message(reason: str) -> str:
     return _COMPANION_REFUSAL_COPY.get(reason, "This conversation is closed. Open Ask Agnes again to continue.")
 
 
+def companion_refusal_frame(reason: str) -> dict[str, str]:
+    return {
+        "type": "error",
+        "kind": "companion_access",
+        "reason": reason,
+        "message": companion_refusal_message(reason),
+    }
+
+
 def _artifact_bound(live: Any) -> bool:
     """``live.artifact_bound``, strictly: only a real ``True`` binds, so a
     duck-typed live (a test double, a partially built stub) is never
@@ -9361,7 +9365,7 @@ async def enforce_profile_access(
         params={"reason": reason, "stage": stage},
     )
     if on_limit is not None:
-        await on_limit({"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)})
+        await on_limit(companion_refusal_frame(reason))
     raise CompanionTurnRefused(reason)
 
 

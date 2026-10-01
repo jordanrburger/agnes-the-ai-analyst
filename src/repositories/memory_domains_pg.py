@@ -358,7 +358,7 @@ class MemoryDomainsPgRepository:
             for r in rows
         ]
 
-    def count_items_by_domain(self) -> Dict[str, tuple]:
+    def count_items_by_domain(self, *, privileged: bool = True, viewer_email: str | None = None) -> Dict[str, tuple]:
         """Per-domain ``(items, required)`` counts in ONE grouped query.
 
         Parity sibling of the DuckDB method, for BOTH halves — the same
@@ -379,9 +379,11 @@ class MemoryDomainsPgRepository:
                            COALESCE(SUM(CASE WHEN ki.is_required THEN 1 ELSE 0 END), 0) AS required
                     FROM knowledge_item_domains kid
                     JOIN knowledge_items ki ON ki.id = kid.item_id
+                    WHERE :privileged OR NOT COALESCE(ki.is_personal, FALSE) OR ki.source_user = :viewer_email
                     GROUP BY kid.domain_id
                     """
-                )
+                ),
+                {"privileged": privileged, "viewer_email": viewer_email},
             ).all()
         return {r[0]: (int(r[1]), int(r[2])) for r in rows}
 

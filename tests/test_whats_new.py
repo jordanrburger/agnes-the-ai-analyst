@@ -202,9 +202,10 @@ def test_entry_points_link_the_page(client):
     assert '<a class="site-footer__build" href="/whats-new"' in footer
 
 
-def test_long_release_hides_changes_past_the_preview(client):
+def test_long_release_hides_changes_past_the_preview(client, monkeypatch):
     """A release shows its first PREVIEW_ENTRIES changes; the rest sit behind
     one "Show N more" button (CSS hides `.wn-over` until it is clicked)."""
+    monkeypatch.setenv("AGNES_VERSION", whats_new.load_versions()[0].version)
     body = client.get("/whats-new").text
     long_release = next(
         v for v in whats_new.load_versions()

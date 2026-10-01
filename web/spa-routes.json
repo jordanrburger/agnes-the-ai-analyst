@@ -96,8 +96,7 @@
       "title": "Table",
       "chrome": "app",
       "admin": false,
-      "entity": "table",
-      "stylesheets": ["css/section_card.css", "css/catalog_table_detail.css"]
+      "entity": "table"
     },
     {
       "path": "/catalog/r/{slug}",
@@ -105,8 +104,7 @@
       "title": "Recipe",
       "chrome": "app",
       "admin": false,
-      "entity": "recipe_by_slug",
-      "stylesheets": ["css/section_card.css", "css/catalog_recipe_detail.css"]
+      "entity": "recipe_by_slug"
     }
   ]
 }
