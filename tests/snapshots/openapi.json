@@ -2052,6 +2052,7 @@
       "ArtifactContextEdge": {
         "properties": {
           "kind": {
+            "description": "related or reference between artifacts; decision (artifact to decision); supersedes (newer decision to older).",
             "title": "Kind",
             "type": "string"
           },
@@ -2082,6 +2083,18 @@
             "title": "Is Center",
             "type": "boolean"
           },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Decision nodes only: accepted, rejected or deferred.",
+            "title": "Outcome"
+          },
           "status": {
             "anyOf": [
               {
@@ -2093,12 +2106,24 @@
             ],
             "title": "Status"
           },
+          "superseded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Decision nodes only: a newer decision replaces it.",
+            "title": "Superseded"
+          },
           "title": {
             "title": "Title",
             "type": "string"
           },
           "type": {
-            "description": "Node type; only artifact today.",
+            "description": "Node type: artifact or decision.",
             "title": "Type",
             "type": "string"
           }

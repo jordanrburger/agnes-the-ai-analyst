@@ -928,6 +928,17 @@ artifact connections <id>` (the older `agnes artifact links` prints the
 artifact's own URLs) and `agnes artifact link add|remove <id> <target>`.
 There is no feature switch: both are on wherever artifacts are.
 
+The detail page's **Context** card (collapsed by default) renders
+`/context` as an interactive Cytoscape.js graph. `artifact_context.js` loads
+the vendored `vendor/cytoscape.min.js` (main-host static path, no CDN) only
+once the card scrolls into view, reads colours from `--ds-*` tokens with
+`getComputedStyle`, and uses the core `cose` layout plus a concentric
+"Rings" toggle. Node shape and colour come from the `NODE_TYPES` table and
+edge style from `EDGE_KINDS` at the top of the script, so a new node `type`
+is one more entry.
+
+The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
+
 ### Summaries and keywords
 
 Every **version** carries an optional `summary` (one or two sentences, at

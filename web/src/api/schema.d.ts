@@ -27058,7 +27058,10 @@ export interface components {
         };
         /** ArtifactContextEdge */
         ArtifactContextEdge: {
-            /** Kind */
+            /**
+             * Kind
+             * @description related or reference between artifacts; decision (artifact to decision); supersedes (newer decision to older).
+             */
             kind: string;
             /** Source */
             source: string;
@@ -27071,13 +27074,23 @@ export interface components {
             id: string;
             /** Is Center */
             is_center: boolean;
+            /**
+             * Outcome
+             * @description Decision nodes only: accepted, rejected or deferred.
+             */
+            outcome?: string | null;
             /** Status */
             status?: string | null;
+            /**
+             * Superseded
+             * @description Decision nodes only: a newer decision replaces it.
+             */
+            superseded?: boolean | null;
             /** Title */
             title: string;
             /**
              * Type
-             * @description Node type; only artifact today.
+             * @description Node type: artifact or decision.
              */
             type: string;
         };

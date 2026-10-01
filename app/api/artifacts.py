@@ -44,11 +44,11 @@ from pydantic import BaseModel, Field, SkipValidation
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactContentResponse,
+    ArtifactContextResponse,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
     ArtifactDiffJson,
-    ArtifactContextResponse,
     ArtifactEmbedCodesResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
@@ -77,6 +77,7 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import public_webhook
 from src.audit_helpers import log_safe
+from src.repositories import RequiresPostgresBackend
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 
@@ -890,7 +891,11 @@ def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -
 def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """One-hop graph around the artifact: nodes and edges over the links the caller may read."""
     user, pub, _level = ctx
-    return links_view.context_graph(svc.repo, user, pub)
+    try:
+        decisions = svc.decisions.repo.list_for_graph(pub["id"], links_view.MAX_CONTEXT_DECISIONS)
+    except RequiresPostgresBackend:
+        decisions = []
+    return links_view.context_graph(svc.repo, user, pub, decisions)
 
 
 @router.post(
