@@ -5623,6 +5623,33 @@ class TestAgentPromptBindingSmoke:
         assert "agents" in r.json()
 
 
+class TestAdminAgentsInventorySmoke:
+    COVERED_ROUTES = {"GET /api/admin/agents"}
+
+    def test_inventory_lists_a_foreign_agent(self, seeded_app_both):
+        from src.repositories import agents_repo, users_repo
+
+        s = seeded_app_both
+        client = s["client"]
+        users_repo().create(id="smoke-agent-owner", email="smoke-agent-owner@test.com", name="Smoke Owner")
+        agents_repo().create(
+            id="smoke-foreign-agent",
+            owner_user_id="smoke-agent-owner",
+            name="Smoke foreign agent",
+            slug="smoke-foreign-agent",
+            status="ready",
+        )
+
+        r = client.get("/api/admin/agents", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners"}
+        row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
+        assert row["owner_state"] == "active"
+        assert row["owner_email"] == "smoke-agent-owner@test.com"
+        assert client.get("/api/admin/agents", headers=_analyst_headers(s)).status_code == 403
+
+
 class TestDataPackageOverviewSmoke:
     """The read model behind the package detail page, on both backends.
 

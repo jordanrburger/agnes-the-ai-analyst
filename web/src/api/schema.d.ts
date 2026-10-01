@@ -2290,6 +2290,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin List Agents
+         * @description Every agent on the instance, whoever owns it, with its owner's state,
+         *     reach, sharing and live token count — the inventory /admin/agents renders.
+         */
+        get: operations["admin_list_agents_api_admin_agents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents/prompt-bindings": {
         parameters: {
             query?: never;
@@ -26639,6 +26660,84 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** AdminAgentReach */
+        AdminAgentReach: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "all" | "narrowed";
+            /** Knowledge */
+            knowledge: number;
+            /** Plugins */
+            plugins: number;
+        };
+        /** AdminAgentRow */
+        AdminAgentRow: {
+            /** Id */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Live Tokens */
+            live_tokens: number;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /**
+             * Owner State
+             * @enum {string}
+             */
+            owner_state: "unknown" | "missing" | "system" | "active" | "deactivated";
+            reach: components["schemas"]["AdminAgentReach"];
+            /** Role */
+            role: string;
+            /** Shares */
+            shares: components["schemas"]["AdminAgentShare"][];
+            /** Shares Known */
+            shares_known: boolean;
+            /** Slug */
+            slug?: string | null;
+            /** Status */
+            status: string;
+            /** Tokens Known */
+            tokens_known: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** AdminAgentShare */
+        AdminAgentShare: {
+            /** Group */
+            group?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /** Requirement */
+            requirement: string;
+        };
+        /** AdminAgentTokensRevoked */
+        AdminAgentTokensRevoked: {
+            /** Agent Id */
+            agent_id: string;
+            /** Revoked */
+            revoked: number;
+        };
+        /** AdminAgentsInventory */
+        AdminAgentsInventory: {
+            /** Leaver Count */
+            leaver_count: number;
+            /** Leaver Tokens */
+            leaver_tokens: number;
+            /** Owners */
+            owners: number;
+            /** Rows */
+            rows: components["schemas"]["AdminAgentRow"][];
+            /** Total */
+            total: number;
+        };
         /** AdminChatSession */
         AdminChatSession: {
             /** Crash Count */
@@ -41293,6 +41392,51 @@ export interface operations {
             };
         };
     };
+    admin_list_agents_api_admin_agents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAgentsInventory"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get: {
         parameters: {
             query?: never;
@@ -41545,9 +41689,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AdminAgentTokensRevoked"];
                 };
             };
             /** @description Not authenticated */
