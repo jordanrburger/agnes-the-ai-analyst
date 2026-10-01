@@ -92,3 +92,16 @@ def test_a_live_update_waits_until_the_selection_in_the_comments_is_gone():
         """
     )
     assert result == {"keptWhileSelected": True, "refreshedAfter": True}
+
+
+def test_threads_are_listed_newest_first_so_a_new_comment_lands_under_the_composer():
+    result = _run(
+        """
+        stored = [card('old'), card('older')].reverse();
+        nodes['rv-doc-comment'].value = 'Overall note';
+        nodes['rv-doc-post'].fire('click');
+        await settle();
+        console.log(JSON.stringify(nodes['rv-threads'].children.map((c) => c.id)));
+        """
+    )
+    assert result == ["rv-thread-t1", "rv-thread-old", "rv-thread-older"]

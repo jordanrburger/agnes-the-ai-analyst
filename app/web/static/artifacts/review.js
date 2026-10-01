@@ -387,7 +387,7 @@
     list.textContent = "";
     $("rv-count").textContent = threads.length + (threads.length === 1 ? " thread" : " threads");
     show($("rv-empty"), threads.length === 0);
-    threads.forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    threads.slice().reverse().forEach(function (thread) { list.appendChild(threadCard(thread)); });
     show($("rv-closed"), !canComment);
   }
 
