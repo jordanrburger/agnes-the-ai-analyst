@@ -4716,6 +4716,12 @@ KNOWN_UNTESTED = {
     # duplicated in this PG smoke sweep.
     "POST /api/v1/agents/{slug}/responses",
     "GET /api/v1/jobs/{job_id}",
+    # An agent run's generated output files (TEAG-234) — ownership/404/
+    # content coverage in tests/test_agent_job_files_api.py (REST) and
+    # tests/test_agent_job_files_mcp.py (the two MCP tools); not duplicated
+    # in this PG smoke sweep.
+    "GET /api/v1/jobs/{job_id}/files",
+    "GET /api/v1/jobs/{job_id}/files/download",
     # @delegation between shared agents (Track C7 MVP) — sandbox-internal
     # RPC, reachable only through the secret broker under a live turn's own
     # session-scoped ticket (see app/api/agent_delegation.py's module

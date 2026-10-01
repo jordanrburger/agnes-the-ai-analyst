@@ -98870,6 +98870,151 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/files": {
+      "get": {
+        "description": "List the files an `agent_ask` / `POST /responses` job's run produced.\n\nSame two sources `GET /api/chat/sessions/{chat_id}/files` merges: files\nthe turn-end harvest already copied into `agent_artifacts` (survives the\nsandbox), overlaid with whatever the live host sandbox still holds for a\n`docker`-provider session. Scoped to the job's owner via\n`_owned_job_or_404` \u2014 the exact same rule `GET /api/v1/jobs/{job_id}`\nuses, including the agent-PAT cross-agent check.\n\nA job that has not reached a session yet (still `queued`/`running` in\n`\"fresh\"` mode) returns an EMPTY list rather than 404: the job is real,\nit simply has not written anything yet. Exempt from audit (`exempt:\nself`, see `src/audit_posture.py`) \u2014 like its sibling `GET /api/v1/\nsessions/{session_id}/artifacts`, this lists filenames and sizes only,\nnever file content.",
+        "operationId": "list_agent_job_files_api_v1_jobs__job_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFilesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Job Files",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/files/download": {
+      "get": {
+        "description": "Download one file produced by an `agent_ask` / `POST /responses` job's run.\n\nSame owner scoping as `list_agent_job_files` (`_owned_job_or_404`), and\nthe same serving posture as `GET /api/chat/sessions/{chat_id}/files/\ndownload`: served from the live engine sandbox or host sandbox\n(whichever this instance's `chat.provider` uses) when it still has the\nfile, from the harvested copy otherwise. 404 uniformly for an unknown\njob, a job belonging to someone else (or a different agent than an\nagent-PAT's own scope), a job with no session yet, and a path that does\nnot resolve inside that session \u2014 these cases are never distinguished\nin the response.\n\nThe declared `application/octet-stream` response content type is for\nOpenAPI/generated-client purposes only \u2014 FastAPI otherwise advertises\nevery response-model-less route as `application/json` regardless of what\nit actually returns, which would tell a generated client to expect JSON\nfrom a binary download (Devin Review on #3082).\n\nSelf-audited (`agent.job_file_download`) for the same reason `GET\n/api/v1/jobs/{job_id}` is: this route is self-called by the\n`agent_job_file_download` MCP tool over a PAT/agent-PAT, and relying on\n`AuditFallbackMiddleware` alone risks the same same-request `token.\nfirst_use_new_ip` counter race that route's own comment documents.",
+        "operationId": "download_agent_job_file_api_v1_jobs__job_id__files_download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path, as returned by GET /api/v1/jobs/{job_id}/files.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path, as returned by GET /api/v1/jobs/{job_id}/files.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Agent Job File",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}": {
       "delete": {
         "operationId": "delete_session_api_v1_sessions__session_id__delete",
