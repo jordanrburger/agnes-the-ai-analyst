@@ -69,17 +69,23 @@ class Report:
     baseline: StepState
     chain: list[StepState]
     stop: StepState | None
+    semaphore: StepState | None = None
 
     @property
     def alert(self) -> bool:
         return self.stop is not None or self.baseline.status != OK
 
 
-def state_of(step: runs.Step, repo: str, fetched: Fetched, not_before: datetime | None) -> StepState:
+def state_of(
+    step: runs.Step, repo: str, fetched: Fetched, not_before: datetime | None, *, earliest: bool = False
+) -> StepState:
     if isinstance(fetched, str):
         return StepState(step, repo, UNREADABLE, detail=fetched)
     relevant = [run for run in fetched if not_before is None or run.created_at >= not_before]
-    worked = runs.newest_worked(relevant)
+    if earliest:
+        worked = min((run for run in relevant if run.worked), key=lambda run: run.created_at, default=None)
+    else:
+        worked = runs.newest_worked(relevant)
     if worked is not None:
         return StepState(step, repo, OK, worked)
     if not relevant:
@@ -93,14 +99,10 @@ def state_of(step: runs.Step, repo: str, fetched: Fetched, not_before: datetime 
 def walk(
     steps: Sequence[runs.Step], repos: Mapping[str, str], fetched: Mapping[str, Fetched]
 ) -> tuple[list[StepState], StepState | None]:
-    last = steps[-1]
-    final = state_of(last, repos[last.repo], fetched[last.id], None)
     states: list[StepState] = []
-    if final.status == OK:
-        return [final], None
     not_before: datetime | None = None
     for step in steps:
-        state = state_of(step, repos[step.repo], fetched[step.id], not_before)
+        state = state_of(step, repos[step.repo], fetched[step.id], not_before, earliest=True)
         states.append(state)
         if state.status == OK:
             not_before = state.run.created_at
@@ -108,7 +110,7 @@ def walk(
         if step.optional and state.status == MISSING:
             continue
         return states, state
-    return states, states[-1]
+    return states, None
 
 
 def describe(state: StepState, workflow_url: str) -> str:
@@ -148,6 +150,11 @@ def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
     if skipped and report.stop is not None:
         out.append(
             f"No {', '.join(skipped)} run tonight either: on a night with no merge the cut starts the night run itself."
+        )
+    if report.stop is not None and report.semaphore is not None and report.semaphore.status == OK:
+        out.append(
+            f"A semaphore did arrive, from a {report.semaphore.step.id} run the chain did not start "
+            f"({report.semaphore.run.url})."
         )
     return out
 
@@ -239,11 +246,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             offset_hours=args.night_offset_hours,
         )
     states, stop = walk(chain.steps, repos, fetched)
+    last = chain.steps[-1]
     report = Report(
         night=args.night,
         baseline=state_of(chain.baseline, repos[chain.baseline.repo], fetched[chain.baseline.id], None),
         chain=states,
         stop=stop,
+        semaphore=state_of(last, repos[last.repo], fetched[last.id], None),
     )
     workflow_urls = {
         step.id: f"{args.server_url.rstrip('/')}/{repos[step.repo]}/actions/workflows/{step.workflow}"

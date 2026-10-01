@@ -61,7 +61,8 @@ def _fetched(**overrides):
 def _report(fetched):
     states, stop = wd.walk(CHAIN.steps, REPOS, fetched)
     baseline = wd.state_of(CHAIN.baseline, REPOS["agnes"], fetched["rc-baseline"], None)
-    return wd.Report(night="2026-10-02", baseline=baseline, chain=states, stop=stop)
+    semaphore = wd.state_of(CHAIN.steps[-1], REPOS["agnes"], fetched["rc-nightly"], None)
+    return wd.Report(night="2026-10-02", baseline=baseline, chain=states, stop=stop, semaphore=semaphore)
 
 
 def test_a_complete_night_raises_no_alert():
@@ -148,6 +149,26 @@ def test_a_step_only_counts_runs_after_the_step_before():
     report = _report(_fetched(**{"rc-cut": [_info(3, 22, 0, day=1)], "rc-nightly": []}))
     assert report.stop.step.id == "rc-cut"
     assert report.stop.status == wd.MISSING
+
+
+def test_a_retried_freeze_does_not_hide_the_cut_its_first_run_started():
+    freezes = [_info(6, 23, 0, day=1), _info(2, 22, 37, day=1)]
+    report = _report(_fetched(**{"rc-freeze": freezes, "rc-qa apply": [], "rc-nightly": []}))
+    assert [state.status for state in report.chain[:2]] == [wd.OK, wd.OK]
+    assert report.chain[0].run.id == 2
+    assert report.stop.step.id == "rc-nightly"
+    assert report.stop.status == wd.MISSING
+
+
+def test_a_night_run_started_by_hand_does_not_hide_a_missing_cut():
+    report = _report(_fetched(**{"rc-cut": [], "rc-qa apply": []}))
+    assert report.alert is True
+    assert report.stop.step.id == "rc-cut"
+    assert report.stop.status == wd.MISSING
+    text = wd.lines(report, URLS)
+    assert text[0] == "The chain stopped at rc-cut."
+    assert "A semaphore did arrive, from a rc-nightly run the chain did not start" in text[-1]
+    assert "https://github.com/x/actions/runs/5" in text[-1]
 
 
 def test_gate_only_run_is_described():
