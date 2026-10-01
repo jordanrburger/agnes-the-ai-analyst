@@ -1,0 +1,160 @@
+.subdet-pulse { animation: subdet-pulse 1.6s ease-in-out infinite; }
+
+@keyframes subdet-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.subdet-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+  margin: 0 0 var(--space-5);
+}
+.subdet-meta dt {
+  font-size: var(--text-13);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--ds-text-secondary);
+  margin: 0 0 var(--space-1);
+}
+.subdet-meta dd {
+  margin: 0;
+  font-size: var(--text-15);
+  color: var(--ds-text-primary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.subdet-chip { font-size: var(--text-13); }
+.subdet-note-inline { font-size: var(--text-13); color: var(--ds-text-secondary); }
+.subdet-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-13);
+  color: var(--ds-text-secondary);
+}
+.subdet-sha {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--text-13);
+  color: var(--ds-text-secondary);
+  word-break: break-all;
+}
+.subdet-empty { color: var(--ds-text-secondary); font-size: var(--text-13); }
+.subdet-dim { color: var(--ds-text-secondary); }
+.subdet-current-row { background: var(--ds-surface-dim); }
+
+.subdet-help {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-13);
+  color: var(--ds-text-secondary);
+}
+
+.subdet-override-block {
+  font-size: var(--text-15);
+  color: var(--ds-text-primary);
+}
+
+.subdet-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.subdet-timeline li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--ds-border);
+  font-size: var(--text-13);
+}
+.subdet-timeline li:last-child { border-bottom: none; }
+.subdet-ts {
+  white-space: nowrap;
+  color: var(--ds-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.subdet-action { font-weight: 600; color: var(--ds-text-primary); }
+.subdet-actor { color: var(--ds-text-secondary); }
+.subdet-relative {
+  margin-left: auto;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+}
+
+.subdet-issues {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+.subdet-issues li { margin-bottom: var(--space-1); }
+
+.subdet-subtle { color: var(--ds-text-secondary); font-size: var(--text-13); margin-bottom: var(--space-2); }
+.subdet-recommendation {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: 8px;
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-primary);
+  font-size: var(--text-13);
+}
+
+.subdet-error {
+  padding: var(--space-3);
+  border-radius: 8px;
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+  font-size: var(--text-13);
+}
+
+.subdet-summary { font-size: var(--text-15); color: var(--ds-text-primary); margin: 0 0 var(--space-3); }
+.subdet-subhead {
+  font-size: var(--text-15);
+  font-weight: 700;
+  color: var(--ds-text-primary);
+  margin: var(--space-4) 0 var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.subdet-reused { margin-top: var(--space-3); }
+
+.subdet-pending-body {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.subdet-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--ds-accent-warn-ink);
+  border-top-color: transparent;
+  animation: subdet-spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes subdet-spin {
+  to { transform: rotate(360deg); }
+}
+.subdet-elapsed {
+  margin-left: auto;
+  color: var(--ds-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.subdet-reason {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ds-text-primary);
+  background: var(--ds-surface);
+  resize: vertical;
+}
