@@ -1,0 +1,52 @@
+test_rbac_matrix.py::test_visibility[analyst_a-T1_granted-query]:
+  finding: C2-F1/BUG-1
+  issue: ""
+  note: collection-derived table granted via a data package is refused on /api/query for non-admins
+test_chat_stream.py::test_long_answer_turn_completes:
+  finding: C4-001
+  issue: ""
+  note: long streamed chat answers are cut at about 1.5k chars with engine_error
+test_artifacts_flag_off.py::test_mcp_tools_list_hides_artifact_tools:
+  finding: C8-002
+  issue: ""
+  note: tools/list advertises artifact_* and design_system_* tools while artifacts is disabled
+test_artifacts_flag_off.py::test_my_stack_has_no_artifact_publisher:
+  finding: C8-001
+  issue: ""
+  note: artifact-publisher plugin is required in every stack while artifacts is disabled
+test_artifacts_flag_off.py::test_artifact_api_answers_disabled[/api/artifacts]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable instead of 404 artifacts_disabled
+test_artifacts_flag_off.py::test_artifact_api_answers_disabled[/api/artifacts/tags]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable instead of 404 artifacts_disabled
+test_artifacts_flag_off.py::test_artifact_api_answers_disabled[/api/me/artifact-watches]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable instead of 404 artifacts_disabled
+test_artifacts_flag_off.py::test_artifact_watches_page_redirects:
+  finding: C8-004
+  issue: ""
+  note: /me/artifact-watches renders 200 with the raw backend error instead of redirecting
+test_artifacts_flag_off.py::test_chat_menu_hides_artifact_entry:
+  finding: C4-005
+  issue: ""
+  note: chat composer + menu offers Artifact while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/artifacts]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/artifacts/tags]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/me/artifact-watches]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/me/artifact-watch-channels]:
+  finding: C8-003
+  issue: ""
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
