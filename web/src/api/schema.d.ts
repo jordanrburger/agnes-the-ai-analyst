@@ -26596,6 +26596,37 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** AdminChatSession */
+        AdminChatSession: {
+            /** Crash Count */
+            crash_count: number;
+            /** Id */
+            id: string;
+            /** Last Activity */
+            last_activity: string;
+            /** Pid */
+            pid: number | null;
+            /** Started At */
+            started_at: string;
+            /** State */
+            state: string;
+            /** User Email */
+            user_email: string;
+        };
+        /** AdminChatSessionList */
+        AdminChatSessionList: {
+            /** Sessions */
+            sessions: components["schemas"]["AdminChatSession"][];
+            /** Warning */
+            warning?: "chat_disabled" | null;
+        };
+        /** AdminChatTailTicket */
+        AdminChatTailTicket: {
+            /** Ticket */
+            ticket: string;
+            /** Ws Url */
+            ws_url: string;
+        };
         /**
          * AdminDisableResponse
          * @description Return shape of the enable/disable plugin endpoints.
@@ -38273,7 +38304,8 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminChatSessionList"];
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -38469,9 +38501,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AdminChatTailTicket"];
                 };
             };
             /** @description Validation Error */
