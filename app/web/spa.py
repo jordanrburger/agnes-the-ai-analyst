@@ -47,6 +47,7 @@ from app.instance_config import (
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_store_moderation_enabled,
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
@@ -81,6 +82,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "store_moderation": get_store_moderation_enabled,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
