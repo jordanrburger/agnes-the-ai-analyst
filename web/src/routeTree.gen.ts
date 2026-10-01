@@ -13,6 +13,7 @@ import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
@@ -38,6 +39,11 @@ const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
 const AdminTokensRoute = AdminTokensRouteImport.update({
   id: '/admin/tokens',
   path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
+  id: '/connections/$source_id',
+  path: '/connections/$source_id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
@@ -77,6 +83,7 @@ export interface FileRoutesByFullPath {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -89,6 +96,7 @@ export interface FileRoutesByTo {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -102,6 +110,7 @@ export interface FileRoutesById {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
@@ -116,6 +125,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
+    | '/connections/$source_id'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -128,6 +138,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
+    | '/connections/$source_id'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -140,6 +151,7 @@ export interface FileRouteTypes {
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
     | '/admin/tokens'
+    | '/connections/$source_id'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
@@ -153,6 +165,7 @@ export interface RootRouteChildren {
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminTokensRoute: typeof AdminTokensRoute
+  ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
@@ -189,6 +202,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/tokens'
       fullPath: '/admin/tokens'
       preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/connections/$source_id': {
+      id: '/connections/$source_id'
+      path: '/connections/$source_id'
+      fullPath: '/connections/$source_id'
+      preLoaderRoute: typeof ConnectionsSource_idRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/memory-mining': {
@@ -241,6 +261,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminTokensRoute: AdminTokensRoute,
+  ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,

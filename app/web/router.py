@@ -1841,6 +1841,11 @@ async def how_it_works_page(
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/connections/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/connections/{source_id}", response_class=HTMLResponse)
 async def connection_detail_page(
     source_id: str,

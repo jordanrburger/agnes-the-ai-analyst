@@ -5541,7 +5541,14 @@ covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, 
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
 no evaluation.
 
+`GET /api/mcp/passthrough/sources/{source_id}` is the `/connections/{id}` page's read model
+(`SourceDetailDTO`): `id`, `name`, `scope`, `tools: [{name, description, mutating, allowed}]`, plus
+`auth_kind`/`state` for a `per_user` source (`None` for `shared`, which has no personal sign-in to
+report). A source the caller has no visible tool on, like the id itself not existing, answers `404`
+— existence must not leak.
+
 - /api/mcp/oauth-client/callback
+- /api/mcp/passthrough/sources/{source_id}
 - /api/mcp/passthrough/tools
 - /api/mcp/passthrough/tools/{tool_id}/call
 - /api/mcp/query-table/{table_id}

@@ -89,6 +89,15 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/connections/{source_id}",
+      "spa": false,
+      "title": "Connection",
+      "chrome": "app",
+      "admin": false,
+      "entity": "mcp_source",
+      "stylesheets": ["css/section_card.css", "css/connection_detail.css"]
     }
   ]
 }

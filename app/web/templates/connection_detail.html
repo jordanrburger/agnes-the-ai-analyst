@@ -7,11 +7,7 @@
 {% block head_extra %}
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
-<style>
-  .conn-signin { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .conn-signin__text { margin: 0; font-size: 14px; color: var(--ds-text-secondary); flex: 1 1 260px; }
-  .conn-note { margin: 12px 0 0; font-size: 13px; color: var(--ds-text-secondary); }
-</style>
+<link rel="stylesheet" href="{{ static_url('css/connection_detail.css') }}">
 {% endblock %}
 
 {% block content %}
