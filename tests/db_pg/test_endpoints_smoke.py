@@ -4506,6 +4506,7 @@ KNOWN_UNTESTED = {
     "POST /api/marketplaces/{marketplace_id}/sync",
     # MCP passthrough / user secrets
     "DELETE /api/mcp/sources/{source_id}/my-secret",
+    "GET /api/mcp/passthrough/sources/{source_id}",
     "GET /api/mcp/passthrough/tools",
     "GET /api/mcp/sources/{source_id}/my-secret",
     "POST /api/mcp/passthrough/tools/{tool_id}/call",

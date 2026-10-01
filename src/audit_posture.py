@@ -1550,6 +1550,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/mcp/sources/{source_id}/oauth/authorize": "exempt:ui_support",
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
+    "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
     # -- app.api.mcp_streamable --
     "GET /.well-known/oauth-authorization-server": "exempt:static",
     "GET /.well-known/oauth-authorization-server/api/mcp/http": "exempt:static",

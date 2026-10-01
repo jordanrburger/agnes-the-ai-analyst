@@ -1708,6 +1708,17 @@ _EXEMPT: dict[str, str] = {
         "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
         "plus /api/admin/grants expose to CLI/MCP"
     ),
+    "/api/mcp/passthrough/sources/{source_id}": (
+        "read model for the /connections/{id} web page. Its tool list and "
+        "per-tool `mutating` flag are the ones GET /api/mcp/passthrough/tools "
+        "already serves to the CLI (cli/mcp/_dynamic_passthrough.py) and the "
+        "MCP server, under the same agent-aware authority; the two fields it "
+        "adds are page-only render hints — `allowed` (whether the mutating "
+        "gate would let this caller run the tool, which a CLI/MCP call "
+        "learns by calling it) and `state` (the caller's personal "
+        "connection status, which `agnes mcp connect` and GET "
+        "/api/mcp/sources/{source_id}/my-secret already cover)"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
