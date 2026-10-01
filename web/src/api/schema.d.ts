@@ -17797,12 +17797,7 @@ export interface paths {
         };
         /**
          * Get Passthrough Source
-         * @description One MCP source the caller's agents can reach: its tools and, for a
-         *     personal connection, whether the caller is signed in.
-         *
-         *     Backs the ``/connections/{id}`` page. 404 for a source the caller has
-         *     no visible tool on — the same visibility ``source_detail_payload``
-         *     already computes for that page's Jinja rendering.
+         * @description One MCP source the caller's agents can reach: its tools and, for a personal connection, whether the caller is signed in.
          */
         get: operations["get_passthrough_source_api_mcp_passthrough_sources__source_id__get"];
         put?: never;
@@ -34211,12 +34206,7 @@ export interface components {
              */
             title: string;
         };
-        /**
-         * SourceDetailDTO
-         * @description The ``/connections/{id}`` page's whole record — ``source_detail_
-         *     payload``, typed. ``auth_kind``/``state`` are ``None`` for a ``shared``
-         *     source (no personal sign-in to report).
-         */
+        /** SourceDetailDTO */
         SourceDetailDTO: {
             /** Auth Kind */
             auth_kind?: string | null;
@@ -34236,11 +34226,7 @@ export interface components {
             /** Mode */
             mode: string;
         };
-        /**
-         * SourceToolDTO
-         * @description One tool row on the ``/connections/{id}`` detail page — ``visible_
-         *     passthrough_sources``'s per-tool entry, typed.
-         */
+        /** SourceToolDTO */
         SourceToolDTO: {
             /** Allowed */
             allowed: boolean;

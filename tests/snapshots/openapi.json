@@ -22831,7 +22831,6 @@
         "type": "object"
       },
       "SourceDetailDTO": {
-        "description": "The ``/connections/{id}`` page's whole record \u2014 ``source_detail_\npayload``, typed. ``auth_kind``/``state`` are ``None`` for a ``shared``\nsource (no personal sign-in to report).",
         "properties": {
           "auth_kind": {
             "anyOf": [
@@ -22899,7 +22898,6 @@
         "type": "object"
       },
       "SourceToolDTO": {
-        "description": "One tool row on the ``/connections/{id}`` detail page \u2014 ``visible_\npassthrough_sources``'s per-tool entry, typed.",
         "properties": {
           "allowed": {
             "title": "Allowed",
@@ -76328,7 +76326,7 @@
     },
     "/api/mcp/passthrough/sources/{source_id}": {
       "get": {
-        "description": "One MCP source the caller's agents can reach: its tools and, for a\npersonal connection, whether the caller is signed in.\n\nBacks the ``/connections/{id}`` page. 404 for a source the caller has\nno visible tool on \u2014 the same visibility ``source_detail_payload``\nalready computes for that page's Jinja rendering.",
+        "description": "One MCP source the caller's agents can reach: its tools and, for a personal connection, whether the caller is signed in.",
         "operationId": "get_passthrough_source_api_mcp_passthrough_sources__source_id__get",
         "parameters": [
           {
