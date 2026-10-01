@@ -154,7 +154,6 @@ GET /api/graph/{subject_id}/claims
 GET /api/health
 GET /api/health/detailed
 GET /api/initial-workspace.zip
-GET /api/issues/mine
 GET /api/issues/{issue_id}
 GET /api/issues/{issue_id}/attachments/{attachment_id}
 GET /api/issues/{issue_id}/screenshot
