@@ -33,7 +33,10 @@ beforeEach(() => {
     return handler(req)
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 const ORDERS = {
   id: 'orders',
@@ -76,6 +79,30 @@ const KPIS = {
 }
 
 const TABLES = [ORDERS, KPIS]
+
+function jobBody(id: string, status: string, error: string | null = null) {
+  return json({
+    job: {
+      id,
+      kind: 'data-refresh',
+      status,
+      error,
+      attempts: 1,
+      max_attempts: 3,
+      priority: 0,
+      payload: {},
+      finished_at: '2026-09-29T10:10:00Z',
+    },
+  })
+}
+
+function triggered(jobId: string) {
+  return json({ status: 'triggered', job_id: jobId, source: 'all', tables: 'all', message: 'ok' })
+}
+
+function countCalls(method: string, path: string) {
+  return calls.filter((c) => c.method === method && c.path === path).length
+}
 
 function rowOf(name: string) {
   return screen.getByText(name).closest('tr') as HTMLElement
@@ -217,5 +244,102 @@ describe('AdminSyncPage', () => {
   it('reports a failed load with the legacy toast copy', async () => {
     mount({ 'GET /api/admin/registry': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load tables: HTTP 500')
+  })
+  it('stops polling once the page unmounts, even with a status request in flight', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let release: (() => void) | undefined
+    let statusCalls = 0
+    const view = mount({
+      'GET /api/sync/status': () => {
+        statusCalls += 1
+        if (statusCalls === 1) return json({ locked: false })
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(json({ locked: false }))
+        })
+      },
+    })
+    await screen.findByText('orders')
+    await vi.advanceTimersByTimeAsync(5000)
+    await waitFor(() => expect(release).toBeDefined())
+    view.unmount()
+    release?.()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(countCalls('GET', '/api/sync/status')).toBe(2)
+  })
+
+  it('keeps following a job whose lookup failed transiently', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let jobCalls = 0
+    mount({
+      'POST /api/sync/trigger': () => triggered('job-6'),
+      'GET /api/jobs/job-6': () => {
+        jobCalls += 1
+        return jobCalls === 1
+          ? json({ detail: 'unavailable' }, 503)
+          : jobBody('job-6', 'failed', 'timeout')
+      },
+    })
+    await screen.findByText('orders')
+    await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
+    await screen.findByText('Sync started (job job-6)')
+    await waitFor(() => expect(jobCalls).toBe(1))
+    await vi.advanceTimersByTimeAsync(3000)
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Last sync failed: timeout'),
+    )
+  })
+
+  it('reloads the table registry when the tracked job finishes', async () => {
+    let registryCalls = 0
+    mount({
+      'GET /api/admin/registry': () => {
+        registryCalls += 1
+        const tables =
+          registryCalls === 1 ? TABLES : [{ ...ORDERS, last_sync_status: 'error' }, KPIS]
+        return json({ tables, count: tables.length, packaged_read_ok: true })
+      },
+      'POST /api/sync/trigger': () => triggered('job-5'),
+      'GET /api/jobs/job-5': () => jobBody('job-5', 'completed'),
+    })
+    await screen.findByText('orders')
+    await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
+    await waitFor(() => expect(registryCalls).toBe(2))
+    await waitFor(() => expect(screen.getAllByText('error')).toHaveLength(2))
+  })
+
+  it('clears the previous failure banner when a new job succeeds', async () => {
+    const jobs = ['job-a', 'job-b']
+    mount({
+      'POST /api/sync/trigger': () => triggered(jobs.shift() ?? 'job-z'),
+      'GET /api/jobs/job-a': () => jobBody('job-a', 'failed', 'connection refused'),
+      'GET /api/jobs/job-b': () => jobBody('job-b', 'completed'),
+    })
+    await screen.findByText('orders')
+    await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Last sync failed: connection refused'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
+    await screen.findByText('Sync started (job job-b)')
+    await waitFor(() => expect(screen.queryByText(/Last sync failed/)).toBeNull())
+  })
+
+  it('ignores a second trigger click while the first is in flight', async () => {
+    let release: (() => void) | undefined
+    mount({
+      'POST /api/sync/trigger': () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(triggered('job-7'))
+        }),
+      'GET /api/jobs/job-7': () => jobBody('job-7', 'running'),
+    })
+    await screen.findByText('orders')
+    await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Triggering…' }))
+    await waitFor(() => expect(release).toBeDefined())
+    expect(countCalls('POST', '/api/sync/trigger')).toBe(1)
+    release?.()
+    await screen.findByText('Sync started (job job-7)')
+    expect(countCalls('POST', '/api/sync/trigger')).toBe(1)
   })
 })

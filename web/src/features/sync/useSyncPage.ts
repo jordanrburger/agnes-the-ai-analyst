@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { useToasts } from '../../components/Toaster'
+import { ApiError } from '../../api/errors'
 import { RegistryBusyError, syncApi } from './api'
 import type { JobRecord, TableRegistryRow } from './types'
 
@@ -28,6 +29,8 @@ export function useSyncPage(api: ApiClient) {
   const lastJobIdRef = useRef<string | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const mountedRef = useRef(true)
+  const triggeringRef = useRef(false)
+  const triggerSeqRef = useRef(0)
 
   const loadRegistry = useCallback(async () => {
     try {
@@ -47,44 +50,64 @@ export function useSyncPage(api: ApiClient) {
     }
   }, [client, toast])
 
-  const reportJobOutcome = useCallback(async () => {
+  const reportJobOutcome = useCallback(async (): Promise<boolean> => {
     const jobId = lastJobIdRef.current
-    if (!jobId) return
+    if (!jobId) return false
     try {
       const job = await client.job(jobId)
-      if (job.status === 'queued' || job.status === 'running') return
+      if (job.status === 'queued' || job.status === 'running') return false
+      if (lastJobIdRef.current !== jobId) return false
       lastJobIdRef.current = null
-      if (!mountedRef.current) return
+      if (!mountedRef.current) return true
       setRunSummaryJob(job)
       if (job.status === 'failed' || job.error) {
         setJobError(
           'Last sync failed: ' + (job.error || 'see the table errors below and the server log.'),
         )
         toast('Sync failed', 'error')
+      } else {
+        setJobError(null)
       }
-    } catch {
-      lastJobIdRef.current = null
+      return true
+    } catch (e) {
+      if (
+        e instanceof ApiError &&
+        e.status >= 400 &&
+        e.status < 500 &&
+        lastJobIdRef.current === jobId
+      ) {
+        lastJobIdRef.current = null
+      }
+      return false
     }
   }, [client, toast])
 
   const checkStatus = useCallback(async () => {
-    if (statusPendingRef.current) return
+    if (statusPendingRef.current || !mountedRef.current) return
     statusPendingRef.current = true
     clearTimeout(pollTimerRef.current)
     try {
       const status = await client.status()
       const finished = wasSyncingRef.current && !status.locked
       wasSyncingRef.current = status.locked
-      if (status.locked || finished || !registryLoadedRef.current) await loadRegistry()
-      if (!status.locked && (finished || lastJobIdRef.current)) await reportJobOutcome()
+      if (!mountedRef.current) return
+      const registryRefreshed = status.locked || finished || !registryLoadedRef.current
+      if (registryRefreshed) await loadRegistry()
+      if (!mountedRef.current) return
+      if (!status.locked && (finished || lastJobIdRef.current)) {
+        const jobFinished = await reportJobOutcome()
+        if (jobFinished && !registryRefreshed && mountedRef.current) await loadRegistry()
+      }
       const syncing = wasSyncingRef.current || !!lastJobIdRef.current
       if (mountedRef.current) setBadge(syncing ? 'running' : 'idle')
     } catch (e) {
       void e
     } finally {
       statusPendingRef.current = false
-      const delay = wasSyncingRef.current || lastJobIdRef.current ? POLL_BUSY_MS : POLL_IDLE_MS
-      pollTimerRef.current = setTimeout(checkStatus, delay)
+      if (mountedRef.current) {
+        const delay = wasSyncingRef.current || lastJobIdRef.current ? POLL_BUSY_MS : POLL_IDLE_MS
+        pollTimerRef.current = setTimeout(checkStatus, delay)
+      }
     }
   }, [client, loadRegistry, reportJobOutcome])
 
@@ -105,9 +128,15 @@ export function useSyncPage(api: ApiClient) {
               busy ? [...current, ...tables] : current.filter((id) => !tables.includes(id)),
             )
         : setTriggering
+      if (!tables) {
+        if (triggeringRef.current) return
+        triggeringRef.current = true
+      }
+      const seq = ++triggerSeqRef.current
       setBusy(true)
       try {
         const result = await client.trigger(tables)
+        if (!mountedRef.current) return
         if (result.alreadyRunning) {
           toast(
             result.jobId
@@ -119,13 +148,19 @@ export function useSyncPage(api: ApiClient) {
           const label = tables ? 'Download started for ' + tables.join(', ') : 'Sync started'
           toast(result.jobId ? label + ' (job ' + result.jobId + ')' : label, 'success')
         }
-        if (result.jobId) lastJobIdRef.current = result.jobId
+        const latest = seq === triggerSeqRef.current
+        if (latest && result.jobId && result.jobId !== lastJobIdRef.current) {
+          lastJobIdRef.current = result.jobId
+          setJobError(null)
+          setRunSummaryJob(null)
+        }
         await checkStatus()
       } catch (e) {
         const error = e instanceof Error ? e : new Error(String(e))
         toast((tables ? 'Download failed: ' : 'Trigger failed: ') + error.message, 'error')
       } finally {
-        setBusy(false)
+        if (!tables) triggeringRef.current = false
+        if (mountedRef.current) setBusy(false)
       }
     },
     [client, checkStatus, toast],
