@@ -121,18 +121,32 @@
   }
 
   function layoutOptions() {
+    var n = counts ? counts.artifacts + counts.decisions : 0;
     if (ringsOn) {
       return {
         name: "concentric",
         padding: FIT_PADDING,
         animate: false,
         fit: false,
-        minNodeSpacing: 70,
-        concentric: function (n) { return n.data("isCenter") ? 2 : 1; },
+        minNodeSpacing: 90,
+        concentric: function (node) { return node.data("isCenter") ? 3 : node.data("type") === "decision" ? 1 : 2; },
         levelWidth: function () { return 1; },
       };
     }
-    return { name: "cose", padding: FIT_PADDING, animate: false, fit: false, randomize: true, numIter: 2000, nodeRepulsion: function () { return 200000; }, idealEdgeLength: function () { return 120; }, edgeElasticity: function () { return 60; }, gravity: 0.4, nodeOverlap: 80, componentSpacing: 140 };
+    return {
+      name: "cose",
+      padding: FIT_PADDING,
+      animate: false,
+      fit: false,
+      randomize: true,
+      numIter: 2500,
+      nodeRepulsion: function () { return 150000 + n * 20000; },
+      idealEdgeLength: function () { return 110 + n * 6; },
+      edgeElasticity: function () { return 60; },
+      gravity: 0.4,
+      nodeOverlap: 80,
+      componentSpacing: 140,
+    };
   }
 
   function fitView() {
@@ -140,7 +154,12 @@
     cy.resize();
     cy.fit(undefined, FIT_PADDING);
     if (cy.zoom() > FIT_MAX_ZOOM) cy.zoom(FIT_MAX_ZOOM);
-    cy.center();
+    var box = cy.elements().boundingBox({ includeLabels: true });
+    var zoom = cy.zoom();
+    cy.pan({
+      x: cy.width() / 2 - ((box.x1 + box.x2) / 2) * zoom,
+      y: cy.height() / 2 - ((box.y1 + box.y2) / 2) * zoom,
+    });
   }
 
   function runLayout() {
@@ -227,25 +246,72 @@
     return block;
   }
 
+  var NEIGHBOUR_LIMIT = 8;
+  var expanded = false;
+
+  function neighbourRow(n) {
+    var d = n.data();
+    var li = el("li");
+    var b = el("button", "pd-context__neighbour");
+    b.type = "button";
+    b.title = d.title;
+    b.appendChild(markFor(d));
+    b.appendChild(el("span", null, d.title));
+    b.addEventListener("click", function () { pick(n); });
+    li.appendChild(b);
+    return li;
+  }
+
   function neighbourBlock(node) {
     var wrap = el("div");
-    wrap.appendChild(el("p", "pd-context__head", "Connected"));
-    var list = el("ul", "pd-context__neighbours");
-    var others = node.neighborhood("node");
-    if (!others.length) list.appendChild(el("li", "pd-context__legend", "No connections"));
-    others.forEach(function (n) {
-      var d = n.data();
-      var li = el("li");
-      var b = el("button", "pd-context__neighbour");
-      b.type = "button";
-      b.appendChild(markFor(d));
-      b.appendChild(el("span", null, d.title));
-      b.addEventListener("click", function () { pick(n); });
-      li.appendChild(b);
-      list.appendChild(li);
+    var others = node.neighborhood("node").toArray();
+    var groups = [
+      ["Artifacts", others.filter(function (n) { return n.data("type") !== "decision"; })],
+      ["Decisions", others.filter(function (n) { return n.data("type") === "decision"; })],
+    ];
+    var budget = expanded ? others.length : NEIGHBOUR_LIMIT;
+    groups.forEach(function (g) {
+      if (!g[1].length || budget <= 0) return;
+      wrap.appendChild(el("p", "pd-context__head", g[0] + " · " + g[1].length));
+      var list = el("ul", "pd-context__neighbours");
+      g[1].slice(0, Math.max(budget, 0)).forEach(function (n) { list.appendChild(neighbourRow(n)); });
+      budget -= g[1].length;
+      wrap.appendChild(list);
     });
-    wrap.appendChild(list);
+    if (!others.length) wrap.appendChild(el("p", "pd-context__legend", "No connections"));
+    if (others.length > NEIGHBOUR_LIMIT) {
+      var more = el("button", "pd-context__more", expanded ? "Show fewer" : "+" + (others.length - NEIGHBOUR_LIMIT) + " more");
+      more.type = "button";
+      more.addEventListener("click", function () {
+        expanded = !expanded;
+        renderSide();
+      });
+      wrap.appendChild(more);
+    }
     return wrap;
+  }
+
+  function edgeGlyph(kind) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "pd-context__edge");
+    svg.setAttribute("width", "24");
+    svg.setAttribute("height", "10");
+    svg.setAttribute("viewBox", "0 0 24 10");
+    var line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", "0");
+    line.setAttribute("x2", kind.arrow === "none" ? "24" : "19");
+    line.setAttribute("y1", "5");
+    line.setAttribute("y2", "5");
+    if (kind.style === "dashed") line.setAttribute("stroke-dasharray", "4 3");
+    if (kind.style === "dotted") line.setAttribute("stroke-dasharray", "1.5 2.5");
+    svg.appendChild(line);
+    if (kind.arrow !== "none") {
+      var head = document.createElementNS(ns, "path");
+      head.setAttribute("d", "M18 1.5 L24 5 L18 8.5 Z");
+      svg.appendChild(head);
+    }
+    return svg;
   }
 
   function legendKey(d) {
@@ -280,7 +346,7 @@
     });
     edgeKinds.forEach(function (name) {
       var k = EDGE_KINDS[name];
-      item(el("span", "pd-context__swatch pd-context__swatch--" + (k ? k.style : "solid")), k ? k.label : name);
+      item(edgeGlyph(k || EDGE_KINDS.related), k ? k.label : name);
     });
     wrap.appendChild(legend);
     return wrap;
@@ -301,6 +367,7 @@
     cy.elements().not(node.closedNeighborhood()).addClass("faded");
     node.addClass("picked");
     node.connectedEdges().addClass("lit");
+    if (picked !== node) expanded = false;
     picked = node;
     renderSide();
   }
@@ -341,6 +408,7 @@
       emptyEl.hidden = false;
       return;
     }
+    ringsOn = nodes.length > 10;
     stageEl.hidden = false;
     var elements = nodes.map(function (n) {
       var label = n.superseded ? n.title + " (superseded)" : n.title;
