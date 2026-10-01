@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+
+def _page(seeded_app) -> str:
+    client = seeded_app["client"]
+    client.cookies.set("access_token", seeded_app["admin_token"])
+    try:
+        response = client.get("/admin/server-config", headers={"Accept": "text/html"})
+    finally:
+        client.cookies.clear()
+    assert response.status_code == 200, response.text
+    return response.text
+
+
+def test_the_store_credentials_card_is_on_the_page(seeded_app):
+    body = _page(seeded_app)
+    assert 'id="artifacts-store-credentials-section"' in body
+    assert 'id="store-access-key"' in body
+    assert 'id="store-secret-key"' in body
+    assert "/api/admin/artifacts/store-credentials" in body
+    assert "/api/admin/artifacts/usage" in body
+
+
+def test_the_key_fields_are_masked_and_never_prefilled(seeded_app):
+    body = _page(seeded_app)
+    for field_id in ("store-access-key", "store-secret-key"):
+        start = body.index(f'id="{field_id}"')
+        tag = body[body.rindex("<input", 0, start) : body.index(">", start)]
+        assert 'type="password"' in tag
+        assert 'autocomplete="off"' in tag
+        assert "value=" not in tag
+
+
+def test_the_card_is_listed_in_the_services_group(seeded_app):
+    body = _page(seeded_app)
+    assert '{ id: "artifacts-store-credentials-section"' in body
+
+
+def test_keyless_sources_are_labelled_by_prefix(seeded_app):
+    body = _page(seeded_app)
+    assert 'source.startsWith("adc")' in body
+    assert "Google identity (keyless)" in body
+    assert "No keys needed (local disk)" in body

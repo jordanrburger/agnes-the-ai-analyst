@@ -191,6 +191,17 @@ Clearing the address stops the export, unless the server was set up with
 the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
 their collector.
 
+If Artifacts are on, the **Store credentials** card on the same page sets
+the access key pair of the Artifacts object store. It shows where the
+store's credentials come from (Vault, Environment (legacy), Default
+credential chain, or Invalid when only one key is stored) and whether the
+store is reachable, with the endpoint, bucket and any error. Enter the
+access key ID and the secret access key and choose **Save credentials**;
+both are required, are stored encrypted, and are never shown again.
+**Clear credentials** removes them. Changes apply to the next store call,
+without a restart. The same actions are available as `agnes admin
+artifacts store-credentials`.
+
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
