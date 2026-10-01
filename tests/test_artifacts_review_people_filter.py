@@ -124,8 +124,8 @@ def test_people_are_ored_and_anded_with_the_status_filter():
         """,
     )
     assert result["carol"] == ["rv-thread-t2"]
-    assert result["carolOrBob"] == ["rv-thread-t1", "rv-thread-t2", "rv-thread-t3"]
-    assert result["andOpen"] == ["rv-thread-t1", "rv-thread-t3"]
+    assert result["carolOrBob"] == ["rv-thread-t3", "rv-thread-t2", "rv-thread-t1"]
+    assert result["andOpen"] == ["rv-thread-t3", "rv-thread-t1"]
     assert result["count"] == "2 of 3 threads"
 
 
@@ -177,7 +177,7 @@ def test_anchors_follow_the_filter_and_clear_restores_everything():
     assert result["filtered"] == ["t2"]
     assert result["clearShown"] is True
     assert result["after"] == ["t1", "t2"]
-    assert result["visible"] == ["rv-thread-t1", "rv-thread-t2", "rv-thread-t3"]
+    assert result["visible"] == ["rv-thread-t3", "rv-thread-t2", "rv-thread-t1"]
     assert result["chips"] == 0
     assert result["clearHidden"] is True
 
@@ -196,7 +196,7 @@ def test_clicking_an_author_name_filters_to_that_person_and_marks_matching_repli
           empty: nodes['rv-nomatch'].hidden }));
         """,
     )
-    assert result["visible"] == ["rv-thread-t1", "rv-thread-t3"]
+    assert result["visible"] == ["rv-thread-t3", "rv-thread-t1"]
     assert result["marked"] == "rv-reply-r1"
     assert result["chips"] == ["Bob"]
     assert result["empty"] is True
