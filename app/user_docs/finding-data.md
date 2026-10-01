@@ -12,7 +12,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 Open [Library](/library). It has two tabs:
 
 - **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
-- **Capabilities**: what your agents can *do*. That means skills, plugins and agent templates (see [Skills and plugins](/documentation/skills-and-plugins)).
+- **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
 
@@ -50,6 +50,8 @@ Admins grant each package at one of two levels:
 
 - **Automatic**: the package is always copied to the computer of anyone who uses the {{ brand }} CLI. Only an admin can change this.
 - **Optional**: you can use it now. If you use the CLI, click **Keep a local copy** on the package page to have it copied to your computer as well, or **Remove local copy** to stop.
+
+A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
 
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
 

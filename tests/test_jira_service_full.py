@@ -31,14 +31,13 @@ def jira_env(tmp_path, monkeypatch):
 def _make_jira_service(jira_env):
     """Create a fresh JiraService with test configuration."""
     from connectors.jira import service as svc
+    from connectors.jira.config import JiraSettings
 
-    svc.Config.JIRA_DOMAIN = "mycompany.atlassian.net"
-    svc.Config.JIRA_EMAIL = "bot@mycompany.com"
-    svc.Config.JIRA_API_TOKEN = "test-token-xyz"
     svc.Config.JIRA_DATA_DIR = jira_env
-    svc.Config.JIRA_WEBHOOK_SECRET = "webhook-secret-123"
     svc._jira_service = None
-    return svc.JiraService()
+    return svc.JiraService(
+        JiraSettings(domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="test-token-xyz", cloud_id="")
+    )
 
 
 def _fake_issue_data(issue_key: str = "TEST-1") -> dict:
@@ -331,16 +330,12 @@ class TestFetchRemoteLinks:
         missing-creds + webhook-arrives combo is realistic, not
         theoretical."""
         from connectors.jira import service as svc
+        from connectors.jira.config import JiraSettings
 
         # Mirror _make_jira_service except DROP the API credentials so
         # is_configured() returns False.
-        svc.Config.JIRA_DOMAIN = ""
-        svc.Config.JIRA_EMAIL = ""
-        svc.Config.JIRA_API_TOKEN = ""
         svc.Config.JIRA_DATA_DIR = jira_env
-        svc.Config.JIRA_WEBHOOK_SECRET = "webhook-secret-123"
-        svc._jira_service = None
-        service = svc.get_jira_service()
+        service = svc.JiraService(JiraSettings(domain="", email="", api_token="", cloud_id=""))
         assert not service.is_configured()
         with pytest.raises(JiraFetchError, match="not configured"):
             service.fetch_remote_links("PROJ-1")

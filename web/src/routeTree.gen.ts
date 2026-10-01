@@ -9,13 +9,26 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
+import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
+import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
+import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
+import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
+import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
 
+const AdminIssuesRoute = AdminIssuesRouteImport.update({
+  id: '/admin/issues',
+  path: '/admin/issues',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
   id: '/admin/knowledge-digests',
   path: '/admin/knowledge-digests',
@@ -24,6 +37,16 @@ const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
 const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
   id: '/admin/mcp-sources',
   path: '/admin/mcp-sources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminTokensRoute = AdminTokensRouteImport.update({
+  id: '/admin/tokens',
+  path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
+  id: '/me/memory-mining',
+  path: '/me/memory-mining',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDataPackagesIndexRoute = AdminDataPackagesIndexRouteImport.update({
@@ -37,6 +60,11 @@ const AdminDataPackagesPackage_idRoute =
     path: '/admin/data-packages/$package_id',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AdminStoreIndexRoute = AdminStoreIndexRouteImport.update({
+  id: '/admin/store/',
+  path: '/admin/store/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminStoreLintRoute = AdminStoreLintRouteImport.update({
   id: '/admin/store/lint',
   path: '/admin/store/lint',
@@ -47,70 +75,155 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   path: '/admin/studio/suggestions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CatalogPSlugRoute = CatalogPSlugRouteImport.update({
+  id: '/catalog/p/$slug',
+  path: '/catalog/p/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
+  id: '/catalog/t/$table_id',
+  path: '/catalog/t/$table_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminStoreSubmissionsIndexRoute =
+  AdminStoreSubmissionsIndexRouteImport.update({
+    id: '/admin/store/submissions/',
+    path: '/admin/store/submissions/',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const AdminStoreSubmissionsSubmission_idRoute =
+  AdminStoreSubmissionsSubmission_idRouteImport.update({
+    id: '/admin/store/submissions/$submission_id',
+    path: '/admin/store/submissions/$submission_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/tokens': typeof AdminTokensRoute
+  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
+  '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/tokens': typeof AdminTokensRoute
+  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
+  '/admin/store': typeof AdminStoreIndexRoute
+  '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
+  '/admin/store/submissions': typeof AdminStoreSubmissionsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/tokens': typeof AdminTokensRoute
+  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/p/$slug': typeof CatalogPSlugRoute
+  '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+  '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
+  '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
+    | '/admin/tokens'
+    | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
+    | '/catalog/p/$slug'
+    | '/catalog/t/$table_id'
     | '/admin/data-packages/'
+    | '/admin/store/'
+    | '/admin/store/submissions/$submission_id'
+    | '/admin/store/submissions/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
+    | '/admin/tokens'
+    | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
+    | '/catalog/p/$slug'
+    | '/catalog/t/$table_id'
     | '/admin/data-packages'
+    | '/admin/store'
+    | '/admin/store/submissions/$submission_id'
+    | '/admin/store/submissions'
   id:
     | '__root__'
+    | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/mcp-sources'
+    | '/admin/tokens'
+    | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
     | '/admin/store/lint'
     | '/admin/studio/suggestions'
+    | '/catalog/p/$slug'
+    | '/catalog/t/$table_id'
     | '/admin/data-packages/'
+    | '/admin/store/'
+    | '/admin/store/submissions/$submission_id'
+    | '/admin/store/submissions/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
+  AdminTokensRoute: typeof AdminTokensRoute
+  MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
+  CatalogPSlugRoute: typeof CatalogPSlugRoute
+  CatalogTTable_idRoute: typeof CatalogTTable_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
+  AdminStoreIndexRoute: typeof AdminStoreIndexRoute
+  AdminStoreSubmissionsSubmission_idRoute: typeof AdminStoreSubmissionsSubmission_idRoute
+  AdminStoreSubmissionsIndexRoute: typeof AdminStoreSubmissionsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/admin/issues': {
+      id: '/admin/issues'
+      path: '/admin/issues'
+      fullPath: '/admin/issues'
+      preLoaderRoute: typeof AdminIssuesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/knowledge-digests': {
       id: '/admin/knowledge-digests'
       path: '/admin/knowledge-digests'
@@ -123,6 +236,20 @@ declare module '@tanstack/react-router' {
       path: '/admin/mcp-sources'
       fullPath: '/admin/mcp-sources'
       preLoaderRoute: typeof AdminMcpSourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/tokens': {
+      id: '/admin/tokens'
+      path: '/admin/tokens'
+      fullPath: '/admin/tokens'
+      preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/me/memory-mining': {
+      id: '/me/memory-mining'
+      path: '/me/memory-mining'
+      fullPath: '/me/memory-mining'
+      preLoaderRoute: typeof MeMemoryMiningRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/data-packages/': {
@@ -139,6 +266,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminDataPackagesPackage_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/store/': {
+      id: '/admin/store/'
+      path: '/admin/store'
+      fullPath: '/admin/store/'
+      preLoaderRoute: typeof AdminStoreIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/lint': {
       id: '/admin/store/lint'
       path: '/admin/store/lint'
@@ -153,16 +287,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStudioSuggestionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/catalog/p/$slug': {
+      id: '/catalog/p/$slug'
+      path: '/catalog/p/$slug'
+      fullPath: '/catalog/p/$slug'
+      preLoaderRoute: typeof CatalogPSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/catalog/t/$table_id': {
+      id: '/catalog/t/$table_id'
+      path: '/catalog/t/$table_id'
+      fullPath: '/catalog/t/$table_id'
+      preLoaderRoute: typeof CatalogTTable_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/store/submissions/': {
+      id: '/admin/store/submissions/'
+      path: '/admin/store/submissions'
+      fullPath: '/admin/store/submissions/'
+      preLoaderRoute: typeof AdminStoreSubmissionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/store/submissions/$submission_id': {
+      id: '/admin/store/submissions/$submission_id'
+      path: '/admin/store/submissions/$submission_id'
+      fullPath: '/admin/store/submissions/$submission_id'
+      preLoaderRoute: typeof AdminStoreSubmissionsSubmission_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
+  AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
+  AdminTokensRoute: AdminTokensRoute,
+  MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
+  CatalogPSlugRoute: CatalogPSlugRoute,
+  CatalogTTable_idRoute: CatalogTTable_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
+  AdminStoreIndexRoute: AdminStoreIndexRoute,
+  AdminStoreSubmissionsSubmission_idRoute:
+    AdminStoreSubmissionsSubmission_idRoute,
+  AdminStoreSubmissionsIndexRoute: AdminStoreSubmissionsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

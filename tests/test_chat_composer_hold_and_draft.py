@@ -290,7 +290,7 @@ def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
     assert body.index("_dropDraft();", never_left) - never_left < 60
     switched = body.index("if (currentChatId !== submitChatId) {")
     assert body.index("_dropDraft();", switched) - switched < 60
-    onboarding = body.index("if (await onboardingOnUserMessage(")
+    onboarding = body.index("const onboardingTook = await onboardingOnUserMessage(")
     assert body.index("_dropDraft();", onboarding) - onboarding < 200
 
 

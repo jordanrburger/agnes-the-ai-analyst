@@ -1,0 +1,238 @@
+# Agnes
+
+The domain language of Agnes, grouped by area. Agnes is broad, so no area
+claims a generic word on its own: a stage or unit that belongs to one area
+carries that area's qualifier (**Claim Extraction**, not "extraction"; a
+**Store Item** is not an **Entity**).
+
+A change that introduces, renames or redefines a term updates this file in the
+same PR. How: the `agnes-domain-language` skill
+(`.claude/skills/agnes-domain-language/`).
+
+## Knowledge Graph
+
+Typed knowledge extracted from the Documents in Collections, where every
+assertion keeps the Document it came from and the verbatim Quote that
+supports it.
+
+**Knowledge Graph**:
+The graph of Entities and the Relationships between them, extracted from the Documents in Collections and filtered per caller by what each caller may read. "The graph" is the short form.
+_Avoid_: Fact graph, node graph, knowledge base
+
+**Entity**:
+A real-world thing the Knowledge Graph knows about, such as a company, a person or an engagement.
+_Avoid_: Fact, subject, object
+
+**Relationship**:
+A typed, directed connection between two Entities, such as one company being the client of an engagement.
+_Avoid_: Relation, link, fact
+
+**Node**:
+The Knowledge Graph's representation of one Entity. Use it when talking about the graph's structure (traversal, neighbours, hops); use Entity when talking about what it stands for.
+_Avoid_: Fact, vertex
+
+**Edge**:
+The Knowledge Graph's representation of one Relationship. Structural counterpart of Relationship, as Node is of Entity.
+_Avoid_: Link, fact
+
+**Attribute**:
+A named value an Entity or a Relationship carries, such as a company's revenue or the role in an engagement. Its value always comes from Claims; which Attributes each type carries is defined by the Ontology.
+_Avoid_: Attrs, property, field
+
+**Attribute Conflict**:
+Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
+_Avoid_: Contradiction, conflict (unqualified)
+
+**Claim**:
+One Document asserting one thing about one Entity or Relationship, carried with the Quote that says it and the Document's date. The unit of evidence everything else in the graph is derived from.
+_Avoid_: Statement, fact, evidence
+
+**Quote**:
+The verbatim text of a Document that a Claim cites as its support.
+_Avoid_: Passage, snippet, excerpt
+
+**Fact**:
+Something the Knowledge Graph asserts to a given caller because at least one Claim they may read supports it; many Claims can support one Fact. Never stored on its own, so two callers can see different Facts.
+_Avoid_: Using "fact" for a Node, a table, or the extraction stage
+
+**Alias**:
+An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read. An Alias is for matching, not for display: a name to show is an Attribute's job.
+_Avoid_: Natural key, slug, producer id, label, name
+
+**Correction**:
+An admin's verdict, always with a reason, on a whole Entity or Relationship that overrides what its Claims alone would show. Never made on a single Claim.
+_Avoid_: Override, flag, feedback
+
+**Wrong**:
+A Correction saying the graph asserts something false. Withheld from everyone, and Claim Producers are told so they stop producing it.
+_Avoid_: Rejected, invalid
+
+**Restricted**:
+A Correction saying something is true but must not be shown, such as a legal hold. Withheld from everyone, whatever their access.
+_Avoid_: Hidden, private, confidential
+
+**Revealed**:
+A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld.
+_Avoid_: Public, published, unrestricted
+
+**Graph Review Item**:
+A question about the graph that a person has to decide, such as a possible duplicate Entity or an Attribute Conflict.
+_Avoid_: Review item (unqualified)
+
+A semantic model's **relationship** (a join between two datasets) is a
+different concept from a Knowledge Graph **Relationship**, even though an
+Ontology is stored as a semantic model.
+
+### Ontology
+
+**Ontology**:
+The shared definition of which Entity Types and Relationship Types exist, and which Attributes and evidence each is expected to have. Claim Extraction may not go beyond it: information that fits no type or Attribute is dropped, and the Ontology changes only by a human decision.
+_Avoid_: Schema (only as loose shorthand), taxonomy
+
+**Entity Type**:
+A kind of Entity the Ontology defines, such as Company or Person. Every Node has exactly one.
+_Avoid_: Node type, fact type, class
+
+**Relationship Type**:
+A kind of Relationship the Ontology defines, naming which Entity Types it connects. Every Edge has exactly one.
+_Avoid_: Edge type, relation type, predicate
+
+**Ontology Curation** _(not built yet)_:
+Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
+_Avoid_: Ontology sync, ontology update
+
+**Entity Resolution**:
+Deciding that two mentions, or two Nodes, denote the same real-world Entity.
+_Avoid_: Dedup, merging (as the name of the concept)
+
+### Filling the graph
+
+**Claim Extraction**:
+Reading Documents with an LLM against the Ontology to produce Claims.
+_Avoid_: Extraction (unqualified), facts extraction, knowledge extraction
+
+**Claim Extraction Pass**:
+One execution of Claim Extraction over a set of Documents.
+_Avoid_: Facts pass, run, job
+
+**Claim Producer**:
+Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
+_Avoid_: Producer (unqualified), caller, crawler
+
+**Graph Ingest**:
+Accepting Claims from a Claim Producer into the Knowledge Graph, checking each against its Document before it is kept.
+_Avoid_: Ingest (unqualified), import
+
+**Graph Ingest Batch**:
+One delivery of Claims from a Claim Producer to Graph Ingest, with its own report of what was kept, deferred and rejected.
+_Avoid_: Ingest run, run
+
+**Deferred Claim**:
+A Claim Graph Ingest holds back because its Document is known but not yet ready to check the Quote against; the Claim Producer sends it again later.
+_Avoid_: Pending claim
+
+**Rejected Claim**:
+A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
+_Avoid_: Rejected fact
+
+## Collections
+
+**Collection**:
+A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
+_Avoid_: Corpus, file corpus
+
+**Document**:
+One file in a Collection, either uploaded by a person or brought in by Document Intake; a Collection fed by a Scope accepts no uploads.
+_Avoid_: File, corpus file, item, source document
+
+**Chunk**:
+A piece of a Document's text, the unit Collections are searched by.
+_Avoid_: Passage, segment
+
+### Audience Tiers
+
+**Tiered Collection**:
+A Collection whose Scope defines Audience Tiers, so being able to read the Collection is not enough to see everything in it.
+_Avoid_: Tiered corpus, tiered scope
+
+**Audience Tier**:
+A named, ranked group of readers of a Tiered Collection, such as `full` or `redacted`, defined by an admin on the Scope and mapped to Agnes groups. A reader of a tier also sees everything written for the tiers below it; a reader holds every tier whose groups they belong to, and admins hold all of them.
+_Avoid_: Audience (unqualified), audience class, tier (unqualified), label, sensitivity
+
+**Most Privileged Tier**:
+The highest Audience Tier of a Tiered Collection; only its readers and admins get the Collection's document text itself, everyone else sees Claims and listings only.
+_Avoid_: Top class, top tier
+
+**Least Privileged Tier**:
+The lowest Audience Tier of a Tiered Collection; the one an agent or a co-session gets unless an Audience Tier Pin says otherwise.
+_Avoid_: Default class, lowest class
+
+**Audience Tier Pin**:
+An admin's choice to give an agent a higher Audience Tier than the Least Privileged one for one Tiered Collection, honoured only while the agent's owner still holds that tier or a higher one.
+_Avoid_: Class pin
+
+**Tiered Claim**:
+A Claim written for one Audience Tier. Tiered Claims from the same Document about the same Entity or Relationship are versions of each other, and a reader sees the version for the highest tier they hold.
+_Avoid_: Claim variant, tagged claim
+
+**Untiered Claim**:
+A Claim written for no Audience Tier. Normal in a Collection that is not tiered; in a Tiered Collection, Audience Isolation decides who sees it.
+_Avoid_: Untagged claim
+
+**Audience Isolation**:
+The instance-wide choice of how strictly Audience Tiers are kept apart: **Strict** (a leak across tiers must be impossible, so anything whose tier is unknown is withheld) or **Best Effort** (a leak should be unlikely). Strict is the default.
+_Avoid_: Guarantee mode, leak guarantee, cross-audience-leak posture
+
+### Document Intake
+
+**Document Intake**:
+Bringing Documents from an external system into Collections: crawling, converting, optionally anonymizing, and indexing them.
+_Avoid_: Extraction, ingest
+
+**Connection**:
+A configured link to one external document system, such as a SharePoint site.
+_Avoid_: Data source (that means a table source), source
+
+**Scope**:
+The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
+_Avoid_: Source scope, mapping
+
+**Permission Zone**:
+A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
+_Avoid_: Zone (unqualified), subtree, sub-scope
+
+**Crawl**:
+One execution of Document Intake for a Connection.
+_Avoid_: Extraction run, run
+
+**Shard**:
+One slice of a Crawl that covers one drive or folder, run in parallel with its siblings; a single remainder Shard covers everything the others do not.
+_Avoid_: Split, child run, parallel crawl
+
+## Store
+
+**Store**:
+The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them.
+_Avoid_: Flea Market
+
+**Store Item**:
+One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
+_Avoid_: Entity, store entity
+
+## Artifacts
+
+**Artifact**:
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
+_Avoid_: Publication, page, report (as the name of the thing)
+
+**Decision**:
+A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
+_Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
+
+**Knowledge map**:
+What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
+_Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
+
+**Mention**:
+A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
+_Avoid_: Tag, ping

@@ -10,9 +10,21 @@
 
 .index-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 14px 0;
+}
+
+@media (max-width: 760px) {
+  .index-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .index-toolbar__search {
+    flex-basis: 100%;
+    max-width: none;
+  }
 }
 
 /* Passed as `@keboola/design`'s SearchInput's own `className` prop
@@ -23,6 +35,7 @@
    this archetype adopted SearchInput). */
 .index-toolbar__search {
   flex: 1 1 auto;
+  min-width: 200px;
   max-width: 360px;
 }
 
@@ -111,11 +124,6 @@
   text-decoration: underline;
 }
 
-/* DetailPage — the two-column layout `.apd-cols` gives admin_package_detail
-   today, generalized so any DetailPage consumer can use it; same breakpoint,
-   `--ds-*` tokens only. Section CARD styling itself is `section_card.css`'s
-   existing `.dsec` family (loaded per-route via its own stylesheet link),
-   not duplicated here. */
 .detail-page__cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -129,21 +137,53 @@
   }
 }
 
-.dsec-actions {
+.detail-page__cols--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.detail-page__main,
+.detail-page__aside {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pattern-section__heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.pattern-section__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pattern-section__badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pattern-section__meta {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ds-text-secondary);
+}
+
+.pattern-section__actions {
   flex-shrink: 0;
 }
 
-/* `section_card.css` sets only the size of `.dsec-head h3` and leaves the
-   weight to the UA default; `@keboola/design`'s base layer sets every `h3`
-   to 500, which wins over that default and thinned every section title.
-   Pinned to what the Jinja twin's section heading renders: its
-   `.apg-sechead__title` h2 sits in a `.ds-card`, so style-custom.css's
-   `.ds-card h2` (--text-md / 600 / 1.3) outranks admin_page.css's 15px and
-   it computes to 16px / 600 / 20.8px. */
-.dsec-head h3 {
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.3;
+.pattern-section[data-tone='danger'] {
+  border-color: var(--ds-accent-danger-line);
+}
+
+.pattern-section[data-tone='danger'] h3 {
+  color: var(--ds-accent-danger-ink);
 }
 
 .detail-page__section-footer {
@@ -196,35 +236,223 @@
   flex: 0 0 auto;
 }
 
-/* ExclusiveFacetFilter — a persistent tablist, not a menu, so it needs its
-   own small vocabulary rather than `filter_toolbar.css`'s pill/menu chrome
-   (built for a popover). Mirrors the legacy `.sug-tab` pill shape closely
-   enough that the pilot page (`/admin/studio/suggestions`, currently
-   `spa: false`) reads the same once flipped. */
 .fbar-exclusive {
-  display: flex;
+  flex-wrap: wrap;
+  height: auto;
+  max-width: 100%;
+}
+
+.fbar-exclusive__count {
+  margin-left: 6px;
+  opacity: 0.7;
+}
+
+.fbar-exclusive-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+.fbar-exclusive-cards__opt {
+  display: flex;
   align-items: center;
-}
-
-.fbar-exclusive__opt {
-  padding: 4px 14px;
+  gap: 8px;
+  height: auto;
+  padding: 10px 14px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-pill);
+  border-radius: 10px;
   background: var(--ds-surface);
-  color: var(--ds-text-secondary);
-  font-size: 13px;
-  cursor: pointer;
 }
 
-.fbar-exclusive__opt.is-active {
-  background: var(--ds-primary);
-  color: #fff;
+.fbar-exclusive-cards__opt[data-state='on'] {
   border-color: var(--ds-primary);
+  background: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-surface));
 }
 
-/* The plain header is `display: block`, so an `actions` slot stacks under the
-   subtitle and inherits no gap from the `.page-header` flex rule. */
+.fbar-exclusive-cards__opt:disabled {
+  opacity: 0.5;
+}
+
+.fbar-exclusive-cards__dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.fbar-exclusive-cards__dot--success {
+  background: var(--ds-accent-success-line);
+}
+
+.fbar-exclusive-cards__dot--warn {
+  background: var(--ds-accent-warn-line);
+}
+
+.fbar-exclusive-cards__dot--danger {
+  background: var(--ds-accent-danger-line);
+}
+
+.fbar-exclusive-cards__dot--muted {
+  background: var(--ds-text-muted);
+}
+
+.fbar-exclusive-cards__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+}
+
+.fbar-exclusive-cards__value {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.fbar-exclusive-cards__label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--ds-text-muted);
+}
+
+.fbar-exclusive-cards__opt[data-state='on'] .fbar-exclusive-cards__label {
+  color: var(--ds-text-secondary);
+}
+
+.page-header--plain.page-header--with-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.page-header--plain.page-header--with-actions .page-header__main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
 .page-header--plain .page-header__actions {
-  margin-top: 16px;
+  flex-shrink: 0;
+}
+
+.page-header--plain .page-header__actions a.page-header__action-button {
+  color: revert-layer;
+  text-decoration: none;
+}
+
+.form-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form-page__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.form-page__danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.form-page__danger-row + .form-page__danger-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-border);
+}
+
+.form-page__danger-text p {
+  margin: 4px 0 0;
+  color: var(--ds-text-muted);
+}
+
+.pattern-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.pattern-facts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pattern-facts__label {
+  flex: 0 0 auto;
+  color: var(--ds-text-muted);
+}
+
+.pattern-facts__value {
+  min-width: 0;
+  margin: 0;
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  text-align: right;
+}
+
+.pattern-facts[data-layout='grid'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.pattern-facts[data-layout='grid'] .pattern-facts__row {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pattern-facts[data-layout='grid'] .pattern-facts__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pattern-facts[data-layout='grid'] .pattern-facts__value {
+  max-width: 100%;
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .pattern-facts[data-layout='grid'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pattern-facts__value[data-tone='warn'] {
+  color: var(--ds-accent-warn-ink);
+}
+
+.pattern-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.page-header__actions .pattern-row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
 }

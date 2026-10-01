@@ -93,7 +93,15 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
   padding: .6rem .7rem;
   margin-bottom: .5rem;
 }
-.rv-thread.is-active { border-color: var(--accent); }
+.rv-thread { transition: border-color .15s, box-shadow .15s, background-color .15s; }
+.rv-thread.is-active {
+  border-color: var(--accent);
+  border-left-width: 4px;
+  padding-left: calc(.7rem - 3px);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent), 0 4px 14px -6px var(--accent);
+}
+.rv-thread.is-active.is-resolved { opacity: 1; }
 .rv-thread.is-resolved { opacity: .72; }
 .rv-thread-top {
   display: flex;
@@ -111,6 +119,31 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.rv-text.rv-md { white-space: normal; }
+.rv-md > :first-child { margin-top: 0; }
+.rv-md > :last-child { margin-bottom: 0; }
+.rv-md p, .rv-md ul, .rv-md ol, .rv-md blockquote, .rv-md pre { margin: .45rem 0; }
+.rv-md h1, .rv-md h2, .rv-md h3, .rv-md h4, .rv-md h5, .rv-md h6 {
+  font-size: .92rem;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+  margin: .7rem 0 .3rem;
+}
+.rv-md ul, .rv-md ol { padding-left: 1.2rem; }
+.rv-md li { margin: .15rem 0; }
+.rv-md blockquote {
+  border-left: 2px solid var(--line);
+  padding: .1rem .55rem;
+  color: var(--muted);
+}
+.rv-md pre { overflow-x: auto; padding: .45rem .55rem; border-radius: var(--radius); background: var(--accent-soft); }
+.rv-md pre code { background: none; padding: 0; }
+.rv-md a { color: var(--accent); }
+.rv-md img { max-width: 100%; }
+.rv-md table { border-collapse: collapse; font-size: .82rem; }
+.rv-md th, .rv-md td { border: 1px solid var(--line); padding: .2rem .4rem; }
+
 .rv-replies {
   list-style: none;
   margin: .45rem 0 0;
@@ -118,6 +151,13 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
   border-left: 2px solid var(--line);
 }
 .rv-replies li { margin-bottom: .35rem; }
+.rv-replies li.is-target { border-left: 3px solid var(--accent); padding-left: .4rem; background: var(--panel); }
+.rv-mentions {
+  list-style: none; margin: .2rem 0 0; padding: 0;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.rv-mention { display: flex; gap: .5rem; align-items: baseline; padding: .3rem .5rem; cursor: pointer; }
+.rv-mention.is-selected, .rv-mention:hover { background: var(--accent-soft); }
 .rv-orphan { font-family: var(--font-mono); font-size: .7rem; color: var(--attention); }
 
 /* "A newer version was published" banner: an offer, never an automatic swap

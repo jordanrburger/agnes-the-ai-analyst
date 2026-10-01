@@ -4435,7 +4435,7 @@ def _trigger_shard_rerun(
     from connectors.sharepoint.crawler import (
         _clear_stale_stop_for_trigger,
         _enqueue_shard_plan,
-        _predates_remainder_scope_fix,
+        _plan_is_current,
         _PreviousRunStillDraining,
         claim_run_generation,
         load_state,
@@ -4458,7 +4458,7 @@ def _trigger_shard_rerun(
     # the rest would hand back shard numbers that mean something different
     # from the ones the operator is reading off the run they are retrying.
     # An ordinary trigger re-plans and clears this.
-    if any(_predates_remainder_scope_fix(shard) for shard in persisted_shards):
+    if not _plan_is_current(state.get("shard_plan")):
         raise HTTPException(
             status_code=409,
             detail={"error": "stale_shard_plan", "connection_id": connection_id},

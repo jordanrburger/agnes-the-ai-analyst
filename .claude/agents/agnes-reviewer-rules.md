@@ -259,6 +259,25 @@ A new `get_value(...)` key missing from `_KNOWN_FIELDS`, a vault name without
 a write-only endpoint, or an on/off/mode knob read through `get_value(...)`
 instead of a `Switch` in `app/switches.py` is Missing.
 
+### 11. Domain language (`GLOSSARY.md`)
+
+Read `GLOSSARY.md`. Then check the diff's user-visible surfaces: API payload
+fields, CLI commands and help, MCP tool names and descriptions, UI labels,
+config keys, `app/user_docs/`, `CHANGELOG` fragments.
+
+- **Missing:** the diff introduces or renames a domain concept (a new
+  resource, entity, stage, state or role that users will talk about) and
+  `GLOSSARY.md` is unchanged. Suggest invoking `Skill(agnes-domain-language)`.
+- **Missing:** a user-visible string uses a word the glossary lists under
+  _Avoid_ for the concept it names, for example "facts pass" for a Claim
+  Extraction Pass.
+- **Warning:** the diff changes a definition in `GLOSSARY.md` without the
+  code, docs or UI text that uses the term moving with it, or a definition
+  gains implementation detail (table names, paths, config keys).
+- **Done:** the glossary moved with the diff, or the diff names nothing new.
+
+A purely internal identifier is not a domain term; don't flag it.
+
 ## Output format
 
 Markdown, one section per check, three-line max per finding:

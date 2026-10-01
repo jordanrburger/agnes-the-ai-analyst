@@ -847,6 +847,23 @@ class TestShardPlanCmd:
         assert "remainder" in result.output
         assert "readme.txt" in result.output
 
+    def test_scope_errors_are_listed_when_the_plan_is_inline(self):
+        body = dict(self._inline_body(), scope_errors=[{"scope": "FOLDER1", "error": "root lookup failed"}])
+        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, body)):
+            result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1"])
+        assert result.exit_code == 0, result.output
+        assert "FOLDER1" in result.output
+        assert "root lookup failed" in result.output
+
+    def test_scope_errors_are_listed_next_to_a_sharded_plan(self):
+        body = dict(self._sharded_body(), scope_errors=[{"scope": "FOLDER2", "error": "no drive id"}])
+        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, body)):
+            result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1"])
+        assert result.exit_code == 0, result.output
+        assert "part 1/2" in result.output
+        assert "FOLDER2" in result.output
+        assert "no drive id" in result.output
+
     def test_min_modified_rides_the_query(self):
         with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, self._inline_body())) as mock_get:
             result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1", "--min-modified", "2023-12-31"])

@@ -22,7 +22,7 @@ from typing import Any, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface
+from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, Surface, validate_chat_session_id
 
 
 def _gen_id(prefix: str) -> str:
@@ -135,7 +135,7 @@ class ChatSessionPgRepository:
         as JSON, never interpreted here. The DuckDB sibling REFUSES it
         (``RequiresPostgresBackend``) rather than dropping it: a companion
         without its binding would spawn as a plain chat."""
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -208,15 +208,6 @@ class ChatSessionPgRepository:
             # nowhere else and stays in the rail (Devin Review, #2736).
             sql += " AND (profile IS NULL OR profile_subject_id IS NULL OR profile <> ALL(:resumable))"
             params["resumable"] = list(RESUMABLE_PROFILES)
-            # A companion conversation belongs to the artifact page it was
-            # opened from, never to the rail (spec 2026-09-27 §5.4 / the
-            # PR B addendum, B10) — its own predicate, independent of
-            # RESUMABLE_PROFILES, so the rail cannot become a second
-            # companion surface if that set ever changes.
-            from app.chat.profiles import ARTIFACT_COMPANION_SLUG
-
-            sql += " AND (profile IS NULL OR profile <> :companion)"
-            params["companion"] = ARTIFACT_COMPANION_SLUG
         if archived_only:
             sql += " AND archived = TRUE"
         elif not include_archived:
