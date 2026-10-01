@@ -227,7 +227,7 @@ class SemanticSourceSummary(BaseModel):
     name: str
     adapter: str
     config: dict | None = None
-    enabled: bool = True
+    enabled: bool | None = True
     last_sync_at: datetime | None = None
     last_sync_status: str | None = None
     last_sync_error: str | None = None

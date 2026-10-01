@@ -21821,9 +21821,16 @@
             "title": "Created At"
           },
           "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": true,
-            "title": "Enabled",
-            "type": "boolean"
+            "title": "Enabled"
           },
           "id": {
             "title": "Id",

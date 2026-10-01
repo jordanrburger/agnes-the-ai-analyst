@@ -33851,7 +33851,7 @@ export interface components {
              * Enabled
              * @default true
              */
-            enabled: boolean;
+            enabled: boolean | null;
             /** Id */
             id: string;
             /** Kind */
