@@ -7,15 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.object_store import _MD5_METADATA_KEY, _READ_CHUNK_BYTES, _normalize_key
+from src.object_store import PresignNotSupported, _MD5_METADATA_KEY, _READ_CHUNK_BYTES, _normalize_key
 
 GCS_MISSING_MSG = (
     "google-cloud-storage is required for artifacts.object_store.backend 'gcs'; pip install 'agnes[server]'"
 )
-
-
-class PresignUnsupported(RuntimeError):
-    pass
 
 
 def gcs_library_available() -> bool:
@@ -69,7 +65,7 @@ class GcsObjectStore:
         return None
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
-        raise PresignUnsupported("the gcs backend cannot presign; downloads stream through Agnes")
+        raise PresignNotSupported("the gcs backend cannot presign; downloads stream through Agnes")
 
     def put_file(self, local_path: str | Path, key: str, md5: str) -> None:
         blob = self._bucket().blob(self._key(key))

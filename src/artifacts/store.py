@@ -7,6 +7,7 @@ import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class ArtifactsStoreUnavailable(RuntimeError):
-    """Raised when the artifacts bucket is not configured or boto3 is missing."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -84,9 +85,38 @@ def _gcs_build(settings: dict, credentials: ArtifactsStoreCredentials) -> Object
     )
 
 
+def _local_validate(settings: dict) -> None:
+    from src.artifacts.store_local import InvalidObjectKey, key_segments
+
+    root = str(settings.get("root") or "").strip()
+    if not root:
+        raise ArtifactsStoreUnavailable("artifacts.object_store.root is not configured")
+    if Path(root).exists() and not Path(root).is_dir():
+        raise ArtifactsStoreUnavailable(f"artifacts.object_store.root {root!r} is not a directory")
+    try:
+        key_segments(str(settings.get("prefix") or ""), what="prefix")
+    except InvalidObjectKey as exc:
+        raise ArtifactsStoreUnavailable(f"artifacts.object_store.prefix is invalid: {exc}") from exc
+
+
+def _local_resolve_credentials(settings: dict) -> ArtifactsStoreCredentials:
+    from app.instance_config import ArtifactsStoreCredentials
+
+    return ArtifactsStoreCredentials("none")
+
+
+def _local_build(settings: dict, credentials: ArtifactsStoreCredentials) -> ObjectStore:
+    from src.artifacts.store_local import LocalDiskObjectStore
+
+    root = Path(str(settings["root"]).strip())
+    root.mkdir(parents=True, exist_ok=True)
+    return LocalDiskObjectStore(root, prefix=str(settings.get("prefix") or ""))
+
+
 BACKENDS: dict[str, StoreBackend] = {
     "s3": StoreBackend(validate=_s3_validate, resolve_credentials=_s3_resolve_credentials, build=_s3_build),
     "gcs": StoreBackend(validate=_s3_validate, resolve_credentials=_gcs_resolve_credentials, build=_gcs_build),
+    "local": StoreBackend(validate=_local_validate, resolve_credentials=_local_resolve_credentials, build=_local_build),
 }
 
 _lock = threading.Lock()

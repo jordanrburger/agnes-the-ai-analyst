@@ -2632,7 +2632,8 @@ studio:
 #     # Read per call (no restart). endpoint_url and region are also editable
 #     # in /admin/server-config; moving bucket or prefix is a migration. The
 #     # key pair is a vault secret: `agnes admin artifacts store-credentials set`.
-#     backend: s3                     # s3 (default) | local | gcs; moving it is a migration
+#     backend: s3                    # s3 (default) | local | gcs. Not editable in the UI; moving it is a migration.
+#     # root: /data/artifacts-store    # local only; default ${DATA_DIR}/artifacts-store
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
 #     endpoint_url: https://s3.example.internal   # your S3-compatible store; unset for AWS S3

@@ -562,9 +562,9 @@ _stream_gate: dict[str, Any] = {"limit": 0, "semaphore": None}
 def _stream_semaphore() -> asyncio.Semaphore:
     """One semaphore per process, rebuilt when the configured limit changes.
 
-    The limit is editable in ``/admin/server-config``, so it is read per call
-    rather than frozen at import; rebuilding on change is safe because an
-    in-flight stream holds a reference to the semaphore it acquired.
+    The limit is read per call rather than frozen at import; rebuilding on
+    change is safe because an in-flight stream holds a reference to the
+    semaphore it acquired.
     """
     from app.instance_config import artifacts_limits
 

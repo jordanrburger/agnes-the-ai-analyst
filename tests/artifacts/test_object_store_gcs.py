@@ -8,7 +8,8 @@ from app import startup_guards as sg
 from app.instance_config import effective_download_mode
 from src.artifacts import store as store_module
 from src.artifacts import store_probe
-from src.artifacts.store_gcs import GcsObjectStore, PresignUnsupported
+from src.artifacts.store_gcs import GcsObjectStore
+from src.object_store import PresignNotSupported
 
 
 class NotFound(Exception):
@@ -183,7 +184,7 @@ def test_last_modified_is_tz_aware_utc(store, client):
 
 def test_cannot_presign_and_downloads_stream(store, monkeypatch):
     assert store.can_presign is False
-    with pytest.raises(PresignUnsupported):
+    with pytest.raises(PresignNotSupported):
         store.presign_get("k")
     monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: "redirect")
     assert effective_download_mode(store) == "stream"

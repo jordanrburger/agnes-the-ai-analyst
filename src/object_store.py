@@ -32,6 +32,7 @@ import hashlib
 import logging
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -103,11 +104,17 @@ _BOTO3_MISSING_MSG = (
 )
 
 
+class PresignNotSupported(RuntimeError):
+    pass
+
+
 class ObjectStore(Protocol):
     """Seam every object-store backend implements — currently only
     :class:`S3ObjectStore`, but keeping this a ``Protocol`` (rather than an
     ABC every caller imports) means WF-2/WF-3/WF-4 depend on the method
     shapes, not a concrete class."""
+
+    can_presign: bool
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         """Return a short-TTL presigned GET URL for *key*."""
@@ -175,6 +182,8 @@ class ObjectStore(Protocol):
         it in memory. Raises ``KeyError(key)`` when the object is absent."""
         ...
 
+    def last_modified(self, key: str) -> datetime | None: ...
+
 
 def _normalize_key(prefix: str, key: str) -> str:
     """Join *prefix* and *key* with exactly one ``/`` between segments,
@@ -192,6 +201,8 @@ class S3ObjectStore:
     unset for real AWS S3, or point it at a GCS S3-interop endpoint,
     SeaweedFS, or any other managed bucket that speaks the S3 API.
     """
+
+    can_presign = True
 
     def __init__(
         self,
@@ -362,6 +373,20 @@ class S3ObjectStore:
             if callable(close):
                 with contextlib.suppress(Exception):
                     close()
+
+    def last_modified(self, key: str) -> datetime | None:
+        try:
+            response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            if _is_not_found(exc):
+                return None
+            raise
+        value = response.get("LastModified")
+        if not isinstance(value, datetime):
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 def _timeout_config(timeout_s: float) -> Config:
