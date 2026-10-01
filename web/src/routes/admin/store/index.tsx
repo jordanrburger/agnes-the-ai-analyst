@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { useAppToast } from '../../../components/Toaster'
 import { ApiError } from '../../../api/errors'
 import { IndexPage, IndexSection, StateView } from '../../../patterns'
+import { SectionCard } from '../../../patterns/SectionCard'
 import { storeModerationApi } from '../../../features/store-moderation/api'
 import {
   SHARE_REQUEST_COLUMNS,
@@ -91,6 +92,16 @@ function StoreModerationRoute() {
       </p>
     ) : undefined
 
+  const submissionsCount = submissionsTotal.isPending ? (
+    'Loading…'
+  ) : submissionsTotal.isError ? (
+    'Could not load the review count: ' + submissionsTotal.error.message
+  ) : (
+    <>
+      <strong>{submissionsTotal.data}</strong> submission(s) need review.
+    </>
+  )
+
   return (
     <IndexPage
       header={{
@@ -100,19 +111,18 @@ function StoreModerationRoute() {
           'Verification requests, submission review, and marketplace curation in one place.',
       }}
       intro={
-        <div>
-          <a
-            className="ds-card"
-            href="/admin/store/submissions?status=blocked_inline,blocked_llm,review_error"
-          >
-            <h3 className="ds-card__title">Submission review queue</h3>{' '}
-            <strong>{submissionsTotal.data ?? 0}</strong> submission(s) need review.
-          </a>
-          <a className="ds-card" href="/admin/marketplaces">
-            <h3 className="ds-card__title">Curated marketplaces</h3> Register marketplace repos,
-            sync them, and mark plugins system / disabled.
-          </a>
-        </div>
+        <>
+          <SectionCard id="store-submission-queue" title="Submission review queue">
+            <p>{submissionsCount}</p>
+            <a href="/admin/store/submissions?status=blocked_inline,blocked_llm,review_error">
+              Open the review queue →
+            </a>
+          </SectionCard>
+          <SectionCard id="store-curated-marketplaces" title="Curated marketplaces">
+            <p>Register marketplace repos, sync them, and mark plugins system / disabled.</p>
+            <a href="/admin/marketplaces">Open curated marketplaces →</a>
+          </SectionCard>
+        </>
       }
       sections={
         <>
