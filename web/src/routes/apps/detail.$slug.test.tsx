@@ -132,6 +132,51 @@ describe('DataAppDetailPage', () => {
     await waitFor(() => expect(deployed).toBe(true))
   })
 
+  it('deploys a production app with an empty body', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    let body: unknown = null
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, async (req) => {
+      body = await req.json()
+      return json({ state: 'running', deployed_sha: 'zzz', tables: {} })
+    })
+    mount()
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'Deploy' }))
+    await waitFor(() => expect(body).toEqual({}))
+  })
+
+  it('deploys a draft app in dev mode', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, is_draft: true }))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    let body: unknown = null
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, async (req) => {
+      body = await req.json()
+      return json({ state: 'running', deployed_sha: '', tables: {} })
+    })
+    mount()
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'Deploy' }))
+    await waitFor(() => expect(body).toEqual({ mode: 'dev' }))
+  })
+
+  it('refetches the logs after a deploy', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    let logsText = 'old container output'
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: logsText }))
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, () => {
+      logsText = 'new container output'
+      return json({ state: 'running', deployed_sha: 'zzz', tables: {} })
+    })
+    mount()
+    await screen.findByText('old container output')
+    await user.click(screen.getByRole('button', { name: 'Deploy' }))
+    await screen.findByText('new container output')
+  })
+
   it('loads and displays logs for a hosted app', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: 'hello from the runner' }))
@@ -150,6 +195,29 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Saved — redeploy triggered.')
+  })
+
+  it('resyncs the identity selector when the server value changes', async () => {
+    const user = userEvent.setup()
+    let identity = 'owner'
+    handlers.set(`GET /api/data-apps/${SLUG}`, () =>
+      json({ ...HOSTED_APP, data_identity: identity }),
+    )
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    handlers.set(`POST /api/data-apps/${SLUG}/stop`, () => {
+      identity = 'viewer'
+      return json({ state: 'stopped' })
+    })
+    mount()
+    await screen.findByText('My App')
+    expect(screen.getByRole('combobox', { name: 'Data identity' })).toHaveTextContent('Owner')
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Data identity' })).toHaveTextContent('Viewer'),
+    )
+    expect(
+      screen.getByText('Each viewer sees only what their own grants allow (admins included).'),
+    ).toBeInTheDocument()
   })
 
   it('opens a confirmation dialog on a 409 broad-share response and retries on confirm', async () => {
@@ -221,5 +289,16 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     expect(screen.queryByRole('button', { name: 'Deploy' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
+  })
+
+  it('shows the data identity explanation to a viewer who cannot change it', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'someone_else')
+    await screen.findByText('My App')
+    expect(
+      screen.getByText(
+        "Viewers see data under the app owner's grants (ada@example.com). Sharing this app publishes what it fetches.",
+      ),
+    ).toBeInTheDocument()
   })
 })

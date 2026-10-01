@@ -40,11 +40,11 @@ export function dataAppDetailApi(api: ApiClient) {
           body: payload,
         }),
       ),
-    deploy: (slug: string): Promise<DataAppDeployResult> =>
+    deploy: (slug: string, isDraft: boolean): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deploy', {
           params: { path: { slug } },
-          body: {},
+          body: isDraft ? { mode: 'dev' } : {},
         }),
       ),
     stop: (slug: string): Promise<DataAppStopResult> =>

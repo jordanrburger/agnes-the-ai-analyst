@@ -7,9 +7,11 @@ import { ConfirmAction, type DetailSection } from '../../patterns'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { handoffPrompt } from './handoff'
+import './data-app-detail.css'
 import type { DataAppDetail, DataAppPatchResult } from './types'
 
 export const DETAIL_QUERY_KEY = (slug: string) => ['data-app', slug]
+export const LOGS_QUERY_KEY = (slug: string) => ['data-app-logs', slug]
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
   private: 'Private',
@@ -128,10 +130,34 @@ function HandoffSection({ app }: { app: DataAppDetail }) {
   )
 }
 
-function IdentitySection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function IdentitySection({
+  api,
+  app,
+  canEdit,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  canEdit: boolean
+}) {
+  return (
+    <div>
+      <p className="dda-identity-note">
+        {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
+      </p>
+      {canEdit && <IdentityForm api={api} app={app} />}
+    </div>
+  )
+}
+
+function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [value, setValue] = useState<'owner' | 'viewer'>(app.data_identity)
+  const [serverValue, setServerValue] = useState(app.data_identity)
+  if (serverValue !== app.data_identity) {
+    setServerValue(app.data_identity)
+    setValue(app.data_identity)
+  }
   const [confirmHint, setConfirmHint] = useState<string | null>(null)
   const [result, setResult] = useState<{ message: string; error: boolean } | null>(null)
 
@@ -173,10 +199,7 @@ function IdentitySection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   })
 
   return (
-    <div>
-      <p className="dda-identity-note">
-        {value === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
-      </p>
+    <>
       <form
         className="dda-identity-form"
         onSubmit={(e) => {
@@ -211,7 +234,7 @@ function IdentitySection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         onCancel={() => setConfirmHint(null)}
         onConfirm={() => patch.mutate(true)}
       />
-    </div>
+    </>
   )
 }
 
@@ -219,10 +242,14 @@ function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+  const invalidate = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
+      queryClient.invalidateQueries({ queryKey: LOGS_QUERY_KEY(app.slug) }),
+    ])
 
   const deploy = useMutation({
-    mutationFn: () => client.deploy(app.slug),
+    mutationFn: () => client.deploy(app.slug, app.is_draft === true),
     onSuccess: () => {
       toast('Deployed', 'success')
       return invalidate()
@@ -266,7 +293,7 @@ function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
 function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const logs = useQuery({
-    queryKey: ['data-app-logs', slug],
+    queryKey: LOGS_QUERY_KEY(slug),
     queryFn: () => client.logs(slug, 200),
   })
   let text: string
@@ -323,11 +350,11 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
   const sections: DetailSection[] = [
     { id: 'handoff', title: 'Open in your local AI', body: <HandoffSection app={app} /> },
   ]
-  if (ctx.canManage && app.kind === 'hosted' && !app.is_draft) {
+  if (app.kind === 'hosted') {
     sections.push({
       id: 'identity',
       title: 'Data identity',
-      body: <IdentitySection api={ctx.api} app={app} />,
+      body: <IdentitySection api={ctx.api} app={app} canEdit={ctx.canManage && !app.is_draft} />,
     })
   }
   if (ctx.canManage && app.kind === 'hosted') {
