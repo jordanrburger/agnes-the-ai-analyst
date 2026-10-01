@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
 from tests.remote._client import RemoteClient, brief, json_or_none
@@ -146,7 +146,10 @@ def set_overlay_value(admin: RemoteClient, section: str, key: str, value: Any) -
     assert response.status_code == 200, f"server-config write {section}.{key}; {brief(response)}"
 
 
-def wait_until[T](probe: Callable[[], T], done: Callable[[T], bool], timeout_s: float, interval_s: float) -> T:
+T = TypeVar("T")
+
+
+def wait_until(probe: Callable[[], T], done: Callable[[T], bool], timeout_s: float, interval_s: float) -> T:  # noqa: UP047
     deadline = time.monotonic() + timeout_s
     while True:
         value = probe()
