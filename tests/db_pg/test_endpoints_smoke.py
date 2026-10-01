@@ -496,6 +496,25 @@ class TestMeSmoke:
         c.cookies.delete("agnes_elevation")
 
 
+class TestStudioDomainsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/studio/domains",
+    }
+
+    def test_list_domains(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
+        r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body and all(set(d) == {"slug", "title", "subtitle"} for d in body)
+
+    def test_list_domains_403s_when_studio_disabled(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
+        r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["kind"] == "studio_disabled"
+
+
 # ---------------------------------------------------------------------------
 # Me Stats  (DuckDB analytics side — should return 200 even in PG mode)
 # ---------------------------------------------------------------------------
@@ -3592,7 +3611,6 @@ KNOWN_UNTESTED = {
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",
     "GET /api/studio/suggestions/mine",
-    "GET /api/studio/domains",
     "POST /api/studio/suggestions",
     "POST /api/admin/authoring-suggestions/{sid}/approve",
     "POST /api/admin/authoring-suggestions/{sid}/reject",
