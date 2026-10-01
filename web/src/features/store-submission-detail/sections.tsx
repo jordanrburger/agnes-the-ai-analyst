@@ -324,7 +324,7 @@ function overviewFacts(d: StoreSubmissionDetailResponse): Fact[] {
     { label: 'Bundle size', value: fmtSize(sub.file_size) },
     {
       label: 'Bundle SHA256',
-      value: sub.bundle_sha256 ? <code>{sub.bundle_sha256}</code> : '—',
+      value: sub.bundle_sha256 ? <code className="tw:break-all">{sub.bundle_sha256}</code> : '—',
     },
     { label: 'Bundle status', value: bundleStatusFact(sub) },
   ]
