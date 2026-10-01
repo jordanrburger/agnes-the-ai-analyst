@@ -36,12 +36,12 @@ def _create_group_with_analyst(name: str) -> str:
     return gid
 
 
-def _create_domain(slug: str) -> str:
+def _create_domain(slug: str, name: str = "TypingDom") -> str:
     from src.repositories.memory_domains import MemoryDomainsRepository
 
     conn = get_system_db()
     did = MemoryDomainsRepository(conn).create(
-        name="TypingDom", slug=slug, description="d", icon="🎯", color="#dcfce7", created_by="test"
+        name=name, slug=slug, description="d", icon="🎯", color="#dcfce7", created_by="test"
     )
     conn.close()
     return did
@@ -321,6 +321,34 @@ class TestMemoryOverviewTyping:
         admin_rows = admin.json()["entries"] + admin.json()["stack_entries"]
         admin_row = next(e for e in admin_rows if e["id"] == did)
         assert (admin_row["items_count"], admin_row["required_count"]) == (3, 1)
+
+    def test_legacy_page_agrees_with_overview_on_personal_only_domain(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+        from src.repositories import memory_domains_repo
+
+        monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: False)
+        monkeypatch.setattr(web_router, "get_ui_layout", lambda: "topnav")
+
+        gid = _create_group_with_analyst("TypeOverviewLegacyG")
+        shown = _create_domain("type-legacy-shown-dom", name="LegacyShownDomain")
+        hidden = _create_domain("type-legacy-hidden-dom", name="LegacyHiddenDomain")
+        _grant(gid, "memory_domain", shown)
+        _grant(gid, "memory_domain", hidden)
+        _create_item("legacy-shared", title="Shared")
+        _create_item("legacy-theirs", "other@test.com", title="Theirs", is_personal=True)
+        memory_domains_repo().add_item(shown, "legacy-shared", added_by="test")
+        memory_domains_repo().add_item(hidden, "legacy-theirs", added_by="test")
+        headers = _auth(seeded_app["analyst_token"])
+
+        overview = seeded_app["client"].get("/api/memory/overview", headers=headers).json()
+        overview_ids = {e["id"] for e in overview["entries"] + overview["stack_entries"]}
+        assert shown in overview_ids
+        assert hidden not in overview_ids
+
+        page = seeded_app["client"].get("/corporate-memory", headers=headers, follow_redirects=False)
+        assert page.status_code == 200
+        assert "LegacyShownDomain" in page.text
+        assert "LegacyHiddenDomain" not in page.text
 
 
 class TestMemoryDomainSuggestionTyping:
