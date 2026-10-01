@@ -11568,6 +11568,11 @@ SCHEDULER_AUDIT_ACTIONS = [
 ]
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store", response_class=HTMLResponse)
 async def admin_moderation_hub_page(
     request: Request,

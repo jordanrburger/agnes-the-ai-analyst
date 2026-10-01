@@ -1091,6 +1091,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/store/submissions": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}/bundle.zip": "store.submission.bundle_downloaded",
+    "GET /api/admin/store/submissions/{submission_id}/detail": "exempt:ui_support",
     "GET /api/admin/store/verification-requests": "exempt:ui_support",
     # -- app.api.admin_adoption --
     "GET /api/admin/adoption/kpis": "adoption.kpis",
@@ -1821,6 +1822,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
+    "GET /_legacy/admin/store": "exempt:ui_support",
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",

@@ -3121,12 +3121,18 @@ the public browse grid and cannot select `requested` alone.
 `enabled=false` (`store.verification_enabled` off) returns an empty queue
 rather than an error — see [feature-flags.md](feature-flags.md).
 
+`GET /api/admin/store/submissions/{submission_id}/detail` is the
+`/admin/store/submissions/{id}` detail page's read model: the submission
+alongside its entity lifecycle, delete scope, sibling versions, override
+attribution and activity timeline, in one typed call.
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
 - /api/admin/store/submissions
 - /api/admin/store/submissions/{submission_id}
 - /api/admin/store/submissions/{submission_id}/bundle.zip
+- /api/admin/store/submissions/{submission_id}/detail
 - /api/admin/store/submissions/{submission_id}/override
 - /api/admin/store/submissions/{submission_id}/rescan
 - /api/admin/store/submissions/{submission_id}/retry
