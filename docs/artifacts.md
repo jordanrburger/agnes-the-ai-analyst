@@ -215,6 +215,35 @@ and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
+#### GCS backend (keyless)
+
+On a Google Cloud instance the bucket can be reached without any key pair:
+
+```yaml
+artifacts:
+  object_store:
+    backend: gcs
+    bucket: my-agnes-artifacts
+    prefix: agnes/artifacts
+```
+
+The backend uses the official Google client with Application Default
+Credentials, so the VM's own service account is the identity: no HMAC key, no
+vault rows (`endpoint_url`, `region` and the store credentials are ignored).
+That account needs `roles/storage.objectAdmin` on the bucket, which the
+Terraform module already grants. It cannot sign URLs, so every download
+streams through Agnes (`download_mode: redirect` is treated as `stream`).
+The store probe shows the identity it actually used (`adc:<service account>`),
+because ADC consults environment and file credentials before the attached
+service account. The startup guard needs `google-cloud-storage` instead of
+`boto3` for this backend. Outside Google Cloud keep the default `s3` backend.
+
+Migrating an instance, in order: ship the release with the backend; switch one
+canary instance and check reads, uploads, listing, deletion and downloads on
+both the api and worker roles; switch the rest; only then disable and finally
+delete the HMAC key and its secrets after the rollback window. Switching
+`backend` changes nothing in the bucket, so rolling back is the same edit.
+
 ### 4. Enable the switch
 
 ```yaml
@@ -228,7 +257,7 @@ artifacts:
 ### Startup guard
 
 `enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
-installed, or a DuckDB app-state backend refuses to boot with
+installed (`google-cloud-storage` for the `gcs` backend), or a DuckDB app-state backend refuses to boot with
 `artifacts_misconfigured`, naming the missing piece — there is no
 same-origin or local-disk fallback by design. See `app/startup_guards.py::
 validate_artifacts`.

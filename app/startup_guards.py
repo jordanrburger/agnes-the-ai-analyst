@@ -143,10 +143,17 @@ def validate_artifacts() -> None:
         problems.append("artifacts.host must be set (a DNS name under the instance wildcard)")
     if artifacts_object_store_config() is None:
         problems.append("artifacts.object_store.bucket must be set")
-    from src.object_store import boto3
+    store_config = artifacts_object_store_config() or {}
+    if store_config.get("backend") == "gcs":
+        from src.artifacts.store_gcs import GCS_MISSING_MSG, gcs_library_available
 
-    if boto3 is None:
-        problems.append("boto3 is not installed (pip install 'agnes[server]')")
+        if not gcs_library_available():
+            problems.append(GCS_MISSING_MSG)
+    else:
+        from src.object_store import boto3
+
+        if boto3 is None:
+            problems.append("boto3 is not installed (pip install 'agnes[server]')")
     if not _use_pg():
         problems.append("app-state backend must be Postgres (artifacts is a PG-only feature)")
     if problems:
