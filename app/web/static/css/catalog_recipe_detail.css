@@ -23,8 +23,8 @@
   font-size: 13px;
   font-family: var(--ds-font-mono, ui-monospace, Menlo, monospace);
 }
-.rcp-related-tables a:hover { border-color: var(--kind); color: var(--kind); }
-.rcp-related-tables a svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--kind); }
+.rcp-related-tables a:hover { border-color: var(--kind, var(--ds-kind-recipe)); color: var(--kind, var(--ds-kind-recipe)); }
+.rcp-related-tables a svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--kind, var(--ds-kind-recipe)); }
 .rcp-copy-btn svg { width: 14px; height: 14px; }
 .rcp-empty { color: var(--ds-text-secondary); font-style: italic; font-size: 13px; }
 .rcp-copy-btn {
@@ -40,7 +40,7 @@
   color: var(--ds-text-primary);
   margin-bottom: 10px;
 }
-.rcp-copy-btn:hover { border-color: var(--kind); color: var(--kind); }
+.rcp-copy-btn:hover { border-color: var(--kind, var(--ds-kind-recipe)); color: var(--kind, var(--ds-kind-recipe)); }
 .rcp-facts { display: flex; flex-direction: column; gap: 8px; }
 .rcp-fact { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
 .rcp-fact__k { color: var(--ds-text-secondary); }

@@ -214,6 +214,23 @@ class RecipeDetail(BaseModel):
     related_tables: list[RecipeRelatedTable] = []
 
 
+def visible_recipe_by_slug(
+    slug: str,
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> dict[str, Any] | None:
+    recipe = recipes_repo().get_by_slug(slug)
+    if not recipe:
+        return None
+    if is_user_admin(user["id"], conn):
+        return recipe
+    if (recipe.get("status") or "prod") != "prod":
+        return None
+    if not can_access(user["id"], ResourceType.RECIPE.value, recipe["id"], conn):
+        return None
+    return recipe
+
+
 @public_router.get("/{slug}/detail", response_model=RecipeDetail)
 async def get_recipe_detail(
     slug: str,
@@ -221,16 +238,9 @@ async def get_recipe_detail(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Recipe detail for the /catalog/r/{slug} page — the recipe plus its related tables resolved to id and name."""
-    repo = recipes_repo()
-    r = repo.get_by_slug(slug)
-    if not r:
+    r = visible_recipe_by_slug(slug, user, conn)
+    if r is None:
         raise HTTPException(status_code=404, detail="recipe_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if not is_admin:
-        if (r.get("status") or "prod") != "prod":
-            raise HTTPException(status_code=404, detail="recipe_not_found")
-        if not can_access(user["id"], ResourceType.RECIPE.value, r["id"], conn):
-            raise HTTPException(status_code=404, detail="recipe_not_found")
     table_repo = table_registry_repo()
     related_tables = []
     for tid in r.get("related_table_ids") or []:

@@ -131,26 +131,26 @@ class EntityLookup:
     must answer the same 404 the Jinja twin gives, not a 200 shell that renders
     an error client-side."""
 
-    exists: Callable[[str], bool]
+    exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
 
 
-def _data_package_exists(package_id: str) -> bool:
+def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
-def _table_exists(table_id: str) -> bool:
+def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import table_registry_repo
 
     return table_registry_repo().get(table_id) is not None
 
 
-def _recipe_slug_exists(slug: str) -> bool:
-    from src.repositories import recipes_repo
+def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.api.recipes import visible_recipe_by_slug
 
-    return recipes_repo().get_by_slug(slug) is not None
+    return visible_recipe_by_slug(slug, user) is not None
 
 
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
@@ -596,7 +596,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value):
+            if not lookup.exists(value, user):
                 raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 

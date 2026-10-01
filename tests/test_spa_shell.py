@@ -162,16 +162,16 @@ def test_anchor_puts_param_route_after_literal_siblings() -> None:
 
 
 def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/other-things/gone")
     assert r.status_code == 404
     assert r.json()["detail"] == "thing_not_found"
 
 
 def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/things/pkg_1")
     assert r.status_code == 200
 
@@ -756,3 +756,47 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
             f"{dockerfile}: the final stage does not copy the built bundle, so the image "
             "serves pages whose island script 404s"
         )
+
+
+class TestRecipeShellHidesWhatTheApiHides:
+    """The recipe shell answers 404 wherever `GET /api/recipes/{slug}/detail` does,
+    so a slug the caller may not see cannot be told apart from one that is absent."""
+
+    @pytest.fixture
+    def recipe_shell(self, seeded_app, shell_app: TestClient) -> TestClient:
+        route = SpaRoute(path="/catalog/r/{slug}", spa=True, chrome="app", admin=False, entity="recipe_by_slug")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_ungranted_recipe_answers_404(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe
+
+        _create_recipe("shell-ungranted", "Ungranted")
+        r = recipe_shell.get("/catalog/r/shell-ungranted")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_draft_recipe_answers_404_even_with_a_grant(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-draft", "Draft", status="draft")
+        _grant(_group_with("analyst1", "Analysts-shell-draft"), rid)
+        r = recipe_shell.get("/catalog/r/shell-draft")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "recipe_not_found"
+
+    def test_a_granted_recipe_serves_the_shell(self, recipe_shell: TestClient) -> None:
+        from tests.test_api_recipe_detail import _create_recipe, _grant, _group_with
+
+        rid = _create_recipe("shell-granted", "Granted")
+        _grant(_group_with("analyst1", "Analysts-shell-granted"), rid)
+        r = recipe_shell.get("/catalog/r/shell-granted")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")

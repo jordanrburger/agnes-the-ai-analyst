@@ -5986,18 +5986,11 @@ async def catalog_recipe_detail(
     Returns 404 (not 403) so unprivileged callers can't probe for the
     existence of a recipe they aren't allowed to know about.
     """
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
+    from app.api.recipes import visible_recipe_by_slug
 
-    recipe = recipes_repo().get_by_slug(slug)
-    if not recipe:
+    recipe = visible_recipe_by_slug(slug, user, conn)
+    if recipe is None:
         raise HTTPException(status_code=404, detail="recipe_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if not is_admin:
-        if (recipe.get("status") or "prod") != "prod":
-            raise HTTPException(status_code=404, detail="recipe_not_found")
-        if not can_access(user["id"], ResourceType.RECIPE.value, recipe["id"], conn):
-            raise HTTPException(status_code=404, detail="recipe_not_found")
 
     table_repo = table_registry_repo()
     related_tables = []
