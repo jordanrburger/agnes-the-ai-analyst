@@ -82,6 +82,14 @@
       "stylesheets": ["css/admin_store_submissions.css"]
     },
     {
+      "path": "/admin/store/submissions/{submission_id}",
+      "spa": false,
+      "title": "Submission detail",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "store_submission"
+    },
+    {
       "path": "/admin/tokens",
       "spa": false,
       "title": "Access tokens",

@@ -11056,6 +11056,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/store/submissions/{submission_id}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Get Store Submission Detail
+         * @description Everything the ``/admin/store/submissions/{id}`` detail page renders,
+         *     as one typed read model — the React rebuild's sole data source.
+         */
+        get: operations["admin_get_store_submission_detail_api_admin_store_submissions__submission_id__detail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/store/submissions/{submission_id}/override": {
         parameters: {
             query?: never;
@@ -36676,6 +36697,15 @@ export interface components {
             /** Visibility Status */
             visibility_status?: string | null;
         };
+        /** StoreSubmissionActionStatusResponse */
+        StoreSubmissionActionStatusResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Status */
+            status: string;
+            /** Submission Id */
+            submission_id: string;
+        };
         /**
          * StoreSubmissionAdminItem
          * @description One store submission with its entity lifecycle fields.
@@ -36736,6 +36766,89 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Version */
+            version?: string | null;
+            /** Version No */
+            version_no?: number | null;
+        };
+        /** StoreSubmissionAuditRow */
+        StoreSubmissionAuditRow: {
+            /** Action */
+            action: string;
+            /**
+             * Actor Email
+             * @default
+             */
+            actor_email: string;
+            /** Id */
+            id?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** StoreSubmissionDetailResponse */
+        StoreSubmissionDetailResponse: {
+            /** Delete Blocked Reason */
+            delete_blocked_reason: string;
+            /** Entity Audit Rows */
+            entity_audit_rows: components["schemas"]["StoreSubmissionAuditRow"][];
+            /** Entity Installer Count */
+            entity_installer_count: number;
+            /** Entity Manage Url */
+            entity_manage_url: string;
+            /** Entity Version No */
+            entity_version_no?: number | null;
+            /** Entity Visibility Status */
+            entity_visibility_status?: string | null;
+            /** Guardrails Llm Ready */
+            guardrails_llm_ready: boolean;
+            /** Other Count */
+            other_count: number;
+            /** Override Email */
+            override_email: string;
+            /** Sibling Submissions */
+            sibling_submissions: components["schemas"]["StoreSubmissionSiblingItem"][];
+            sub: components["schemas"]["StoreSubmissionAdminItem"];
+            /** Submission Audit Rows */
+            submission_audit_rows: components["schemas"]["StoreSubmissionAuditRow"][];
+            /**
+             * Submission Delete Scope
+             * @enum {string}
+             */
+            submission_delete_scope: "record" | "gone" | "item" | "elsewhere";
+            /** Submission Version No */
+            submission_version_no?: number | null;
+        };
+        /** StoreSubmissionOverrideResponse */
+        StoreSubmissionOverrideResponse: {
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Submission Id */
+            submission_id: string;
+        };
+        /** StoreSubmissionSiblingItem */
+        StoreSubmissionSiblingItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Is Current */
+            is_current: boolean;
+            /** Reviewed By Model */
+            reviewed_by_model?: string | null;
+            /** Status */
+            status?: string | null;
             /** Version */
             version?: string | null;
             /** Version No */
@@ -57889,7 +58002,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionAdminItem"];
                 };
             };
             /** @description Not authenticated */
@@ -58009,6 +58122,53 @@ export interface operations {
             };
         };
     };
+    admin_get_store_submission_detail_api_admin_store_submissions__submission_id__detail_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreSubmissionDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_override_store_submission_api_admin_store_submissions__submission_id__override_post: {
         parameters: {
             query?: never;
@@ -58032,7 +58192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionOverrideResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -58079,7 +58239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionActionStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -58126,7 +58286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StoreSubmissionActionStatusResponse"];
                 };
             };
             /** @description Not authenticated */
