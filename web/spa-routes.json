@@ -87,8 +87,7 @@
       "title": "Submission detail",
       "chrome": "admin",
       "admin": true,
-      "entity": "store_submission",
-      "stylesheets": ["css/section_card.css", "css/admin_store_submission_detail.css"]
+      "entity": "store_submission"
     },
     {
       "path": "/admin/tokens",

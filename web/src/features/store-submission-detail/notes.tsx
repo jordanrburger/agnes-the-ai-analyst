@@ -1,3 +1,4 @@
+import { DotsLoader } from '@keboola/design'
 import { Note } from '../../patterns'
 import { elapsedLabel } from './format'
 import { useNow } from './hooks'
@@ -15,13 +16,13 @@ export function PendingBanner({
   return (
     <Note tone="warn" id="subdet-pending">
       {guardrailsLlmReady ? (
-        <span className="subdet-pending-body">
-          <span className="subdet-spinner" aria-hidden="true" />
+        <span>
+          <DotsLoader />{' '}
           <span>
             <strong>Review in progress</strong> — checks running against the bundle. Page
             auto-refreshes when verdict lands.
-          </span>
-          <span className="subdet-elapsed">{elapsedLabel(sub.updated_at, now)}</span>
+          </span>{' '}
+          <span>{elapsedLabel(sub.updated_at, now)}</span>
         </span>
       ) : (
         <span>

@@ -1,5 +1,15 @@
+import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
-import type { DetailSection } from '../../patterns'
+import {
+  FactList,
+  IndexBody,
+  Note,
+  RowActions,
+  StateView,
+  type Column,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { fmtSize } from '../store-submissions/columns'
 import { fmtUtc, relativeTime } from './format'
 import { useNow } from './hooks'
@@ -63,112 +73,130 @@ interface LlmFindingsShape {
   reused_from_submission_id?: string
 }
 
-function MetaRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  )
-}
+type VerdictColor = 'green-inverse' | 'orange-inverse' | 'red' | 'blue-inverse' | 'gray-inverse'
 
-function badgeTone(
-  value: string | null | undefined,
-): 'success' | 'warn' | 'danger' | 'info' | undefined {
-  if (!value) return undefined
+function verdictColor(value: string | null | undefined): VerdictColor {
+  if (!value) return 'gray-inverse'
   const v = value.toLowerCase()
-  if (['pass', 'safe', 'low', 'approved'].includes(v)) return 'success'
-  if (['warn', 'medium', 'pending_inline', 'pending_llm'].includes(v)) return 'warn'
+  if (['pass', 'safe', 'low', 'approved'].includes(v)) return 'green-inverse'
+  if (['warn', 'medium', 'pending_inline', 'pending_llm'].includes(v)) return 'orange-inverse'
   if (['fail', 'high', 'critical', 'blocked_inline', 'blocked_llm', 'review_error'].includes(v))
-    return 'danger'
-  if (v === 'overridden') return 'info'
-  return undefined
+    return 'red'
+  if (v === 'overridden') return 'blue-inverse'
+  return 'gray-inverse'
 }
 
-function Badge({
-  value,
-  label,
-  className,
-}: {
-  value: string
-  label?: ReactNode
-  className?: string
-}) {
-  const tone = badgeTone(value)
-  const pulse = value === 'pending_inline' || value === 'pending_llm'
+function Verdict({ value, label }: { value: string; label?: string }) {
   return (
-    <span
-      className={['badge', tone && `badge--${tone}`, pulse && 'subdet-pulse', className]
-        .filter(Boolean)
-        .join(' ')}
-    >
+    <Badge variant="pill" color={verdictColor(value)}>
       {label ?? value}
-    </span>
+    </Badge>
   )
 }
 
 function Vchip({ n }: { n?: number | null }) {
   if (!n) return null
-  return <Badge value="approved" label={`v${n}`} className="subdet-chip" />
+  return <Verdict value="approved" label={`v${n}`} />
 }
 
 function RelativeTime({ iso }: { iso: string | null | undefined }) {
   const now = useNow(10000)
   if (!iso) return null
-  return <span className="subdet-relative">{relativeTime(iso, now)}</span>
+  return <span>{relativeTime(iso, now)}</span>
 }
+
+function Records<T>({
+  rows,
+  columns,
+  rowKey,
+  empty,
+  rowActions,
+}: {
+  rows: T[]
+  columns: Column<T>[]
+  rowKey: (row: T) => string
+  empty: string
+  rowActions?: (row: T) => ReactNode
+}) {
+  return (
+    <IndexBody
+      columns={columns}
+      rows={rows}
+      rowKey={rowKey}
+      state={rows.length > 0 ? 'ready' : 'empty'}
+      messages={{ loading: empty, empty }}
+      rowActions={rowActions}
+    />
+  )
+}
+
+interface Indexed<T> {
+  index: number
+  item: T
+}
+
+function indexed<T>(items: T[] | undefined): Indexed<T>[] {
+  return (items ?? []).map((item, index) => ({ index, item }))
+}
+
+function indexKey<T>(row: Indexed<T>): string {
+  return String(row.index)
+}
+
+function auditDetails(row: StoreSubmissionAuditRow): string {
+  const params = (row.params ?? {}) as Record<string, unknown>
+  const parts: string[] = []
+  if (row.actor_email) parts.push(row.actor_email)
+  if (typeof params.outcome === 'string') parts.push(`→ ${params.outcome}`)
+  if (typeof params.risk_level === 'string') parts.push(`risk=${params.risk_level}`)
+  if (typeof params.reason === 'string') parts.push(`"${params.reason.slice(0, 80)}"`)
+  if (typeof params.renamed_to === 'string') parts.push(`→ ${params.renamed_to}`)
+  if (typeof params.restored_from_version_no !== 'undefined')
+    parts.push(`from v${String(params.restored_from_version_no)}`)
+  return parts.join(' · ')
+}
+
+const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
+  {
+    id: 'when',
+    header: 'When',
+    cell: (row) =>
+      row.timestamp ? <time dateTime={row.timestamp}>{fmtUtc(row.timestamp)}</time> : null,
+  },
+  {
+    id: 'action',
+    header: 'Action',
+    cell: (row) => {
+      const params = (row.params ?? {}) as Record<string, unknown>
+      return (
+        <>
+          <strong>{row.action}</strong>{' '}
+          {typeof params.version_no !== 'undefined' && (
+            <Verdict value="approved" label={`v${String(params.version_no)}`} />
+          )}
+        </>
+      )
+    },
+  },
+  { id: 'details', header: 'Details', cell: auditDetails },
+  { id: 'ago', header: 'Ago', cell: (row) => <RelativeTime iso={row.timestamp} /> },
+]
 
 function Timeline({ rows }: { rows: StoreSubmissionAuditRow[] }) {
   return (
-    <ul className="subdet-timeline">
-      {rows.map((row) => {
-        const params = (row.params ?? {}) as Record<string, unknown>
-        return (
-          <li key={row.id ?? `${row.action}-${row.timestamp ?? ''}`}>
-            <span className="subdet-ts">
-              {row.timestamp && <time dateTime={row.timestamp}>{fmtUtc(row.timestamp)}</time>}
-            </span>
-            <span>
-              <span className="subdet-action">{row.action}</span>
-              {typeof params.version_no !== 'undefined' && (
-                <Badge
-                  value="approved"
-                  label={`v${String(params.version_no)}`}
-                  className="subdet-chip"
-                />
-              )}
-              {row.actor_email && <span className="subdet-actor"> · {row.actor_email}</span>}
-              {typeof params.outcome === 'string' && (
-                <span className="subdet-actor"> · → {params.outcome}</span>
-              )}
-              {typeof params.risk_level === 'string' && (
-                <span className="subdet-actor"> · risk={params.risk_level}</span>
-              )}
-              {typeof params.reason === 'string' && (
-                <span className="subdet-actor"> · "{params.reason.slice(0, 80)}"</span>
-              )}
-              {typeof params.renamed_to === 'string' && (
-                <span className="subdet-actor"> · → {params.renamed_to}</span>
-              )}
-              {typeof params.restored_from_version_no !== 'undefined' && (
-                <span className="subdet-actor">
-                  {' '}
-                  · from v{String(params.restored_from_version_no)}
-                </span>
-              )}
-            </span>
-            <RelativeTime iso={row.timestamp} />
-          </li>
-        )
-      })}
-    </ul>
+    <Records
+      rows={rows}
+      columns={AUDIT_COLUMNS}
+      rowKey={(row) => row.id ?? `${row.action}-${row.timestamp ?? ''}`}
+      empty="No recorded actions."
+    />
   )
 }
 
 function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
   if (d.submission_delete_scope === 'gone') {
     return (
-      <p className="subdet-help">
+      <p>
         This item is already deleted — there is nothing left to remove. The submission record is
         kept on purpose: its verdict, size and hash stay readable under the <strong>Deleted</strong>{' '}
         filter.
@@ -178,7 +206,7 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
   if (d.submission_delete_scope === 'elsewhere') {
     const type = d.sub.type || 'item'
     return (
-      <p className="subdet-help">
+      <p>
         No delete here — people depend on this {type}: {d.delete_blocked_reason}. A rejected version
         never goes live on its own (the last approved one keeps serving), so nothing needs removing
         to keep users safe. Removing the whole {type} is an item-level decision: do it from{' '}
@@ -193,22 +221,18 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
 function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
   if (sub.status === 'approved') {
     return (
-      <p className="subdet-help">
+      <p>
         Already approved — no override needed. Use <strong>Rescan</strong> to re-evaluate against
         current rules; it may flip the verdict.
       </p>
     )
   }
   if (sub.status === 'overridden') {
-    return (
-      <p className="subdet-help">
-        Already admin-overridden. Rescan to clear the override and re-evaluate.
-      </p>
-    )
+    return <p>Already admin-overridden. Rescan to clear the override and re-evaluate.</p>
   }
   if (['blocked_inline', 'blocked_llm', 'review_error'].includes(sub.status) && !sub.entity_id) {
     return (
-      <p className="subdet-help">
+      <p>
         No override available — inline-blocked submissions are rolled back at upload time, so
         there's no bundle to publish. Submitter must fix and re-upload.
       </p>
@@ -217,167 +241,157 @@ function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
   return null
 }
 
-function overviewSection(d: StoreSubmissionDetailResponse): DetailSection {
+function versionFact(d: StoreSubmissionDetailResponse): ReactNode {
+  if (!d.submission_version_no) return '— (legacy or hash not in history)'
+  return (
+    <>
+      <strong>v{d.submission_version_no}</strong>{' '}
+      {d.entity_version_no && d.entity_version_no === d.submission_version_no ? (
+        <Verdict value="approved" label="current" />
+      ) : d.entity_version_no ? (
+        `superseded — current is v${d.entity_version_no}`
+      ) : null}
+    </>
+  )
+}
+
+function reviewedByFact(sub: StoreSubmissionAdminItem): ReactNode {
+  if (sub.reviewed_by_model) return <code>{sub.reviewed_by_model}</code>
+  if (sub.status === 'pending_llm' || sub.status === 'pending_inline') return '⟳ in flight'
+  if (sub.status === 'blocked_inline') return '— (inline-blocked, LLM skipped)'
+  if (sub.status === 'approved') return '— (guardrails disabled or no API key)'
+  return '—'
+}
+
+function bundleStatusFact(sub: StoreSubmissionAdminItem): ReactNode {
+  if (sub.bundle_purged_at) {
+    return (
+      <>
+        <Verdict value="blocked_inline" label="purged" /> on{' '}
+        <time dateTime={sub.bundle_purged_at}>{fmtUtc(sub.bundle_purged_at)}</time>
+      </>
+    )
+  }
+  if (sub.entity_id) return <Verdict value="approved" label="on disk" />
+  return 'no bundle (legacy row)'
+}
+
+function overviewFacts(d: StoreSubmissionDetailResponse): Fact[] {
   const sub = d.sub
+  return [
+    { label: 'Status (verdict)', value: <Verdict value={sub.status} /> },
+    {
+      label: 'Entity lifecycle',
+      value: d.entity_visibility_status ? (
+        <>
+          <Verdict value={d.entity_visibility_status} />
+          {d.entity_visibility_status !== sub.status && ' live state — verdict immutable'}
+        </>
+      ) : (
+        'entity gone'
+      ),
+    },
+    { label: 'Version', value: versionFact(d) },
+    { label: 'Bundle hash', value: sub.version ? <code>{sub.version}</code> : '—' },
+    {
+      label: 'Submitter',
+      value: (
+        <a href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
+          {sub.submitter_email || sub.submitter_id}
+        </a>
+      ),
+    },
+    {
+      label: 'Created',
+      value: sub.created_at ? (
+        <time dateTime={sub.created_at}>{fmtUtc(sub.created_at)}</time>
+      ) : null,
+    },
+    {
+      label: 'Last update',
+      value: sub.updated_at ? (
+        <>
+          <time dateTime={sub.updated_at}>{fmtUtc(sub.updated_at)}</time> ·{' '}
+          <RelativeTime iso={sub.updated_at} />
+        </>
+      ) : null,
+    },
+    { label: 'Reviewed by model', value: reviewedByFact(sub) },
+    {
+      label: 'Entity ID',
+      value: sub.entity_id ? <code>{sub.entity_id}</code> : 'none — bundle purged or legacy row',
+    },
+    { label: 'Bundle size', value: fmtSize(sub.file_size) },
+    {
+      label: 'Bundle SHA256',
+      value: sub.bundle_sha256 ? <code>{sub.bundle_sha256}</code> : '—',
+    },
+    { label: 'Bundle status', value: bundleStatusFact(sub) },
+  ]
+}
+
+function overviewSection(d: StoreSubmissionDetailResponse): DetailSection {
   return {
     id: 'subdet-overview',
     title: 'Overview',
     body: (
       <>
-        <dl className="subdet-meta">
-          <MetaRow label="Status (verdict)">
-            <Badge value={sub.status} />
-          </MetaRow>
-          <MetaRow label="Entity lifecycle">
-            {d.entity_visibility_status ? (
-              <>
-                <Badge value={d.entity_visibility_status} />
-                {d.entity_visibility_status !== sub.status && (
-                  <span className="subdet-note-inline">live state — verdict immutable</span>
-                )}
-              </>
-            ) : (
-              <span className="subdet-empty">entity gone</span>
-            )}
-          </MetaRow>
-          <MetaRow label="Version">
-            {d.submission_version_no ? (
-              <>
-                <strong>v{d.submission_version_no}</strong>
-                {d.entity_version_no && d.entity_version_no === d.submission_version_no ? (
-                  <Badge value="approved" label="current" className="subdet-chip" />
-                ) : d.entity_version_no ? (
-                  <span className="subdet-note-inline">
-                    superseded — current is v{d.entity_version_no}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <span className="subdet-empty">— (legacy or hash not in history)</span>
-            )}
-          </MetaRow>
-          <MetaRow label="Bundle hash">
-            {sub.version ? (
-              <code className="subdet-code">{sub.version}</code>
-            ) : (
-              <span className="subdet-empty">—</span>
-            )}
-          </MetaRow>
-          <MetaRow label="Submitter">
-            <a href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
-              {sub.submitter_email || sub.submitter_id}
-            </a>
-          </MetaRow>
-          <MetaRow label="Created">
-            {sub.created_at && <time dateTime={sub.created_at}>{fmtUtc(sub.created_at)}</time>}
-          </MetaRow>
-          <MetaRow label="Last update">
-            {sub.updated_at && (
-              <>
-                <time dateTime={sub.updated_at}>{fmtUtc(sub.updated_at)}</time>
-                <RelativeTime iso={sub.updated_at} />
-              </>
-            )}
-          </MetaRow>
-          <MetaRow label="Reviewed by model">
-            {sub.reviewed_by_model ? (
-              <code className="subdet-code">{sub.reviewed_by_model}</code>
-            ) : sub.status === 'pending_llm' || sub.status === 'pending_inline' ? (
-              <span className="subdet-empty">⟳ in flight</span>
-            ) : sub.status === 'blocked_inline' ? (
-              <span className="subdet-empty">— (inline-blocked, LLM skipped)</span>
-            ) : sub.status === 'approved' ? (
-              <span className="subdet-empty">— (guardrails disabled or no API key)</span>
-            ) : (
-              <span className="subdet-empty">—</span>
-            )}
-          </MetaRow>
-          <MetaRow label="Entity ID">
-            {sub.entity_id ? (
-              <code className="subdet-code">{sub.entity_id}</code>
-            ) : (
-              <span className="subdet-empty">none — bundle purged or legacy row</span>
-            )}
-          </MetaRow>
-          <MetaRow label="Bundle size">{fmtSize(sub.file_size)}</MetaRow>
-          <MetaRow label="Bundle SHA256">
-            {sub.bundle_sha256 ? (
-              <code className="subdet-sha">{sub.bundle_sha256}</code>
-            ) : (
-              <span className="subdet-empty">—</span>
-            )}
-          </MetaRow>
-          <MetaRow label="Bundle status">
-            {sub.bundle_purged_at ? (
-              <>
-                <Badge value="blocked_inline" label="purged" />
-                <span className="subdet-note-inline">
-                  on <time dateTime={sub.bundle_purged_at}>{fmtUtc(sub.bundle_purged_at)}</time>
-                </span>
-              </>
-            ) : sub.entity_id ? (
-              <Badge value="approved" label="on disk" />
-            ) : (
-              <span className="subdet-empty">no bundle (legacy row)</span>
-            )}
-          </MetaRow>
-        </dl>
+        <FactList facts={overviewFacts(d)} />
         {deleteScopeHelp(d)}
-        {overrideAvailabilityHelp(sub)}
+        {overrideAvailabilityHelp(d.sub)}
       </>
     ),
   }
 }
 
+type Sibling = StoreSubmissionDetailResponse['sibling_submissions'][number]
+
 function versionsSection(d: StoreSubmissionDetailResponse): DetailSection | null {
   if (d.sibling_submissions.length <= 1) return null
+  const columns: Column<Sibling>[] = [
+    {
+      id: 'version',
+      header: 'v#',
+      cell: (s) => (
+        <>
+          {s.version_no ? <strong>v{s.version_no}</strong> : '—'}{' '}
+          {s.version_no && s.version_no === d.entity_version_no && (
+            <Verdict value="approved" label="current" />
+          )}
+        </>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (s) => (s.status ? <Verdict value={s.status} /> : '—'),
+    },
+    { id: 'hash', header: 'Hash', cell: (s) => <code>{(s.version || '').slice(0, 12)}</code> },
+    { id: 'reviewed', header: 'Reviewed by', cell: (s) => s.reviewed_by_model || '—' },
+    {
+      id: 'created',
+      header: 'Created',
+      cell: (s) =>
+        s.created_at ? <time dateTime={s.created_at}>{fmtUtc(s.created_at)}</time> : null,
+    },
+  ]
   return {
     id: 'subdet-versions',
     title: `Submissions for this entity (${d.sibling_submissions.length})`,
     body: (
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>v#</th>
-            <th>Status</th>
-            <th>Hash</th>
-            <th>Reviewed by</th>
-            <th>Created</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {d.sibling_submissions.map((s) => (
-            <tr key={s.id} className={s.is_current ? 'subdet-current-row' : undefined}>
-              <td>
-                {s.version_no ? (
-                  <strong>v{s.version_no}</strong>
-                ) : (
-                  <span className="subdet-empty">—</span>
-                )}
-                {s.version_no && s.version_no === d.entity_version_no && (
-                  <Badge value="approved" label="current" className="subdet-chip" />
-                )}
-              </td>
-              <td>{s.status ? <Badge value={s.status} /> : '—'}</td>
-              <td>
-                <code>{(s.version || '').slice(0, 12)}</code>
-              </td>
-              <td className="subdet-dim">{s.reviewed_by_model || '—'}</td>
-              <td className="subdet-dim">
-                {s.created_at && <time dateTime={s.created_at}>{fmtUtc(s.created_at)}</time>}
-              </td>
-              <td>
-                {s.is_current ? (
-                  <span className="subdet-empty">viewing</span>
-                ) : (
-                  <a href={`/admin/store/submissions/${s.id}`}>Open →</a>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Records
+        rows={d.sibling_submissions}
+        columns={columns}
+        rowKey={(s) => s.id}
+        empty="No other submissions."
+        rowActions={(s) =>
+          s.is_current ? (
+            'viewing'
+          ) : (
+            <RowActions actions={[{ label: 'Open →', href: `/admin/store/submissions/${s.id}` }]} />
+          )
+        }
+      />
     ),
   }
 }
@@ -388,22 +402,23 @@ function overrideHistorySection(d: StoreSubmissionDetailResponse): DetailSection
     id: 'subdet-override',
     title: 'Override',
     body: (
-      <div className="subdet-override-block">
-        Overridden by <strong>{d.override_email || d.sub.override_by}</strong>
-        {d.sub.updated_at && (
-          <>
-            {' '}
-            on <time dateTime={d.sub.updated_at}>{fmtUtc(d.sub.updated_at)}</time>
-          </>
-        )}
-        .
-        {d.sub.override_reason && (
-          <>
-            <br />
-            <em>Reason:</em> {d.sub.override_reason}
-          </>
-        )}
-      </div>
+      <FactList
+        facts={[
+          {
+            label: 'Overridden by',
+            value: <strong>{d.override_email || d.sub.override_by}</strong>,
+          },
+          ...(d.sub.updated_at
+            ? [
+                {
+                  label: 'On',
+                  value: <time dateTime={d.sub.updated_at}>{fmtUtc(d.sub.updated_at)}</time>,
+                },
+              ]
+            : []),
+          ...(d.sub.override_reason ? [{ label: 'Reason', value: d.sub.override_reason }] : []),
+        ]}
+      />
     ),
   }
 }
@@ -416,7 +431,7 @@ function submissionActivitySection(d: StoreSubmissionDetailResponse): DetailSect
     meta: <Vchip n={d.submission_version_no} />,
     body: (
       <>
-        <p className="subdet-help">
+        <p>
           Recorded actions for THIS submission row only — accept / verdict / rescan / override /
           retry / bundle download. Use this to confirm a verdict is fresh (timestamp on the latest{' '}
           <code>store.submission.rescan</code> row matches the time you clicked Rescan).
@@ -434,7 +449,7 @@ function entityActivitySection(d: StoreSubmissionDetailResponse): DetailSection 
     title: 'Entity activity (all versions)',
     body: (
       <>
-        <p className="subdet-help">
+        <p>
           Entity-wide events that apply to every version of this entity — creation, archive, install
           / uninstall, hard delete. Same content shows on every submission for this entity by
           design.
@@ -445,6 +460,10 @@ function entityActivitySection(d: StoreSubmissionDetailResponse): DetailSection 
   }
 }
 
+const ISSUE_COLUMNS: Column<Indexed<string>>[] = [
+  { id: 'issue', header: 'Issue', cell: (row) => <code>{row.item}</code> },
+]
+
 function manifestSection(d: StoreSubmissionDetailResponse): DetailSection {
   const ic = (d.sub.inline_checks ?? {}) as InlineChecksShape
   return {
@@ -453,23 +472,35 @@ function manifestSection(d: StoreSubmissionDetailResponse): DetailSection {
     meta: (
       <>
         <Vchip n={d.submission_version_no} />
-        {ic.manifest && <Badge value={ic.manifest.status || 'pass'} />}
+        {ic.manifest && <Verdict value={ic.manifest.status || 'pass'} />}
       </>
     ),
-    body:
-      ic.manifest?.issues && ic.manifest.issues.length > 0 ? (
-        <ul className="subdet-issues">
-          {ic.manifest.issues.map((issue, i) => (
-            <li key={i}>
-              <code>{issue}</code>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="subdet-empty">No manifest issues.</div>
-      ),
+    body: (
+      <Records
+        rows={indexed(ic.manifest?.issues)}
+        columns={ISSUE_COLUMNS}
+        rowKey={indexKey}
+        empty="No manifest issues."
+      />
+    ),
   }
 }
+
+const SECURITY_COLUMNS: Column<Indexed<SecurityFinding>>[] = [
+  { id: 'severity', header: 'Severity', cell: ({ item }) => <Verdict value={item.severity} /> },
+  { id: 'category', header: 'Category', cell: ({ item }) => item.category },
+  {
+    id: 'location',
+    header: 'File:line',
+    cell: ({ item }) => (
+      <code>
+        {item.file}:{item.line}
+      </code>
+    ),
+  },
+  { id: 'reason', header: 'Reason', cell: ({ item }) => item.reason },
+  { id: 'snippet', header: 'Snippet', cell: ({ item }) => <code>{item.snippet}</code> },
+]
 
 function staticSecuritySection(d: StoreSubmissionDetailResponse): DetailSection {
   const ic = (d.sub.inline_checks ?? {}) as InlineChecksShape
@@ -479,44 +510,17 @@ function staticSecuritySection(d: StoreSubmissionDetailResponse): DetailSection 
     meta: (
       <>
         <Vchip n={d.submission_version_no} />
-        {ic.static_security && <Badge value={ic.static_security.status || 'pass'} />}
+        {ic.static_security && <Verdict value={ic.static_security.status || 'pass'} />}
       </>
     ),
-    body:
-      ic.static_security?.findings && ic.static_security.findings.length > 0 ? (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Severity</th>
-              <th>Category</th>
-              <th>File:line</th>
-              <th>Reason</th>
-              <th>Snippet</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ic.static_security.findings.map((f, i) => (
-              <tr key={i}>
-                <td>
-                  <Badge value={f.severity} />
-                </td>
-                <td>{f.category}</td>
-                <td>
-                  <code>
-                    {f.file}:{f.line}
-                  </code>
-                </td>
-                <td>{f.reason}</td>
-                <td>
-                  <code>{f.snippet}</code>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <div className="subdet-empty">No security findings.</div>
-      ),
+    body: (
+      <Records
+        rows={indexed(ic.static_security?.findings)}
+        columns={SECURITY_COLUMNS}
+        rowKey={indexKey}
+        empty="No security findings."
+      />
+    ),
   }
 }
 
@@ -528,151 +532,147 @@ function qualitySection(d: StoreSubmissionDetailResponse): DetailSection {
     meta: (
       <>
         <Vchip n={d.submission_version_no} />
-        {ic.quality && <Badge value={ic.quality.status || 'pass'} />}
+        {ic.quality && <Verdict value={ic.quality.status || 'pass'} />}
       </>
     ),
     body: ic.quality ? (
       <>
-        <div className="subdet-subtle">
-          Template placeholders found: <strong>{ic.quality.template_placeholders ?? 0}</strong>
-        </div>
+        <FactList
+          facts={[
+            {
+              label: 'Template placeholders found',
+              value: <strong>{ic.quality.template_placeholders ?? 0}</strong>,
+            },
+          ]}
+        />
         {ic.quality.issues && ic.quality.issues.length > 0 && (
-          <ul className="subdet-issues">
-            {ic.quality.issues.map((issue, i) => (
-              <li key={i}>
-                <code>{issue}</code>
-              </li>
-            ))}
-          </ul>
+          <Records
+            rows={indexed(ic.quality.issues)}
+            columns={ISSUE_COLUMNS}
+            rowKey={indexKey}
+            empty="No quality issues."
+          />
         )}
         {ic.quality.template_recommendation && (
-          <div className="subdet-recommendation">{ic.quality.template_recommendation}</div>
+          <Note tone="neutral">{ic.quality.template_recommendation}</Note>
         )}
       </>
     ) : (
-      <div className="subdet-empty">No quality data.</div>
+      <StateView state="empty" message="No quality data." />
     ),
   }
 }
 
-function llmReviewSection(d: StoreSubmissionDetailResponse): DetailSection {
-  const sub = d.sub
+const LLM_FINDING_COLUMNS: Column<Indexed<LlmFinding>>[] = [
+  { id: 'severity', header: 'Severity', cell: ({ item }) => <Verdict value={item.severity} /> },
+  { id: 'category', header: 'Category', cell: ({ item }) => item.category },
+  { id: 'file', header: 'File', cell: ({ item }) => <code>{item.file}</code> },
+  { id: 'explanation', header: 'Explanation', cell: ({ item }) => item.explanation },
+  { id: 'fix', header: 'Fix hint', cell: ({ item }) => item.fix_hint || '' },
+]
+
+const CONTENT_ISSUE_COLUMNS: Column<Indexed<ContentQualityIssue>>[] = [
+  { id: 'file', header: 'File', cell: ({ item }) => <code>{item.file}</code> },
+  { id: 'field', header: 'Field', cell: ({ item }) => <code>{item.field}</code> },
+  { id: 'issue', header: 'Issue', cell: ({ item }) => item.issue },
+  { id: 'hint', header: 'Suggested rewrite', cell: ({ item }) => item.hint || '' },
+]
+
+function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   const llm = sub.llm_findings as LlmFindingsShape | null | undefined
-  const hasFindings = Boolean(llm?.findings && llm.findings.length > 0)
-  const hasQualityIssues = Boolean(
-    llm?.content_quality?.issues && llm.content_quality.issues.length > 0,
+  if (!llm) {
+    if (sub.status === 'pending_inline' || sub.status === 'pending_llm') {
+      return <StateView state="loading" message="Review still in progress…" />
+    }
+    return <StateView state="empty" message="No LLM verdict (review skipped or not yet run)." />
+  }
+  if (llm.error) {
+    return (
+      <StateView
+        state="failed"
+        message={
+          <>
+            <strong>Error:</strong> {llm.error}
+          </>
+        }
+      />
+    )
+  }
+  const findings = indexed(llm.findings)
+  const qualityIssues = indexed(llm.content_quality?.issues)
+  return (
+    <>
+      {llm.summary && <p>{llm.summary}</p>}
+      {findings.length > 0 && (
+        <>
+          <h3>Security findings</h3>
+          <Records
+            rows={findings}
+            columns={LLM_FINDING_COLUMNS}
+            rowKey={indexKey}
+            empty="No security findings."
+          />
+        </>
+      )}
+      {qualityIssues.length > 0 && (
+        <>
+          <h3>
+            Content quality issues{' '}
+            <Verdict
+              value={llm.content_quality?.verdict === 'fail' ? 'fail' : 'safe'}
+              label={llm.content_quality?.verdict}
+            />
+          </h3>
+          <Records
+            rows={qualityIssues}
+            columns={CONTENT_ISSUE_COLUMNS}
+            rowKey={indexKey}
+            empty="No content quality issues."
+          />
+        </>
+      )}
+      {findings.length === 0 &&
+        qualityIssues.length === 0 &&
+        (sub.status === 'blocked_llm' || sub.status === 'review_error' ? (
+          <StateView
+            state="failed"
+            message={
+              <>
+                <strong>Blocked but no findings recorded.</strong> This is usually a transient LLM
+                non-determinism: the reviewer returned a fail verdict without enumerating the
+                offending items. Click <em>Rescan</em> to re-run the pipeline, or <em>Override</em>{' '}
+                with a written reason if you've verified the bundle offline.
+              </>
+            }
+          />
+        ) : (
+          <StateView state="empty" message="No findings — model verdict was clean." />
+        ))}
+      {llm.reused_from_submission_id && (
+        <p>
+          ✓ Verdict reused from prior approved submission{' '}
+          <a href={`/admin/store/submissions/${llm.reused_from_submission_id}`}>
+            {llm.reused_from_submission_id.slice(0, 8)}
+          </a>{' '}
+          (byte-identical bundle — LLM was not re-called).
+        </p>
+      )}
+    </>
   )
+}
+
+function llmReviewSection(d: StoreSubmissionDetailResponse): DetailSection {
+  const llm = d.sub.llm_findings as LlmFindingsShape | null | undefined
   return {
     id: 'subdet-llm',
     title: 'LLM security review',
     meta: (
       <>
         <Vchip n={d.submission_version_no} />
-        {llm?.risk_level && <Badge value={llm.risk_level} />}
+        {llm?.risk_level && <Verdict value={llm.risk_level} />}
       </>
     ),
-    body: llm ? (
-      llm.error ? (
-        <div className="subdet-error">
-          <strong>Error:</strong> {llm.error}
-        </div>
-      ) : (
-        <>
-          {llm.summary && <p className="subdet-summary">{llm.summary}</p>}
-          {hasFindings && (
-            <>
-              <h3 className="subdet-subhead">Security findings</h3>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Severity</th>
-                    <th>Category</th>
-                    <th>File</th>
-                    <th>Explanation</th>
-                    <th>Fix hint</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {llm.findings!.map((f, i) => (
-                    <tr key={i}>
-                      <td>
-                        <Badge value={f.severity} />
-                      </td>
-                      <td>{f.category}</td>
-                      <td>
-                        <code>{f.file}</code>
-                      </td>
-                      <td>{f.explanation}</td>
-                      <td>{f.fix_hint || ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
-          )}
-          {hasQualityIssues && (
-            <>
-              <h3 className="subdet-subhead">
-                Content quality issues
-                <Badge
-                  value={llm!.content_quality!.verdict === 'fail' ? 'fail' : 'safe'}
-                  label={llm!.content_quality!.verdict}
-                />
-              </h3>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>File</th>
-                    <th>Field</th>
-                    <th>Issue</th>
-                    <th>Suggested rewrite</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {llm!.content_quality!.issues!.map((issue, i) => (
-                    <tr key={i}>
-                      <td>
-                        <code>{issue.file}</code>
-                      </td>
-                      <td>
-                        <code>{issue.field}</code>
-                      </td>
-                      <td>{issue.issue}</td>
-                      <td>{issue.hint || ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
-          )}
-          {!hasFindings &&
-            !hasQualityIssues &&
-            (sub.status === 'blocked_llm' || sub.status === 'review_error' ? (
-              <div className="subdet-error">
-                <strong>Blocked but no findings recorded.</strong> This is usually a transient LLM
-                non-determinism: the reviewer returned a fail verdict without enumerating the
-                offending items. Click <em>Rescan</em> to re-run the pipeline, or <em>Override</em>{' '}
-                with a written reason if you've verified the bundle offline.
-              </div>
-            ) : (
-              <div className="subdet-empty">No findings — model verdict was clean.</div>
-            ))}
-          {llm.reused_from_submission_id && (
-            <div className="subdet-empty subdet-reused">
-              ✓ Verdict reused from prior approved submission{' '}
-              <a href={`/admin/store/submissions/${llm.reused_from_submission_id}`}>
-                {llm.reused_from_submission_id.slice(0, 8)}
-              </a>{' '}
-              (byte-identical bundle — LLM was not re-called).
-            </div>
-          )}
-        </>
-      )
-    ) : sub.status === 'pending_inline' || sub.status === 'pending_llm' ? (
-      <div className="subdet-empty">Review still in progress…</div>
-    ) : (
-      <div className="subdet-empty">No LLM verdict (review skipped or not yet run).</div>
-    ),
+    body: llmBody(d.sub),
   }
 }
 
