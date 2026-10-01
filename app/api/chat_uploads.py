@@ -711,13 +711,13 @@ async def chat_upload(
                 columns_read_as_text = _register_workspace_table(uploads_dir, dest, candidate_table_name)
                 resolved_table_name = candidate_table_name
             except UnreadableUpload as exc:
+                registration_error = str(exc)
                 logger.warning(
                     "chat_upload: table registration failed for user=%s file=%s: %s",
                     email,
                     safe_name,
                     exc.__cause__ or exc,
                 )
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
             except HTTPException as exc:
                 # The file uploaded fine; only table registration failed (e.g.
                 # the DuckDB 'excel' extension is unavailable on this server).

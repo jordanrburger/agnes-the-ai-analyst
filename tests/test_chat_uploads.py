@@ -1231,21 +1231,27 @@ def test_legacy_xls_without_register_as_table_is_still_accepted(client: TestClie
     assert resp.json()["table_name"] is None
 
 
-def test_register_unreadable_xlsx_answers_422_and_keeps_the_file(client: TestClient, data_dir: Path) -> None:
+def test_register_unreadable_xlsx_keeps_the_upload_and_names_the_failure(client: TestClient, data_dir: Path) -> None:
     resp = _post_register(client, "broken.xlsx", b"this is not a zip archive at all", XLSX_TYPE)
 
-    assert resp.status_code == 422, resp.text
-    detail = resp.json()["detail"]
-    assert "Failed to open zip" not in detail
-    assert ".xlsx" in detail
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert body["workspace_path"].endswith("broken.xlsx")
+    assert "registering it as a table failed" in body["hint"]
+    assert "Failed to open zip" not in body["hint"]
+    assert ".xlsx" in body["hint"]
     assert "broken.xlsx" in _uploaded_files(data_dir)
 
 
-def test_register_malformed_parquet_answers_422_and_keeps_the_file(client: TestClient, data_dir: Path) -> None:
+def test_register_malformed_parquet_keeps_the_upload_and_names_the_failure(client: TestClient, data_dir: Path) -> None:
     resp = _post_register(client, "broken.parquet", b"PAR1 definitely not parquet", "application/octet-stream")
 
-    assert resp.status_code == 422, resp.text
-    assert "broken.parquet" in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert "registering it as a table failed" in body["hint"]
+    assert "broken.parquet" in body["hint"]
     assert "broken.parquet" in _uploaded_files(data_dir)
 
 
@@ -1265,7 +1271,8 @@ def test_register_unreadable_keeps_the_previous_table(client: TestClient, data_d
         data={"kind": "data", "register_as_table": "true", "table_name": "sheet", "chat_id": "chat-test"},
         files={"file": ("second.xlsx", io.BytesIO(b"not a zip"), XLSX_TYPE)},
     )
-    assert second.status_code == 422, second.text
+    assert second.status_code == 200, second.text
+    assert second.json()["table_name"] is None
 
     extract = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "extract.duckdb"
     conn = duckdb.connect(str(extract), read_only=True)
