@@ -1699,6 +1699,7 @@ class TestAdminDoctorSmoke:
 class TestAdminStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/store/submissions",
+        "GET /api/admin/store/verification-requests",
         "POST /api/admin/run-reap-stuck-reviews",
     }
 
@@ -1708,6 +1709,22 @@ class TestAdminStoreSmoke:
         body = r.json()
         items = body if isinstance(body, list) else body.get("items", [])
         assert isinstance(items, list)
+
+    def test_verification_requests_list(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/verification-requests", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert isinstance(body["items"], list)
+        assert isinstance(body["total"], int)
+        assert isinstance(body["enabled"], bool)
+
+    def test_verification_requests_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/verification-requests", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == 403
 
     def test_submissions_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(

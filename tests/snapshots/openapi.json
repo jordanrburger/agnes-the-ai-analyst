@@ -19092,6 +19092,95 @@
         "title": "MiningRunResult",
         "type": "object"
       },
+      "ModerationVerificationRequestItem": {
+        "description": "One store entity whose author requested an organization verification\nreview \u2014 the ``/admin/store`` moderation hub's \"Verification requests\"\nrow. ``title`` falls back to ``name`` in the caller the same way the\nJinja twin's ``e.title or e.name`` does.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Username"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "name"
+        ],
+        "title": "ModerationVerificationRequestItem",
+        "type": "object"
+      },
+      "ModerationVerificationRequestsResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModerationVerificationRequestItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "items",
+          "total",
+          "limit"
+        ],
+        "title": "ModerationVerificationRequestsResponse",
+        "type": "object"
+      },
       "MoveFileBody": {
         "properties": {
           "target_collection_id": {
@@ -24962,6 +25051,146 @@
           "decision"
         ],
         "title": "ShareRequestDecisionRequest",
+        "type": "object"
+      },
+      "ShareRequestItem": {
+        "description": "One queued (or decided) agent-share request, resolved display fields\nalongside the raw ids \u2014 the exact shape ``_serialize`` has always\nreturned.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decided_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "requested_by_email": {
+            "title": "Requested By Email",
+            "type": "string"
+          },
+          "requested_group_id": {
+            "title": "Requested Group Id",
+            "type": "string"
+          },
+          "requested_group_name": {
+            "title": "Requested Group Name",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_name": {
+            "title": "Resource Name",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "resource_id",
+          "resource_name",
+          "requested_group_id",
+          "requested_group_name",
+          "requested_by",
+          "requested_by_email",
+          "status"
+        ],
+        "title": "ShareRequestItem",
+        "type": "object"
+      },
+      "ShareRequestsListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ShareRequestItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "skip": {
+            "title": "Skip",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "limit",
+          "skip"
+        ],
+        "title": "ShareRequestsListResponse",
         "type": "object"
       },
       "ShareStateResponse": {
@@ -55200,7 +55429,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ShareRequestsListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -55272,7 +55503,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ShareRequestItem"
+                }
               }
             },
             "description": "Successful Response"
@@ -60755,6 +60988,72 @@
           }
         },
         "summary": "Admin Retry Store Submission",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/store/verification-requests": {
+      "get": {
+        "description": "Store entities with ``verification_state='requested'`` \u2014 the\nmoderation hub's admin queue, no visibility filter so a pending/hidden\nentity still surfaces. ``GET /api/store/entities``'s own ``verification``\nfacet only distinguishes ``verified``/``unverified`` (the union of\n``none``/``requested``/``changes_requested``) for the public browse\ngrid, so it cannot select ``requested`` alone; this is the read model\n``/admin/store`` needs that no existing endpoint gives.\n\n``enabled=false`` (``store.verification_enabled`` off) returns an empty\nqueue rather than 404/501 \u2014 verification is a data-shape switch, not a\nbackend requirement.",
+        "operationId": "admin_list_verification_requests_api_admin_store_verification_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModerationVerificationRequestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Verification Requests",
         "tags": [
           "admin"
         ]
