@@ -113,9 +113,17 @@ The module does **not** manage DNS for any hostname (not even the primary
 The startup script is `ignore_changes` on an existing VM, so turning this on
 for a running instance takes a `terraform apply -replace=
 'module.<name>.google_compute_instance.vm["<vm>"]'` (the data disk survives),
-or the same `.env` lines added by hand. Turning it off and on again is the
-same: the new bucket gets a new random suffix, and a VM that is not replaced
-keeps the old bucket's name in its `.env`.
+or the same `.env` lines added by hand.
+
+To turn it off, set `artifacts_enabled = false` and `artifacts_keep_bucket =
+true` in the same change. The HMAC key, the two secrets and the bucket grant
+are removed; the bucket, and every artifact in it, stays, and enabling again
+reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
+non-empty bucket fails the destroy; an empty one is deleted) and a later
+enable creates a new one with a new random suffix. A running VM keeps its
+`AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
+so also remove them by hand and restart the stack, or replace the VM with
+`terraform apply -replace`.
 
 ### 2. DNS and TLS
 

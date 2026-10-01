@@ -1147,6 +1147,21 @@ variable "artifacts_enabled" {
   default     = false
 }
 
+variable "artifacts_keep_bucket" {
+  description = <<-EOT
+    Keep the Artifacts bucket when `artifacts_enabled` is turned off. The
+    bucket holds every stored artifact, and without this flag disabling the
+    feature removes it from the plan (a non-empty bucket then fails the
+    destroy, an empty one is deleted). Set it to true in the same change
+    that sets `artifacts_enabled = false`; re-enabling later reuses the same
+    bucket instead of creating one with a new random suffix. Leave it false
+    on an instance that never enabled Artifacts, so no bucket is created.
+    The HMAC key, secrets and IAM grant are still removed on disable.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "artifacts_host" {
   description = <<-EOT
     Artifacts reader hostname for the PROD VM (e.g.
