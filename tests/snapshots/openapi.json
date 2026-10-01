@@ -12545,6 +12545,18 @@
             ],
             "title": "Forked From"
           },
+          "guide_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rendered style guide on the reader host; null when no reader host is configured.",
+            "title": "Guide Url"
+          },
           "head_version": {
             "anyOf": [
               {
@@ -12581,6 +12593,17 @@
               }
             ],
             "title": "Next Version"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
           },
           "owner_user_id": {
             "anyOf": [
@@ -12634,6 +12657,51 @@
         "title": "DesignSystemDetail",
         "type": "object"
       },
+      "DesignSystemExampleOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "DesignSystemExampleOut",
+        "type": "object"
+      },
+      "DesignSystemExamplesResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DesignSystemExampleOut"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DesignSystemExamplesResponse",
+        "type": "object"
+      },
       "DesignSystemOut": {
         "properties": {
           "created_at": {
@@ -12674,6 +12742,18 @@
             ],
             "title": "Forked From"
           },
+          "guide_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rendered style guide on the reader host; null when no reader host is configured.",
+            "title": "Guide Url"
+          },
           "head_version": {
             "anyOf": [
               {
@@ -12710,6 +12790,17 @@
               }
             ],
             "title": "Next Version"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
           },
           "owner_user_id": {
             "anyOf": [
@@ -12937,6 +13028,12 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "reader_host_configured": {
+            "default": false,
+            "description": "Whether artifacts.host is set \u2014 governs each row's guide_url.",
+            "title": "Reader Host Configured",
+            "type": "boolean"
           }
         },
         "required": [
@@ -38771,6 +38868,65 @@
         "summary": "Get Db State",
         "tags": [
           "admin-db"
+        ]
+      }
+    },
+    "/api/admin/design-systems/examples": {
+      "get": {
+        "description": "The starter design systems shipped with the source tree \u2014 a\nread-only listing of what ``POST .../import-examples`` would create, so\na caller can tell which of them are already installed without importing\nanything.",
+        "operationId": "list_example_design_systems_api_admin_design_systems_examples_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignSystemExamplesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The image ships no starter design systems."
+          }
+        },
+        "summary": "List Example Design Systems",
+        "tags": [
+          "design-systems"
         ]
       }
     },

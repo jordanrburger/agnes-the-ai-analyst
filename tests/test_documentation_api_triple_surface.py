@@ -1136,6 +1136,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/design-systems/examples": (
+        "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
+        "which is idempotent and reports already-installed slugs under skipped"
+    ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "
         "`artifact_links` / `agnes artifact connections`"

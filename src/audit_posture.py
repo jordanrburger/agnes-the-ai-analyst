@@ -2002,6 +2002,7 @@ READ_POSTURE: dict[str, str] = {
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
+    "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
     # Spec §17 decides this whole surface: reader-host page views are
     # `exempt:noise`, counted by statistics rather than by one audit row per

@@ -3955,6 +3955,7 @@ otherwise — existence itself is not secret here, unlike an artifact).
 - /api/design-systems/{ref}/fork
 - /api/design-systems/{ref}/versions/{number}
 - /api/admin/design-systems/import-examples
+- /api/admin/design-systems/examples
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,
