@@ -96,8 +96,7 @@
       "title": "Table",
       "chrome": "app",
       "admin": false,
-      "entity": "table",
-      "stylesheets": ["css/section_card.css", "css/catalog_table_detail.css"]
+      "entity": "table"
     },
     {
       "path": "/catalog/p/{slug}",
@@ -106,8 +105,7 @@
       "chrome": "app",
       "admin": false,
       "entity": "data_package_by_slug",
-      "detail_back": "data_package",
-      "stylesheets": ["css/section_card.css", "css/catalog_package_detail.css"]
+      "detail_back": "data_package"
     }
   ]
 }

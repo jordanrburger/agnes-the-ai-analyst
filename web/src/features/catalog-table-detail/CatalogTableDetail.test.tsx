@@ -197,15 +197,15 @@ describe('CatalogTableDetail — Belongs to and Pairs well with', () => {
   it('links each parent package', async () => {
     mount(PATH, ok(table()))
     const heading = await screen.findByText('Belongs to')
-    const section = heading.closest('.dsec') as HTMLElement
-    const link = within(section).getByRole('link', { name: 'Revenue Core' })
+    const section = heading.closest('.pattern-section') as HTMLElement
+    const link = within(section).getByRole('link', { name: /^Revenue Core/ })
     expect(link).toHaveAttribute('href', '/catalog/p/revenue-core')
   })
 
   it('links each related table', async () => {
     mount(PATH, ok(table()))
     expect(await screen.findByText('Pairs well with')).toBeInTheDocument()
-    const link = await screen.findByRole('link', { name: 'customers' })
+    const link = await screen.findByRole('link', { name: /^customers/ })
     expect(link).toHaveAttribute('href', '/catalog/t/tbl2')
   })
 

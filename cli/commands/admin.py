@@ -17,6 +17,7 @@ from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_issue import admin_issue_app
+from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -67,6 +68,11 @@ knowledge_app.add_typer(
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
 admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(
+    admin_jira_secret_app,
+    name="jira-secret",
+    help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
+)
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",

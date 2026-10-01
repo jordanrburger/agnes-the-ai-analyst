@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/admin/artifacts", tags=["admin", "artifacts"])
 #: independent and idempotent (see ``src.artifacts.gc``'s module
 #: docstring) — there is no ordering dependency between them, this is just
 #: a stable, readable enqueue order.
-_GC_JOB_KINDS = ("artifacts-blob-delete", "artifacts-reserved-expire", "artifacts-reconcile")
+_GC_JOB_KINDS = ("artifacts-blob-delete", "artifacts-reserved-expire", "artifacts-reconcile", "artifacts-index")
 
 
 @router.post("/gc", status_code=202, response_model=ArtifactsGcResponse, response_model_exclude_unset=True)

@@ -36,8 +36,7 @@ flip is what turns them on for a page.
 Steps 3, 5, 6 and 7 are the *migration* path: they exist because the page
 already renders from Jinja. **A brand-new page has no Jinja twin**, so it takes
 a shorter route: step 2 declares `"spa": true, "legacy": false` straight away,
-its CSS is written in the React feature instead of extracted from a template
-(step 3), nothing is registered under `/_legacy` and no page test is
+it has no template CSS to leave behind (step 3), nothing is registered under `/_legacy` and no page test is
 re-pointed at it (steps 5 and 6), and there is no second head to mirror
 (step 7). What remains is: type the API (1), add the route entry (2), write
 the page (4), add a shell test and run the gates (the tail of 6).
@@ -53,11 +52,22 @@ PR rather than letting it land ungated.
    `pnpm --dir web gen:api`; commit both generated files.
 2. **Add the route entry** to `web/spa-routes.json` with `"spa": false`, the
    page's `<title>` text, `chrome`, the flag-guard name (a key in
-   `app/web/spa.py`'s `GUARDS`) and the page stylesheets it needs.
-3. **Extract the page's `<style>` block** (if any) to
-   `app/web/static/css/<page>.css`, link it from the Jinja template and list
-   it in `stylesheets`. Run `tests/test_design_system_contract.py` — the
-   extracted CSS is now subject to the raw-hex guard.
+   `app/web/spa.py`'s `GUARDS`), and no `stylesheets`.
+3. **Leave the page's CSS with the Jinja template.** The React page is styled
+   by `@keboola/design` components and `web/src/patterns`, never by the
+   template's extracted `<style>` block: a card is DS `Card`, a select is
+   `field.SelectField`, a button is `Button`, a table is `Table` or the
+   `IndexBody` pattern. Two guards hold this, both fed by
+   `web/design-system-baseline.json`: ESLint refuses a native `<select>`,
+   `<input>`, `<button>`, `<table>` or `<textarea>` and any `.css` import in
+   `web/src/routes/` and `web/src/features/`, and
+   `web/src/design-system-baseline.test.ts` refuses a `stylesheets` entry the
+   baseline does not already hold and a native element beyond the count the
+   baseline records for its file. The baseline lists only the pages that
+   predate the guard and only shrinks; when you migrate one, lower or drop its
+   entries and the totals in the test. A look the DS and the patterns cannot
+   produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
+   reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
    (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
    one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).

@@ -1,4 +1,6 @@
+import { Button, Modal } from '@keboola/design'
 import { useEffect, useState } from 'react'
+import { IndexBody, StateView, type Column } from '../../patterns'
 
 export interface SamplePreviewModalProps {
   tableId: string
@@ -7,10 +9,10 @@ export interface SamplePreviewModalProps {
   onClose: () => void
 }
 
+type SampleRow = Record<string, unknown>
+
 type PreviewState =
-  | { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'rows'; rows: Record<string, unknown>[] }
+  { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'rows'; rows: SampleRow[] }
 
 function errorText(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail
@@ -23,30 +25,27 @@ function errorText(body: unknown, fallback: string): string {
   return fallback
 }
 
-function PreviewTable({ rows }: { rows: Record<string, unknown>[] }) {
-  if (rows.length === 0) {
-    return <div className="td-preview-empty">No rows returned.</div>
-  }
-  const columns = Object.keys(rows[0] ?? {})
+function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
+  return Object.keys(rows[0] ?? {}).map((name) => ({
+    id: name,
+    header: name,
+    cell: (row) => (row[name] == null ? '' : String(row[name])),
+  }))
+}
+
+function PreviewBody({ state }: { state: PreviewState }) {
+  if (state.kind === 'loading') return <StateView state="loading" message="Loading…" />
+  if (state.kind === 'error') return <StateView state="failed" message={state.message} />
+  const rows = state.rows
   return (
-    <table className="td-preview-table">
-      <thead>
-        <tr>
-          {columns.map((col) => (
-            <th key={col}>{col}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row, i) => (
-          <tr key={i}>
-            {columns.map((col) => (
-              <td key={col}>{row[col] == null ? '' : String(row[col])}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <IndexBody<SampleRow>
+      columns={sampleColumns(rows)}
+      rows={rows}
+      rowKey={(row) => String(rows.indexOf(row))}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: null, empty: 'No rows returned.' }}
+    />
   )
 }
 
@@ -85,41 +84,19 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
     }
   }, [open, tableId])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
-  if (!open) return null
-
   return (
-    <div className="td-preview-modal" role="presentation">
-      <div className="td-preview-backdrop" onClick={onClose} />
-      <div
-        className="td-preview-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="td-preview-title"
-      >
-        <div className="td-preview-header">
-          <h3 id="td-preview-title">Sample data — {tableName}</h3>
-          <button type="button" className="td-preview-close" onClick={onClose} aria-label="Close">
-            ×
-          </button>
-        </div>
-        <div className="td-preview-body">
-          {state.kind === 'loading' && <div className="td-preview-loading">Loading…</div>}
-          {state.kind === 'error' && <div className="td-preview-error">{state.message}</div>}
-          {state.kind === 'rows' && <PreviewTable rows={state.rows} />}
-        </div>
-        <div className="td-preview-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+    <Modal open={open} onOpenChange={(next) => !next && onClose()}>
+      <Modal.Content size="large">
+        <Modal.Header>Sample data — {tableName}</Modal.Header>
+        <Modal.Body>
+          <PreviewBody state={state} />
+        </Modal.Body>
+        <Modal.Footer>
+          <Button type="button" variant="outline" onClick={onClose}>
             Close
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </Modal.Footer>
+      </Modal.Content>
+    </Modal>
   )
 }

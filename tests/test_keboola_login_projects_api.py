@@ -39,7 +39,13 @@ def select_env(seeded_app, monkeypatch):
             "owner": {"id": int(self.token.split("-", 1)[1]), "name": "P"},
         },
     )
-    return seeded_app
+    tails = []
+
+    async def record_tail(summary):
+        tails.append(summary)
+
+    monkeypatch.setattr(kprov, "finish_login_provisioning", record_tail)
+    return {**seeded_app, "tails": tails}
 
 
 class TestListDiscoveredProjects:
@@ -126,6 +132,9 @@ class TestImportDiscoveredProjects:
             for row in source_connections_repo().list(source_type="keboola")
         }
         assert "516" in connected and "7" not in connected
+        assert [s.connections_needing_chat_tools for s in select_env["tails"]] == [
+            [p["connection_id"] for p in body["projects"]]
+        ]
 
     def test_outside_select_mode_is_409(self, seeded_app, monkeypatch):
         monkeypatch.setattr(kv, "multi_project_mode", lambda: "auto")
