@@ -173,7 +173,7 @@ def api_put_multipart(
     return r.json()
 
 
-def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
+def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = True, **params) -> int:
     """Stream a binary response (e.g. /bundle.zip) into ``dest``.
 
     ``dest`` is either a writable binary file-like or a filesystem path.
@@ -253,7 +253,11 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
                     fh.write(chunk)
                     total += len(chunk)
                 os.fchmod(fh.fileno(), keep_mode)
-            os.replace(tmp_path, dest)
+            if overwrite:
+                os.replace(tmp_path, dest)
+            else:
+                os.link(tmp_path, dest)
+                os.unlink(tmp_path)
         except BaseException:
             try:
                 os.unlink(tmp_path)

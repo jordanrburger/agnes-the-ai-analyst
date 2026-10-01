@@ -801,10 +801,29 @@ def test_download_refuses_to_overwrite_without_force(tmp_path):
 def test_download_force_overwrites(tmp_path):
     target = tmp_path / "keep.docx"
     target.write_bytes(b"mine")
-    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"theirs", [])):
+    calls: list = []
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"theirs", calls)):
         r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target), "--force"])
     assert r.exit_code == 0, r.output
+    assert calls[0][2]["overwrite"] is True
     assert target.read_bytes() == b"theirs"
+
+
+def test_download_without_force_streams_in_no_clobber_mode(tmp_path):
+    target = tmp_path / "fresh.docx"
+    calls: list = []
+    with patch("cli.commands.collections.api_get_stream", _fake_stream_writing(b"bytes", calls)):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 0, r.output
+    assert calls[0][2]["overwrite"] is False
+
+
+def test_download_refuses_a_file_that_appeared_while_streaming(tmp_path):
+    target = tmp_path / "fresh.docx"
+    with patch("cli.commands.collections.api_get_stream", side_effect=FileExistsError(str(target))):
+        r = runner.invoke(collections_app, ["download", "col_1", "cf_1", "--out", str(target)])
+    assert r.exit_code == 1
+    assert "--force" in r.output
 
 
 def test_download_not_found_hints_the_next_step(tmp_path):

@@ -7,7 +7,6 @@ Commands:
   show    <id>       [--limit N] [--offset N] [--q TERM] [--json]
   upload    <id> <path...>   (multipart POST per file)
   cat       <id> <file_id>   [--offset N] [--limit N] [--json]  (whole file by default)
-  download  <id> <file_id>   [--out PATH] [--force] [--json]  (the original bytes)
   reingest  <id> <file_id>   (re-run ingestion for one file)
   rm        <id>       [--yes]
   rm-file   <id> <file_id>   [--yes]
@@ -540,7 +539,10 @@ def download_file(
         typer.echo(f"'{dest}' already exists. Use --force to overwrite or --out to pick another path.", err=True)
         raise typer.Exit(1)
     try:
-        written = api_get_stream(f"{base}/raw", str(dest))
+        written = api_get_stream(f"{base}/raw", str(dest), overwrite=force)
+    except FileExistsError:
+        typer.echo(f"'{dest}' already exists. Use --force to overwrite or --out to pick another path.", err=True)
+        raise typer.Exit(1) from None
     except V2ClientError as exc:
         _fail(exc)
     if as_json:
