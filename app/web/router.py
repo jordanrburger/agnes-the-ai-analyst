@@ -92,6 +92,7 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
+from app.services.stack_resolver import UNDELIVERABLE_STATUSES
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -4967,6 +4968,7 @@ async def catalog_package_detail(
         tables=tables,
         effective_requirement="required" if effective_required else "available",
         in_stack=materialized,
+        deliverable=(pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         total_size_bytes=total_size,
         total_size_display=_human_size(total_size) if total_size else None,
         badges=badges,

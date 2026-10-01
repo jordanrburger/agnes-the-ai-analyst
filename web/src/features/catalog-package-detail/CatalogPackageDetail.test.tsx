@@ -66,6 +66,7 @@ const BASE_PACKAGE: DataPackageDetail = {
   effective_requirement: 'available',
   in_stack: false,
   materialized: false,
+  deliverable: true,
   total_size_bytes: 3_400_000,
   badges: [],
 }
@@ -212,6 +213,15 @@ describe('CatalogPackageDetail — header', () => {
 })
 
 describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () => {
+  it('offers no download for a package that is not deliverable yet', async () => {
+    mount(
+      PATH,
+      ok(pkg({ effective_requirement: 'available', materialized: false, deliverable: false })),
+    )
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
+  })
+
   it('shows no download button and an Automatic note when required', async () => {
     mount(PATH, ok(pkg({ effective_requirement: 'required', in_stack: true, materialized: true })))
     await screen.findByRole('heading', { name: 'Revenue Core' })

@@ -24,7 +24,7 @@ export function HeaderActions({
           <Button type="button" variant="outline" disabled={pending} onClick={onUnsubscribe}>
             Remove local copy
           </Button>
-        ) : (
+        ) : !pkg.deliverable ? null : (
           <Button type="button" variant="primary" disabled={pending} onClick={onSubscribe}>
             Download locally
           </Button>
