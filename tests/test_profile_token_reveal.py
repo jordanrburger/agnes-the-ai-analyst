@@ -124,9 +124,8 @@ def test_hide_clears_token_and_command():
 
 
 def test_cli_command_matches_import_token_signature():
-    from typer.testing import CliRunner
-
     from cli.commands.auth import auth_app
+    from tests._cli import CliRunner
 
     help_text = CliRunner().invoke(auth_app, ["import-token", "--help"]).output
     assert "--token" in help_text
