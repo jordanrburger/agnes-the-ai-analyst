@@ -108,12 +108,6 @@ def gen_data(tmp):
     return conns
 
 
-def fmt(v):
-    if isinstance(v, float) and v.is_integer():
-        return str(v)
-    return str(v)
-
-
 def metric_entries(conns):
     entries = []
     for p in sorted((AGNES / "metrics").rglob("*.yml")):
@@ -132,7 +126,7 @@ def metric_entries(conns):
                 "tables": tables,
                 "variants": [f"by_{v}" for v in variants],
                 "prefix_field": "name",
-                "expect": {size: fmt(conns[size].execute(m["sql"]).fetchone()[0]) for size in SIZES},
+                "expect": {size: str(conns[size].execute(m["sql"]).fetchone()[0]) for size in SIZES},
                 "planted": planted(p),
             }
         )
@@ -159,7 +153,7 @@ def semantic_entries(conns):
                 {
                     "name": met["name"],
                     "table": table,
-                    "expect": {size: fmt(conns[size].execute(composed).fetchone()[0]) for size in SIZES},
+                    "expect": {size: str(conns[size].execute(composed).fetchone()[0]) for size in SIZES},
                 }
             )
         entries.append(

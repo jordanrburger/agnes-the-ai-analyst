@@ -30,6 +30,7 @@ AGNES_MANIFEST_PATH = CORPUS_DIR / "agnes_manifest.yaml"
 REPO_ROOT = REMOTE_DIR.parents[1]
 SAMPLE_SCRIPT = REPO_ROOT / "scripts" / "generate_sample_data.py"
 SAMPLE_SEED = 42
+SAMPLE_ERROR_TAIL = 2000
 SAMPLE_FORMATS = ("csv", "parquet")
 SAMPLE_CONFIG_KEYS = ("label", "months", "estimated_csv_mb")
 BULK_PREFIX = "BULK"
@@ -965,7 +966,8 @@ def sample_tables(tmp: Path, size: str, *, fmt: str) -> dict[str, Path]:
             command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=SAMPLE_TIMEOUT_S, check=False
         )
         if result.returncode != 0:
-            raise RuntimeError(f"generate_sample_data.py failed with exit code {result.returncode}")
+            tail = (result.stderr or result.stdout or "").strip()[-SAMPLE_ERROR_TAIL:]
+            raise RuntimeError(f"generate_sample_data.py failed with exit code {result.returncode}: {tail}")
     counts = json.loads(manifest.read_text(encoding="utf-8"))["tables"]
     _GENERATED_ROWS[size] = {name: int(rows) for name, rows in counts.items()}
     return {path.stem: path for path in sorted(out.glob(f"*.{fmt}"))}

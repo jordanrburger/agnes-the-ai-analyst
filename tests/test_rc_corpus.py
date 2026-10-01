@@ -3,12 +3,14 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
 import duckdb
 import pyarrow as pa
 import pytest
+import yaml
 from PIL import Image
 
 from tests.remote import _corpus
@@ -267,3 +269,27 @@ def test_sample_tables_match_expected_rows(tmp_path: Path) -> None:
     for name, path in tables.items():
         rows = con.execute(f"SELECT COUNT(*) FROM read_csv_auto('{path.as_posix()}')").fetchone()[0]
         assert rows == _corpus.expected_rows("xs", name), f"{name}: row count differs"
+
+
+def test_sample_generator_failure_carries_its_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    failed = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="Traceback\nModuleNotFoundError: x")
+    monkeypatch.setattr(_corpus.subprocess, "run", lambda *args, **kwargs: failed)
+    with pytest.raises(RuntimeError, match="exit code 1: Traceback\nModuleNotFoundError: x"):
+        _corpus.sample_tables(tmp_path, "xs", fmt="csv")
+
+
+def test_sample_generator_failure_keeps_only_the_stderr_tail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    noise = "x" * (_corpus.SAMPLE_ERROR_TAIL * 2) + "LAST-LINE"
+    failed = subprocess.CompletedProcess(args=[], returncode=2, stdout="", stderr=noise)
+    monkeypatch.setattr(_corpus.subprocess, "run", lambda *args, **kwargs: failed)
+    with pytest.raises(RuntimeError) as raised:
+        _corpus.sample_tables(tmp_path, "xs", fmt="csv")
+    assert str(raised.value).endswith("LAST-LINE")
+    assert len(str(raised.value)) < _corpus.SAMPLE_ERROR_TAIL + 100
+
+
+def test_agnes_entries_come_from_agnes_manifest_only() -> None:
+    agnes = yaml.safe_load(_corpus.AGNES_MANIFEST_PATH.read_text(encoding="utf-8"))["agnes"]
+    merged = yaml.safe_load(_corpus.MANIFEST_PATH.read_text(encoding="utf-8")) or {}
+    assert "agnes" not in merged, "the agnes section lives in agnes_manifest.yaml, not manifest.yaml"
+    assert _corpus.entries("agnes") == agnes
