@@ -45,6 +45,10 @@ def _run(script: str) -> dict:
 
 
 def _summary_after_paint(grants: dict[str, str]) -> str:
+    return _run_paint(grants, "paintGrantRows();")["text"]
+
+
+def _run_paint(grants: dict[str, str], steps: str) -> dict:
     src = DRAWER.read_text(encoding="utf-8")
     paint = _function_source(src, "paintGrantRows")
     summary = _function_source(src, "syncAccessSummary")
@@ -64,12 +68,14 @@ function groupRow(id, name) {
     querySelectorAll: (sel) => (sel === '.fbar-seg__btn' ? buttons : []),
   };
 }
-const rows = [groupRow('g-sales', 'Sales'), groupRow('g-finance', 'Finance')];
+const loadedRows = [groupRow('g-sales', 'Sales'), groupRow('g-finance', 'Finance')];
+let rows = loadedRows;
 const summaryEl = { textContent: 'Nobody until you add a group.' };
 const els = {
   groups: { querySelectorAll: (sel) => (sel === '[data-group-id]' ? rows : []) },
   root: { querySelector: (sel) => (sel === '#pdw-access-sum' ? summaryEl : null) },
 };
+const seen = [];
 const granted = """
         + json.dumps(grants)
         + r""";
@@ -81,12 +87,13 @@ const st = {
         + summary
         + "\n"
         + paint
+        + "\n"
+        + steps
         + r"""
-paintGrantRows();
-process.stdout.write(JSON.stringify({ text: summaryEl.textContent }));
+process.stdout.write(JSON.stringify({ text: summaryEl.textContent, seen }));
 """
     )
-    return _run(script)["text"]
+    return _run(script)
 
 
 def test_summary_names_the_groups_ticked_from_loaded_grants() -> None:
@@ -99,3 +106,23 @@ def test_summary_names_a_single_granted_group() -> None:
 
 def test_summary_stays_nobody_when_no_grants_exist() -> None:
     assert _summary_after_paint({}) == "Nobody until you add a group."
+
+
+@pytest.mark.parametrize(
+    ("steps", "before_last_fetch"),
+    [
+        (
+            "st.grantsLoaded = false; paintGrantRows(); seen.push(summaryEl.textContent); st.grantsLoaded = true; paintGrantRows();",
+            "Nobody until you add a group.",
+        ),
+        (
+            "rows = []; paintGrantRows(); seen.push(summaryEl.textContent); rows = loadedRows; paintGrantRows();",
+            "Nobody until you add a group.",
+        ),
+    ],
+    ids=["groups-land-first", "grants-land-first"],
+)
+def test_summary_is_right_whichever_fetch_lands_last(steps: str, before_last_fetch: str) -> None:
+    result = _run_paint({"g-sales": "available", "g-finance": "required"}, steps)
+    assert result["seen"] == [before_last_fetch]
+    assert result["text"] == "Sales, Finance"
