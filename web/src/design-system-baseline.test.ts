@@ -5,7 +5,19 @@ import baseline from '../design-system-baseline.json'
 import manifest from '../spa-routes.json'
 
 const WEB = join(__dirname, '..')
-const NATIVE_ELEMENTS = 23
+const NATIVE_ELEMENT_CEILING: Record<string, number> = {
+  'src/features/data-package-detail/sections.tsx': 1,
+  'src/features/knowledge-digests/EditDigestModal.tsx': 6,
+  'src/features/knowledge-digests/columns.tsx': 2,
+  'src/features/mcp-sources/columns.tsx': 2,
+  'src/features/store-lint/Toolbar.tsx': 2,
+  'src/features/store-lint/columns.tsx': 1,
+  'src/features/store-submissions/FilterBar.tsx': 3,
+  'src/features/store-submissions/Pagination.tsx': 2,
+  'src/features/store-submissions/columns.tsx': 1,
+  'src/features/studio-suggestions/columns.tsx': 2,
+  'src/features/tokens/columns.tsx': 1,
+}
 const PAGE_STYLESHEETS = 17
 
 const nativeElementCounts = baseline.native_elements as Record<string, number>
@@ -35,12 +47,14 @@ describe('design-system baseline', () => {
     ).toEqual(nativeElementCounts)
   })
 
-  it('only shrinks the native-element baseline', () => {
-    const total = Object.values(nativeElementCounts).reduce((sum, n) => sum + n, 0)
+  it('only shrinks the native-element baseline, file by file', () => {
+    const grown = Object.entries(nativeElementCounts)
+      .filter(([file, n]) => n > (NATIVE_ELEMENT_CEILING[file] ?? 0))
+      .map(([file, n]) => `${file}: ${n} > ${NATIVE_ELEMENT_CEILING[file] ?? 0}`)
     expect(
-      total,
-      `the baseline may only shrink; after removing entries lower NATIVE_ELEMENTS to ${total}`,
-    ).toBe(NATIVE_ELEMENTS)
+      grown,
+      'a file may not join the baseline or raise its count; compose it from @keboola/design and web/src/patterns',
+    ).toEqual([])
   })
 
   it('refuses page CSS imported statically or dynamically', async () => {
