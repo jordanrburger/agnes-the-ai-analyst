@@ -269,14 +269,14 @@ describe('CatalogPackageDetail — Tables in this package', () => {
     mount(PATH, ok(pkg()))
     const link = await screen.findByRole('link', { name: 'orders' })
     expect(link).toHaveAttribute('href', '/catalog/t/tbl1')
-    const row = link.closest('details') as HTMLElement
+    const row = link.closest('tr') as HTMLElement
     expect(within(row).getByText('local')).toBeInTheDocument()
     expect(within(row).getByText('One row per order.')).toBeInTheDocument()
   })
 
   it('expands a table row to show grain, platforms, partition, history, gotchas and sample questions', async () => {
     mount(PATH, ok(pkg()))
-    const row = (await screen.findByText('orders')).closest('details') as HTMLElement
+    const row = (await screen.findByText('orders')).closest('tr') as HTMLElement
     expect(within(row).getByText('One row per order')).toBeInTheDocument()
     expect(within(row).getByText('web · mobile')).toBeInTheDocument()
     expect(within(row).getByText('order_date')).toBeInTheDocument()
@@ -311,7 +311,7 @@ describe('CatalogPackageDetail — Tables in this package', () => {
         }),
       ),
     )
-    const row = (await screen.findByText('customers')).closest('details') as HTMLElement
+    const row = (await screen.findByText('customers')).closest('tr') as HTMLElement
     expect(
       within(row).getByText('No extended documentation yet for this table.'),
     ).toBeInTheDocument()

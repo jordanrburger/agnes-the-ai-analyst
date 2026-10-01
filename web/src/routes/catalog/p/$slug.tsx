@@ -6,6 +6,7 @@ import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { ToastStack, useToasts } from '../../../components/Toaster'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
+import { HeaderActions } from '../../../features/catalog-package-detail/HeaderActions'
 import { asideSections, mainSections } from '../../../features/catalog-package-detail/sections'
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
 
@@ -82,36 +83,13 @@ function CatalogPackageDetailRoute() {
         subtitle: pkg.description || undefined,
         back: backFor(pkg),
         actions: (
-          <>
-            {pkg.effective_requirement !== 'required' &&
-              (pkg.materialized ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={unsubscribe.isPending}
-                  onClick={() => unsubscribe.mutate(pkg)}
-                >
-                  Remove local copy
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={subscribe.isPending}
-                  onClick={() => subscribe.mutate(pkg)}
-                >
-                  Download locally
-                </button>
-              ))}
-            {canChat && (
-              <a
-                className="detail-ask"
-                href={`/chat?q=${encodeURIComponent(`Tell me about the ${pkg.name} data package — what can I analyze with it?`)}`}
-              >
-                Ask Agnes
-              </a>
-            )}
-          </>
+          <HeaderActions
+            pkg={pkg}
+            canChat={canChat}
+            pending={pkg.materialized ? unsubscribe.isPending : subscribe.isPending}
+            onSubscribe={() => subscribe.mutate(pkg)}
+            onUnsubscribe={() => unsubscribe.mutate(pkg)}
+          />
         ),
       })}
       sections={mainSections}

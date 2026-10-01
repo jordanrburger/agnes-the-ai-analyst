@@ -8,7 +8,68 @@
 {% import "macros/_detail.html" as detail with context %}
 {% import "macros/_trustmark.html" as _pkg_trust %}
 {{ detail.styles() }}
-<link rel="stylesheet" href="{{ static_url('css/catalog_package_detail.css') }}">
+<style>
+  /* ── Tables accordion (page-local — data-package specific) ──────── */
+  .pkg-table-row {
+    border: 1px solid var(--ds-border);
+    border-radius: 10px; margin-bottom: 8px; background: var(--ds-surface);
+  }
+  .pkg-table-row > summary {
+    list-style: none; cursor: pointer; padding: 12px 16px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .pkg-table-row > summary::-webkit-details-marker { display: none; }
+  .pkg-table-row > summary::before {
+    content: "▸"; color: var(--ds-text-muted); font-size: 10px;
+    transition: transform .12s ease;
+  }
+  .pkg-table-row[open] > summary::before { transform: rotate(90deg); }
+  .pkg-table-row__name { font-family: var(--ds-font-mono); font-weight: 600; }
+  .pkg-table-row__desc {
+    flex: 1; min-width: 0;
+    color: var(--ds-text-secondary); font-size: 12px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .qm-badge {
+    display: inline-block; padding: 2px 8px; border-radius: 4px;
+    font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px;
+  }
+  .qm-local         { background: rgba(16, 183, 127, 0.14); color: #0e9b6a; }
+  .qm-remote        { background: color-mix(in srgb, var(--ds-primary) 12%, transparent); color: var(--ds-primary-dark); }
+  .qm-materialized  { background: rgba(124, 58, 237, 0.14); color: #6d28d9; }
+  .qm-internal      { background: #f3f4f6; color: #4b5563; }
+
+  .pkg-table-detail {
+    padding: 0 16px 14px 38px;
+    border-top: 1px dashed var(--ds-border-light);
+  }
+  .pkg-table-detail dl { margin: 10px 0; display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; }
+  .pkg-table-detail dt { color: var(--ds-text-secondary); font-size: 12px; }
+  .pkg-table-detail dd { margin: 0; font-size: 13px; line-height: 1.5; }
+  .pkg-gotcha {
+    padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5;
+    margin: 6px 0; background: var(--ds-border-light);
+  }
+  .pkg-gotcha[data-gotcha="key"] { background: #fef3c7; border-left: 3px solid #f59e0b; }
+  .pkg-gotcha__label {
+    display: inline-block; font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.5px; color: #92400e; margin-right: 8px;
+  }
+  .pkg-questions-list { margin: 8px 0 0; padding-left: 20px; }
+  .pkg-questions-list li { margin: 4px 0; font-size: 13px; line-height: 1.5; }
+  /* Replaces the inline-styled bold line the block used to open with; the
+     paper sheet turns the label into the same eyebrow the dl above uses. */
+  .pkg-questions { margin-top: 10px; }
+  .pkg-questions__label { font-size: 12px; font-weight: 600; color: var(--ds-text-secondary); }
+  /* The expanded body's wrappers (`.pkg-table-panel*`) are plain blocks on the
+     default theme — they exist so the paper sheet can group the same content
+     into one inner panel with a two-column split. Only the "nothing
+     documented" line needs styling here, and it carries exactly the treatment
+     it had as an inline style attribute before it earned a class name. */
+  .pkg-table-panel__empty {
+    color: var(--ds-text-secondary); font-size: 13px; font-style: italic; padding: 8px 0;
+  }
+</style>
 {% endblock %}
 
 {% block content %}

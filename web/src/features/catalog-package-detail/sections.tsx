@@ -1,118 +1,87 @@
-import type { DetailSection } from '../../patterns'
-import { Note } from '../../patterns'
+import { Badge } from '@keboola/design'
+import {
+  FactList,
+  IndexBody,
+  Note,
+  type Column,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { dateOnly, formatBytes, latestSync, queryModes } from './format'
 import type { DataPackageDetail, DataPackageDetailTable } from './types'
 
-function Fact({ label, value }: { label: string; value: string }) {
+function tableFacts(table: DataPackageDetailTable): Fact[] {
+  return [
+    ...(table.grain ? [{ label: 'Grain', value: table.grain }] : []),
+    ...(table.platforms.length > 0
+      ? [{ label: 'Platforms', value: table.platforms.join(' · ') }]
+      : []),
+    ...(table.partition_col
+      ? [{ label: 'Partition', value: <code>{table.partition_col}</code> }]
+      : []),
+    ...(table.history ? [{ label: 'History', value: table.history }] : []),
+  ]
+}
+
+function TableDocs({ table }: { table: DataPackageDetailTable }) {
+  const facts = tableFacts(table)
+  const hasDocs = facts.length > 0 || table.gotchas.length > 0 || table.sample_questions.length > 0
+  if (!hasDocs) return <p>No extended documentation yet for this table.</p>
   return (
-    <div className="pkg-fact">
-      <span className="pkg-fact__k">{label}</span>
-      <span className="pkg-fact__v">{value}</span>
-    </div>
+    <>
+      {facts.length > 0 && <FactList facts={facts} />}
+      {table.sample_questions.length > 0 && (
+        <>
+          <p>Try one of these</p>
+          <ul>
+            {table.sample_questions.map((q, i) => (
+              <li key={i}>{q}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {table.gotchas.map((g, i) => {
+        const isKey = g.key === true
+        const body = typeof g.body === 'string' ? g.body : ''
+        return (
+          <Note key={i} tone={isKey ? 'warn' : 'neutral'}>
+            {isKey && <b>Key gotcha</b>} {body}
+          </Note>
+        )
+      })}
+    </>
   )
 }
 
-function TableRow({ table }: { table: DataPackageDetailTable }) {
-  const mode = table.query_mode || 'local'
+function syncedText(table: DataPackageDetailTable): string {
   const size = formatBytes(table.size_bytes)
-  const synced = dateOnly(table.last_sync)
-  const hasDocs =
-    Boolean(table.grain) ||
-    table.platforms.length > 0 ||
-    Boolean(table.partition_col) ||
-    Boolean(table.history) ||
-    table.gotchas.length > 0 ||
-    table.sample_questions.length > 0
-
-  return (
-    <details className="pkg-table-row" data-table-id={table.id}>
-      <summary>
-        <a
-          className="pkg-table-row__name"
-          href={`/catalog/t/${encodeURIComponent(table.id)}`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {table.name}
-        </a>
-        <span className={`qm-badge qm-${mode}`}>{mode}</span>
-        {table.description && <span className="pkg-table-row__desc">{table.description}</span>}
-        <span className="pkg-table-row__meta">
-          {synced || '—'}
-          {size && ` · ${size}`}
-        </span>
-      </summary>
-      <div className="pkg-table-detail">
-        <div
-          className={
-            'pkg-table-panel' + (table.sample_questions.length > 0 ? ' pkg-table-panel--split' : '')
-          }
-        >
-          <div className="pkg-table-panel__facts">
-            <dl>
-              {table.grain && (
-                <>
-                  <dt>Grain</dt>
-                  <dd>{table.grain}</dd>
-                </>
-              )}
-              {table.platforms.length > 0 && (
-                <>
-                  <dt>Platforms</dt>
-                  <dd>{table.platforms.join(' · ')}</dd>
-                </>
-              )}
-              {table.partition_col && (
-                <>
-                  <dt>Partition</dt>
-                  <dd>
-                    <code>{table.partition_col}</code>
-                  </dd>
-                </>
-              )}
-              {table.history && (
-                <>
-                  <dt>History</dt>
-                  <dd>{table.history}</dd>
-                </>
-              )}
-            </dl>
-          </div>
-          {table.sample_questions.length > 0 && (
-            <div className="pkg-table-panel__ask">
-              <div className="pkg-questions">
-                <div className="pkg-questions__label">Try one of these</div>
-                <ul className="pkg-questions-list">
-                  {table.sample_questions.map((q, i) => (
-                    <li key={i}>{q}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          )}
-          {table.gotchas.length > 0 && (
-            <div className="pkg-table-panel__notes">
-              {table.gotchas.map((g, i) => {
-                const isKey = g.key === true
-                const body = typeof g.body === 'string' ? g.body : ''
-                return (
-                  <div key={i} className="pkg-gotcha" data-gotcha={isKey ? 'key' : undefined}>
-                    {isKey && <span className="pkg-gotcha__label">Key gotcha</span>}
-                    {body}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-          {!hasDocs && (
-            <div className="pkg-table-panel__empty">
-              No extended documentation yet for this table.
-            </div>
-          )}
-        </div>
-      </div>
-    </details>
-  )
+  return `${dateOnly(table.last_sync) || '—'}${size ? ` · ${size}` : ''}`
 }
+
+const TABLE_COLUMNS: Column<DataPackageDetailTable>[] = [
+  {
+    id: 'name',
+    header: 'Table',
+    cell: (t) => <a href={`/catalog/t/${encodeURIComponent(t.id)}`}>{t.name}</a>,
+  },
+  {
+    id: 'mode',
+    header: 'Query mode',
+    cell: (t) => <Badge color="gray">{t.query_mode || 'local'}</Badge>,
+  },
+  { id: 'description', header: 'Description', cell: (t) => t.description || '' },
+  { id: 'synced', header: 'Last sync', cell: syncedText },
+  {
+    id: 'docs',
+    header: 'Documentation',
+    cell: (t) => (
+      <details>
+        <summary>Details</summary>
+        <TableDocs table={t} />
+      </details>
+    ),
+  },
+]
 
 export function mainSections(pkg: DataPackageDetail): DetailSection[] {
   const sections: DetailSection[] = []
@@ -122,9 +91,9 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
       id: 'pkg-use-skip',
       title: 'When to reach for it',
       body: (
-        <div className="pkg-use-skip">
+        <>
           {pkg.when_to_use.length > 0 && (
-            <div className="pkg-use-skip__col">
+            <div>
               <h4>Use it when</h4>
               <ul>
                 {pkg.when_to_use.map((b, i) => (
@@ -134,7 +103,7 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
             </div>
           )}
           {pkg.when_not_to_use.length > 0 && (
-            <div className="pkg-use-skip__col">
+            <div>
               <h4>Skip it when</h4>
               <ul>
                 {pkg.when_not_to_use.map((b, i) => (
@@ -143,7 +112,7 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
               </ul>
             </div>
           )}
-        </div>
+        </>
       ),
     })
   }
@@ -151,16 +120,16 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    body:
-      pkg.tables.length > 0 ? (
-        <>
-          {pkg.tables.map((t) => (
-            <TableRow key={t.id} table={t} />
-          ))}
-        </>
-      ) : (
-        <p className="pkg-table-panel__empty">No tables in this package yet.</p>
-      ),
+    body: (
+      <IndexBody<DataPackageDetailTable>
+        columns={TABLE_COLUMNS}
+        rows={pkg.tables}
+        rowKey={(t) => t.id}
+        state={pkg.tables.length === 0 ? 'empty' : 'ready'}
+        tableClassName="ds-table"
+        messages={{ loading: null, empty: 'No tables in this package yet.' }}
+      />
+    ),
   })
 
   if (pkg.example_questions.length > 0) {
@@ -187,7 +156,7 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
     sections.push({
       id: 'pkg-about',
       title: 'About this package',
-      body: <div className="detail-prose">{pkg.long_description}</div>,
+      body: <p>{pkg.long_description}</p>,
     })
   }
 
@@ -198,13 +167,15 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
     id: 'pkg-facts',
     title: '',
     body: (
-      <div className="pkg-facts">
-        <Fact label="Tables" value={String(pkg.tables.length)} />
-        {totalSize && <Fact label="Local size" value={totalSize} />}
-        {lastUpdated && <Fact label="Last updated" value={lastUpdated} />}
-        {pkg.category && <Fact label="Category" value={pkg.category} />}
-        {modes.length > 0 && <Fact label="Query modes" value={modes.join(' · ')} />}
-      </div>
+      <FactList
+        facts={[
+          { label: 'Tables', value: String(pkg.tables.length) },
+          ...(totalSize ? [{ label: 'Local size', value: totalSize }] : []),
+          ...(lastUpdated ? [{ label: 'Last updated', value: lastUpdated }] : []),
+          ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
+          ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
+        ]}
+      />
     ),
   })
 
@@ -213,10 +184,10 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
       id: 'pkg-owner',
       title: 'Owner',
       body: (
-        <div className="pkg-owner">
-          <div className="pkg-owner__name">{pkg.owner_name}</div>
-          {pkg.owner_team && <div className="pkg-owner__team">{pkg.owner_team}</div>}
-        </div>
+        <>
+          <p>{pkg.owner_name}</p>
+          {pkg.owner_team && <p>{pkg.owner_team}</p>}
+        </>
       ),
     })
   }
@@ -246,14 +217,7 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
     sections.push({
       id: 'pkg-manage',
       title: 'Managing it',
-      body: (
-        <a
-          className="btn btn-secondary"
-          href={`/admin/data-packages/${encodeURIComponent(pkg.id)}`}
-        >
-          Manage this package
-        </a>
-      ),
+      body: <a href={`/admin/data-packages/${encodeURIComponent(pkg.id)}`}>Manage this package</a>,
     })
   }
 
