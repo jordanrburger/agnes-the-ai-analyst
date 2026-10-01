@@ -344,7 +344,7 @@ class TestBuildActivityLeaderboard:
         # u1 and u2 tie at 3 active days (3 distinct session dates each);
         # u3 has 1.
         for i in range(3):
-            day = datetime(2026, 9, 1 + i, tzinfo=UTC)
+            day = datetime.now(UTC) - timedelta(days=i)
             _seed_session(conn, session_file=f"u1-{i}.jsonl", username="u1@example.com", user_id="u1", started_at=day)
             _seed_session(conn, session_file=f"u2-{i}.jsonl", username="u2@example.com", user_id="u2", started_at=day)
         _seed_session(conn, session_file="u3-0.jsonl", username="u3@example.com", user_id="u3", started_at=now)
