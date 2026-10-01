@@ -1,25 +1,59 @@
-import type { DetailSection } from '../../patterns'
+import { Badge } from '@keboola/design'
+import { FactList, IndexBody, type Column, type DetailSection, type Fact } from '../../patterns'
 import { dateOnly, formatBytes, formatRows } from './format'
-import type { CatalogTableDetail } from './types'
+import type { CatalogTableDetail, TableColumn } from './types'
 
-function Fact({ label, value }: { label: string; value: string }) {
+const COLUMN_COLUMNS: Column<TableColumn>[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    cell: (c) => (
+      <>
+        <code>{c.name}</code>
+        {c.masked && (
+          <Badge color="gray" title="masked by an access policy">
+            masked
+          </Badge>
+        )}
+      </>
+    ),
+  },
+  { id: 'type', header: 'Type', cell: (c) => c.type || '—' },
+  { id: 'nullable', header: 'Nullable', cell: (c) => (c.nullable ? 'nullable' : 'not null') },
+]
+
+function RelatedLinks({ items }: { items: { href: string; label: string; kind: string }[] }) {
   return (
-    <div className="td-fact">
-      <span className="td-fact__k">{label}</span>
-      <span className="td-fact__v">{value}</span>
-    </div>
+    <ul>
+      {items.map((item) => (
+        <li key={item.href}>
+          <a href={item.href}>
+            <span>{item.label}</span> <span>{item.kind}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
   )
 }
 
-function RelatedLinks({ items }: { items: { href: string; label: string }[] }) {
+function SampleQuestions({ questions, canChat }: { questions: string[]; canChat: boolean }) {
   return (
-    <div className="td-pairs">
-      {items.map((item) => (
-        <a key={item.href} href={item.href}>
-          {item.label}
-        </a>
+    <ul>
+      {questions.map((q, i) => (
+        <li key={i}>
+          {canChat ? (
+            <a href={`/chat?q=${encodeURIComponent(q)}`}>
+              <span>{q}</span>
+              <span aria-hidden="true">Start</span>
+            </a>
+          ) : (
+            <span>
+              <span>{q}</span>
+            </span>
+          )}
+        </li>
       ))}
-    </div>
+    </ul>
   )
 }
 
@@ -31,31 +65,14 @@ export function mainSections(table: CatalogTableDetail, canChat: boolean): Detai
       id: 'td-columns',
       title: 'Columns',
       body: (
-        <table className="td-columns">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Type</th>
-              <th>Nullable</th>
-            </tr>
-          </thead>
-          <tbody>
-            {table.columns.map((c, i) => (
-              <tr key={c.name ?? i}>
-                <td>
-                  <code>{c.name}</code>
-                  {c.masked && (
-                    <span className="td-masked-badge" title="masked by an access policy">
-                      masked
-                    </span>
-                  )}
-                </td>
-                <td className="td-type">{c.type || '—'}</td>
-                <td className="td-null">{c.nullable ? 'nullable' : 'not null'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <IndexBody<TableColumn>
+          columns={COLUMN_COLUMNS}
+          rows={table.columns}
+          rowKey={(c) => c.name ?? ''}
+          state="ready"
+          tableClassName="ds-table"
+          messages={{ loading: null, empty: null }}
+        />
       ),
     })
   }
@@ -64,7 +81,7 @@ export function mainSections(table: CatalogTableDetail, canChat: boolean): Detai
     sections.push({
       id: 'td-things-to-know',
       title: 'Good to know',
-      body: <div className="detail-prose">{table.things_to_know}</div>,
+      body: <p>{table.things_to_know}</p>,
     })
   }
 
@@ -72,52 +89,30 @@ export function mainSections(table: CatalogTableDetail, canChat: boolean): Detai
     sections.push({
       id: 'td-sample-questions',
       title: 'Example questions you can ask',
-      body: (
-        <ul className={canChat ? 'detail-questions' : 'detail-questions detail-questions--static'}>
-          {table.sample_questions.map((q, i) => (
-            <li key={i}>
-              {canChat ? (
-                <a className="detail-question" href={`/chat?q=${encodeURIComponent(q)}`}>
-                  <span className="detail-question__title">{q}</span>
-                  <span className="detail-question__cta" aria-hidden="true">
-                    Start
-                  </span>
-                </a>
-              ) : (
-                <span className="detail-question">
-                  <span className="detail-question__title">{q}</span>
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      ),
+      body: <SampleQuestions questions={table.sample_questions} canChat={canChat} />,
     })
   }
 
   return sections
 }
 
-export function asideSections(table: CatalogTableDetail): DetailSection[] {
-  const sections: DetailSection[] = []
-
-  const rowsDisplay = formatRows(table.rows)
-  const sizeDisplay = formatBytes(table.size_bytes)
+function glanceFacts(table: CatalogTableDetail): Fact[] {
+  const rows = formatRows(table.rows)
+  const size = formatBytes(table.size_bytes)
   const lastSync = dateOnly(table.last_sync)
+  return [
+    { label: 'Identifier', value: <code>{table.id}</code> },
+    { label: 'Query mode', value: table.query_mode },
+    ...(rows ? [{ label: 'Rows', value: rows }] : []),
+    ...(size ? [{ label: 'Size', value: size }] : []),
+    ...(lastSync ? [{ label: 'Last sync', value: lastSync }] : []),
+  ]
+}
 
-  sections.push({
-    id: 'td-glance',
-    title: 'At a glance',
-    body: (
-      <div className="td-facts">
-        <Fact label="Identifier" value={table.id} />
-        <Fact label="Query mode" value={table.query_mode} />
-        {rowsDisplay && <Fact label="Rows" value={rowsDisplay} />}
-        {sizeDisplay && <Fact label="Size" value={sizeDisplay} />}
-        {lastSync && <Fact label="Last sync" value={lastSync} />}
-      </div>
-    ),
-  })
+export function asideSections(table: CatalogTableDetail): DetailSection[] {
+  const sections: DetailSection[] = [
+    { id: 'td-glance', title: 'At a glance', body: <FactList facts={glanceFacts(table)} /> },
+  ]
 
   if (table.parent_packages.length > 0) {
     sections.push({
@@ -128,6 +123,7 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
           items={table.parent_packages.map((p) => ({
             href: `/catalog/p/${encodeURIComponent(p.slug)}`,
             label: p.name,
+            kind: 'Data package',
           }))}
         />
       ),
@@ -143,6 +139,7 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
           items={table.pairs_well_with.map((p) => ({
             href: `/catalog/t/${encodeURIComponent(p.id)}`,
             label: p.name,
+            kind: 'Table',
           }))}
         />
       ),

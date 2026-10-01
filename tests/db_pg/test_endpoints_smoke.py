@@ -228,6 +228,39 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestJiraSecretsSmoke:
+    """The Jira connector's vault-backed secrets. Status + shape on both
+    backends: ``system_secrets`` is a frozen pre-A3 pair."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/jira-secrets",
+        "PUT /api/admin/jira-secrets/{name}",
+        "DELETE /api/admin/jira-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/jira-secrets/api_token"
+            assert c.put(path, json={"value": "jira-token-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/jira-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["api_token"]["source"] == "vault"
+            assert {row["name"] for row in r.json()["settings"]} >= {"domain", "email"}
+            assert "jira-token-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,
@@ -461,6 +494,25 @@ class TestMeSmoke:
         )
         assert r.status_code == 200
         c.cookies.delete("agnes_elevation")
+
+
+class TestStudioDomainsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/studio/domains",
+    }
+
+    def test_list_domains(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
+        r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body and all(set(d) == {"slug", "title", "subtitle"} for d in body)
+
+    def test_list_domains_403s_when_studio_disabled(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
+        r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["kind"] == "studio_disabled"
 
 
 # ---------------------------------------------------------------------------
@@ -874,11 +926,14 @@ class TestChatCitationSmoke:
         assert body["kind"] == "metric"
         assert body["href"], "the page stays reachable even when the ref resolves to nothing"
 
-    def test_citation_for_a_glossary_term_serves_any_authenticated_caller(self, seeded_app_both):
+    def test_citation_for_a_glossary_term_serves_any_caller_holding_chat(self, seeded_app_both):
         """The glossary is deliberately not narrowed per caller, on either
         backend — business vocabulary, not data."""
-        from src.repositories import glossary_repo
+        from src.repositories import glossary_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
 
+        group = user_groups_repo().create(name="smoke-chat", description="chat", created_by="test")
+        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+        resource_grants_repo().create(group["id"], "chat", "chat", assigned_by="test")
         glossary_repo().create(id="smoke_term", term="Smoke term", definition="A term for the smoke test.")
         r = seeded_app_both["client"].get(
             "/api/chat/citation",
@@ -889,6 +944,14 @@ class TestChatCitationSmoke:
         body = r.json()
         assert body["status"] == "ok"
         assert body["title"] == "Smoke term"
+
+    def test_citation_refuses_a_caller_without_chat(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/chat/citation",
+            params={"kind": "glossary", "ref": "Smoke term"},
+            headers=_analyst_headers(seeded_app_both),
+        )
+        assert r.status_code == 403
 
     def test_citation_rejects_a_kind_outside_the_vocabulary(self, seeded_app_both):
         r = seeded_app_both["client"].get(
@@ -1666,6 +1729,7 @@ class TestAdminDoctorSmoke:
 class TestAdminStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/store/submissions",
+        "GET /api/admin/store/verification-requests",
         "POST /api/admin/run-reap-stuck-reviews",
     }
 
@@ -1675,6 +1739,22 @@ class TestAdminStoreSmoke:
         body = r.json()
         items = body if isinstance(body, list) else body.get("items", [])
         assert isinstance(items, list)
+
+    def test_verification_requests_list(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/verification-requests", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert isinstance(body["items"], list)
+        assert isinstance(body["total"], int)
+        assert isinstance(body["enabled"], bool)
+
+    def test_verification_requests_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/verification-requests", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == 403
 
     def test_submissions_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
@@ -2928,7 +3008,8 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated"}
+        assert set(body) == {"data", "count", "truncated", "categorizes"}
+        assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
     def test_show_and_comment(self, seeded_app_both):
@@ -4445,6 +4526,7 @@ KNOWN_UNTESTED = {
     "POST /api/marketplaces/{marketplace_id}/sync",
     # MCP passthrough / user secrets
     "DELETE /api/mcp/sources/{source_id}/my-secret",
+    "GET /api/mcp/passthrough/sources/{source_id}",
     "GET /api/mcp/passthrough/tools",
     "GET /api/mcp/sources/{source_id}/my-secret",
     "POST /api/mcp/passthrough/tools/{tool_id}/call",
@@ -4463,6 +4545,7 @@ KNOWN_UNTESTED = {
     "GET /api/memory/domains/{slug}",
     "GET /api/memory/my-contributions",
     "GET /api/memory/my-votes",
+    "GET /api/memory/overview",
     "GET /api/memory/tree",
     "PATCH /api/memory/admin/{item_id}",
     "POST /api/memory-domain-suggestions",
@@ -5116,6 +5199,10 @@ KNOWN_UNTESTED = {
     "POST /api/artifacts/{artifact_id}/code-review/rerun",
     "POST /api/admin/artifacts/{artifact_id}/code-review",
     "GET /api/artifacts/{artifact_id}/reads",
+    "GET /api/artifacts/{artifact_id}/links",
+    "GET /api/artifacts/{artifact_id}/context",
+    "POST /api/artifacts/{artifact_id}/related",
+    "DELETE /api/artifacts/{artifact_id}/related/{target_id}",
     "GET /api/artifacts/{artifact_id}/webhooks",
     "POST /api/artifacts/{artifact_id}/webhooks",
     "DELETE /api/artifacts/{artifact_id}/webhooks/{webhook_id}",
@@ -5151,11 +5238,18 @@ KNOWN_UNTESTED = {
     # and the e2e side-by-side test in tests/e2e/artifacts/.
     "POST /api/artifacts/{artifact_id}/embed-codes",
     "GET /api/artifacts/{artifact_id}/comments",
+    "GET /api/artifacts/{artifact_id}/comments/mentionable",
     "POST /api/artifacts/{artifact_id}/comments",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}",
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}",
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}",
+    "GET /api/artifacts/{artifact_id}/decisions",
+    "POST /api/artifacts/{artifact_id}/decisions",
+    "GET /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}",
+    "POST /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions",
     "GET /api/admin/artifacts/usage",
     "POST /api/admin/artifacts/gc",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership",
@@ -5176,6 +5270,7 @@ KNOWN_UNTESTED = {
     "DELETE /api/design-systems/{ref}/versions/{number}",
     "POST /api/design-systems/{ref}/fork",
     "POST /api/admin/design-systems/import-examples",
+    "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",
     "GET /artifacts/handoff",
@@ -5530,6 +5625,33 @@ class TestAgentPromptBindingSmoke:
         assert "agents" in r.json()
 
 
+class TestAdminAgentsInventorySmoke:
+    COVERED_ROUTES = {"GET /api/admin/agents"}
+
+    def test_inventory_lists_a_foreign_agent(self, seeded_app_both):
+        from src.repositories import agents_repo, users_repo
+
+        s = seeded_app_both
+        client = s["client"]
+        users_repo().create(id="smoke-agent-owner", email="smoke-agent-owner@test.com", name="Smoke Owner")
+        agents_repo().create(
+            id="smoke-foreign-agent",
+            owner_user_id="smoke-agent-owner",
+            name="Smoke foreign agent",
+            slug="smoke-foreign-agent",
+            status="ready",
+        )
+
+        r = client.get("/api/admin/agents", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners"}
+        row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
+        assert row["owner_state"] == "active"
+        assert row["owner_email"] == "smoke-agent-owner@test.com"
+        assert client.get("/api/admin/agents", headers=_analyst_headers(s)).status_code == 403
+
+
 class TestDataPackageOverviewSmoke:
     """The read model behind the package detail page, on both backends.
 
@@ -5733,6 +5855,7 @@ class TestSemanticLayerSmoke:
         "POST /api/admin/run-semantic-sources-refresh",
         "GET /api/semantic-models/search",
         "GET /api/semantic-models/{slug}.yaml",
+        "GET /api/semantic-models/{slug}/objects/{object_id}",
         "POST /api/semantic-models/validate-query",
         "GET /api/semantic-models/context",
         "GET /api/semantic-models/schema",
@@ -5822,6 +5945,11 @@ class TestSemanticLayerSmoke:
         assert exported.text == _SEMANTIC_DOC
 
         assert c.get("/api/semantic-models/search?q=smoke", headers=h).status_code == 200
+
+        obj = c.get("/api/semantic-models/smoke_model/objects/dataset:orders", headers=h)
+        assert obj.status_code == 200, obj.text
+        assert obj.json()["object_name"] == "orders"
+        assert obj.json()["dataset"]["source"] == "db.public.orders"
 
         validated = c.post(
             "/api/semantic-models/validate-query",

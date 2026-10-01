@@ -3408,6 +3408,17 @@ def artifact_chat_enabled() -> bool:
     return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
 
 
+ARTIFACT_CHAT_SELECTION_IMAGES_MAX = 3
+ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT = 3
+
+
+def artifact_chat_selection_images() -> int:
+    raw = get_value("artifacts", "chat", "selection_images", default=ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT
+    return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
+
+
 def artifacts_object_store_config() -> dict | None:
     """Resolved bucket config for artifact blobs, or ``None`` when no
     bucket is configured. Same shape and ``*_env`` indirection as

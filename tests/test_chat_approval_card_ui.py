@@ -1,15 +1,3 @@
-"""The readable approval card for artifact writes (Ask Agnes in Artifacts,
-#2983) — client side.
-
-`components/approval_preview.js` turns the server's `preview` into one plain
-sentence plus the comment / version text; /chat and the artifact companion
-both draw it. `describe()` is pure, so node runs the shipped function
-(pattern of tests/test_chat_tool_rendering_ui.py); the DOM half is pinned
-structurally (this repo carries no jsdom), and the security property — every
-preview string is a text node, the body goes only through the caller's
-sanitising renderer — is asserted on the source.
-"""
-
 from __future__ import annotations
 
 import json
@@ -24,8 +12,6 @@ COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
-ASK_JS = Path("app/web/static/js/artifact_ask.js")
-ASK_HTML = Path("app/web/templates/artifact_ask.html")
 REVIEW_JS = Path("app/web/static/artifacts/review.js")
 
 
@@ -355,29 +341,6 @@ def test_chat_css_styles_the_preview_with_tokens_only():
     assert "var(--primary)" not in block
 
 
-# ── the companion draws the same card ───────────────────────────────────────
-
-
-def test_companion_card_uses_the_same_component():
-    js = _read(ASK_JS)
-    fn = js[js.index("function approvalCard(frame_)") : js.index("/* ---- open in full chat")]
-    assert "var previewApi = window.ArtifactApprovalPreview;" in fn
-    assert '"Allow: " + previewApi.headline(writePreview) + "?"' in fn
-    # The frame's payload never shadows the page-level `preview` controller
-    # the buttons decide through (review round 1, P2).
-    assert not re.search(r"\bvar preview\b", fn) and "preview.decideApproval(frame_.request_id" in fn
-    assert 'classPrefix: "ask-preview"' in fn
-    assert "brand: window.AGNES_BRAND_SHORT" in fn, "the companion reads the page's stamped brand"
-    # The companion's Markdown renderer is the AST-based one (no innerHTML).
-    assert "renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null" in fn
-    assert 'summary.textContent = "Technical details";' in fn
-    # One decision at a time here: no "Allow for session" on the companion.
-    assert "allow_session" not in fn
-    html = _read(ASK_HTML)
-    assert html.index("js/components/approval_preview.js") < html.index("static_url('js/artifact_ask.js')")
-    assert ".ask-preview-card {" in html and ".ask-card__details {" in html
-
-
 # ── the review page honours a link straight to one thread ───────────────────
 
 
@@ -494,9 +457,6 @@ def test_a_cut_title_or_quote_is_said_never_silent():
     assert 'el(doc, "p", prefix + "-truncated", d.fieldNotice)' in code
 
 
-# ── the companion's buttons reach the controller (node, stub DOM) ───────────
-
-
 _DOM_STUB = r"""
 function makeNode(tag) {
   return {
@@ -517,57 +477,6 @@ function buttons(node, out) {
   return out;
 }
 """
-
-
-def _companion_card_script(frame: dict) -> str:
-    js = _read(ASK_JS)
-    button_fn = js[js.index("  function button(label, cls, onClick)") : js.index("  function questionCard(frame_)")]
-    card_fn = js[js.index("  function approvalCard(frame_)") : js.index("  /* ---- open in full chat")]
-    return (
-        _DOM_STUB
-        + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
-        + "const decisions = [];\n"
-        # The page-level controller the callbacks must reach — the name the
-        # module scope binds it to in artifact_ask.js.
-        + "var preview = { decideApproval: function (id, d) { decisions.push([id, d]); } };\n"
-        + button_fn
-        + card_fn
-        + f"const card = approvalCard({json.dumps(frame)});\n"
-        + "const found = buttons(card);\n"
-        + "found.forEach(function (b) { b.click(); });\n"
-        + "process.stdout.write(JSON.stringify({labels: found.map(function (b) { return b.textContent; }), "
-        + "decisions: decisions, head: card.children[0].textContent}));\n"
-    )
-
-
-def test_companion_buttons_decide_on_an_artifact_preview_card():
-    frame = {
-        "request_id": "call-9",
-        "tool": "mcp__agnes__artifact_comment",
-        "command": '{"artifact_id": "a1"}',
-        "reason": "Nothing is posted until you allow it.",
-        "preview": {
-            "kind": "comment",
-            "tool": "artifact_comment",
-            "readable": True,
-            "artifact_title": "Infra cost review",
-            "artifact_url": "https://hub.example.com/p/S1",
-            "version": 1,
-            "body": "Hi",
-            "body_format": "markdown",
-        },
-    }
-    res = json.loads(_node(_companion_card_script(frame)))
-    assert res["head"] == "Allow: Post a comment?"
-    assert res["labels"] == ["Allow once", "Deny"]
-    assert res["decisions"] == [["call-9", "allow"], ["call-9", "deny"]]
-
-
-def test_companion_buttons_decide_on_a_plain_card():
-    frame = {"request_id": "call-3", "tool": "Bash", "command": "ls", "reason": "hook asked"}
-    res = json.loads(_node(_companion_card_script(frame)))
-    assert res["head"] == "Allow Bash?"
-    assert res["decisions"] == [["call-3", "allow"], ["call-3", "deny"]]
 
 
 # ── render(): executed under node with a DOM shim, hostile input ─────────────
@@ -634,9 +543,6 @@ def test_render_executes_with_hostile_input_and_only_text_nodes():
 
 
 def test_sentence_uses_the_instance_brand():
-    """White-labelled instances never introduce the agent as "Agnes": the
-    caller hands in the brand from its own seam (`_brandName()` in chat.js,
-    `window.AGNES_BRAND_SHORT` on the companion page)."""
     script = (
         f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
         "const p = {kind: 'comment', tool: 'artifact_comment', readable: false, version: 1};\n"
@@ -646,9 +552,7 @@ def test_sentence_uses_the_instance_brand():
     assert json.loads(_node(script)) == ["Zenith Analytics wants to ", "Agnes wants to ", "Agnes wants to "]
     src = _read(COMPONENT)
     assert "global.ArtifactApprovalPreview = api" in src and "AgnesApprovalPreview" not in src
-    assert "AgnesApprovalPreview" not in _read(CHAT_JS) and "AgnesApprovalPreview" not in _read(ASK_JS)
-    html = _read(ASK_HTML)
-    assert "window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};" in html
+    assert "AgnesApprovalPreview" not in _read(CHAT_JS)
 
 
 def test_pinned_head_and_markdown_source_are_said():
@@ -953,7 +857,6 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
         assert cls in res["classes"], cls
     for cls in ("-queries", "-query", "-query-name"):
         assert f".cloud-chat-approval-preview{cls}" in _read(CHAT_CSS), cls
-        assert f".ask-preview{cls}" in _read(ASK_HTML), cls
 
 
 # ── every argument is on the card (review round 4) ───────────────────────────
@@ -1054,7 +957,7 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert any(s.startswith("Also sets flag ") and ("val " + hostile) in s for s in res["strings"])
     assert ("Ignored: prefix " + hostile + " (no quote to anchor to).") in res["strings"]
     assert "cloud-chat-approval-preview-source" in res["classes"]
-    assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS) and ".ask-preview-source" in _read(ASK_HTML)
+    assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS)
 
 
 # ── a refused write is said; every cut field is said (review round 6) ────────
@@ -1151,7 +1054,7 @@ def test_render_puts_the_refusal_and_export_label_in_text_nodes():
     assert "Markdown export (same text as the page)" in res["strings"]
     assert ("This version will be refused: the note is longer than 500 characters " + hostile + ".") in res["strings"]
     assert "cloud-chat-approval-preview-refused" in res["classes"]
-    assert ".cloud-chat-approval-preview-refused" in _read(CHAT_CSS) and ".ask-preview-refused" in _read(ASK_HTML)
+    assert ".cloud-chat-approval-preview-refused" in _read(CHAT_CSS)
 
 
 # ── #3020 folded in: require_head and the carried-forward bundle ─────────────

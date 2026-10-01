@@ -24,6 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
+from app.api.admin_registry_models import RegistryListResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -31,6 +32,7 @@ from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
+from connectors.jira import config as jira_config
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -928,6 +930,16 @@ _SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
 #: never honored.
 _SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 
+_JIRA_SETTING_KEYS = frozenset(jira_config.SETTING_ENV_NAMES)
+_JIRA_SECRET_KEYS = frozenset(jira_config.SECRET_NAMES)
+_JIRA_VALUE_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
+    "domain": (
+        re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?$"),
+        "a bare host name such as your-org.atlassian.net",
+    ),
+    "cloud_id": (re.compile(r"^[A-Za-z0-9-]+$"), "a cloud id such as 1a2b3c4d-..."),
+}
+
 
 #: The only `artifacts` leaves this editor writes: the model the security check
 #: for per-reader live data uses. The rest of the section is startup-owned —
@@ -964,7 +976,7 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: `app/instance_config.py::artifact_chat_enabled()` — no restart needed.
 #: Not a `Switch` row: the `artifacts` section is locked, so its on/off knobs
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
-_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled"})
+_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -998,7 +1010,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1121,10 +1133,19 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled is.",
+                detail=(
+                    f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled and "
+                    "artifacts.chat.selection_images are."
+                ),
             )
         if "enabled" in chat and not isinstance(chat["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
+        if "selection_images" in chat:
+            limit = chat["selection_images"]
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3:
+                raise HTTPException(
+                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
+                )
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1340,6 +1361,53 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"scheduler runs on whole minutes, got {interval!r}"
             ),
         )
+
+
+def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("jira")
+    if not isinstance(patch, dict):
+        return
+    secrets = sorted(
+        k for k in patch if k in _JIRA_SECRET_KEYS and not (patch[k] is None or str(patch[k]).strip() == "")
+    )
+    if secrets:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"jira.{secrets[0]} is not stored in instance.yaml. Store it in the vault "
+                "(PUT /api/admin/jira-secrets/{name}, `agnes admin jira-secret set`)."
+            ),
+        )
+    unknown = sorted(k for k in patch if k not in _JIRA_SETTING_KEYS | _JIRA_SECRET_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown jira key(s): {', '.join(unknown)}. Editable: {', '.join(sorted(_JIRA_SETTING_KEYS))}",
+        )
+    for key in sorted(_JIRA_SETTING_KEYS & patch.keys()):
+        value = patch[key]
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"jira.{key} must be a string")
+        shape = _JIRA_VALUE_SHAPES.get(key)
+        if shape and value.strip() and not shape[0].match(value.strip()):
+            raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
+
+
+def _apply_jira_in_force(sections: dict[str, Any]) -> None:
+    jira = sections.get("jira")
+    if not isinstance(jira, dict):
+        return
+    for key in _JIRA_SETTING_KEYS:
+        if key in jira and not str(jira[key] or "").strip():
+            jira[key] = jira_config.setting(key)
+
+
+def _resolve_jira_defaults(fields: dict[str, Any]) -> None:
+    jira = fields["jira"]
+    for key in _JIRA_SETTING_KEYS:
+        jira[key]["default"] = jira_config.setting(key)
 
 
 def _resolve_support_defaults(fields: dict[str, Any]) -> None:
@@ -1917,6 +1985,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    "jira",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -1947,7 +2016,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
-        "Ask Agnes instance switch); the artifacts switch "
+        "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
+        "per selection); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -1970,6 +2040,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "include_identity"),
         ("usage_telemetry", "events"),
         ("chat", "enabled"),
+        ("chat", "selection_images"),
     ),
     "observability": (("otlp", "endpoint"),),
 }
@@ -2136,6 +2207,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
+    "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -2582,6 +2654,50 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "jira": {
+        "domain": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Atlassian site host, e.g. your-org.atlassian.net. The API token and the webhook "
+                "secret are vault secrets (`agnes admin jira-secret set`), never fields here. "
+                "Falls back to JIRA_DOMAIN while this is empty."
+            ),
+        },
+        "email": {
+            "kind": "string",
+            "default": "",
+            "hint": "Account the API token belongs to. Falls back to JIRA_EMAIL while this is empty.",
+        },
+        "cloud_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Only for a scoped API token: routes calls through the api.atlassian.com gateway. "
+                "Empty = the site domain, with the cloud id looked up when needed. Falls back to "
+                "JIRA_CLOUD_ID while this is empty."
+            ),
+        },
+        "refresh_fields": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Custom fields refreshed onto tickets: comma-separated field_id or field_id:column, "
+                "e.g. customfield_10328:first_response. Discover ids with "
+                "`python -m connectors.jira.scripts.verify_sla_access --list-fields`. Falls back to "
+                "JIRA_REFRESH_FIELDS while this is empty."
+            ),
+        },
+        "org_detail_fields": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "JSM organization details copied onto the organizations table: comma-separated "
+                "detail_key or detail_key:column. Falls back to JIRA_ORG_DETAIL_FIELDS while this "
+                "is empty."
+            ),
+        },
+    },
     "observability": {
         "otlp": {
             "kind": "object",
@@ -2757,6 +2873,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Off by default. Turning this on lets Editors enable the chat per "
                         "artifact; with it off every per-artifact chat setting is refused. "
                         "Read per call, so a save applies immediately."
+                    ),
+                },
+                "selection_images": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "How many canvas chart pictures one Region selection may send with the "
+                        "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
+                        "the limit are left out and the selection says so. Read per call, so a "
+                        "save applies immediately."
                     ),
                 },
             },
@@ -5206,6 +5332,7 @@ def _known_fields_resolved() -> dict:
 
     fields["instance"]["nav_style"]["default"] = get_nav_style()
     _resolve_support_defaults(fields)
+    _resolve_jira_defaults(fields)
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
@@ -5445,6 +5572,7 @@ async def get_server_config(
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
     _apply_support_env_overrides(sections)
+    _apply_jira_in_force(sections)
     log_safe(
         user_id=user.get("id"),
         action="server_config.read",
@@ -5706,6 +5834,7 @@ async def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_jira_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
@@ -7590,7 +7719,7 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
 _registry_read_lock = threading.Lock()
 
 
-@router.get("/registry")
+@router.get("/registry", response_model=RegistryListResponse, response_model_exclude_unset=True)
 def list_registry(
     request: Request,
     user: dict = Depends(require_admin),
@@ -13853,7 +13982,7 @@ def run_jira_sla_poll(
     Cadence: every 45 min by default (SCHEDULER_JIRA_SLA_POLL_INTERVAL) —
     long enough that a serial pass over every open ticket finishes before
     the next one is due; see the DEFAULTS comment in services/scheduler.
-    Skipped gracefully when JIRA_SLA_* env vars aren't set.
+    Skipped gracefully when Jira is not configured.
     """
     from connectors.jira.scripts.poll_sla import run as _run_poll_sla
 
@@ -13862,7 +13991,6 @@ def run_jira_sla_poll(
     try:
         stats = _run_poll_sla(dry_run=False)
     except ValueError as e:
-        # Raised by load_config() when JIRA_SLA_* env vars are missing.
         # Scheduler-driven endpoints prefer a 200 skip over a 500 — the
         # operator sees the no-op in audit_log without alert noise.
         audit_repo().log(
@@ -14092,6 +14220,60 @@ async def admin_list_store_submissions(
             raise HTTPException(status_code=400, detail="invalid_sort_key")
         raise
     return {"items": items, "total": total, "limit": limit, "skip": skip}
+
+
+class ModerationVerificationRequestItem(BaseModel):
+    """One store entity whose author requested an organization verification
+    review — the ``/admin/store`` moderation hub's "Verification requests"
+    row. ``title`` falls back to ``name`` in the caller the same way the
+    Jinja twin's ``e.title or e.name`` does."""
+
+    id: str
+    type: str
+    name: str
+    title: str | None = None
+    owner_username: str | None = None
+    created_at: datetime | None = None
+
+
+class ModerationVerificationRequestsResponse(BaseModel):
+    enabled: bool
+    items: list[ModerationVerificationRequestItem]
+    total: int
+    limit: int
+
+
+@router.get("/store/verification-requests", response_model=ModerationVerificationRequestsResponse)
+async def admin_list_verification_requests(
+    limit: int = 200,
+    user: dict = Depends(require_admin),
+):
+    """Store entities with ``verification_state='requested'`` — the
+    moderation hub's admin queue, no visibility filter so a pending/hidden
+    entity still surfaces. ``GET /api/store/entities``'s own ``verification``
+    facet only distinguishes ``verified``/``unverified`` (the union of
+    ``none``/``requested``/``changes_requested``) for the public browse
+    grid, so it cannot select ``requested`` alone; this is the read model
+    ``/admin/store`` needs that no existing endpoint gives.
+
+    ``enabled=false`` (``store.verification_enabled`` off) returns an empty
+    queue rather than 404/501 — verification is a data-shape switch, not a
+    backend requirement.
+    """
+    from app.instance_config import get_store_verification_enabled
+
+    enabled = get_store_verification_enabled()
+    limit = max(1, min(int(limit), 500))
+    if not enabled:
+        return ModerationVerificationRequestsResponse(enabled=False, items=[], total=0, limit=limit)
+
+    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit)
+    return ModerationVerificationRequestsResponse(
+        enabled=True,
+        items=[ModerationVerificationRequestItem(**e) for e in items],
+        total=total,
+        limit=limit,
+    )
 
 
 @router.get("/store/submissions/{submission_id}")

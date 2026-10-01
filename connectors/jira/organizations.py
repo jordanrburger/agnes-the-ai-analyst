@@ -475,12 +475,6 @@ def main() -> None:
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
 
-    # Load the .env the way every other Jira CLI in this connector does. Loading it is
-    # not enough on its own: `_JiraConfig` snapshots os.environ in its class body, which
-    # ran when this module imported `connectors.jira.service` at the top of the file —
-    # long before main(). `load_dotenv()` only writes into os.environ, so without the
-    # reload below the service still holds empty credentials and the documented manual
-    # run exits 0 reporting "Jira is not configured" (Devin Review on #1274).
     from connectors.jira.scripts.backfill_sla import load_config
 
     try:

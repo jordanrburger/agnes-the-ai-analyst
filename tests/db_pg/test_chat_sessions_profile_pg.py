@@ -329,19 +329,16 @@ def test_every_other_session_carries_no_binding(repo):
     assert repo.get_session(_builder(repo).id).profile_context is None
 
 
-def test_a_companion_session_is_hidden_from_the_rail_by_its_own_predicate(repo):
-    """A companion conversation belongs to the artifact page, not the ``/chat``
-    rail — hidden by a predicate of its own, independent of
-    ``RESUMABLE_PROFILES`` membership (which it is deliberately not in)."""
+def test_a_legacy_companion_session_is_listed_in_the_rail(repo):
     from app.chat.profiles import RESUMABLE_PROFILES
 
     assert COMPANION not in RESUMABLE_PROFILES
     plain = _plain(repo, user="reader@x")
-    _companion(repo)
+    companion = _companion(repo)
 
-    listed = [s.id for s in repo.list_sessions("reader@x")]
+    listed = {s.id for s in repo.list_sessions("reader@x")}
 
-    assert listed == [plain.id]
+    assert listed == {plain.id, companion.id}
 
 
 def test_the_cross_gateway_enumerator_still_counts_a_companion(repo):
