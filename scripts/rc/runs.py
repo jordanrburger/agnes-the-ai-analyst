@@ -153,8 +153,12 @@ def load_chain(path: Path) -> Chain:
     return chain
 
 
+def needs_jobs(run: dict[str, Any], step: Step) -> bool:
+    return run.get("status") == "completed" and (step.job is not None or run.get("conclusion") == "success")
+
+
 def did_work(run: dict[str, Any], jobs: Sequence[dict[str, Any]], step: Step, gate_jobs: Sequence[str]) -> bool:
-    if run.get("status") != "completed" or run.get("conclusion") != "success":
+    if not needs_jobs(run, step):
         return False
     if step.job is not None:
         return any(job.get("name") == step.job and job.get("conclusion") == "success" for job in jobs)
@@ -221,8 +225,8 @@ class GitHub:
         return self._pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
 
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
-        data = self.get(f"/repos/{repo}/actions/artifacts", {"name": name, "per_page": PER_PAGE})
-        live = [artifact for artifact in data.get("artifacts") or [] if not artifact.get("expired")]
+        artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
+        live = [artifact for artifact in artifacts if not artifact.get("expired")]
         live.sort(key=lambda artifact: str(artifact.get("created_at") or ""), reverse=True)
         return live[0] if live else None
 
@@ -245,7 +249,7 @@ def night_runs(
         if step.event is not None and run.get("event") != step.event:
             continue
         worked = False
-        if run.get("status") == "completed" and run.get("conclusion") == "success":
+        if needs_jobs(run, step):
             worked = did_work(run, github.run_jobs(repo, int(run["id"])), step, gate_jobs)
         runs.append(
             RunInfo(

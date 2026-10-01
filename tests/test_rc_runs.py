@@ -109,6 +109,16 @@ def test_did_work_needs_a_successful_run():
     assert runs.did_work({"status": "in_progress", "conclusion": None}, [], STEP, ["Clock gate"]) is False
 
 
+def test_a_named_job_counts_even_when_another_job_failed_the_run():
+    failed = {"status": "completed", "conclusion": "failure"}
+    jobs = [{"name": "Run tests/remote", "conclusion": "failure"}, {"name": JOB_STEP.job, "conclusion": "success"}]
+    assert runs.did_work(failed, jobs, JOB_STEP, ["Clock gate"]) is True
+    jobs[1]["conclusion"] = "failure"
+    assert runs.did_work(failed, jobs, JOB_STEP, ["Clock gate"]) is False
+    running = {"status": "in_progress", "conclusion": None}
+    assert runs.did_work(running, [{"name": JOB_STEP.job, "conclusion": "success"}], JOB_STEP, []) is False
+
+
 def test_did_work_ignores_a_run_that_only_passed_its_gate():
     jobs = [{"name": "Clock gate", "conclusion": "success"}, {"name": "Cut", "conclusion": "skipped"}]
     assert runs.did_work(DONE, jobs, STEP, ["Clock gate"]) is False
@@ -163,6 +173,7 @@ def test_night_runs_keeps_tonight_only_and_reads_jobs_of_successful_runs():
             ]
         },
         {
+            4: [{"name": JOB_STEP.job, "conclusion": "failure"}],
             2: [{"name": "Clock gate", "conclusion": "success"}, {"name": JOB_STEP.job, "conclusion": "success"}],
             3: [{"name": "Clock gate", "conclusion": "success"}, {"name": JOB_STEP.job, "conclusion": "skipped"}],
         },
@@ -174,6 +185,28 @@ def test_night_runs_keeps_tonight_only_and_reads_jobs_of_successful_runs():
     assert [info.worked for info in found] == [False, False, True]
     assert github.since == [datetime(2026, 10, 1, 19, 0, tzinfo=UTC)]
     assert runs.newest_worked(found).id == 2
+
+
+def test_night_runs_reads_the_jobs_of_a_failed_run_when_the_step_names_a_job():
+    step = runs.Step(id="rc-nightly", repo="agnes", workflow="rc-nightly.yml", job="Semaphore")
+    github = FakeGitHub(
+        {"rc-nightly.yml": [_run(9, "2026-10-01T23:30:00Z", conclusion="failure")]},
+        {
+            9: [
+                {"name": "Run tests/remote on rc-qa", "conclusion": "failure"},
+                {"name": "Semaphore", "conclusion": "success"},
+            ]
+        },
+    )
+    found = runs.night_runs(
+        github, repo="o/r", step=step, gate_jobs=[], night=date(2026, 10, 2), tz=PRAGUE, offset_hours=3
+    )
+    assert [(info.id, info.conclusion, info.worked) for info in found] == [(9, "failure", True)]
+    without_job = runs.Step(id="rc-cut", repo="fleet", workflow="rc-nightly.yml")
+    found = runs.night_runs(
+        github, repo="o/r", step=without_job, gate_jobs=[], night=date(2026, 10, 2), tz=PRAGUE, offset_hours=3
+    )
+    assert [info.worked for info in found] == [False]
 
 
 def test_night_runs_filters_by_event():
@@ -252,6 +285,26 @@ def test_latest_artifact_skips_expired_ones():
         "https://api.github.com", "t", 1, lambda request, timeout_s: FakeResponse(json.dumps(payload).encode())
     )
     assert github.latest_artifact("o/r", "rc-last-green")["id"] == 3
+
+
+def test_latest_artifact_reads_every_page():
+    def artifact(n, *, expired):
+        return {"id": n, "expired": expired, "created_at": f"2026-07-{1 + n % 28:02d}T03:00:00Z"}
+
+    pages = {
+        "1": {"artifacts": [artifact(n, expired=True) for n in range(100)]},
+        "2": {"artifacts": [{"id": 500, "expired": False, "created_at": "2026-06-30T03:00:00Z"}]},
+    }
+    seen = []
+
+    def opener(request, timeout_s):
+        query = parse_qs(urlsplit(request.full_url).query)
+        seen.append((query["name"], query["page"]))
+        return FakeResponse(json.dumps(pages[query["page"][0]]).encode())
+
+    github = runs.GitHub("https://api.github.com", "t", 1, opener)
+    assert github.latest_artifact("o/r", "rc-last-green")["id"] == 500
+    assert seen == [(["rc-last-green"], ["1"]), (["rc-last-green"], ["2"])]
 
 
 def test_cli_find_writes_the_newest_worked_run(tmp_path, monkeypatch):
