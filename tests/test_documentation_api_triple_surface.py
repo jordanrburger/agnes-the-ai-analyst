@@ -1953,6 +1953,15 @@ _EXEMPT: dict[str, str] = {
         "review queue's multi-select and adds no capability an analyst or "
         "agent would invoke directly."
     ),
+    "/api/memory/overview": (
+        "composite read behind the /corporate-memory SPA page (issue #3132): "
+        "the same Browse/Yours domain lists and admin pending-review count "
+        "the Jinja page already computes with no CLI/MCP surface, reshaped "
+        "as JSON for one page's own fetch. No scriptable analyst task beyond "
+        "what the grandfathered GET /api/stack and GET /api/stack/browse "
+        "already offer; mirrors the exempt GET /api/memory/domains/{slug} "
+        "and GET /api/data-packages/{slug} drill-downs it sits beside."
+    ),
     "/api/studio/suggestions": _AUTHORING_SUGGESTIONS_REASON,
     "/api/studio/suggestions/mine": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions": _AUTHORING_SUGGESTIONS_REASON,

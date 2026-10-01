@@ -19464,6 +19464,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Overview
+         * @description Browse/Yours memory-domain overview behind the `/corporate-memory`
+         *     SPA page (issue #3132): the same domain lists and admin pending-review
+         *     count the Jinja page computes, as JSON.
+         *
+         *     Scoped per caller by `StackResolver` (group grants only, admin
+         *     god-mode inside it) — the only gate is authentication, same as
+         *     `GET /api/stack`.
+         */
+        get: operations["memory_overview_api_memory_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/stats": {
         parameters: {
             query?: never;
@@ -31113,6 +31139,13 @@ export interface components {
              */
             revoke_grants: boolean;
         };
+        /** DismissResponse */
+        DismissResponse: {
+            /** Dismissed */
+            dismissed: boolean;
+            /** Id */
+            id: string;
+        };
         /** DisplayNameRequest */
         DisplayNameRequest: {
             /**
@@ -33309,6 +33342,168 @@ export interface components {
         MemoryActionRequest: {
             /** Action */
             action: string;
+        };
+        /** MemoryDomainDetailResponse */
+        MemoryDomainDetailResponse: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** In Stack Is Local */
+            in_stack_is_local: boolean;
+            /** Items */
+            items: components["schemas"]["MemoryDomainItemSummary"][];
+            /** Name */
+            name?: string | null;
+            /** Required Count */
+            required_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+            /** Slug */
+            slug: string;
+        };
+        /** MemoryDomainItemSummary */
+        MemoryDomainItemSummary: {
+            /** Category */
+            category?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Content */
+            content?: string | null;
+            /**
+             * Contributors
+             * @default []
+             */
+            contributors: components["schemas"]["MemoryItemContributor"][];
+            /**
+             * Dismissed By Me
+             * @default false
+             */
+            dismissed_by_me: boolean;
+            /**
+             * Downvotes
+             * @default 0
+             */
+            downvotes: number;
+            /**
+             * Follow Ups
+             * @default []
+             */
+            follow_ups: components["schemas"]["MemoryItemFollowUp"][];
+            /** Id */
+            id: string;
+            /** Is Required */
+            is_required: boolean;
+            /** Source Type */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /**
+             * Tags
+             * @default []
+             */
+            tags: string[];
+            /** Title */
+            title?: string | null;
+            /**
+             * Upvotes
+             * @default 0
+             */
+            upvotes: number;
+        };
+        /** MemoryItemContributor */
+        MemoryItemContributor: {
+            /** Initials */
+            initials: string;
+            /** Name */
+            name: string;
+        };
+        /** MemoryItemFollowUp */
+        MemoryItemFollowUp: {
+            /**
+             * Applies To
+             * @default []
+             */
+            applies_to: string[];
+            /** Source */
+            source?: string | null;
+            /** Text */
+            text: string;
+        };
+        /** MemoryOverviewEntry */
+        MemoryOverviewEntry: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** In Stack Is Local */
+            in_stack_is_local: boolean;
+            /** Items Count */
+            items_count: number;
+            /** Name */
+            name?: string | null;
+            /** Required Count */
+            required_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+            /** Slug */
+            slug: string;
+            /** Status */
+            status?: string | null;
+        };
+        /** MemoryOverviewResponse */
+        MemoryOverviewResponse: {
+            /** Entries */
+            entries: components["schemas"]["MemoryOverviewEntry"][];
+            /** Pending Review Count */
+            pending_review_count: number;
+            /** Stack Entries */
+            stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryStatsResponse */
+        MemoryStatsResponse: {
+            /** By Audience */
+            by_audience: {
+                [key: string]: number;
+            };
+            /** By Domain */
+            by_domain: {
+                [key: string]: number;
+            };
+            /** By Source Type */
+            by_source_type: {
+                [key: string]: number;
+            };
+            /** By Status */
+            by_status: {
+                [key: string]: number;
+            };
+            /** By Tag */
+            by_tag: {
+                [key: string]: number;
+            };
+            /** Categories */
+            categories: string[];
+            /** Total */
+            total: number;
         };
         /** MetricCreate */
         MetricCreate: {
@@ -36110,6 +36305,33 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** StackItem */
+        StackItem: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** In Stack */
+            in_stack: boolean;
+            /** Materialized */
+            materialized: boolean;
+            /** Name */
+            name?: string | null;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+        };
+        /** StackItemsResponse */
+        StackItemsResponse: {
+            /** Items */
+            items: components["schemas"]["StackItem"][];
+        };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
             /** Corpus Ids */
@@ -36338,6 +36560,11 @@ export interface components {
             /** Resource Type */
             resource_type: string;
         };
+        /** SubscribeResponse */
+        SubscribeResponse: {
+            /** Subscribed */
+            subscribed: boolean;
+        };
         /**
          * SubscriptionTeardownResult
          * @description Why this DELETE answers ``200`` with a body rather than the house
@@ -36384,6 +36611,11 @@ export interface components {
             name: string;
             /** Rationale */
             rationale?: string | null;
+        };
+        /** SuggestionCreatedResponse */
+        SuggestionCreatedResponse: {
+            /** Id */
+            id: string;
         };
         /** SummariesModelInfo */
         SummariesModelInfo: {
@@ -37569,6 +37801,13 @@ export interface components {
              * @enum {string}
              */
             visibility: "instance" | "public";
+        };
+        /** VoteCountsResponse */
+        VoteCountsResponse: {
+            /** Downvotes */
+            downvotes: number;
+            /** Upvotes */
+            upvotes: number;
         };
         /** VoteRequest */
         VoteRequest: {
@@ -72469,7 +72708,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SuggestionCreatedResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -73597,7 +73836,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryDomainDetailResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -73809,6 +74048,51 @@ export interface operations {
             };
         };
     };
+    memory_overview_api_memory_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_stats_api_memory_stats_get: {
         parameters: {
             query?: never;
@@ -73826,7 +74110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryStatsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -73929,7 +74213,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DismissResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -74123,7 +74407,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["VoteCountsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75708,7 +75992,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StackItemsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75892,7 +76176,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StackItemsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -75941,7 +76225,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SubscribeResponse"];
                 };
             };
             /** @description Not authenticated */

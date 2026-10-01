@@ -190,10 +190,8 @@ GET /api/memory/admin/pending
 GET /api/memory/admin/{item_id}
 GET /api/memory/bundle
 GET /api/memory/domains
-GET /api/memory/domains/{slug}
 GET /api/memory/my-contributions
 GET /api/memory/my-votes
-GET /api/memory/stats
 GET /api/memory/tree
 GET /api/memory/{item_id}/provenance
 GET /api/metrics
@@ -207,9 +205,7 @@ GET /api/semantic-models/schema
 GET /api/semantic-models/search
 GET /api/semantic-models/{slug}.yaml
 GET /api/settings
-GET /api/stack
 GET /api/stack/artefacts/candidates
-GET /api/stack/browse
 GET /api/store/bundle.zip
 GET /api/store/entities/{entity_id}/docs/{filename}
 GET /api/store/entities/{entity_id}/files
@@ -414,7 +410,6 @@ POST /api/marketplaces/sync-all
 POST /api/me/elevation
 POST /api/me/onboarded
 POST /api/memory
-POST /api/memory-domain-suggestions
 POST /api/memory/admin/approve
 POST /api/memory/admin/batch
 POST /api/memory/admin/bulk-reject
@@ -429,9 +424,7 @@ POST /api/memory/admin/reject
 POST /api/memory/admin/revoke
 POST /api/memory/items/{item_id}/mark-mandatory
 POST /api/memory/items/{item_id}/mark-unmandatory
-POST /api/memory/{item_id}/dismiss
 POST /api/memory/{item_id}/personal
-POST /api/memory/{item_id}/vote
 POST /api/query/hybrid
 POST /api/scripts/deploy
 POST /api/scripts/run
@@ -446,7 +439,6 @@ POST /api/slack/commands
 POST /api/slack/events
 POST /api/slack/interactivity
 POST /api/stack/artefacts/{corpus_id}
-POST /api/stack/subscribe
 POST /api/store/entities/builder/preview-agent
 POST /api/store/entities/builder/turn
 POST /api/store/entities/from-components

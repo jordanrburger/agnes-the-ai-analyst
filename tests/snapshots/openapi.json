@@ -14803,6 +14803,24 @@
         "title": "DisablePluginRequest",
         "type": "object"
       },
+      "DismissResponse": {
+        "properties": {
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "dismissed"
+        ],
+        "title": "DismissResponse",
+        "type": "object"
+      },
       "DisplayNameRequest": {
         "properties": {
           "name": {
@@ -20232,6 +20250,465 @@
           "action"
         ],
         "title": "MemoryActionRequest",
+        "type": "object"
+      },
+      "MemoryDomainDetailResponse": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "in_stack_is_local": {
+            "title": "In Stack Is Local",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryDomainItemSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "requirement",
+          "in_stack",
+          "in_stack_is_local",
+          "required_count",
+          "items"
+        ],
+        "title": "MemoryDomainDetailResponse",
+        "type": "object"
+      },
+      "MemoryDomainItemSummary": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "contributors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemContributor"
+            },
+            "title": "Contributors",
+            "type": "array"
+          },
+          "dismissed_by_me": {
+            "default": false,
+            "title": "Dismissed By Me",
+            "type": "boolean"
+          },
+          "downvotes": {
+            "default": 0,
+            "title": "Downvotes",
+            "type": "integer"
+          },
+          "follow_ups": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemFollowUp"
+            },
+            "title": "Follow Ups",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_required": {
+            "title": "Is Required",
+            "type": "boolean"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "upvotes": {
+            "default": 0,
+            "title": "Upvotes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "is_required"
+        ],
+        "title": "MemoryDomainItemSummary",
+        "type": "object"
+      },
+      "MemoryItemContributor": {
+        "properties": {
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "initials"
+        ],
+        "title": "MemoryItemContributor",
+        "type": "object"
+      },
+      "MemoryItemFollowUp": {
+        "properties": {
+          "applies_to": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MemoryItemFollowUp",
+        "type": "object"
+      },
+      "MemoryOverviewEntry": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "in_stack_is_local": {
+            "title": "In Stack Is Local",
+            "type": "boolean"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "requirement",
+          "in_stack",
+          "in_stack_is_local",
+          "items_count",
+          "required_count"
+        ],
+        "title": "MemoryOverviewEntry",
+        "type": "object"
+      },
+      "MemoryOverviewResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOverviewEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "pending_review_count": {
+            "title": "Pending Review Count",
+            "type": "integer"
+          },
+          "stack_entries": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOverviewEntry"
+            },
+            "title": "Stack Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries",
+          "stack_entries",
+          "pending_review_count"
+        ],
+        "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemoryStatsResponse": {
+        "properties": {
+          "by_audience": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Audience",
+            "type": "object"
+          },
+          "by_domain": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Domain",
+            "type": "object"
+          },
+          "by_source_type": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Source Type",
+            "type": "object"
+          },
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "by_tag": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Tag",
+            "type": "object"
+          },
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_status",
+          "categories",
+          "by_domain",
+          "by_source_type",
+          "by_tag",
+          "by_audience"
+        ],
+        "title": "MemoryStatsResponse",
         "type": "object"
       },
       "MetricCreate": {
@@ -27611,6 +28088,98 @@
         "title": "SsoSecretBody",
         "type": "object"
       },
+      "StackItem": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "materialized": {
+            "title": "Materialized",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "requirement",
+          "in_stack",
+          "materialized"
+        ],
+        "title": "StackItem",
+        "type": "object"
+      },
+      "StackItemsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StackItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "StackItemsResponse",
+        "type": "object"
+      },
       "StatsRebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -28365,6 +28934,19 @@
         "title": "SubscribeRequest",
         "type": "object"
       },
+      "SubscribeResponse": {
+        "properties": {
+          "subscribed": {
+            "title": "Subscribed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "subscribed"
+        ],
+        "title": "SubscribeResponse",
+        "type": "object"
+      },
       "SubscriptionTeardownResult": {
         "description": "Why this DELETE answers ``200`` with a body rather than the house\n``204``: teardown is PARTIAL by nature. One subscription's delete can\nfail (Graph 5xx, a revoked permission) while the rest succeed, and its\nrecord is deliberately KEPT so a later call retries \u2014 an admin has to be\nable to see which one, and a bodyless 204 cannot say. Declared as a\nresponse model and allowlisted in\n``tests/test_api_design_rules.py::_DELETE_200_WITH_BODY_ALLOWLIST``,\nwhich is exactly the escape hatch that rule documents.",
         "properties": {
@@ -28469,6 +29051,19 @@
           "name"
         ],
         "title": "SuggestRequest",
+        "type": "object"
+      },
+      "SuggestionCreatedResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SuggestionCreatedResponse",
         "type": "object"
       },
       "SummariesModelInfo": {
@@ -32475,6 +33070,24 @@
           "visibility"
         ],
         "title": "VisibilityUpdate",
+        "type": "object"
+      },
+      "VoteCountsResponse": {
+        "properties": {
+          "downvotes": {
+            "title": "Downvotes",
+            "type": "integer"
+          },
+          "upvotes": {
+            "title": "Upvotes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "upvotes",
+          "downvotes"
+        ],
+        "title": "VoteCountsResponse",
         "type": "object"
       },
       "VoteRequest": {
@@ -84776,7 +85389,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionCreatedResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -86441,7 +87056,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDomainDetailResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -86703,6 +87320,62 @@
         ]
       }
     },
+    "/api/memory/overview": {
+      "get": {
+        "description": "Browse/Yours memory-domain overview behind the `/corporate-memory`\nSPA page (issue #3132): the same domain lists and admin pending-review\ncount the Jinja page computes, as JSON.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
+        "operationId": "memory_overview_api_memory_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Overview",
+        "tags": [
+          "stack-views"
+        ]
+      }
+    },
     "/api/memory/stats": {
       "get": {
         "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
@@ -86729,7 +87402,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -87032,7 +87707,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DismissResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -87240,7 +87917,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/VoteCountsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89354,7 +90033,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StackItemsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89590,7 +90271,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StackItemsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -89654,7 +90337,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SubscribeResponse"
+                }
               }
             },
             "description": "Successful Response"

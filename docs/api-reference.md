@@ -5690,6 +5690,7 @@ which instance it is talking to.
 - /api/memory/items/{item_id}/mark-unmandatory
 - /api/memory/my-contributions
 - /api/memory/my-votes
+- /api/memory/overview
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss

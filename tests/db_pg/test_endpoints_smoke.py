@@ -4544,6 +4544,7 @@ KNOWN_UNTESTED = {
     "GET /api/memory/domains/{slug}",
     "GET /api/memory/my-contributions",
     "GET /api/memory/my-votes",
+    "GET /api/memory/overview",
     "GET /api/memory/tree",
     "PATCH /api/memory/admin/{item_id}",
     "POST /api/memory-domain-suggestions",
