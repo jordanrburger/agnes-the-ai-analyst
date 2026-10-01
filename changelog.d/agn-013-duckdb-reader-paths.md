@@ -6,3 +6,6 @@
   is opened. Jira views now quote their parquet path through the shared
   `quote_literal` helper, so a data directory whose path contains an
   apostrophe no longer breaks the view.
+- **Re-uploading a file as a table under a name that already exists replaces
+  the table.** It used to fail, because DuckDB refuses `DROP VIEW` on a
+  table.

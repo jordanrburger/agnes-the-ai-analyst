@@ -1094,3 +1094,40 @@ def test_register_refuses_anything_but_a_local_file_inside_the_uploads_dir(
         mod._register_workspace_table(uploads, path, "t")
     assert exc.value.status_code == 400
     assert opened == []
+
+
+def test_registering_the_same_table_name_again_replaces_the_table(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    f = uploads / "cities.csv"
+    f.write_text("city\nPrague\nBrno\n")
+    _register_workspace_table(uploads, f, "cities")
+    f.write_text("city\nPrague\nBrno\nOstrava\n")
+    _register_workspace_table(uploads, f, "cities")
+    assert _registered_rows(uploads, "cities") == 3
+
+
+def test_a_refused_registration_keeps_the_upload_and_reports_the_error(
+    client: TestClient, data_dir: Path, monkeypatch
+) -> None:
+    from fastapi import HTTPException
+
+    import app.api.chat_uploads as mod
+
+    def _refuse(uploads_dir, file_path):
+        raise HTTPException(status_code=400, detail="The uploaded file is not in this workspace's uploads folder.")
+
+    monkeypatch.setattr(mod, "_contained_upload_file", _refuse)
+    resp = client.post(
+        "/api/chat/uploads",
+        files={"file": ("cities.csv", io.BytesIO(b"city\nPrague\n"), "text/csv")},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert "The uploaded file is not in this workspace's uploads folder." in body["hint"]
+    assert str(data_dir) not in body["hint"]
+    assert any(data_dir.rglob("cities.csv"))

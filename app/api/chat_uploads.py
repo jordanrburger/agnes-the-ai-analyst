@@ -384,7 +384,11 @@ def _register_workspace_table(
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
         # extract.duckdb where this name was a VIEW — so clear both types.
-        conn.execute(f"DROP VIEW IF EXISTS {quote_ident(table_name)}")
+        if conn.execute(
+            "SELECT COUNT(*) FROM duckdb_views() WHERE database_name = current_database() AND view_name = ?",
+            [table_name],
+        ).fetchone()[0]:
+            conn.execute(f"DROP VIEW {quote_ident(table_name)}")
         conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
         conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)])
 
