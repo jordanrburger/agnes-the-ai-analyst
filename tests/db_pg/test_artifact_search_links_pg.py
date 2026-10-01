@@ -248,7 +248,11 @@ def test_sweep_drains_more_stale_artifacts_than_one_batch(state_backend, seeded_
 def test_snippet_is_null_when_only_the_summary_matches(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    r = c.post("/api/artifacts", json={"markdown": "# Heading\n\nShort page.", "title": "Overview", "summary": "Narwhal sightings"}, headers=me)
+    r = c.post(
+        "/api/artifacts",
+        json={"markdown": "# Heading\n\nShort page.", "title": "Overview", "summary": "Narwhal sightings"},
+        headers=me,
+    )
     assert r.status_code == 201, r.text
     _index()
     rows = _search(c, me, "narwhal")
@@ -385,3 +389,19 @@ def test_a_decision_edit_during_indexing_is_not_lost(state_backend, seeded_app_b
     run_index_job({"artifact_id": pub["id"]})
     assert calls["n"] >= 2
     assert [r["id"] for r in _search(c, me, "okapi")] == [pub["id"]]
+
+
+def test_a_row_marked_for_rebuild_is_still_searchable_until_the_sweep(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Quarterly notes", "The narwhal migration plan.")
+    _index()
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_search_index SET indexed_at = 'epoch'::timestamptz"))
+    assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]
+    _index()
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT indexed_at > 'epoch'::timestamptz FROM artifact_search_index")).scalar_one()
+    assert [r["id"] for r in _search(c, me, "narwhal")] == [pub["id"]]

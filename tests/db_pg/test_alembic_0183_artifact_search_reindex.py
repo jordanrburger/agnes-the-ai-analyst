@@ -33,4 +33,4 @@ def test_existing_search_rows_become_stale(pg_engine):
         )
     command.upgrade(cfg, _THIS)
     with pg_engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT version_number FROM artifact_search_index")).scalar_one() == 0
+        assert conn.execute(sa.text("SELECT indexed_at = 'epoch'::timestamptz FROM artifact_search_index")).scalar_one()
