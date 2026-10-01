@@ -47,6 +47,7 @@ from app.instance_config import (
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_store_moderation_enabled,
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
@@ -82,6 +83,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "store_moderation": get_store_moderation_enabled,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -167,11 +169,18 @@ def _data_package_slug_exists(slug: str) -> bool:
     return data_packages_repo().get_by_slug(slug) is not None
 
 
+def _store_submission_exists(submission_id: str) -> bool:
+    from src.repositories import store_submissions_repo
+
+    return store_submissions_repo().get(submission_id) is not None
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
+    "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
 }
 
 

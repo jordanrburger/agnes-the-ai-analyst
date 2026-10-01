@@ -378,6 +378,12 @@
     show($("rv-closed"), !canComment);
   }
 
+  function selectionWithin(node) {
+    var selection = window.getSelection ? window.getSelection() : null;
+    if (!node || !selection || selection.isCollapsed || !selection.rangeCount || !String(selection)) { return false; }
+    return selection.getRangeAt(0).intersectsNode(node);
+  }
+
   function threadCard(thread) {
     var item = el("li", "rv-thread");
     item.id = "rv-thread-" + thread.id;
@@ -432,6 +438,7 @@
        the error line; these buttons only follow what it told us. */
     item.appendChild(threadActions(thread));
     item.addEventListener("click", function (event) {
+      if (selectionWithin(item)) { return; }
       var control = event.target && event.target.closest && event.target.closest("textarea, input, button, a");
       activeId = thread.id;
       renderThreads();
@@ -757,6 +764,7 @@
       var next = data ? String(data.head_version) + "/" + String(data.comment_threads) : "";
       if (liveSnapshot === null) { liveSnapshot = next; return; }
       if (next === liveSnapshot) { return; }
+      if (selectionWithin($("rv-threads"))) { return; }
       var headMoved = !data || String(data.head_version) !== String(headVersion);
       liveSnapshot = next;
       loadThreads();
