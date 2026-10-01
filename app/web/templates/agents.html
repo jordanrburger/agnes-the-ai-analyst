@@ -3954,11 +3954,14 @@
   }
 
   var CREATE_PENDING_KEY = 'agnes.agents.pendingCreate';
-  var CREATE_ORPHAN_WINDOW_MS = 5000;
-  var CLOCK_TOLERANCE_MS = 2000;
 
-  function markCreatePending() {
-    try { sessionStorage.setItem(CREATE_PENDING_KEY, JSON.stringify({ startedAt: Date.now() })); } catch (_) {}
+  function draftSlug() {
+    var words = new Uint32Array(2);
+    window.crypto.getRandomValues(words);
+    return 'untitled-' + words[0] + words[1];
+  }
+  function markCreatePending(slug) {
+    try { sessionStorage.setItem(CREATE_PENDING_KEY, JSON.stringify({ slug: slug })); } catch (_) {}
   }
   function clearCreatePending() {
     try { sessionStorage.removeItem(CREATE_PENDING_KEY); } catch (_) {}
@@ -3966,28 +3969,20 @@
   function readCreatePending() {
     try {
       var pending = JSON.parse(sessionStorage.getItem(CREATE_PENDING_KEY) || 'null');
-      return pending && isFinite(pending.startedAt) ? pending : null;
+      if (pending && typeof pending.slug === 'string' && pending.slug) return pending;
+      clearCreatePending();
+      return null;
     } catch (_) { return null; }
   }
-  function parseServerTime(value) {
-    var iso = String(value).replace(' ', 'T');
-    if (!/(Z|[+-]\d\d:?\d\d)$/.test(iso)) iso += 'Z';
-    return Date.parse(iso);
-  }
-  function orphanedDrafts(rows, pending, serverNow, clientNow) {
-    var elapsed = clientNow - pending.startedAt;
+  function orphanedDrafts(rows, pending) {
     return rows.filter(function (a) {
-      if (!a.mine || a.status !== 'draft' || a.name !== 'Untitled' || a.created_at !== a.updated_at) return false;
-      var age = serverNow - parseServerTime(a.created_at);
-      return age >= elapsed - CREATE_ORPHAN_WINDOW_MS && age <= elapsed + CLOCK_TOLERANCE_MS;
+      return !!a.mine && a.status === 'draft' && a.slug === pending.slug && a.created_at === a.updated_at;
     });
   }
-  function discardAbandonedCreate(servedAt, receivedAt) {
+  function discardAbandonedCreate() {
     var pending = readCreatePending();
     if (!pending) return Promise.resolve();
-    var orphans = isFinite(servedAt) ? orphanedDrafts(agents, pending, servedAt, receivedAt) : [];
-    if (!orphans.length && receivedAt - pending.startedAt > CREATE_ORPHAN_WINDOW_MS) clearCreatePending();
-    return Promise.all(orphans.map(function (a) {
+    return Promise.all(orphanedDrafts(agents, pending).map(function (a) {
       return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { method: 'DELETE', credentials: 'same-origin' })
         .then(function (r) {
           if (!r.ok && r.status !== 404) return;
@@ -4024,7 +4019,8 @@
     // nobody has configured, and the header's own "Save as draft" /
     // "Mark ready" pair would contradict the row's real state.
     if (!payload.status) payload.status = 'draft';
-    markCreatePending();
+    payload.slug = draftSlug();
+    markCreatePending(payload.slug);
     return fetch('/api/v1/agents', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4894,18 +4890,11 @@
 
   /* Boot: hydrate the working copy from the registry, then render. A failed
      load renders the empty list rather than a blank page, and says so. */
-  var listServedAt = NaN;
-  var listReceivedAt = 0;
   fetch('/api/v1/agents', { credentials: 'same-origin' })
-    .then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      listServedAt = Date.parse(r.headers.get('Date') || '');
-      listReceivedAt = Date.now();
-      return r.json();
-    })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (d) {
       agents = (d && d.data) || [];
-      return discardAbandonedCreate(listServedAt, listReceivedAt);
+      return discardAbandonedCreate();
     })
     .catch(function (e) {
       console.error('agents: load failed', e);
