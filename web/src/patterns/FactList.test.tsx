@@ -1,8 +1,12 @@
 import { render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FactList } from './FactList'
 
 describe('FactList', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('pairs each label with its value in a description list', () => {
     render(
       <FactList
@@ -55,6 +59,15 @@ describe('FactList', () => {
     rerender(<FactList facts={[{ label: 'Status', value: 'Previous' }]} />)
     expect(screen.getAllByRole('definition').map((d) => d.textContent)).toEqual(['Previous'])
     expect(consoleError).not.toHaveBeenCalled()
-    consoleError.mockRestore()
+  })
+
+  it('keeps a fact value mounted when another fact is inserted before it', () => {
+    const owner = { label: 'Owner', value: <input aria-label="owner" defaultValue="" /> }
+    const { rerender } = render(<FactList facts={[owner]} />)
+    const input = screen.getByLabelText('owner') as HTMLInputElement
+    input.value = 'edited'
+    rerender(<FactList facts={[{ label: 'Status', value: 'Current' }, owner]} />)
+    expect(screen.getByLabelText('owner')).toBe(input)
+    expect(input.value).toBe('edited')
   })
 })
