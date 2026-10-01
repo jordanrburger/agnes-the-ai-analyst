@@ -8,6 +8,7 @@ import zipfile
 import zlib
 from xml.etree import ElementTree
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -19,7 +20,9 @@ from tests.remote import _corpus
 from tests.remote import _corpus_broken as broken
 
 TOKEN = "BROKEN-71001"
+DUCKDB_READERS = {"csv": "read_csv_auto", "jsonl": "read_json_auto"}
 UNREADABLE = (
+    duckdb.Error,
     zipfile.BadZipFile,
     ElementTree.ParseError,
     KeyError,
@@ -140,7 +143,7 @@ def test_valid_bytes_refuses_unknown_formats():
         broken.valid_bytes("exe", TOKEN)
 
 
-def _readable(fmt: str, data: bytes) -> bool:
+def _readable(fmt: str, data: bytes, tmp_path) -> bool:
     try:
         if fmt == "parquet":
             pq.read_table(io.BytesIO(data))
@@ -157,17 +160,43 @@ def _readable(fmt: str, data: bytes) -> bool:
             reader = PdfReader(io.BytesIO(data), strict=True)
             return TOKEN in "".join(page.extract_text() or "" for page in reader.pages)
         else:
-            return data == broken.valid_bytes(fmt, TOKEN)
+            path = tmp_path / f"probe.{fmt}"
+            path.write_bytes(data)
+            with duckdb.connect() as conn:
+                rows = conn.execute(f"SELECT COUNT(*) FROM {DUCKDB_READERS[fmt]}(?)", [str(path)]).fetchone()[0]
+            return rows > 0
     except UNREADABLE:
         return False
     return True
 
 
 @pytest.mark.parametrize(("fmt", "mode"), CORRUPT_CASES, ids=[f"{f}-{m}" for f, m in CORRUPT_CASES])
-def test_corrupt_output_is_no_longer_a_readable_file(fmt, mode):
+def test_corrupt_output_is_no_longer_a_readable_file(fmt, mode, tmp_path):
     data = broken.corrupt(fmt, mode, token=TOKEN, seed=9)
     assert data != broken.valid_bytes(fmt, TOKEN)
-    assert not _readable(fmt, data), f"corrupt({fmt}, {mode}) still reads as a valid {fmt}"
+    assert not _readable(fmt, data, tmp_path), f"corrupt({fmt}, {mode}) still reads as a valid {fmt}"
+
+
+@pytest.mark.parametrize("fmt", sorted({f for f, _ in CORRUPT_CASES}))
+def test_valid_bytes_are_readable_by_the_same_reader(fmt, tmp_path):
+    assert _readable(fmt, broken.valid_bytes(fmt, TOKEN), tmp_path), f"valid {fmt} must pass the readability oracle"
+
+
+@pytest.mark.parametrize("fmt", sorted(DUCKDB_READERS))
+@pytest.mark.parametrize("token", ["T", "TOKEN-X", TOKEN, "LONGER-TOKEN-0123456789-ABCDEFGHIJ"])
+def test_truncated_table_text_is_unreadable_for_any_token(fmt, token, tmp_path):
+    data = broken.corrupt(fmt, "truncate", token=token)
+    path = tmp_path / f"probe.{fmt}"
+    path.write_bytes(data)
+    with duckdb.connect() as conn, pytest.raises(duckdb.Error):
+        conn.execute(f"SELECT COUNT(*) FROM {DUCKDB_READERS[fmt]}(?)", [str(path)]).fetchone()
+
+
+def test_csv_truncate_cuts_inside_a_character():
+    data = broken.corrupt("csv", "truncate", token=TOKEN)
+    with pytest.raises(UnicodeDecodeError):
+        data.decode("utf-8")
+    assert TOKEN.encode() in data
 
 
 def test_corrupt_is_deterministic():

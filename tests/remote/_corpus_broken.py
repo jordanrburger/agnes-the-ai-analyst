@@ -319,6 +319,10 @@ def corrupt(fmt: str, mode: str, *, token: str, seed: int = 0) -> bytes:
         raise ValueError(f"corrupt({fmt!r}, {mode!r}) is not defined; known: {CORRUPT_MODES}")
     if mode == "empty":
         return b""
+    if fmt == "csv" and mode == "truncate":
+        return _csv_cut_in_character(token)
+    if fmt == "jsonl" and mode == "truncate":
+        return _jsonl_cut_in_record(token)
     base = valid_bytes(fmt, token)
     if mode == "truncate":
         return base[: len(base) // 2]
@@ -333,6 +337,18 @@ def corrupt(fmt: str, mode: str, *, token: str, seed: int = 0) -> bytes:
     if mode == "footer":
         return _parquet_without_footer(base)
     return _png_cut_in_idat(base)
+
+
+def _csv_cut_in_character(token: str) -> bytes:
+    word = ACCENTED_WORD["utf-8"]
+    whole = f"id,note\n1,{token}\n2,{word}\n".encode()
+    return whole[: whole.rindex(word[-1].encode()) + 1]
+
+
+def _jsonl_cut_in_record(token: str) -> bytes:
+    whole = valid_bytes("jsonl", token)
+    last = whole.rstrip(b"\n").rindex(b"\n") + 1
+    return whole[: last + (len(whole) - last) // 2]
 
 
 def mismatched(real_fmt: str, as_ext: str, *, token: str, stem: str = "mismatch") -> tuple[str, bytes]:
