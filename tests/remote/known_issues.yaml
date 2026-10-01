@@ -370,7 +370,11 @@ test_content_collections.py::test_back_to_back_tabular_uploads_all_become_tables
   finding: NEW-INGEST-4
   issue: '#3231'
   note: concurrent tabular ingests into one collection race on extract.duckdb (Unique file handle conflict)
-test_content_collections.py::test_bulk_zip_members:
+test_content_collections.py::test_bulk_zip_members[standard]:
+  finding: NEW-INGEST-4
+  issue: '#3231'
+  note: tabular bundle members race on the collection extract.duckdb and are rejected
+test_content_collections.py::test_bulk_zip_members[heavy]:
   finding: NEW-INGEST-4
   issue: '#3231'
   note: tabular bundle members race on the collection extract.duckdb and are rejected

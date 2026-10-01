@@ -18,14 +18,10 @@ from tests.remote._seed import Seeder, SeedError
 
 UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 NEAR_LIMIT_FRACTION = 0.96
+NEAR_LIMIT_FORMATS = ("txt", "pdf", "png", "csv")
 VOLUME_PROFILES: dict[str, dict] = {
-    VOLUME_STANDARD: {"bulk_documents": 50, "bulk_zip": 30, "sample_size": "s", "sized": ()},
-    VOLUME_HEAVY: {
-        "bulk_documents": 300,
-        "bulk_zip": 300,
-        "sample_size": "m",
-        "sized": ("txt", "pdf", "png", "csv"),
-    },
+    VOLUME_STANDARD: {"bulk_documents": 50, "bulk_zip": 30, "sample_size": "s"},
+    VOLUME_HEAVY: {"bulk_documents": 300, "bulk_zip": 300, "sample_size": "m"},
 }
 TIER1_FORMATS = frozenset(
     {"txt", "md", "html", "rtf", "csv", "tsv", "json", "jsonl", "xlsx", "parquet", "docx", "pptx", "epub", "eml", "pdf"}
@@ -48,10 +44,6 @@ KNOWLEDGE_K = 50
 PREVIEW_MAX_PAGES = 500
 GROUP_GRANTEE = "A"
 DERIVED_TABLE_KEY = "derived_table_id"
-
-
-def profile() -> dict:
-    return VOLUME_PROFILES[get_config().volume]
 
 
 def entry_id(entry: dict) -> str:
