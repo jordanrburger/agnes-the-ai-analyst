@@ -1,2 +1,0 @@
-### Changed
-- The artifact page now has one **Knowledge map** card instead of separate Links and Context cards: a Map | List switch (Map by default, last choice remembered per browser) over related artifacts, references and decisions. The list view is now compact rows with status chips, counted group headings and a search-to-add box. The card of raw, review and presentation URLs is renamed **Links to share** with copy and open buttons, and the header **Copy link** button gains a menu to copy the reader, review, presentation or raw link.
