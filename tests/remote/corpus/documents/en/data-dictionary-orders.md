@@ -70,6 +70,8 @@ Across all regions, the release captain reconciles the pilot success criteria an
 SELECT region, COUNT(*) AS late_orders
 FROM orders
 WHERE shipped_at > placed_at + INTERVAL 72 HOUR
+  AND placed_at >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL 1 MONTH
+  AND placed_at < DATE_TRUNC('month', CURRENT_DATE)
 GROUP BY region
 ORDER BY late_orders DESC;
 ```
