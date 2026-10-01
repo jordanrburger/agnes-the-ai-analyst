@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 
+from pathlib import Path
+
 import pytest
 
 from app.artifacts.host_middleware import INTERNAL_PREFIX, ArtifactsHostMiddleware
@@ -103,6 +105,7 @@ def test_internal_prefix_on_main_host_is_404(main_client):
         "/_pub/context",
         "/_pub/health",
         "/_pub/_static/menu.css",
+        "/_pub/favicon.ico",
         "/_pub/_handoff?c=x",
     ):
         assert main_client.get(path).status_code == 404, path
@@ -112,6 +115,29 @@ def test_reader_host_serves_the_artifact(reader_client):
     response = reader_client.get("/p/sharE1")
     assert response.status_code == 200
     assert b"Hello world" in response.content
+
+
+def test_reader_host_serves_the_instance_favicon(reader_client, monkeypatch):
+    monkeypatch.delenv("AGNES_INSTANCE_FAVICON", raising=False)
+    response = reader_client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    orb = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "img" / "agnes-orb.png"
+    assert response.content == orb.read_bytes()
+
+
+def test_reader_host_favicon_follows_an_external_instance_favicon(reader_client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "https://cdn.example.com/icon.png")
+    response = reader_client.get("/favicon.ico", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == "https://cdn.example.com/icon.png"
+
+
+def test_reader_host_favicon_never_leaves_the_static_root(reader_client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "../../main.py")
+    response = reader_client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
 
 
 def test_reader_host_does_not_serve_the_main_dashboard(reader_client):

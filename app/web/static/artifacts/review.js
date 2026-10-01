@@ -367,7 +367,11 @@
        any thread, an author withdraws or deletes their own) and says so in
        the error line; these buttons only follow what it told us. */
     item.appendChild(threadActions(thread));
-    item.addEventListener("click", function () { activeId = thread.id; renderThreads(); });
+    item.addEventListener("click", function () {
+      activeId = thread.id;
+      renderThreads();
+      if (!isDocument && anchored[String(thread.id)]) { revealInFrame(thread.id); }
+    });
     return item;
   }
 
@@ -474,6 +478,12 @@
     var node = $("rv-thread-" + tid);
     if (node && node.scrollIntoView) { node.scrollIntoView({ block: "center" }); }
     show($("rv-side"), true);
+  }
+
+  function revealInFrame(tid) {
+    var frame = $("rv-frame");
+    if (!frame || !frame.contentWindow) { return; }
+    frame.contentWindow.postMessage({ type: "pub-reveal", tid: String(tid) }, "*");
   }
 
   /* --------------------------------------------------------- composer */

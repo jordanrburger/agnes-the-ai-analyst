@@ -36,6 +36,7 @@ import asyncio
 import html as html_mod
 import json
 import logging
+import mimetypes
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -1342,6 +1343,39 @@ def static_font_asset(path: str) -> Response:
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
     response.headers["access-control-allow-origin"] = "*"
+    return response
+
+
+_DEFAULT_FAVICON = "img/agnes-orb.png"
+
+
+def _favicon_file(href: str) -> Path | None:
+    relative = href.split("?", 1)[0]
+    if not relative.startswith("/static/"):
+        return None
+    try:
+        root = _STATIC_ROOT.resolve(strict=True)
+        resolved = (root / unquote(relative[len("/static/") :])).resolve(strict=True)
+    except OSError:
+        return None
+    if root not in resolved.parents or not resolved.is_file():
+        return None
+    return resolved
+
+
+@router.get("/favicon.ico", dependencies=[Depends(_require_host_scope)])
+def favicon() -> Response:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith(("https://", "http://")):
+        return RedirectResponse(href, status_code=302)
+    path = _favicon_file(href) or (_STATIC_ROOT / _DEFAULT_FAVICON)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
+    response = FileResponse(path, media_type=media_type)
+    apply_static_headers(response)
     return response
 
 
