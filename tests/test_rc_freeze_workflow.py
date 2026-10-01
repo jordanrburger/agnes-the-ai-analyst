@@ -1,11 +1,3 @@
-"""rc-freeze.yml wires scripts/rc/clock_gate.py and scripts/rc/candidate.py as the chain needs.
-
-The logic has its own tests; these hold the wiring the scripts cannot see: cron lines that
-cover the Prague window in both seasons and on both DST nights without the full hour, the gate
-job name the watchdog skips, the dispatch contract fleet's rc-cut.yml accepts, the artifact,
-minimal permissions, and inputs and secrets reaching shells only through the environment.
-"""
-
 from __future__ import annotations
 
 import importlib
@@ -25,14 +17,13 @@ if str(RC_DIR) not in sys.path:
 gate = importlib.import_module("clock_gate")
 
 WORKFLOW_FILE = "rc-freeze.yml"
-# The inputs keboola/agnes-fleet's rc-cut.yml declares, every one required.
-FLEET_INPUTS = {"night", "candidate_tag", "candidate_digest", "candidate_commit"}
+PYYAML_KEY_FOR_BARE_ON = True
+FLEET_RC_CUT_REQUIRED_INPUTS = {"night", "candidate_tag", "candidate_digest", "candidate_commit"}
 
 
 def _workflow() -> dict:
     data = yaml.safe_load((ROOT / ".github" / "workflows" / WORKFLOW_FILE).read_text())
-    # PyYAML reads the bare key `on` as True.
-    data["on"] = data.pop(True)
+    data["on"] = data.pop(PYYAML_KEY_FOR_BARE_ON)
     return data
 
 
@@ -68,10 +59,10 @@ def test_crons_avoid_the_full_hour():
 @pytest.mark.parametrize(
     "night",
     [
-        date(2026, 7, 15),  # summer (CEST)
-        date(2026, 12, 15),  # winter (CET)
-        date(2026, 10, 25),  # the clocks go back: 02:00-02:59 happens twice
-        date(2027, 3, 28),  # the clocks spring forward: 02:00-02:59 does not exist
+        pytest.param(date(2026, 7, 15), id="summer CEST"),
+        pytest.param(date(2026, 12, 15), id="winter CET"),
+        pytest.param(date(2026, 10, 25), id="clocks go back, 02:00-02:59 twice"),
+        pytest.param(date(2027, 3, 28), id="clocks spring forward, no 02:00-02:59"),
     ],
 )
 def test_crons_put_several_runs_the_gate_accepts_inside_the_window(night):
@@ -138,9 +129,10 @@ def test_fleet_is_dispatched_last_with_exactly_its_inputs_and_the_chain_token():
     assert dispatch["env"]["GH_TOKEN"] == "${{ secrets.RC_CHAIN_TO_FLEET }}"
     script = dispatch["run"]
     assert 'gh workflow run "${RC_CUT_WORKFLOW}" --repo "${FLEET_REPO}"' in script
-    assert set(re.findall(r"-f (\w+)=", script)) == FLEET_INPUTS
-    # The values are held to fleet's shapes before they are sent.
-    assert script.index("scripts/rc/candidate.py check") < script.index("gh workflow run")
+    assert set(re.findall(r"-f (\w+)=", script)) == FLEET_RC_CUT_REQUIRED_INPUTS
+    shapes_checked_at = script.index("scripts/rc/candidate.py check")
+    sent_at = script.index("gh workflow run")
+    assert shapes_checked_at < sent_at
     assert WORKFLOW["env"]["FLEET_REPO"] == "keboola/agnes-fleet"
     assert WORKFLOW["env"]["RC_CUT_WORKFLOW"] == "rc-cut.yml"
     ids = [step.get("id") for step in steps]

@@ -1,10 +1,3 @@
-"""A minimal read-only GitHub REST client for the nightly RC chain's scripts.
-
-Standard library only: the clock gate runs on the runner's system Python before anything is
-installed. The token travels only in the Authorization header; no error message carries it,
-and no response body is printed.
-"""
-
 from __future__ import annotations
 
 import json
@@ -18,7 +11,7 @@ PER_PAGE = 100
 
 
 class GitHubError(Exception):
-    """GitHub could not be read, or answered something this client cannot use."""
+    pass
 
 
 class GitHubStatusError(GitHubError):
@@ -70,7 +63,6 @@ class GitHub:
         return data
 
     def pages(self, path: str, key: str, params: dict[str, str | int]) -> list[dict[str, Any]]:
-        """Every item of a paginated list endpoint whose items sit under `key`."""
         items: list[dict[str, Any]] = []
         page = 1
         while True:

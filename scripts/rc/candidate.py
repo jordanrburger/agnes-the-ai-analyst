@@ -1,21 +1,4 @@
 #!/usr/bin/env python3
-"""Freeze tonight's release candidate: the stable build behind `:rapid`, its digest and commit.
-
-`freeze` resolves the channel tag once to a digest, the way promote-daily.yml does
-(`docker buildx imagetools inspect <image>:rapid`), and reads everything else from that
-digest, so `:rapid` moving in the middle of the freeze cannot mix two builds. The build names
-itself: release.yml bakes AGNES_BUILD_TAG (its claimed `stable-YYYY.MM.N`) and
-AGNES_COMMIT_SHA (the commit it built) into the image environment, the same values fleet's
-resolve-build.yml reads. Two independent checks then have to agree before anything is
-recorded:
-
-  * the `stable-YYYY.MM.N` image tag resolves to the same digest as `:rapid`, and
-  * the `stable-YYYY.MM.N` git tag release.yml pushed peels to the same commit.
-
-The result is candidate.json `{night, candidate_tag, candidate_digest, candidate_commit,
-frozen_at}` and the same values as step outputs. `check` holds inputs to the shapes fleet's
-rc-cut.yml accepts, before anything is dispatched with them.
-"""
 
 from __future__ import annotations
 
@@ -43,7 +26,6 @@ EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_ERROR = 2
 
-# The shapes keboola/agnes-fleet's rc-cut.yml checks its inputs against (agnes_fleet.releases).
 NIGHT_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 TAG_RE = re.compile(r"^stable-[0-9]{4}\.[0-9]{2}\.[0-9]{1,4}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -54,7 +36,6 @@ MANIFEST_TYPES = (
     "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, "
     "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
 )
-# An annotated tag may point at another tag object; real ones are one level deep.
 MAX_TAG_DEPTH = 5
 
 
@@ -72,7 +53,6 @@ class Candidate:
 
 
 def problems(*, night: str, tag: str | None = None, digest: str | None = None, commit: str | None = None) -> list[str]:
-    """One message per input that is not the shape fleet's rc-cut.yml accepts."""
     found: list[str] = []
     if not NIGHT_RE.match(night):
         found.append(f"night {night!r} must be a YYYY-MM-DD date")
@@ -103,11 +83,6 @@ def _env_value(image: Mapping[str, Any], name: str) -> str | None:
 
 
 def build_identity(image: Any) -> tuple[str, str]:
-    """AGNES_BUILD_TAG and AGNES_COMMIT_SHA from `imagetools inspect --format '{{json .Image}}'`.
-
-    A single-platform image answers one image config; a multi-platform index answers a map
-    from platform to config, and then every platform has to name the same build.
-    """
     if not isinstance(image, dict):
         raise CandidateError("the image config is not a JSON object")
     configs = [image] if "config" in image else [item for item in image.values() if isinstance(item, dict)]
@@ -139,8 +114,6 @@ def _run(command: Sequence[str]) -> str:
 
 
 class Registry:
-    """Reads the registry through `docker buildx imagetools`, as promote-daily.yml does."""
-
     def __init__(self, runner: Runner = _run) -> None:
         self._run = runner
 
@@ -214,7 +187,6 @@ def deprecated_tag(tag: str) -> str:
 
 
 def tag_commit(github: GitHub, repo: str, tag: str) -> str:
-    """The commit a git tag points at, peeling annotated tag objects."""
     ref = github.get(f"/repos/{repo}/git/ref/tags/{urllib.parse.quote(tag)}")
     target = ref.get("object")
     for _ in range(MAX_TAG_DEPTH):

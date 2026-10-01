@@ -67,9 +67,6 @@ def _decide(github, now: str):
     return gate.decide(github, repo=REPO, workflow=WORKFLOW, window=WINDOW, now=_at(now), current_run_id=CURRENT)
 
 
-# --- the window ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("text", ["0:30-02:59", "24:00-01:00", "00:60-01:00", "00:30", "00:30-00:30", " 00:30-02:59"])
 def test_a_malformed_window_is_refused(text):
     with pytest.raises(gate.GateError):
@@ -81,7 +78,7 @@ def test_a_malformed_window_is_refused(text):
     [
         (time(0, 29, 59), False),
         (time(0, 30, 0), True),
-        (time(2, 59, 59), True),  # the last minute is part of the window
+        pytest.param(time(2, 59, 59), True, id="the last minute is inside"),
         (time(3, 0, 0), False),
         (time(12, 0), False),
     ],
@@ -99,20 +96,17 @@ def test_a_window_may_cross_midnight():
     assert not window.contains(time(21, 59))
 
 
-# --- the clock ----------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("now", "run"),
     [
-        ("2026-10-01T22:29:59+00:00", False),  # 00:29:59 CEST
-        ("2026-10-01T22:30:00+00:00", True),  # 00:30 CEST
-        ("2026-10-02T00:59:59+00:00", True),  # 02:59:59 CEST
-        ("2026-10-02T01:00:00+00:00", False),  # 03:00 CEST
-        ("2026-12-01T23:29:00+00:00", False),  # 00:29 CET
-        ("2026-12-01T23:30:00+00:00", True),  # 00:30 CET
-        ("2026-12-02T01:59:00+00:00", True),  # 02:59 CET
-        ("2026-12-02T02:00:00+00:00", False),  # 03:00 CET
+        pytest.param("2026-10-01T22:29:59+00:00", False, id="00:29:59 CEST"),
+        pytest.param("2026-10-01T22:30:00+00:00", True, id="00:30 CEST"),
+        pytest.param("2026-10-02T00:59:59+00:00", True, id="02:59:59 CEST"),
+        pytest.param("2026-10-02T01:00:00+00:00", False, id="03:00 CEST"),
+        pytest.param("2026-12-01T23:29:00+00:00", False, id="00:29 CET"),
+        pytest.param("2026-12-01T23:30:00+00:00", True, id="00:30 CET"),
+        pytest.param("2026-12-02T01:59:00+00:00", True, id="02:59 CET"),
+        pytest.param("2026-12-02T02:00:00+00:00", False, id="03:00 CET"),
     ],
 )
 def test_runs_only_inside_the_prague_window_in_both_seasons(now, run):
@@ -121,13 +115,13 @@ def test_runs_only_inside_the_prague_window_in_both_seasons(now, run):
     assert decision.run is run
     if not run:
         assert "outside the window 00:30-02:59" in decision.reason
-        assert github.calls == []  # outside the window GitHub is not even asked
+        assert github.calls == []
 
 
 def test_the_night_is_named_by_its_morning_across_midnight():
-    before = _decide(FakeGitHub(), "2026-10-01T21:59:00+00:00")  # 23:59 Prague, outside
-    after = _decide(FakeGitHub(), "2026-10-01T22:33:00+00:00")  # 00:33 Prague, inside
-    assert before.night == after.night == date(2026, 10, 2)
+    at_23_59_prague = _decide(FakeGitHub(), "2026-10-01T21:59:00+00:00")
+    at_00_33_prague = _decide(FakeGitHub(), "2026-10-01T22:33:00+00:00")
+    assert at_23_59_prague.night == at_00_33_prague.night == date(2026, 10, 2)
 
 
 def test_runs_are_listed_from_the_start_of_the_night_before():
@@ -135,34 +129,31 @@ def test_runs_are_listed_from_the_start_of_the_night_before():
     _decide(github, "2026-10-01T22:33:00+00:00")
     path, _, params = github.calls[0]
     assert path == f"/repos/{REPO}/actions/workflows/{WORKFLOW}/runs"
-    # 21:00 Prague two evenings before: tonight began at 21:00 on 1 October, and a manual run
-    # named for tonight may have been dispatched a day ahead.
-    assert params["created"] == ">=2026-09-30T19:00:00Z"
+    nine_pm_prague_two_evenings_before = ">=2026-09-30T19:00:00Z"
+    assert params["created"] == nine_pm_prague_two_evenings_before
 
 
 def test_dst_fall_back_night_runs_once_across_both_02_hours():
-    # 2026-10-25: 03:00 CEST becomes 02:00 CET, so 02:00-02:59 Prague happens twice.
-    first_pass = _decide(FakeGitHub(), "2026-10-25T00:33:00+00:00")  # 02:33 CEST
-    second_pass = _decide(FakeGitHub(), "2026-10-25T01:33:00+00:00")  # 02:33 CET
-    assert first_pass.run and second_pass.run
-    assert first_pass.night == second_pass.night == date(2026, 10, 25)
-    done = FakeGitHub([_run(10, "2026-10-25T00:33:05Z")], {10: WORKED})
-    repeat = _decide(done, "2026-10-25T01:33:00+00:00")
-    assert repeat.run is False
-    assert "already did the work for night 2026-10-25" in repeat.reason
-    assert _decide(FakeGitHub(), "2026-10-25T02:00:00+00:00").run is False  # 03:00 CET
+    at_02_33_cest = _decide(FakeGitHub(), "2026-10-25T00:33:00+00:00")
+    at_02_33_cet = _decide(FakeGitHub(), "2026-10-25T01:33:00+00:00")
+    assert at_02_33_cest.run and at_02_33_cet.run
+    assert at_02_33_cest.night == at_02_33_cet.night == date(2026, 10, 25)
+    done_at_02_33_cest = FakeGitHub([_run(10, "2026-10-25T00:33:05Z")], {10: WORKED})
+    repeat_at_02_33_cet = _decide(done_at_02_33_cest, "2026-10-25T01:33:00+00:00")
+    assert repeat_at_02_33_cet.run is False
+    assert "already did the work for night 2026-10-25" in repeat_at_02_33_cet.reason
+    at_03_00_cet = _decide(FakeGitHub(), "2026-10-25T02:00:00+00:00")
+    assert at_03_00_cet.run is False
 
 
 def test_dst_spring_forward_night_keeps_the_hour_before_the_jump():
-    # 2027-03-28: 02:00 CET becomes 03:00 CEST, so the window ends at 01:59 CET.
-    assert _decide(FakeGitHub(), "2027-03-27T23:33:00+00:00").run is True  # 00:33 CET
-    last = _decide(FakeGitHub(), "2027-03-28T00:53:00+00:00")  # 01:53 CET
-    assert last.run is True
-    assert last.night == date(2027, 3, 28)
-    assert _decide(FakeGitHub(), "2027-03-28T01:13:00+00:00").run is False  # 03:13 CEST
-
-
-# --- what earlier runs did ----------------------------------------------------------------
+    at_00_33_cet = _decide(FakeGitHub(), "2027-03-27T23:33:00+00:00")
+    at_01_53_cet = _decide(FakeGitHub(), "2027-03-28T00:53:00+00:00")
+    at_03_13_cest = _decide(FakeGitHub(), "2027-03-28T01:13:00+00:00")
+    assert at_00_33_cet.run is True
+    assert at_01_53_cet.run is True
+    assert at_01_53_cet.night == date(2027, 3, 28)
+    assert at_03_13_cest.run is False
 
 
 def test_already_ran_tonight_holds_the_step_back():
@@ -180,11 +171,13 @@ def test_a_manual_run_named_for_tonight_counts():
 @pytest.mark.parametrize(
     ("run", "jobs"),
     [
-        (_run(10, "2026-10-01T22:33:05Z"), GATED_OUT),  # its gate let nothing through
-        (_run(10, "2026-10-01T22:33:05Z", conclusion="failure"), WORKED),  # the freeze failed
-        (_run(10, "2026-10-01T22:33:05Z", conclusion="cancelled"), WORKED),
-        (_run(10, "2026-09-30T22:33:05Z"), WORKED),  # yesterday's night
-        (_run(10, "2026-10-01T22:33:05Z", title="RC freeze night=2026-10-01"), WORKED),  # named for yesterday
+        pytest.param(_run(10, "2026-10-01T22:33:05Z"), GATED_OUT, id="its gate let nothing through"),
+        pytest.param(_run(10, "2026-10-01T22:33:05Z", conclusion="failure"), WORKED, id="the freeze failed"),
+        pytest.param(_run(10, "2026-10-01T22:33:05Z", conclusion="cancelled"), WORKED, id="cancelled"),
+        pytest.param(_run(10, "2026-09-30T22:33:05Z"), WORKED, id="yesterday's night"),
+        pytest.param(
+            _run(10, "2026-10-01T22:33:05Z", title="RC freeze night=2026-10-01"), WORKED, id="named for yesterday"
+        ),
     ],
 )
 def test_runs_that_did_not_do_tonights_work_do_not_count(run, jobs):
@@ -203,9 +196,6 @@ def test_an_earlier_unfinished_run_holds_the_step_back_but_a_later_one_does_not(
 def test_the_current_run_is_not_its_own_earlier_run():
     github = FakeGitHub([_run(CURRENT, "2026-10-01T22:53:00Z", status="in_progress", conclusion=None)])
     assert _decide(github, "2026-10-01T22:53:10+00:00").run is True
-
-
-# --- the command line ---------------------------------------------------------------------
 
 
 class _Response(io.BytesIO):
@@ -287,7 +277,7 @@ def test_cli_fails_loudly_when_github_cannot_be_read(tmp_path, monkeypatch, caps
         ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:33:00Z"], _env(tmp_path)
     )
     assert code == gate.EXIT_ERROR
-    assert _read(tmp_path / "output") == ""  # never run=true on an unknown state
+    assert _read(tmp_path / "output") == ""
     out = capsys.readouterr().out
     assert out.startswith("::error::clock gate: ")
     assert "t0ken-value" not in out
@@ -312,7 +302,7 @@ def test_cli_fails_loudly_when_the_jobs_cannot_be_read(tmp_path, monkeypatch):
     [
         ["not", "an", "object"],
         {"message": "no workflow_runs key"},
-        {"workflow_runs": [{"id": 10}]},  # a run without created_at
+        pytest.param({"workflow_runs": [{"id": 10}]}, id="a run without created_at"),
     ],
 )
 def test_cli_fails_loudly_on_an_unexpected_answer(tmp_path, monkeypatch, answer):
@@ -354,7 +344,10 @@ def test_cli_fails_fast_without_its_environment(tmp_path, capsys, missing):
 @pytest.mark.parametrize(
     "args",
     [
-        ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:33:00"],  # no offset
+        pytest.param(
+            ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:33:00"],
+            id="--now without offset",
+        ),
         ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "yesterday"],
         ["--window", "0030-0259", "--workflow", WORKFLOW],
         ["--window", "00:30-02:59", "--workflow", "../other.yml"],

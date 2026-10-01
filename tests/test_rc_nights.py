@@ -20,15 +20,15 @@ PRAGUE = ZoneInfo("Europe/Prague")
 @pytest.mark.parametrize(
     ("moment", "night"),
     [
-        ("2026-10-01T18:59:00Z", date(2026, 10, 1)),  # 20:59 Prague (CEST)
-        ("2026-10-01T19:00:00Z", date(2026, 10, 2)),  # 21:00 Prague: tomorrow's night starts
-        ("2026-10-01T21:59:00Z", date(2026, 10, 2)),  # 23:59 Prague, before midnight
-        ("2026-10-01T22:33:00Z", date(2026, 10, 2)),  # 00:33 Prague, after midnight: same night
-        ("2026-12-01T19:59:00Z", date(2026, 12, 1)),  # 20:59 Prague (CET)
-        ("2026-12-01T20:00:00Z", date(2026, 12, 2)),
-        ("2026-10-25T00:30:00Z", date(2026, 10, 25)),  # 02:30 CEST, before the clocks go back
-        ("2026-10-25T01:30:00Z", date(2026, 10, 25)),  # 02:30 CET, the second time round
-        ("2027-03-28T00:53:00Z", date(2027, 3, 28)),  # 01:53 CET, before the clocks spring forward
+        pytest.param("2026-10-01T18:59:00Z", date(2026, 10, 1), id="20:59 CEST"),
+        pytest.param("2026-10-01T19:00:00Z", date(2026, 10, 2), id="21:00 CEST starts the next night"),
+        pytest.param("2026-10-01T21:59:00Z", date(2026, 10, 2), id="23:59 CEST before midnight"),
+        pytest.param("2026-10-01T22:33:00Z", date(2026, 10, 2), id="00:33 CEST after midnight is the same night"),
+        pytest.param("2026-12-01T19:59:00Z", date(2026, 12, 1), id="20:59 CET"),
+        pytest.param("2026-12-01T20:00:00Z", date(2026, 12, 2), id="21:00 CET starts the next night"),
+        pytest.param("2026-10-25T00:30:00Z", date(2026, 10, 25), id="02:30 CEST before the clocks go back"),
+        pytest.param("2026-10-25T01:30:00Z", date(2026, 10, 25), id="02:30 CET the second time round"),
+        pytest.param("2027-03-28T00:53:00Z", date(2027, 3, 28), id="01:53 CET before the clocks spring forward"),
     ],
 )
 def test_night_at_is_the_prague_date_three_hours_later(moment, night):
@@ -62,8 +62,12 @@ DONE = {"status": "completed", "conclusion": "success"}
     ("run", "jobs", "worked"),
     [
         (DONE, [{"name": "Clock gate", "conclusion": "success"}, {"name": "Freeze", "conclusion": "success"}], True),
-        # The gate let nothing through: only the gate succeeded, the work job was skipped.
-        (DONE, [{"name": "Clock gate", "conclusion": "success"}, {"name": "Freeze", "conclusion": "skipped"}], False),
+        pytest.param(
+            DONE,
+            [{"name": "Clock gate", "conclusion": "success"}, {"name": "Freeze", "conclusion": "skipped"}],
+            False,
+            id="the gate let nothing through",
+        ),
         ({"status": "completed", "conclusion": "failure"}, [{"name": "Freeze", "conclusion": "success"}], False),
         ({"status": "in_progress", "conclusion": None}, [{"name": "Freeze", "conclusion": "success"}], False),
         (DONE, [], False),

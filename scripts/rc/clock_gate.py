@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""The clock rule of the nightly RC chain: does this scheduled run do tonight's step?
-
-GitHub delays scheduled runs and drops some, most around the full hour, so every clock step
-of the chain (baseline, freeze, watchdog) has several crons spread over its window and lets
-each run through this gate. A run does the step only when
-
-  * Prague time is inside the step's window (`--window HH:MM-HH:MM`, both minutes included;
-    a window may cross midnight), and
-  * no earlier run of the step's workflow (`--workflow`) in this repository did the work for
-    tonight. "Did the work" is the rule in nights.py, the same one the watchdog and the
-    semaphore apply through runs.py: the run concluded success and a job other than the
-    clock gate concluded success. An earlier run that has not finished yet also holds the
-    step back, so two runs never do it at once; the next cron checks again.
-
-Writes `night=YYYY-MM-DD` and `run=true|false` to $GITHUB_OUTPUT and one line saying why to
-the job summary. When GitHub cannot be read the gate fails with exit 2 and writes no output:
-an unknown state never lets a run through. Needs GH_TOKEN (Actions read) and the variables
-every Actions job has; `--now` replaces the clock, for a rehearsal.
-"""
 
 from __future__ import annotations
 
@@ -38,14 +19,10 @@ from nights import did_work, night_at, night_of_run, night_start
 EXIT_OK = 0
 EXIT_ERROR = 2
 
-# The chain's definition of a night and of its gate job, the same values rc_chain.yaml
-# (gate_jobs) and the watchdog's --tz / --night-offset-hours carry. The workflows call this
-# gate with only --window and --workflow, so it holds them itself.
 NIGHT_TZ = ZoneInfo("Europe/Prague")
 NIGHT_OFFSET_HOURS = 3
 GATE_JOBS = ("Clock gate",)
-# Seconds per GitHub request; the gate job's own timeout bounds the whole run.
-GITHUB_TIMEOUT_S = 30.0
+GITHUB_REQUEST_TIMEOUT_S = 30.0
 
 REQUIRED_ENV = (
     "GH_TOKEN",
@@ -121,13 +98,13 @@ def decide(
     if not window.contains(local.time()):
         return Decision(night, False, f"{clock} is outside the window {window}; night {night} is not touched")
 
-    # From the start of the night before: a run dispatched by hand ahead of time, named for
-    # tonight, still counts; night_of_run drops everything that belongs to another night.
-    since = night_start(night - timedelta(days=1), NIGHT_TZ, NIGHT_OFFSET_HOURS).strftime("%Y-%m-%dT%H:%M:%SZ")
+    start_of_night_before = night_start(night - timedelta(days=1), NIGHT_TZ, NIGHT_OFFSET_HOURS).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     runs = github.pages(
         f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow)}/runs",
         "workflow_runs",
-        {"created": f">={since}", "exclude_pull_requests": "true"},
+        {"created": f">={start_of_night_before}", "exclude_pull_requests": "true"},
     )
     for run in sorted(runs, key=lambda item: int(item["id"])):
         run_id = int(run["id"])
@@ -178,7 +155,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             raise GateError(f"workflow {args.workflow!r} must be a workflow file name such as rc-freeze.yml")
         now = parse_now(args.now) if args.now else datetime.now(UTC)
         values = _environment(os.environ if env is None else env)
-        github = GitHub(values["GITHUB_API_URL"], values["GH_TOKEN"], GITHUB_TIMEOUT_S)
+        github = GitHub(values["GITHUB_API_URL"], values["GH_TOKEN"], GITHUB_REQUEST_TIMEOUT_S)
         decision = decide(
             github,
             repo=values["GITHUB_REPOSITORY"],

@@ -38,9 +38,6 @@ def _config(tag: str | None = TAG, commit: str | None = COMMIT) -> dict:
     return {"architecture": "amd64", "os": "linux", "config": {"Env": env}}
 
 
-# --- input shapes -------------------------------------------------------------------------
-
-
 def test_good_inputs_have_no_problems():
     assert candidate.problems(night="2026-10-02", tag=TAG, digest=DIGEST, commit=COMMIT) == []
 
@@ -69,9 +66,6 @@ def test_check_command_exits_1_on_a_bad_input(capsys):
     assert candidate.main(["check", "--night", "2026-10-02", "--tag", TAG, "--digest", DIGEST, "--commit", COMMIT]) == 0
     assert candidate.main(["check", "--night", "2026-10-02", "--digest", "sha256:x"]) == candidate.EXIT_INVALID
     assert capsys.readouterr().out.startswith("::error::candidate_digest")
-
-
-# --- the build's identity -----------------------------------------------------------------
 
 
 def test_build_identity_from_a_single_platform_image():
@@ -105,9 +99,6 @@ def test_build_identity_from_a_multi_platform_index():
 def test_build_identity_refuses_an_image_that_does_not_name_a_stable_build(image, fragment):
     with pytest.raises(candidate.CandidateError, match=fragment):
         candidate.build_identity(image)
-
-
-# --- the registry -------------------------------------------------------------------------
 
 
 class FakeRunner:
@@ -159,8 +150,6 @@ def test_run_reports_a_failed_command_with_its_last_error_line():
     with pytest.raises(candidate.CandidateError, match="could not be started"):
         candidate._run(["/nonexistent/docker-binary"])
 
-
-# --- the rollback marker ------------------------------------------------------------------
 
 DEPRECATED = "deprecated-2026.10.321"
 
@@ -241,9 +230,6 @@ def test_an_unknown_answer_about_the_marker_stops_the_freeze(opener):
     assert "t0ken" not in str(raised.value)
 
 
-# --- the git tag --------------------------------------------------------------------------
-
-
 class FakeGitHub:
     def __init__(self, objects: dict[str, dict]):
         self.objects = objects
@@ -284,8 +270,6 @@ def test_a_tag_of_a_tree_or_a_loop_is_refused():
         candidate.tag_commit(empty, REPO, TAG)
 
 
-# --- the freeze ---------------------------------------------------------------------------
-
 NOW = datetime(2026, 10, 1, 22, 33, 12, 999, tzinfo=UTC)
 
 
@@ -303,7 +287,7 @@ def _freeze(registry, github, night="2026-10-02", tags=None):
 
 
 def test_freeze_records_the_build_behind_rapid():
-    registry, runner = _registry()
+    registry, _ = _registry()
     frozen = _freeze(registry, _tags())
     assert frozen == candidate.Candidate(
         night="2026-10-02",
@@ -312,7 +296,11 @@ def test_freeze_records_the_build_behind_rapid():
         candidate_commit=COMMIT,
         frozen_at="2026-10-01T22:33:12Z",
     )
-    # :rapid is read once; the build is read by digest, so a promotion mid-freeze cannot mix builds.
+
+
+def test_freeze_reads_the_channel_tag_once_and_the_build_by_its_digest():
+    registry, runner = _registry()
+    _freeze(registry, _tags())
     assert [command[4] for command in runner.commands] == [f"{IMAGE}:rapid", f"{IMAGE}@{DIGEST}", f"{IMAGE}:{TAG}"]
 
 
@@ -369,9 +357,6 @@ def test_freeze_refuses_a_bad_night_before_reading_anything():
     with pytest.raises(candidate.CandidateError, match="YYYY-MM-DD"):
         _freeze(registry, _tags(), night="tonight")
     assert runner.commands == []
-
-
-# --- the command line ---------------------------------------------------------------------
 
 
 class _Response(io.BytesIO):

@@ -1,32 +1,9 @@
 name: RC freeze
 
-# The 00:30 step of the nightly RC chain: tonight's release candidate is the `stable-YYYY.MM.N`
-# build `:rapid` points at, with its digest and the commit it was built from. Stable tags are
-# immutable, so no new tag is made; merges to main after the freeze wait for the next night.
-# The candidate is kept as the artifact `rc-candidate` (candidate.json) and handed to
-# keboola/agnes-fleet's rc-cut.yml, which deploys it to rc-qa; the finished apply starts the
-# night run (rc-nightly.yml) with the same four values.
-#
-#   gate    the clock rule: several crons spread over the window, none on the full hour, and
-#           scripts/rc/clock_gate.py lets through only a run inside the Prague window on a night
-#           that has no candidate yet. A manual run names its night and skips the gate.
-#   freeze  scripts/rc/candidate.py resolves `:rapid` once to a digest (as promote-daily.yml
-#           does) and reads the build's own AGNES_BUILD_TAG and AGNES_COMMIT_SHA from that
-#           digest; the stable image tag has to resolve to the same digest and the stable git
-#           tag to the same commit. Then it dispatches fleet with RC_CHAIN_TO_FLEET (Actions
-#           write on keboola/agnes-fleet only). A late freeze takes the merges up to its actual
-#           time and records that time as frozen_at.
-#
-# Nothing waits on this run and nothing it answers blocks a release.
-
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('RC freeze night={0}', inputs.night) || 'RC freeze (scheduled)' }}
 
 on:
   schedule:
-    # Prague 00:30-02:59 is 22:30-00:59 UTC in summer (CEST) and 23:30-01:59 UTC in winter
-    # (CET). 22:33 to 01:53 UTC every 20 minutes puts eight runs inside the window in either
-    # season (five on the night clocks spring forward), never on the full hour; the gate drops
-    # the runs outside the window and those after tonight's freeze.
     - cron: "33,53 22 * * *"
     - cron: "13,33,53 23,0,1 * * *"
   workflow_dispatch:
@@ -39,14 +16,12 @@ on:
 permissions:
   contents: read
 
-# One freeze at a time: a later run waits, and its gate then sees the earlier one's result.
 concurrency:
   group: rc-freeze
   cancel-in-progress: false
 
 env:
   RC_WINDOW: "00:30-02:59"
-  # The channel tag the candidate is taken from.
   RC_SOURCE_CHANNEL: rapid
   FLEET_REPO: keboola/agnes-fleet
   RC_CUT_WORKFLOW: rc-cut.yml
@@ -111,7 +86,6 @@ jobs:
           RC_CHAIN_TO_FLEET: ${{ secrets.RC_CHAIN_TO_FLEET }}
         run: |
           set -euo pipefail
-          # Answers only whether the secret is set; its value is never printed.
           if [ -z "${RC_CHAIN_TO_FLEET// /}" ]; then
             echo "::error::the repository secret RC_CHAIN_TO_FLEET is not set; the freeze needs it to start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}"
             exit 1
@@ -141,9 +115,7 @@ jobs:
           retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: error
 
-      # The last step, so a run that dispatched fleet has nothing left to fail on: a failed run
-      # is retried by the next cron, and must not have started a cut already.
-      - name: Start the fleet candidate cut
+      - name: Start the fleet candidate cut, last so nothing can fail after it
         env:
           GH_TOKEN: ${{ secrets.RC_CHAIN_TO_FLEET }}
           CANDIDATE_NIGHT: ${{ steps.candidate.outputs.night }}
