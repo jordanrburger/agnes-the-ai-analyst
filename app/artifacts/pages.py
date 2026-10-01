@@ -173,6 +173,8 @@ _CONTROLS_CSS = """
 .err { font-family: var(--font-mono); font-size: .78rem; color: var(--danger);
   margin: .7rem 0 0; overflow-wrap: anywhere; }
 .err::before { content: "! "; font-weight: 700; }
+.err.wait { color: var(--muted); }
+.err.wait::before { content: none; }
 .empty { font-family: var(--font-mono); font-size: .84rem; color: var(--muted);
   padding: .8rem 0; }
 """
