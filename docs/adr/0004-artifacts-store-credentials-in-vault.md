@@ -15,10 +15,16 @@ From now on:
 - **The key pair is a pair of vault rows**, `artifacts/object_store_access_key`
   and `artifacts/object_store_secret_key`, set through a write-only admin
   endpoint and CLI. The value is never returned and never audited.
-- **Bucket, endpoint, region and prefix are `instance.yaml` keys** that are
-  editable in `/admin/server-config` and read on every call.
+- **Endpoint and region are editable in `/admin/server-config`**, and every
+  store setting is read on every call. **Bucket, prefix and backend are not
+  editable there:** changing them on a populated store strands every stored
+  reference, so it is a migration, not a setting.
 - **The store client rebuilds when its resolved configuration changes**, so
-  rotation and a switch of endpoint or backend need no restart.
+  rotating a key or moving the endpoint needs no restart. Callers that hold
+  the previous client finish with it.
+- **Credentials resolve as one pair.** A vault pair with only one row set is
+  invalid and never mixed with another source. The active source (`vault`,
+  `legacy_env`, `default_chain`, or `invalid`) is reported, never the value.
 - **Existing environment sources keep working, frozen.** When a vault row is
   absent, the legacy `*_env` / `AGNES_ARTIFACTS_OBJECT_STORE_*` sources are
   still honoured, so no running instance breaks on upgrade. No new

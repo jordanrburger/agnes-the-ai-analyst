@@ -17,7 +17,11 @@ internal SeaweedFS or a local-disk backend.
   existing streaming path and under the same concurrency limit as page views.
 
 The setting is read on every call and is editable in `/admin/server-config`.
-The local-disk backend (ADR 0002) always streams, whatever the setting says.
+The effective mode is policy plus capability: Agnes redirects only when the
+setting is `redirect` **and** the active backend can presign. A backend that
+cannot presign (local disk, or GCS authenticated as the VM's own identity)
+always streams. Being able to sign does not prove that browsers can reach the
+store, so an internal S3 store still needs `stream` set explicitly.
 
 ## Considered Options
 

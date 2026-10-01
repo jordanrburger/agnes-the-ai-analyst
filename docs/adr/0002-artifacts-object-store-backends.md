@@ -2,12 +2,17 @@
 status: accepted
 ---
 
-# Artifacts store blobs in any S3-compatible store, or on local disk for a single host
+# Artifacts store blobs behind one interface with pluggable backends: S3, local disk, GCS
 
 Artifact blobs (built HTML, sources, live-data snapshots, design-system
 bundles) live in an object store; their metadata lives in Postgres. The
-application reaches the store only through the `ObjectStore` protocol, and
-`S3ObjectStore` (boto3, configurable endpoint) is its default implementation.
+application reaches the store only through the `ObjectStore` protocol. A
+small registry keyed by `artifacts.object_store.backend` (default `s3`)
+selects the backend, and each backend brings its own configuration
+validation, credential resolution and client construction, with its SDK
+imported only when it is selected. A new backend is a new module plus a
+registry entry and the shared contract tests; readers, GC and the download
+path do not change.
 Google Cloud Storage is reached through its S3-compatible endpoint and is not
 a requirement: on our GCP fleet it is a Terraform choice, not an application
 dependency.
@@ -26,8 +31,9 @@ Two decisions follow for deployments outside Google Cloud:
   credential, and is backed up with the data disk together with Postgres.
   This amends the earlier "no local-disk fallback by design" rule: there is
   still no silent *fallback* (an unset bucket on `s3` still refuses to boot),
-  but a deliberate local choice is supported. A deployment spanning several
-  hosts must use `s3` or give every role the same shared filesystem.
+  but a deliberate local choice is supported. Every api and worker container
+  must mount the same durable volume; a deployment spanning several hosts
+  uses `s3`.
 
 ## Considered Options
 
@@ -36,14 +42,14 @@ Two decisions follow for deployments outside Google Cloud:
 - **Bundle SeaweedFS as a default compose profile.** It would mean one less
   manual step, but it reverses a recorded decision, and every instance would
   ship and patch a storage server it may not want.
-- **A native GCS client.** Out of scope here; it is the keyless-GCP question
-  in #3078, which needs separate approval under the on-prem parity rule.
+- **A native GCS client.** Approved separately as a third backend (ADR 0006).
 
 ## Consequences
 
-- `ObjectStore` gains `last_modified()`, so garbage collection no longer
-  duck-types onto the boto3 client, and both backends answer the same
-  contract test suite.
-- A local-disk backend cannot presign URLs, so it requires
-  `artifacts.download_mode: stream` (ADR 0003).
+- `ObjectStore` gains `last_modified()` and a `can_presign` capability, so
+  garbage collection no longer duck-types onto the boto3 client. An unknown
+  age still means "keep", and GC reports how many objects it skipped.
+- Every backend runs the same contract test suite.
+- A backend that cannot presign (local disk) always streams downloads
+  (ADR 0003).
 - The runbook documents both choices and how to back each one up.
