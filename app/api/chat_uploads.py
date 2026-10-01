@@ -384,30 +384,33 @@ def _register_workspace_table(
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
         # extract.duckdb where this name was a VIEW — so clear both types.
-        if conn.execute(
-            "SELECT COUNT(*) FROM duckdb_views() WHERE database_name = current_database() AND view_name = ?",
-            [table_name],
-        ).fetchone()[0]:
-            conn.execute(f"DROP VIEW {quote_ident(table_name)}")
-        conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
-        conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)])
-
-        # Count rows for _meta (best-effort; zero on error).
+        conn.execute("BEGIN TRANSACTION")
         try:
-            row_count = conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_name)}").fetchone()[0]
-        except Exception:
-            row_count = 0
+            if conn.execute(
+                "SELECT COUNT(*) FROM duckdb_views() WHERE database_name = current_database() AND view_name = ?",
+                [table_name],
+            ).fetchone()[0]:
+                conn.execute(f"DROP VIEW {quote_ident(table_name)}")
+            conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
+            conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)])
 
-        size_bytes = file_path.stat().st_size
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            try:
+                row_count = conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_name)}").fetchone()[0]
+            except Exception:
+                row_count = 0
 
-        # Upsert into _meta.
-        conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_name])
-        conn.execute(
-            "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, ?)",
-            [table_name, f"Uploaded file: {file_path.name}", row_count, size_bytes, now_iso, "local"],
-        )
-        conn.commit()
+            size_bytes = file_path.stat().st_size
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_name])
+            conn.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, ?)",
+                [table_name, f"Uploaded file: {file_path.name}", row_count, size_bytes, now_iso, "local"],
+            )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
     finally:
         conn.close()
 
