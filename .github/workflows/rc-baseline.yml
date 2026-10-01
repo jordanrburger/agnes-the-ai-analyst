@@ -1,0 +1,223 @@
+name: RC baseline
+
+# The 22:00 step of the nightly RC chain: the full `tests/remote` suite against qa-baseline,
+# which runs the release customers run (the `daily` channel). Tests come from `main` as it is
+# at that moment. The night run (rc-nightly.yml) compares its failures with this run's results,
+# for the tests whose file is the same in both test commits, so this run keeps its junit, the
+# instance's /api/version answer and the test commit as the artifact `rc-baseline`.
+#
+#   gate   the clock rule: several crons spread over the window, none on the full hour, and
+#          scripts/rc/clock_gate.py lets through only a run inside the Prague window on a night
+#          whose baseline has not run yet. A manual run names its night and skips the gate.
+#   tests  as qa-baseline's dedicated admin user. Failing tests do not fail the job: they are
+#          the information the night run reads. The job fails only when the suite did not
+#          finish or its report matched the secret scanner.
+#
+# Nothing waits on this run and nothing it answers blocks a release.
+
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('RC baseline night={0}', inputs.night) || 'RC baseline (scheduled)' }}
+
+on:
+  schedule:
+    # Prague 22:00-23:59 is 20:00-21:59 UTC in summer (CEST) and 21:00-22:59 UTC in winter
+    # (CET). Every 20 minutes from 20:07 to 22:47 UTC covers both offsets, never on the full
+    # hour; the gate drops the runs outside the window and those after tonight's baseline.
+    - cron: "7,27,47 20-22 * * *"
+  workflow_dispatch:
+    inputs:
+      night:
+        description: "The night this baseline is for, YYYY-MM-DD (the date of its morning)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One suite at a time against the one instance: a later run waits instead of cancelling it.
+concurrency:
+  group: rc-baseline
+  cancel-in-progress: false
+
+env:
+  RC_WINDOW: "22:00-23:59"
+  # The suite's own timeout; the job's timeout-minutes below adds the setup on top.
+  RC_TEST_TIMEOUT_MINUTES: "120"
+  # The full suite: every remote test, the LLM tests and the browser tests included. The night
+  # run uses the same selection, so the two reports are comparable.
+  RC_PYTEST_MARKERS: remote
+  RC_LLM: "1"
+  RC_UI_BROWSERS: chromium,firefox,webkit
+  RC_VERSION_ATTEMPTS: "5"
+  RC_VERSION_DELAY_S: "15"
+  RC_VERSION_TIMEOUT_S: "20"
+  RC_ARTIFACT_RETENTION_DAYS: "30"
+  RESULTS: rc-results
+
+jobs:
+  gate:
+    name: Clock gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.clock.outputs.run || steps.manual.outputs.run }}
+      night: ${{ steps.clock.outputs.night || steps.manual.outputs.night }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ask the clock gate
+        id: clock
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/rc/clock_gate.py --window "${RC_WINDOW}" --workflow rc-baseline.yml
+
+      - name: Take the night from the dispatch
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NIGHT: ${{ inputs.night }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/night_inputs.py --night "${NIGHT}"
+          {
+            echo "night=${NIGHT}"
+            echo "run=true"
+          } >> "${GITHUB_OUTPUT}"
+
+  tests:
+    name: Run tests/remote on qa-baseline
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # RC_TEST_TIMEOUT_MINUTES for the suite plus the install and the browsers.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse a run with no instance URL or admin token
+        env:
+          RC_BASELINE_URL: ${{ vars.RC_BASELINE_URL }}
+          RC_BASELINE_ADMIN_PAT: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+        run: >-
+          python3 scripts/rc/require_config.py
+          --https-var RC_BASELINE_URL --secret RC_BASELINE_ADMIN_PAT --purpose "the baseline run"
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+
+      - name: Record what qa-baseline runs and the test commit
+        env:
+          RC_BASELINE_URL: ${{ vars.RC_BASELINE_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULTS}"
+          echo "${GITHUB_SHA}" > "${RESULTS}/test-commit.txt"
+          python scripts/rc/instance_version.py --url "${RC_BASELINE_URL}" --out "${RESULTS}/version.json" \
+            --attempts "${RC_VERSION_ATTEMPTS}" --delay-s "${RC_VERSION_DELAY_S}" --timeout-s "${RC_VERSION_TIMEOUT_S}"
+
+      - name: Install the suite from the lock, and its browsers
+        run: |
+          set -euo pipefail
+          scripts/ci/install-from-lock.sh dev server
+          # shellcheck disable=SC2046 # one word per browser
+          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+
+      - name: Run tests/remote
+        id: pytest
+        # The steps below keep whatever the suite answered; the last one decides the job.
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        env:
+          AGNES_RC_URL: ${{ vars.RC_BASELINE_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-baseline
+          AGNES_RC_LLM: ${{ env.RC_LLM }}
+          AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+        run: |
+          set -uo pipefail
+          code=0
+          pytest tests/remote -m "${RC_PYTEST_MARKERS}" -p no:cacheprovider \
+            --junitxml="${RESULTS}/junit.xml" || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Scan the report for secrets
+        id: scan
+        if: always()
+        run: |
+          set -euo pipefail
+          # The scanner prints a file, a line and a pattern name on a hit, never the match. A
+          # report that matched is deleted, so neither the artifact nor the night run reads it.
+          if [ ! -f "${RESULTS}/junit.xml" ]; then
+            echo "::warning::the suite wrote no junit.xml"
+            echo "status=missing" >> "${GITHUB_OUTPUT}"
+          elif python3 scripts/rc/scan_secrets.py "${RESULTS}/junit.xml"; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::junit.xml matched the secret scanner; it is deleted and not uploaded"
+            rm -f "${RESULTS}/junit.xml"
+            echo "status=leaked" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Summarize the run
+        if: steps.scan.outputs.status == 'clean'
+        env:
+          RC_BASELINE_VERSION_FILE: ${{ env.RESULTS }}/version.json
+        run: |
+          set -euo pipefail
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          build="$(jq -r '.build_tag // "unknown"' "${RC_BASELINE_VERSION_FILE}" 2>/dev/null || echo unknown)"
+          python scripts/rc/summarize_junit.py --junit "${RESULTS}/junit.xml" \
+            --known tests/remote/known_issues.yaml --run-url "${run_url}" --version "qa-baseline ${build}" \
+            --out "${RESULTS}/summary.md" > /dev/null
+          if python3 scripts/rc/scan_secrets.py "${RESULTS}/summary.md"; then
+            cat "${RESULTS}/summary.md" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "::error::summary.md matched the secret scanner; it is not shown"
+            rm -f "${RESULTS}/summary.md"
+          fi
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rc-baseline
+          # junit.xml exists here only when it passed the scan.
+          path: |
+            ${{ env.RESULTS }}/junit.xml
+            ${{ env.RESULTS }}/summary.md
+            ${{ env.RESULTS }}/version.json
+            ${{ env.RESULTS }}/test-commit.txt
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: warn
+
+      - name: Fail the run when the suite did not finish or leaked
+        if: always()
+        env:
+          EXIT: ${{ steps.pytest.outputs.exit }}
+          SCAN: ${{ steps.scan.outputs.status }}
+        run: |
+          set -euo pipefail
+          # pytest exits 1 when tests failed: that is a finished run, and its failures are the
+          # information the night run compares with. Anything else did not finish.
+          if [ "${EXIT:-}" != "0" ] && [ "${EXIT:-}" != "1" ]; then
+            echo "::error::tests/remote did not finish (pytest exit '${EXIT:-none}': timed out, interrupted or never started)"
+            exit 1
+          fi
+          if [ "${SCAN}" != "clean" ]; then
+            echo "::error::the junit report is ${SCAN}; the night run has no baseline to compare with"
+            exit 1
+          fi

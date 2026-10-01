@@ -1,0 +1,139 @@
+name: RC watchdog
+
+# The 05:45 step of the nightly RC chain. The semaphore lives only inside the agnes night run
+# (rc-nightly.yml), so a failed freeze, fleet cut or rc-qa apply would leave no trace by the
+# morning. This run checks that tonight has a night run with a successful semaphore and a
+# baseline run that did its work; when either is missing it tells Slack where the chain
+# stopped, with links: rc-baseline and rc-freeze here, rc-cut and the rc-qa apply in
+# keboola/agnes-fleet (read with RC_CHAIN_TO_FLEET), then rc-nightly. scripts/rc/rc_chain.yaml
+# names the steps and scripts/rc/watchdog.py walks them.
+#
+# Clock rule: several crons spread over the window, none on the full hour, and
+# scripts/rc/clock_gate.py lets through only one run inside the Prague window per night. A
+# manual run names its night and skips the gate.
+
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('RC watchdog night={0}', inputs.night) || 'RC watchdog (scheduled)' }}
+
+on:
+  schedule:
+    # Prague 05:45-06:30 is 03:45-04:30 UTC in summer (CEST) and 04:45-05:30 UTC in winter
+    # (CET). 03:47, 04:07, 04:27, 04:47, 05:07 and 05:27 UTC put three runs inside the window
+    # in either season, never on the full hour; the gate drops the rest.
+    - cron: "47 3,4 * * *"
+    - cron: "7,27 4,5 * * *"
+  workflow_dispatch:
+    inputs:
+      night:
+        description: "The night to check, YYYY-MM-DD (the date of its morning)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc-watchdog
+  cancel-in-progress: false
+
+env:
+  RC_WINDOW: "05:45-06:30"
+  RC_TZ: Europe/Prague
+  RC_NIGHT_OFFSET_HOURS: "3"
+  RC_CHAIN: scripts/rc/rc_chain.yaml
+  FLEET_REPO: keboola/agnes-fleet
+  RC_GITHUB_TIMEOUT_S: "30"
+  RC_SLACK_TIMEOUT_S: "30"
+  # The version uv.lock pins; the watchdog needs nothing else from the project.
+  RC_PYYAML_VERSION: "6.0.3"
+
+jobs:
+  gate:
+    name: Clock gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.clock.outputs.run || steps.manual.outputs.run }}
+      night: ${{ steps.clock.outputs.night || steps.manual.outputs.night }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ask the clock gate
+        id: clock
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/rc/clock_gate.py --window "${RC_WINDOW}" --workflow rc-watchdog.yml
+
+      - name: Take the night from the dispatch
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NIGHT: ${{ inputs.night }}
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/night_inputs.py --night "${NIGHT}"
+          {
+            echo "night=${NIGHT}"
+            echo "run=true"
+          } >> "${GITHUB_OUTPUT}"
+
+  watch:
+    name: Check tonight's chain
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      NIGHT: ${{ needs.gate.outputs.night }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse a run without the fleet token or the Slack webhook
+        env:
+          RC_CHAIN_TO_FLEET: ${{ secrets.RC_CHAIN_TO_FLEET }}
+          RC_SEMAPHORE_SLACK_WEBHOOK: ${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/require_config.py --secret RC_CHAIN_TO_FLEET --secret RC_SEMAPHORE_SLACK_WEBHOOK
+          --purpose "the watchdog"
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install PyYAML
+        run: python -m pip install "pyyaml==${RC_PYYAML_VERSION}"
+
+      - name: Walk tonight's chain
+        id: watch
+        env:
+          AGNES_TOKEN: ${{ github.token }}
+          FLEET_TOKEN: ${{ secrets.RC_CHAIN_TO_FLEET }}
+        run: |
+          set -euo pipefail
+          mkdir -p watchdog
+          python scripts/rc/watchdog.py --chain "${RC_CHAIN}" --night "${NIGHT}" --tz "${RC_TZ}" \
+            --night-offset-hours "${RC_NIGHT_OFFSET_HOURS}" --agnes-repo "${GITHUB_REPOSITORY}" \
+            --fleet-repo "${FLEET_REPO}" --api-url "${GITHUB_API_URL}" --server-url "${GITHUB_SERVER_URL}" \
+            --agnes-token-env AGNES_TOKEN --fleet-token-env FLEET_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --summary-out watchdog/summary.md --slack-out watchdog/slack.json
+          cat watchdog/summary.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Tell Slack where the chain stopped
+        if: steps.watch.outputs.alert == 'true'
+        env:
+          RC_SEMAPHORE_SLACK_WEBHOOK: ${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload watchdog/slack.json
+          --webhook-env RC_SEMAPHORE_SLACK_WEBHOOK --timeout-s "${RC_SLACK_TIMEOUT_S}"

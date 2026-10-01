@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Did tonight's semaphore and baseline arrive, and if not, where did the chain stop?
+
+The semaphore lives only inside the agnes night run, so a failed freeze, fleet cut or rc-qa
+apply would otherwise leave no trace in the morning. The watchdog reads the runs of every step
+in rc_chain.yaml for the night (agnes with the job's own token, keboola/agnes-fleet with
+RC_CHAIN_TO_FLEET) and names the first step that has no run that did its work, with a link.
+
+- The night is fine when a run of the last step (rc-nightly) has a successful semaphore job.
+- Otherwise the steps are walked in order; each one only counts runs created after the run of
+  the step before it. An optional step with no run at all (the rc-qa apply on a night with no
+  merge) is passed over.
+- The baseline is checked on its own: it does not start the chain.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from types import ModuleType
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+EXIT_OK = 0
+EXIT_ERROR = 2
+
+OK = "ok"
+FAILED = "failed"
+RUNNING = "running"
+MISSING = "missing"
+UNREADABLE = "unreadable"
+
+
+def _load(name: str, filename: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"{filename} not found next to watchdog.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+runs = _load("rc_watchdog_runs", "runs.py")
+slack = _load("rc_watchdog_slack_message", "slack_message.py")
+
+# A step's runs for the night, newest first, or why they could not be read.
+Fetched = list["runs.RunInfo"] | str
+
+
+@dataclass(frozen=True)
+class StepState:
+    step: runs.Step
+    repo: str
+    status: str
+    run: runs.RunInfo | None = None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Report:
+    night: str
+    baseline: StepState
+    chain: list[StepState]
+    stop: StepState | None
+
+    @property
+    def alert(self) -> bool:
+        return self.stop is not None or self.baseline.status != OK
+
+
+def state_of(step: runs.Step, repo: str, fetched: Fetched, not_before: datetime | None) -> StepState:
+    if isinstance(fetched, str):
+        return StepState(step, repo, UNREADABLE, detail=fetched)
+    relevant = [run for run in fetched if not_before is None or run.created_at >= not_before]
+    worked = runs.newest_worked(relevant)
+    if worked is not None:
+        return StepState(step, repo, OK, worked)
+    if not relevant:
+        return StepState(step, repo, MISSING)
+    newest = max(relevant, key=lambda run: run.created_at)
+    if newest.status != "completed":
+        return StepState(step, repo, RUNNING, newest)
+    return StepState(step, repo, FAILED, newest)
+
+
+def walk(
+    steps: Sequence[runs.Step], repos: Mapping[str, str], fetched: Mapping[str, Fetched]
+) -> tuple[list[StepState], StepState | None]:
+    last = steps[-1]
+    final = state_of(last, repos[last.repo], fetched[last.id], None)
+    states: list[StepState] = []
+    if final.status == OK:
+        return [final], None
+    not_before: datetime | None = None
+    for step in steps:
+        state = state_of(step, repos[step.repo], fetched[step.id], not_before)
+        states.append(state)
+        if state.status == OK:
+            not_before = state.run.created_at
+            continue
+        if step.optional and state.status == MISSING:
+            continue
+        return states, state
+    return states, states[-1]
+
+
+def describe(state: StepState, workflow_url: str) -> str:
+    step = state.step
+    where = f"{step.workflow} in {state.repo}"
+    if state.status == OK:
+        return f"{step.id}: done ({state.run.url})"
+    if state.status == UNREADABLE:
+        return f"{step.id}: could not be read ({state.detail})"
+    if state.status == MISSING:
+        return f"{step.id}: no run of {where} for tonight ({workflow_url})"
+    if state.status == RUNNING:
+        return f"{step.id}: the run is still {state.run.status} ({state.run.url})"
+    if step.job is not None and state.run.conclusion == "success":
+        return f"{step.id}: the run finished, but its job '{step.job}' did not succeed ({state.run.url})"
+    if state.run.conclusion == "success":
+        return f"{step.id}: the run only passed its clock gate and did no work ({state.run.url})"
+    return f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} ({state.run.url})"
+
+
+def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
+    out: list[str] = []
+    if report.stop is not None:
+        out.append(f"The chain stopped at {report.stop.step.id}.")
+    if report.baseline.status != OK:
+        out.append("No successful rc-baseline run tonight.")
+    if not out:
+        out.append("Tonight's semaphore and baseline both arrived.")
+    out.append(describe(report.baseline, workflow_urls[report.baseline.step.id]))
+    for state in report.chain:
+        out.append(describe(state, workflow_urls[state.step.id]))
+    skipped = [
+        state.step.id
+        for state in report.chain
+        if state.step.optional and state.status == MISSING and state is not report.stop
+    ]
+    if skipped and report.stop is not None:
+        out.append(
+            f"No {', '.join(skipped)} run tonight either: on a night with no merge the cut starts the night run itself."
+        )
+    return out
+
+
+def render_summary(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> str:
+    body = lines(report, workflow_urls)
+    title = f"## RC watchdog {report.night}: {'the chain did not finish' if report.alert else 'all arrived'}"
+    return "\n".join([title, "", body[0], "", *[f"- {line}" for line in body[1:]], "", f"Run: {run_url}"]) + "\n"
+
+
+def render_slack(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> dict[str, object]:
+    body = lines(report, workflow_urls)
+    headline = f"RC watchdog {report.night}: {body[0]}"
+    sections = [
+        f"*{slack.escape(headline)}*",
+        "\n".join(f"• {slack.escape(line)}" for line in body[1:]),
+        slack.link(run_url, "watchdog run"),
+    ]
+    return slack.message(headline, sections)
+
+
+def fetch(
+    github: runs.GitHub,
+    *,
+    repo: str,
+    step: runs.Step,
+    gate_jobs: Sequence[str],
+    night: date,
+    tz: ZoneInfo,
+    offset_hours: int,
+) -> Fetched:
+    try:
+        return runs.night_runs(
+            github, repo=repo, step=step, gate_jobs=gate_jobs, night=night, tz=tz, offset_hours=offset_hours
+        )
+    except runs.GitHubError as exc:
+        if exc.status == 404:
+            return f"the workflow {step.workflow} does not exist in {repo}"
+        return f"GitHub answered {exc.status} for {repo}; check the token that reads it"
+    except runs.RunsError as exc:
+        return str(exc)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Check that tonight's chain reached a semaphore and that the baseline ran. Writes the job "
+            "summary and the Slack message, and alert=true|false to $GITHUB_OUTPUT."
+        )
+    )
+    parser.add_argument("--chain", required=True, type=Path, help="rc_chain.yaml")
+    parser.add_argument("--night", required=True, help="YYYY-MM-DD")
+    parser.add_argument("--tz", required=True)
+    parser.add_argument("--night-offset-hours", required=True, type=int)
+    parser.add_argument("--agnes-repo", required=True)
+    parser.add_argument("--fleet-repo", required=True)
+    parser.add_argument("--api-url", required=True)
+    parser.add_argument("--server-url", required=True, help="$GITHUB_SERVER_URL, for links to workflows")
+    parser.add_argument("--agnes-token-env", required=True)
+    parser.add_argument("--fleet-token-env", required=True)
+    parser.add_argument("--timeout-s", required=True, type=float)
+    parser.add_argument("--run-url", required=True, help="this watchdog run")
+    parser.add_argument("--summary-out", required=True, type=Path)
+    parser.add_argument("--slack-out", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        chain = runs.load_chain(args.chain)
+        tz = ZoneInfo(args.tz)
+        night = date.fromisoformat(args.night)
+        repos = {"agnes": args.agnes_repo, "fleet": args.fleet_repo}
+        clients = {}
+        for key, env in (("agnes", args.agnes_token_env), ("fleet", args.fleet_token_env)):
+            token = os.environ.get(env, "").strip()
+            if not token:
+                raise runs.RunsError(f"the environment variable {env} holds no token")
+            clients[key] = runs.GitHub(args.api_url, token, args.timeout_s)
+    except (runs.RunsError, ZoneInfoNotFoundError, ValueError) as exc:
+        print(f"::error::watchdog: {exc}")
+        return EXIT_ERROR
+    fetched: dict[str, Fetched] = {}
+    for step in (chain.baseline, *chain.steps):
+        fetched[step.id] = fetch(
+            clients[step.repo],
+            repo=repos[step.repo],
+            step=step,
+            gate_jobs=chain.gate_jobs,
+            night=night,
+            tz=tz,
+            offset_hours=args.night_offset_hours,
+        )
+    states, stop = walk(chain.steps, repos, fetched)
+    report = Report(
+        night=args.night,
+        baseline=state_of(chain.baseline, repos[chain.baseline.repo], fetched[chain.baseline.id], None),
+        chain=states,
+        stop=stop,
+    )
+    workflow_urls = {
+        step.id: f"{args.server_url.rstrip('/')}/{repos[step.repo]}/actions/workflows/{step.workflow}"
+        for step in (chain.baseline, *chain.steps)
+    }
+    try:
+        args.summary_out.write_text(render_summary(report, workflow_urls, args.run_url), encoding="utf-8")
+        args.slack_out.write_text(json.dumps(render_slack(report, workflow_urls, args.run_url)), encoding="utf-8")
+    except OSError as exc:
+        print(f"::error::watchdog: cannot write an output ({type(exc).__name__})")
+        return EXIT_ERROR
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with Path(output).open("a", encoding="utf-8") as handle:
+            handle.write(f"alert={'true' if report.alert else 'false'}\n")
+    print(f"watchdog: alert={'true' if report.alert else 'false'}")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import sys
+import urllib.error
+from datetime import UTC, date, datetime
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+runs = _load("rc_runs_under_test", "scripts/rc/runs.py")
+
+PRAGUE = ZoneInfo("Europe/Prague")
+CHAIN = REPO_ROOT / "scripts" / "rc" / "rc_chain.yaml"
+
+
+@pytest.mark.parametrize(
+    ("moment", "night"),
+    [
+        ("2026-10-01T18:59:00Z", date(2026, 10, 1)),  # 20:59 Prague (CEST)
+        ("2026-10-01T19:00:00Z", date(2026, 10, 2)),  # 21:00 Prague: tomorrow's night starts
+        ("2026-10-01T20:07:00Z", date(2026, 10, 2)),  # the 22:07 baseline
+        ("2026-10-02T03:47:00Z", date(2026, 10, 2)),  # the 05:47 watchdog
+        ("2026-12-01T20:00:00Z", date(2026, 12, 2)),  # 21:00 Prague (CET)
+        ("2026-12-01T19:59:00Z", date(2026, 12, 1)),
+    ],
+)
+def test_night_at_is_the_prague_date_three_hours_later(moment, night):
+    assert runs.night_at(runs.parse_time(moment), PRAGUE, 3) == night
+
+
+def test_night_start_is_21_00_prague_the_evening_before():
+    assert runs.night_start(date(2026, 10, 2), PRAGUE, 3) == datetime(2026, 10, 1, 19, 0, tzinfo=UTC)
+    assert runs.night_start(date(2026, 12, 2), PRAGUE, 3) == datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+
+
+def test_night_in_the_run_name_wins_over_the_clock():
+    run = {"display_title": "rc-nightly night=2026-10-02 stable-2026.10.3", "created_at": "2026-10-02T19:30:00Z"}
+    assert runs.night_of_run(run, PRAGUE, 3) == date(2026, 10, 2)
+    scheduled = {"display_title": "RC baseline", "created_at": "2026-10-01T20:07:00Z"}
+    assert runs.night_of_run(scheduled, PRAGUE, 3) == date(2026, 10, 2)
+    garbled = {"display_title": "night=2026-13-40", "created_at": "2026-10-01T20:07:00Z"}
+    assert runs.night_of_run(garbled, PRAGUE, 3) == date(2026, 10, 2)
+
+
+def test_the_committed_chain_loads():
+    chain = runs.load_chain(CHAIN)
+    assert chain.baseline.workflow == "rc-baseline.yml"
+    assert [step.id for step in chain.steps] == ["rc-freeze", "rc-cut", "rc-qa apply", "rc-nightly"]
+    assert chain.step("rc-qa apply").optional is True
+    assert chain.steps[-1].job == "Semaphore"
+    with pytest.raises(runs.RunsError, match="no step"):
+        chain.step("nope")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("[]", "must be a mapping"),
+        ("gate_jobs: x\n", "gate_jobs"),
+        ("gate_jobs: []\nchain: []\n", "non-empty"),
+        (
+            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: gitlab, workflow: a.yml}]\n",
+            "repo must be one of",
+        ),
+        (
+            (
+                "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\n"
+                "chain: [{id: a, repo: agnes, workflow: a.yml, optional: true}]\n"
+            ),
+            "last chain step cannot be optional",
+        ),
+        (
+            "gate_jobs: []\nbaseline: {id: b, repo: agnes}\nchain: [{id: a, repo: agnes, workflow: a.yml}]\n",
+            "'workflow'",
+        ),
+    ],
+)
+def test_malformed_chains_are_refused(tmp_path, text, message):
+    path = tmp_path / "chain.yaml"
+    path.write_text(text)
+    with pytest.raises(runs.RunsError, match=message):
+        runs.load_chain(path)
+
+
+STEP = runs.Step(id="rc-cut", repo="fleet", workflow="rc-cut.yml")
+JOB_STEP = runs.Step(id="rc-baseline", repo="agnes", workflow="rc-baseline.yml", job="Run tests/remote on qa-baseline")
+DONE = {"status": "completed", "conclusion": "success"}
+
+
+def test_did_work_needs_a_successful_run():
+    assert runs.did_work({"status": "completed", "conclusion": "failure"}, [], STEP, ["Clock gate"]) is False
+    assert runs.did_work({"status": "in_progress", "conclusion": None}, [], STEP, ["Clock gate"]) is False
+
+
+def test_did_work_ignores_a_run_that_only_passed_its_gate():
+    jobs = [{"name": "Clock gate", "conclusion": "success"}, {"name": "Cut", "conclusion": "skipped"}]
+    assert runs.did_work(DONE, jobs, STEP, ["Clock gate"]) is False
+    jobs[1]["conclusion"] = "success"
+    assert runs.did_work(DONE, jobs, STEP, ["Clock gate"]) is True
+
+
+def test_did_work_with_a_named_job():
+    jobs = [
+        {"name": "Clock gate", "conclusion": "success"},
+        {"name": "Run tests/remote on qa-baseline", "conclusion": "skipped"},
+    ]
+    assert runs.did_work(DONE, jobs, JOB_STEP, ["Clock gate"]) is False
+    jobs[1]["conclusion"] = "success"
+    assert runs.did_work(DONE, jobs, JOB_STEP, ["Clock gate"]) is True
+
+
+class FakeGitHub:
+    def __init__(self, runs_by_workflow, jobs_by_run):
+        self.runs_by_workflow = runs_by_workflow
+        self.jobs_by_run = jobs_by_run
+        self.since = []
+
+    def workflow_runs(self, repo, workflow, since):
+        self.since.append(since)
+        return self.runs_by_workflow[workflow]
+
+    def run_jobs(self, repo, run_id):
+        return self.jobs_by_run[run_id]
+
+
+def _run(run_id, created, *, title="", status="completed", conclusion="success", event="schedule"):
+    return {
+        "id": run_id,
+        "html_url": f"https://github.com/o/r/actions/runs/{run_id}",
+        "display_title": title,
+        "created_at": created,
+        "status": status,
+        "conclusion": conclusion,
+        "event": event,
+    }
+
+
+def test_night_runs_keeps_tonight_only_and_reads_jobs_of_successful_runs():
+    github = FakeGitHub(
+        {
+            "rc-baseline.yml": [
+                _run(1, "2026-10-01T18:00:00Z"),  # yesterday's night
+                _run(2, "2026-10-01T20:07:00Z"),  # did the work
+                _run(3, "2026-10-01T20:27:00Z"),  # only the gate
+                _run(4, "2026-10-01T22:07:00Z", conclusion="failure"),
+            ]
+        },
+        {
+            2: [{"name": "Clock gate", "conclusion": "success"}, {"name": JOB_STEP.job, "conclusion": "success"}],
+            3: [{"name": "Clock gate", "conclusion": "success"}, {"name": JOB_STEP.job, "conclusion": "skipped"}],
+        },
+    )
+    found = runs.night_runs(
+        github, repo="o/r", step=JOB_STEP, gate_jobs=["Clock gate"], night=date(2026, 10, 2), tz=PRAGUE, offset_hours=3
+    )
+    assert [info.id for info in found] == [4, 3, 2]
+    assert [info.worked for info in found] == [False, False, True]
+    assert github.since == [datetime(2026, 10, 1, 19, 0, tzinfo=UTC)]
+    assert runs.newest_worked(found).id == 2
+
+
+def test_night_runs_filters_by_event():
+    step = runs.Step(id="apply", repo="fleet", workflow="instances.yml", job="Apply rc-qa", event="push")
+    github = FakeGitHub(
+        {
+            "instances.yml": [
+                _run(7, "2026-10-01T23:00:00Z", event="pull_request"),
+                _run(8, "2026-10-01T23:10:00Z", event="push"),
+            ]
+        },
+        {8: [{"name": "Apply rc-qa", "conclusion": "success"}]},
+    )
+    found = runs.night_runs(
+        github, repo="o/f", step=step, gate_jobs=[], night=date(2026, 10, 2), tz=PRAGUE, offset_hours=3
+    )
+    assert [(info.id, info.worked) for info in found] == [(8, True)]
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_github_client_paginates_and_sends_the_token():
+    pages = {
+        "1": {"workflow_runs": [{"id": i} for i in range(100)]},
+        "2": {"workflow_runs": [{"id": 100}]},
+    }
+    seen = []
+
+    def opener(request, timeout_s):
+        url = urlsplit(request.full_url)
+        query = parse_qs(url.query)
+        seen.append((url.path, query, request.get_header("Authorization"), timeout_s))
+        return FakeResponse(json.dumps(pages[query["page"][0]]).encode())
+
+    github = runs.GitHub("https://api.github.com", "tok", 9, opener)
+    found = github.workflow_runs("o/r", "rc-baseline.yml", datetime(2026, 10, 1, 19, 0, tzinfo=UTC))
+    assert len(found) == 101
+    assert seen[0][0] == "/repos/o/r/actions/workflows/rc-baseline.yml/runs"
+    assert seen[0][1]["created"] == [">=2026-10-01T19:00:00Z"]
+    assert seen[0][2] == "Bearer tok"
+    assert seen[0][3] == 9
+    assert len(seen) == 2
+
+
+def test_github_client_maps_http_errors_without_the_token():
+    def opener(request, timeout_s):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+    github = runs.GitHub("https://api.github.com", "secret-token-value", 1, opener)
+    with pytest.raises(runs.GitHubError) as caught:
+        github.run_jobs("o/r", 5)
+    assert caught.value.status == 404
+    assert "secret-token-value" not in str(caught.value)
+
+
+def test_github_client_refuses_http():
+    with pytest.raises(runs.RunsError, match="https"):
+        runs.GitHub("http://api.github.com", "t", 1)
+
+
+def test_latest_artifact_skips_expired_ones():
+    payload = {
+        "artifacts": [
+            {"id": 1, "expired": False, "created_at": "2026-09-30T03:00:00Z", "workflow_run": {"id": 10}},
+            {"id": 2, "expired": True, "created_at": "2026-10-01T03:00:00Z", "workflow_run": {"id": 11}},
+            {"id": 3, "expired": False, "created_at": "2026-10-01T02:00:00Z", "workflow_run": {"id": 12}},
+        ]
+    }
+    github = runs.GitHub(
+        "https://api.github.com", "t", 1, lambda request, timeout_s: FakeResponse(json.dumps(payload).encode())
+    )
+    assert github.latest_artifact("o/r", "rc-last-green")["id"] == 3
+
+
+def test_cli_find_writes_the_newest_worked_run(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("TOKEN", "t")
+    github = FakeGitHub(
+        {"rc-baseline.yml": [_run(2, "2026-10-01T20:07:00Z", title="rc-baseline night=2026-10-02")]},
+        {2: [{"name": JOB_STEP.job, "conclusion": "success"}]},
+    )
+    monkeypatch.setattr(runs, "GitHub", lambda api_url, token, timeout_s: github)
+    code = runs.main(
+        [
+            "find", "--repo", "o/r", "--api-url", "https://api.github.com", "--token-env", "TOKEN", "--timeout-s", "5",
+            "--chain", str(CHAIN), "--step", "rc-baseline", "--night", "2026-10-02", "--tz", "Europe/Prague",
+            "--night-offset-hours", "3",
+        ]
+    )  # fmt: skip
+    assert code == 0
+    assert output.read_text().splitlines() == [
+        "found=true",
+        "run_id=2",
+        "run_url=https://github.com/o/r/actions/runs/2",
+    ]
+
+
+def test_cli_without_a_token_fails_clearly(monkeypatch, capsys):
+    monkeypatch.delenv("TOKEN", raising=False)
+    code = runs.main(
+        [
+            "artifact",
+            "--repo",
+            "o/r",
+            "--api-url",
+            "https://api.github.com",
+            "--token-env",
+            "TOKEN",
+            "--timeout-s",
+            "5",
+            "--name",
+            "x",
+        ]
+    )
+    assert code == runs.EXIT_ERROR
+    assert "TOKEN holds no token" in capsys.readouterr().out
