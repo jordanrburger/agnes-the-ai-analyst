@@ -1,108 +1,112 @@
-import type { ReactNode } from 'react'
-import type { DetailSection } from '../../patterns'
+import { Badge } from '@keboola/design'
+import { FactList, IndexBody, RowActions, type Column, type DetailSection } from '../../patterns'
 import type { SourceDetail, SourceTool } from './types'
 
-type Tone = 'ok' | 'warn' | 'danger' | 'neutral'
+type BadgeColor = 'green' | 'orange' | 'red' | 'gray'
 
-function Status({ label, tone }: { label: string; tone: Tone }) {
-  return <span className={`conn-status conn-status--${tone}`}>{label}</span>
+interface Status {
+  label: string
+  color: BadgeColor
 }
 
-function toolStatus(tool: SourceTool): { label: string; tone: Tone } {
-  if (!tool.allowed) return { label: 'Writes not allowed', tone: 'danger' }
-  if (tool.mutating) return { label: 'Can change data', tone: 'warn' }
-  return { label: 'Read-only', tone: 'neutral' }
-}
-
-function ToolRow({ tool }: { tool: SourceTool }) {
-  const { label, tone } = toolStatus(tool)
+function StatusBadge({ status }: { status: Status }) {
   return (
-    <li className="conn-tool">
-      <span className="conn-tool__text">
-        <span className="conn-tool__name">{tool.name}</span>
-        {tool.description && <span className="conn-tool__desc">{tool.description}</span>}
-      </span>
-      <Status label={label} tone={tone} />
-    </li>
+    <Badge variant="pill" color={status.color}>
+      {status.label}
+    </Badge>
   )
 }
 
-function SignIn({ source }: { source: SourceDetail }) {
+function toolStatus(tool: SourceTool): Status {
+  if (!tool.allowed) return { label: 'Writes not allowed', color: 'red' }
+  if (tool.mutating) return { label: 'Can change data', color: 'orange' }
+  return { label: 'Read-only', color: 'gray' }
+}
+
+interface SignInState {
+  status: Status
+  text: string
+  action: string
+  tone?: 'primary'
+}
+
+function signInState(source: SourceDetail): SignInState {
   if (source.state === 'connected') {
-    return (
-      <div className="conn-signin">
-        <Status label="Connected" tone="ok" />
-        <p className="conn-signin__text">Your agents use this connection as you.</p>
-        <a className="btn btn-secondary" href="/me/connections">
-          Manage your sign-in
-        </a>
-      </div>
-    )
+    return {
+      status: { label: 'Connected', color: 'green' },
+      text: 'Your agents use this connection as you.',
+      action: 'Manage your sign-in',
+    }
   }
   if (source.state === 'expired') {
-    return (
-      <div className="conn-signin">
-        <Status label="Sign-in expired" tone="warn" />
-        <p className="conn-signin__text">
-          Your agents cannot use this connection until you sign in again.
-        </p>
-        <a className="btn btn-primary" href="/me/connections">
-          Sign in again
-        </a>
-      </div>
-    )
+    return {
+      status: { label: 'Sign-in expired', color: 'orange' },
+      text: 'Your agents cannot use this connection until you sign in again.',
+      action: 'Sign in again',
+      tone: 'primary',
+    }
   }
-  return (
-    <div className="conn-signin">
-      <Status label="Sign in needed" tone="warn" />
-      <p className="conn-signin__text">Your agents cannot use this connection until you sign in.</p>
-      <a className="btn btn-primary" href="/me/connections">
-        Sign in
-      </a>
-    </div>
-  )
+  return {
+    status: { label: 'Sign in needed', color: 'orange' },
+    text: 'Your agents cannot use this connection until you sign in.',
+    action: 'Sign in',
+    tone: 'primary',
+  }
+}
+
+const TOOL_COLUMNS: Column<SourceTool>[] = [
+  {
+    id: 'tool',
+    header: 'Tool',
+    cell: (tool) => (
+      <>
+        <div>
+          <strong>{tool.name}</strong>
+        </div>
+        {tool.description && <div>{tool.description}</div>}
+      </>
+    ),
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    cell: (tool) => <StatusBadge status={toolStatus(tool)} />,
+  },
+]
+
+function signInSection(source: SourceDetail): DetailSection {
+  const state = signInState(source)
+  return {
+    id: 'conn-signin',
+    title: 'Your sign-in',
+    meta: <StatusBadge status={state.status} />,
+    actions: (
+      <RowActions actions={[{ label: state.action, href: '/me/connections', tone: state.tone }]} />
+    ),
+    body: <p>{state.text}</p>,
+  }
 }
 
 export function mainSections(source: SourceDetail): DetailSection[] {
-  const personal = source.scope === 'per_user'
   const blocked = source.tools.filter((t) => !t.allowed).length
-  const sections: DetailSection[] = []
-  if (personal) {
-    sections.push({
-      id: 'conn-signin',
-      title: 'Your sign-in',
-      body: <SignIn source={source} />,
-    })
-  }
-  sections.push({
+  const tools: DetailSection = {
     id: 'conn-tools',
     title: 'Tools',
     body: (
-      <>
-        <ul className="conn-tools">
-          {source.tools.map((tool) => (
-            <ToolRow key={tool.name} tool={tool} />
-          ))}
-        </ul>
-        {blocked > 0 && (
-          <p className="conn-note">
-            Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an
-            admin has not allowed writes for any of your groups.
-          </p>
-        )}
-      </>
+      <IndexBody
+        columns={TOOL_COLUMNS}
+        rows={source.tools}
+        rowKey={(tool) => tool.name}
+        state={source.tools.length > 0 ? 'ready' : 'empty'}
+        messages={{ loading: 'Loading tools…', empty: 'This connection offers no tools.' }}
+      />
     ),
-  })
-  return sections
-}
-
-function Fact({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="conn-fact">
-      <span className="conn-fact__k">{label}</span>
-      <span className="conn-fact__v">{value}</span>
-    </div>
-  )
+    footer:
+      blocked > 0
+        ? 'Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has not allowed writes for any of your groups.'
+        : undefined,
+  }
+  return source.scope === 'per_user' ? [signInSection(source), tools] : [tools]
 }
 
 export function asideSections(source: SourceDetail): DetailSection[] {
@@ -115,19 +119,21 @@ export function asideSections(source: SourceDetail): DetailSection[] {
       id: 'conn-facts',
       title: 'Facts',
       body: (
-        <div className="conn-facts">
-          <Fact label="Sign-in" value={personal ? 'Your own' : 'Shared by your workspace'} />
-          <Fact label="Tools" value={count} />
-          <Fact label="Can change data" value={writes || 'None'} />
-          {blocked > 0 && <Fact label="Writes not allowed" value={blocked} />}
-        </div>
+        <FactList
+          facts={[
+            { label: 'Sign-in', value: personal ? 'Your own' : 'Shared by your workspace' },
+            { label: 'Tools', value: count },
+            { label: 'Can change data', value: writes || 'None' },
+            ...(blocked > 0 ? [{ label: 'Writes not allowed', value: blocked }] : []),
+          ]}
+        />
       ),
     },
     {
       id: 'conn-access',
       title: 'Access',
       body: (
-        <p className="conn-note">
+        <p>
           An admin decides which connections your groups get. Your agents can use this one already.
         </p>
       ),

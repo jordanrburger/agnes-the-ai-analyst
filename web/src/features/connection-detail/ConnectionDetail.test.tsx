@@ -189,7 +189,7 @@ describe('ConnectionDetail — Facts', () => {
   it('counts only allowed tools and shows the blocked count separately', async () => {
     mount(PATH, ok(source()))
     const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
-      '.dsec',
+      '#conn-facts',
     ) as HTMLElement
     expect(within(facts).getByText('Tools').nextElementSibling).toHaveTextContent('2')
     expect(within(facts).getByText('Writes not allowed').nextElementSibling).toHaveTextContent('1')
@@ -207,7 +207,7 @@ describe('ConnectionDetail — Facts', () => {
       ),
     )
     const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
-      '.dsec',
+      '#conn-facts',
     ) as HTMLElement
     expect(within(facts).queryByText('Writes not allowed')).not.toBeInTheDocument()
   })
