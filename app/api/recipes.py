@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
 
 from app.api.data_packages import _validate_color, _validate_status
-from app.auth.access import can_access, is_user_admin, require_admin
+from app.auth.access import _allowed_ids_for_user, can_access, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.elevation import elevation_paused
 from app.resource_types import ResourceType
@@ -136,6 +136,17 @@ def _serialize(r: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _recipe_scope(user, conn: duckdb.DuckDBPyConnection) -> frozenset[str] | None:
+    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
+    if allowed is None and elevation_paused(user.get("id")):
+        return _allowed_ids_for_user(user["id"], ResourceType.RECIPE.value, conn)
+    return allowed
+
+
+def _recipe_visible(recipe: dict, allowed: frozenset[str] | None) -> bool:
+    return allowed is None or ((recipe.get("status") or "prod") == "prod" and recipe["id"] in allowed)
+
+
 @public_router.get("")
 async def list_recipes(
     search: str | None = None,
@@ -151,9 +162,8 @@ async def list_recipes(
     (``get_accessible_ids``) instead of a per-row ``can_access`` check —
     collapses an N+1 of resource_grants lookups into one."""
     rows = recipes_repo().list(search=search)
-    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
-    if allowed is not None:
-        rows = [r for r in rows if (r.get("status") or "prod") == "prod" and r["id"] in allowed]
+    allowed = _recipe_scope(user, conn)
+    rows = [r for r in rows if _recipe_visible(r, allowed)]
     return {"items": [_serialize(r) for r in rows]}
 
 
@@ -215,17 +225,6 @@ class RecipeDetail(BaseModel):
     related_tables: list[RecipeRelatedTable] = []
 
 
-def _recipe_detail_visible(user, recipe: dict, conn: duckdb.DuckDBPyConnection) -> bool:
-    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
-    if allowed is None and not elevation_paused(user.get("id")):
-        return True
-    if (recipe.get("status") or "prod") != "prod":
-        return False
-    if allowed is None:
-        return can_access(user["id"], ResourceType.RECIPE.value, recipe["id"], conn)
-    return recipe["id"] in allowed
-
-
 @public_router.get("/{slug}/detail", response_model=RecipeDetail)
 def get_recipe_detail(
     slug: str,
@@ -237,7 +236,7 @@ def get_recipe_detail(
     r = repo.get_by_slug(slug)
     if not r:
         raise HTTPException(status_code=404, detail="recipe_not_found")
-    if not _recipe_detail_visible(user, r, conn):
+    if not _recipe_visible(r, _recipe_scope(user, conn)):
         raise HTTPException(status_code=404, detail="recipe_not_found")
     table_repo = table_registry_repo()
     related_tables = []

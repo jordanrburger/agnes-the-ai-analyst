@@ -184,3 +184,22 @@ class TestRecipeDetailRead:
             client.cookies.clear()
         assert granted.status_code == 200
         assert draft.status_code == 404
+
+    def test_paused_admin_list_matches_detail_visibility(self, seeded_app):
+        rid = _create_recipe("r-list-paused-granted", "List Paused Granted")
+        _create_recipe("r-list-paused-hidden", "List Paused Hidden")
+        did = _create_recipe("r-list-paused-draft", "List Paused Draft", status="draft")
+        gid = _group_with("admin1", "Admins-recipe-list-paused")
+        _grant(gid, rid, "available")
+        _grant(gid, did, "available")
+        client = seeded_app["client"]
+        client.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
+        try:
+            resp = client.get("/api/recipes", headers=_auth(seeded_app["admin_token"]))
+        finally:
+            client.cookies.clear()
+        assert resp.status_code == 200
+        slugs = {item["slug"] for item in resp.json()["items"]}
+        assert "r-list-paused-granted" in slugs
+        assert "r-list-paused-hidden" not in slugs
+        assert "r-list-paused-draft" not in slugs
