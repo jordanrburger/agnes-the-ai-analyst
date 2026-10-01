@@ -1,13 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../components/Toaster'
-import { IndexPage } from '../../../patterns'
-import { storeSubmissionsApi } from '../../../features/store-submissions/api'
-import { submissionColumns, type SortKey } from '../../../features/store-submissions/columns'
-import { SubmissionsFilterBar } from '../../../features/store-submissions/FilterBar'
-import { SubmissionsPagination } from '../../../features/store-submissions/Pagination'
-import { DEFAULT_FILTERS, type SubmissionsFilters } from '../../../features/store-submissions/types'
+import { ToastStack, useToasts } from '../../../../components/Toaster'
+import { IndexPage } from '../../../../patterns'
+import { storeSubmissionsApi } from '../../../../features/store-submissions/api'
+import { submissionColumns, type SortKey } from '../../../../features/store-submissions/columns'
+import { SubmissionsFilterBar } from '../../../../features/store-submissions/FilterBar'
+import { SubmissionsPagination } from '../../../../features/store-submissions/Pagination'
+import {
+  DEFAULT_FILTERS,
+  type SubmissionsFilters,
+} from '../../../../features/store-submissions/types'
 
 const SUBTITLE = 'Plugin / skill / agent submissions awaiting review.'
 
@@ -45,7 +48,7 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   return out
 }
 
-export const Route = createFileRoute('/admin/store/submissions')({
+export const Route = createFileRoute('/admin/store/submissions/')({
   validateSearch,
   component: StoreSubmissionsRoute,
 })
