@@ -1205,10 +1205,6 @@ def test_get_source_404_for_unknown_source(seeded_app):
 
 
 def test_get_source_404_for_source_the_caller_has_no_visible_tool_on(seeded_app):
-    """An analyst with no group grant on the source's tools sees the same
-    404 the Jinja page's ``source_detail_payload`` call already returns —
-    the endpoint must never leak a source's existence to a caller who
-    cannot see any of its tools."""
     _seed_two_tools_two_groups(analyst_id="ungranted_analyst")
     client = seeded_app["client"]
     r = client.get(
