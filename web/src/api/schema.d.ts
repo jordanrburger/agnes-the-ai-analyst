@@ -13369,14 +13369,7 @@ export interface paths {
         };
         /**
          * Get Catalog Table Detail
-         * @description Single-table detail read for the `/catalog/t/{id}` page.
-         *
-         *     Same RBAC as the Jinja route it backs (`app.web.router.
-         *     catalog_table_detail`): admin god-mode, or a grant on ANY data package
-         *     containing this table, or a direct table grant. Reuses the same shared
-         *     projections (`app.web.catalog_view.table_columns`, the #2606
-         *     provenance-aware sync-state resolver) so the JSON a caller gets here can
-         *     never disagree with what the page itself renders.
+         * @description Return one catalog table's detail: columns, sync state, related tables and parent packages.
          */
         get: operations["get_catalog_table_detail_api_catalog_tables__table_id__get"];
         put?: never;
@@ -15621,11 +15614,7 @@ export interface paths {
         };
         /**
          * View Data Package Detail
-         * @description Full page-detail read backing `/catalog/p/{slug}` (Wave-2 SPA
-         *     migration, #3132) — a richer, typed sibling of `GET /api/data-packages/
-         *     {slug}` (kept as-is so the Library's existing consumers see no wire
-         *     change). A draft package is 404, not 403, for the same reason the Jinja
-         *     route hides it: a 403 would confirm an unpublished slug exists.
+         * @description Return one data package's detail: its tables, requirement, stack membership and badges.
          */
         get: operations["view_data_package_detail_api_data_packages__slug__detail_get"];
         put?: never;

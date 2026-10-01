@@ -162,10 +162,6 @@ class DataPackageDetail(BaseModel):
 
 
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
-    """The `/catalog/p/{slug}` page's own projection, reused here so this
-    endpoint can never disagree with what the Jinja route renders — same
-    table hydration, same `required`/`in_stack` resolution, same 30-day
-    "new" badge rule (`app.web.router.catalog_package_detail`)."""
     from app.services.stack_resolver import StackResolver
 
     resolver = StackResolver(conn)
@@ -239,11 +235,7 @@ async def view_data_package_detail(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Full page-detail read backing `/catalog/p/{slug}` (Wave-2 SPA
-    migration, #3132) — a richer, typed sibling of `GET /api/data-packages/
-    {slug}` (kept as-is so the Library's existing consumers see no wire
-    change). A draft package is 404, not 403, for the same reason the Jinja
-    route hides it: a 403 would confirm an unpublished slug exists."""
+    """Return one data package's detail: its tables, requirement, stack membership and badges."""
     from app.services.stack_resolver import HIDDEN_STATUSES
 
     repo = data_packages_repo()

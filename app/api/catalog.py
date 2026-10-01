@@ -245,15 +245,7 @@ def get_catalog_table_detail(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Single-table detail read for the `/catalog/t/{id}` page.
-
-    Same RBAC as the Jinja route it backs (`app.web.router.
-    catalog_table_detail`): admin god-mode, or a grant on ANY data package
-    containing this table, or a direct table grant. Reuses the same shared
-    projections (`app.web.catalog_view.table_columns`, the #2606
-    provenance-aware sync-state resolver) so the JSON a caller gets here can
-    never disagree with what the page itself renders.
-    """
+    """Return one catalog table's detail: columns, sync state, related tables and parent packages."""
     from app.resource_types import ResourceType
     from app.web.catalog_view import table_columns
 

@@ -1,13 +1,3 @@
-"""GET /api/catalog/tables/{table_id} — typed detail read backing the
-`/catalog/t/{id}` SPA migration (#3132).
-
-Same RBAC fixture shapes as `tests/test_web_catalog_table_detail.py` (the
-Jinja route this endpoint mirrors): admin god-mode, a grant on a parent
-package, and a 403 fallback for an ungranted analyst. Pinned separately
-because the two routes share logic, not a test suite — a regression in one
-must not hide behind the other passing.
-"""
-
 from __future__ import annotations
 
 import uuid

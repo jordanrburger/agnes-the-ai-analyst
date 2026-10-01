@@ -146,11 +146,6 @@ class TestDataPackageView:
 
 
 class TestDataPackageDetailView:
-    """GET /api/data-packages/{slug}/detail — the richer, typed sibling
-    backing the `/catalog/p/{slug}` SPA migration (#3132). Same RBAC as
-    `view_data_package` above; pinned separately since the wire shape
-    differs (full table hydration, `effective_requirement`/`in_stack`,
-    the 30-day `new` badge)."""
 
     def test_admin_can_view_any(self, seeded_app):
         _create_package("admin-detail")

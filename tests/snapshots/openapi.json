@@ -65162,7 +65162,7 @@
     },
     "/api/catalog/tables/{table_id}": {
       "get": {
-        "description": "Single-table detail read for the `/catalog/t/{id}` page.\n\nSame RBAC as the Jinja route it backs (`app.web.router.\ncatalog_table_detail`): admin god-mode, or a grant on ANY data package\ncontaining this table, or a direct table grant. Reuses the same shared\nprojections (`app.web.catalog_view.table_columns`, the #2606\nprovenance-aware sync-state resolver) so the JSON a caller gets here can\nnever disagree with what the page itself renders.",
+        "description": "Return one catalog table's detail: columns, sync state, related tables and parent packages.",
         "operationId": "get_catalog_table_detail_api_catalog_tables__table_id__get",
         "parameters": [
           {
@@ -70700,7 +70700,7 @@
     },
     "/api/data-packages/{slug}/detail": {
       "get": {
-        "description": "Full page-detail read backing `/catalog/p/{slug}` (Wave-2 SPA\nmigration, #3132) \u2014 a richer, typed sibling of `GET /api/data-packages/\n{slug}` (kept as-is so the Library's existing consumers see no wire\nchange). A draft package is 404, not 403, for the same reason the Jinja\nroute hides it: a 403 would confirm an unpublished slug exists.",
+        "description": "Return one data package's detail: its tables, requirement, stack membership and badges.",
         "operationId": "view_data_package_detail_api_data_packages__slug__detail_get",
         "parameters": [
           {
