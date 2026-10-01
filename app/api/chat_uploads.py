@@ -303,6 +303,25 @@ async def _stream_to_temp(file: UploadFile) -> tuple[Path, int]:
     return tmp_path, total
 
 
+_UPLOAD_TABLE_READERS = {
+    ".csv": "read_csv_auto",
+    ".parquet": "read_parquet",
+    ".xlsx": "read_xlsx",
+    ".xls": "read_xlsx",
+}
+
+
+def _contained_upload_file(uploads_dir: Path, file_path: Path) -> Path:
+    try:
+        resolved = file_path.resolve(strict=True)
+        inside = resolved.is_file() and resolved.is_relative_to(uploads_dir.resolve(strict=True))
+    except (OSError, RuntimeError):
+        inside = False
+    if not inside:
+        raise HTTPException(status_code=400, detail="The uploaded file is not in this workspace's uploads folder.")
+    return resolved
+
+
 def _register_workspace_table(
     uploads_dir: Path,
     file_path: Path,
@@ -325,6 +344,9 @@ def _register_workspace_table(
 
     from src.duckdb_conn import _open_duckdb
 
+    source = _contained_upload_file(uploads_dir, file_path)
+    suffix = file_path.suffix.lower()
+    reader = _UPLOAD_TABLE_READERS.get(suffix, "read_csv_auto")
     extract_db_path = uploads_dir / "extract.duckdb"
     # Route through _open_duckdb so the session timezone is pinned to UTC
     # (enforced by tests/test_duckdb_session_tz.py — no bare duckdb.connect).
@@ -343,13 +365,7 @@ def _register_workspace_table(
             )
             """
         )
-        # Materialize the file into a self-contained table (see docstring).
-        suffix = file_path.suffix.lower()
-        if suffix == ".csv":
-            read_expr = f"read_csv_auto('{file_path}')"
-        elif suffix == ".parquet":
-            read_expr = f"read_parquet('{file_path}')"
-        elif suffix in (".xlsx", ".xls"):
+        if reader == "read_xlsx":
             # read_xlsx needs the DuckDB excel extension, which is not always
             # auto-loaded (e.g. offline/air-gapped deployments). Load it first
             # with an actionable error — matching src/ingest/tabular.py.
@@ -364,16 +380,13 @@ def _register_workspace_table(
                         "Upload the data as CSV or Parquet instead."
                     ),
                 ) from exc
-            read_expr = f"read_xlsx('{file_path}')"
-        else:
-            read_expr = f"read_csv_auto('{file_path}')"
 
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
         # extract.duckdb where this name was a VIEW — so clear both types.
         conn.execute(f"DROP VIEW IF EXISTS {quote_ident(table_name)}")
         conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
-        conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {read_expr}")
+        conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)])
 
         # Count rows for _meta (best-effort; zero on error).
         try:
