@@ -376,3 +376,10 @@
 .pattern-facts__value[data-tone='warn'] {
   color: var(--ds-accent-warn-ink);
 }
+
+.pattern-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
