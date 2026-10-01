@@ -36,6 +36,7 @@ from pydantic import BaseModel
 
 from app.api.mcp_policy import (
     AgentIdentityUnavailable,
+    CallerAuthority,
     GrantDenied,
     MutatingNotAllowed,
     PerUserCredentialMissing,
@@ -92,6 +93,22 @@ class InvokeResponse(BaseModel):
     is_error: bool
     text: str
     data: Any | None = None
+
+
+class SourceToolDTO(BaseModel):
+    name: str
+    description: str
+    mutating: bool
+    allowed: bool
+
+
+class SourceDetailDTO(BaseModel):
+    id: str
+    name: str
+    scope: str
+    auth_kind: str | None = None
+    state: str | None = None
+    tools: list[SourceToolDTO]
 
 
 # ---------------------------------------------------------------------------
@@ -202,10 +219,13 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
     return sources
 
 
-def source_detail_payload(source_id: str, user: Any, conn: Any = None) -> dict[str, Any] | None:
+def source_detail_payload(
+    source_id: str, user: Any, conn: Any = None, *, authority: CallerAuthority | None = None
+) -> dict[str, Any] | None:
     from app.services.per_user_connections import connection_state_by_source
 
-    source = next((s for s in visible_passthrough_sources(user) if s["id"] == source_id), None)
+    visible = visible_passthrough_sources(authority or user)
+    source = next((s for s in visible if s["id"] == source_id), None)
     if source is None:
         return None
     state = connection_state_by_source(user).get(source_id) if source["scope"] == "per_user" else None
@@ -260,6 +280,20 @@ async def list_passthrough_tools(
             continue
         out.append(_to_dto(tool, source_name))
     return out
+
+
+@router.get("/sources/{source_id}", response_model=SourceDetailDTO)
+async def get_passthrough_source(
+    source_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SourceDetailDTO:
+    """One MCP source the caller's agents can reach: its tools and, for a personal connection, whether the caller is signed in."""
+    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
+    detail = source_detail_payload(source_id, user, authority=authority)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="connection_not_found")
+    return SourceDetailDTO(**detail)
 
 
 @router.post("/tools/{tool_id}/call", response_model=InvokeResponse)
