@@ -188,6 +188,10 @@ san_list_covers() {
     *.*) ;;
     *) parent="" ;;
   esac
+  case "$want" in
+    *[!0-9.]*) ;;
+    *) parent="" ;;
+  esac
   while IFS= read -r san; do
     [ "$san" = "$want" ] && return 0
     [ -n "$parent" ] && [ "$san" = "*.$parent" ] && return 0
@@ -206,7 +210,7 @@ missing_sans() {
 certificate_matches_key() {
   local cert_pub key_pub
   cert_pub=$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null) || return 1
-  key_pub=$(openssl pkey -in "$2" -pubout 2>/dev/null) || return 1
+  key_pub=$(openssl pkey -in "$2" -passin pass: -pubout 2>/dev/null) || return 1
   [ -n "$cert_pub" ] && [ "$cert_pub" = "$key_pub" ]
 }
 

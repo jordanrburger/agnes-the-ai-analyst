@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import os
+import pty
+import select
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -401,3 +406,60 @@ def test_the_operator_is_told_to_publish_a_certificate_for_every_host_not_to_sig
     result = _install_from(tmp_path, fetched, **_HOSTS)
     assert "DNS:agnes.example.com,DNS:hub.example.com" in result.stderr
     assert "Have the certificate authority sign" not in result.stderr
+
+
+def test_a_wildcard_never_covers_an_ipv4_literal(tmp_path):
+    assert not _covers(tmp_path, ["*.0.0.1"], "10.0.0.1")
+
+
+def _run_on_terminal(prog: str, seconds: float) -> tuple[int | None, str]:
+    controller, terminal = pty.openpty()
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import os, sys; os.login_tty(int(sys.argv[1])); os.execv(sys.argv[2], sys.argv[2:])",
+         str(terminal), _BASH, "-c", prog],
+        pass_fds=(terminal,),
+    )
+    os.close(terminal)
+    output = b""
+    deadline = time.monotonic() + seconds
+    try:
+        while child.poll() is None and time.monotonic() < deadline:
+            if select.select([controller], [], [], 0.1)[0]:
+                try:
+                    output += os.read(controller, 4096)
+                except OSError:
+                    break
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+            return None, output.decode(errors="replace")
+        while select.select([controller], [], [], 0.1)[0]:
+            try:
+                chunk = os.read(controller, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+        return child.returncode, output.decode(errors="replace")
+    finally:
+        os.close(controller)
+
+
+def test_an_encrypted_key_is_a_mismatch_without_waiting_for_a_passphrase_on_a_terminal(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    encrypted = tmp_path / "encrypted.key"
+    subprocess.run(
+        [_OPENSSL, "pkey", "-in", str(cert_dir / "privkey.pem"), "-aes256", "-passout", "pass:throwaway",
+         "-out", str(encrypted)],
+        capture_output=True, check=True,
+    )
+    probe = f"certificate_matches_key {str(cert_dir / 'fullchain.pem')!r} {str(encrypted)!r}"
+    prog = "set -e\n" + _helpers() + f"if {probe}; then echo rc=0; else echo rc=1; fi\n"
+    status, output = _run_on_terminal(prog, 10)
+    assert status == 0, output
+    assert "rc=1" in output
+    no_tty = subprocess.run(
+        [_BASH, "-c", prog], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=False
+    )
+    assert "rc=1" in no_tty.stdout, no_tty.stderr
