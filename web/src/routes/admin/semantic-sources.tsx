@@ -42,6 +42,11 @@ function SemanticSourcesRoute() {
   const toast = useAppToast()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
+  const [createSession, setCreateSession] = useState(0)
+  const openCreate = () => {
+    setCreateSession((n) => n + 1)
+    setCreating(true)
+  }
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
@@ -126,7 +131,7 @@ function SemanticSourcesRoute() {
         isError: sources.isError,
         error: sources.error,
       }}
-      primaryAction={{ label: '+ Add semantic source', onClick: () => setCreating(true) }}
+      primaryAction={{ label: '+ Add semantic source', onClick: openCreate }}
       body={{
         columns: SEMANTIC_SOURCE_COLUMNS,
         rowKey: (s) => s.id,
@@ -158,6 +163,7 @@ function SemanticSourcesRoute() {
       }}
     >
       <CreateSourcePanel
+        key={createSession}
         open={creating}
         onOpenChange={setCreating}
         busy={create.isPending}

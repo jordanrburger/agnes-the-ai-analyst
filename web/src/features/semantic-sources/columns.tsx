@@ -83,7 +83,9 @@ function fmtOwnedModels(s: SemanticSource) {
         href={`/semantic-layer?tab=models&source_ref=${encodeURIComponent(ref)}`}
         title="See the imported models."
       >
-        {label}
+        <Badge variant="pill" color="blue">
+          {label}
+        </Badge>
       </a>
     )
   }

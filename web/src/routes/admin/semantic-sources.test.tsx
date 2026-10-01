@@ -167,6 +167,31 @@ describe('SemanticSourcesPage', () => {
     })
   })
 
+  it('opens a blank add-source panel after a successful create', async () => {
+    mount({
+      'POST /api/admin/semantic-sources': () => json({ ...GIT_SOURCE, id: 's3' }),
+    })
+    await screen.findByText('Finance models')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add semantic source' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add semantic source' })
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Finance')
+    await userEvent.type(
+      within(dialog).getByLabelText('Repository URL'),
+      'https://example.com/a.git',
+    )
+    await userEvent.type(within(dialog).getByLabelText('Glob'), 'semantic/**/*.yaml')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
+    await toasted('Semantic source added')
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Add semantic source' })).not.toBeInTheDocument(),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '+ Add semantic source' }))
+    const reopened = await screen.findByRole('dialog', { name: 'Add semantic source' })
+    expect(within(reopened).getByLabelText('Name')).toHaveValue('')
+    expect(within(reopened).getByLabelText('Repository URL')).toHaveValue('')
+    expect(within(reopened).getByLabelText('Glob')).toHaveValue('')
+  })
+
   it('rejects a git source missing the repo URL without calling the server', async () => {
     mount()
     await screen.findByText('Finance models')
