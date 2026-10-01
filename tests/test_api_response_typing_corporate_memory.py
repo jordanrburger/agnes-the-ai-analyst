@@ -1,11 +1,3 @@
-"""Pinning tests for issue #3132's corporate-memory typing pass.
-
-Each of these routes gained a ``response_model`` with NO wire-shape change —
-these tests assert the exact key set a representative response carries is
-unchanged from before typing, and that the new Pydantic model round-trips
-that same shape losslessly.
-"""
-
 from __future__ import annotations
 
 import uuid
@@ -55,17 +47,32 @@ def _create_domain(slug: str) -> str:
     return did
 
 
-def _create_item(item_id: str, source_user: str = "analyst@test.com") -> None:
+def _create_item(
+    item_id: str,
+    source_user: str = "analyst@test.com",
+    *,
+    title: str = "Typing item",
+    is_required: bool = False,
+    is_personal: bool = False,
+) -> None:
     from src.repositories import knowledge_repo
 
     knowledge_repo().create(
         id=item_id,
-        title="Typing item",
+        title=title,
         content="body",
         category="fixture",
         source_user=source_user,
         status="approved",
+        is_required=is_required,
+        is_personal=is_personal,
     )
+
+
+def _set_created_at(item_id: str, created_at: str) -> None:
+    conn = get_system_db()
+    conn.execute("UPDATE knowledge_items SET created_at = ? WHERE id = ?", [created_at, item_id])
+    conn.close()
 
 
 class TestStackTyping:
@@ -191,6 +198,24 @@ class TestMemoryDomainDetailTyping:
         assert body["requirement"] == "required"
         assert body["in_stack"] is True
 
+    def test_items_are_required_first_then_newest_first(self, seeded_app):
+        from src.repositories import memory_domains_repo
+
+        did = _create_domain("type-detail-order-dom")
+        _create_item("order-a-old", title="A old")
+        _create_item("order-b-new", title="B new")
+        _create_item("order-z-required", title="Z required", is_required=True)
+        _set_created_at("order-a-old", "2026-01-01 00:00:00")
+        _set_created_at("order-b-new", "2026-03-01 00:00:00")
+        _set_created_at("order-z-required", "2026-02-01 00:00:00")
+        for item_id in ("order-a-old", "order-b-new", "order-z-required"):
+            memory_domains_repo().add_item(did, item_id, added_by="test")
+        resp = seeded_app["client"].get(
+            "/api/memory/domains/type-detail-order-dom", headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 200
+        assert [i["id"] for i in resp.json()["items"]] == ["order-z-required", "order-b-new", "order-a-old"]
+
 
 class TestMemoryStatsTyping:
     def test_shape_matches_model(self, seeded_app):
@@ -270,6 +295,32 @@ class TestMemoryOverviewTyping:
         assert row["items_count"] == 1
         validated = MemoryOverviewResponse.model_validate(body)
         assert validated.model_dump(mode="json") == body
+
+    def test_counts_exclude_other_contributors_personal_items(self, seeded_app):
+        from src.repositories import memory_domains_repo
+
+        from src.repositories.user_group_members import UserGroupMembersRepository
+
+        gid = _create_group_with_analyst("TypeOverviewPersonalG")
+        conn = get_system_db()
+        UserGroupMembersRepository(conn).add_member("admin1", gid, source="test")
+        conn.close()
+        did = _create_domain("type-overview-personal-dom")
+        _grant(gid, "memory_domain", did)
+        _create_item("personal-shared", title="Shared")
+        _create_item("personal-mine", title="Mine", is_personal=True)
+        _create_item("personal-theirs", "other@test.com", title="Theirs", is_required=True, is_personal=True)
+        for item_id in ("personal-shared", "personal-mine", "personal-theirs"):
+            memory_domains_repo().add_item(did, item_id, added_by="test")
+
+        analyst = seeded_app["client"].get("/api/memory/overview", headers=_auth(seeded_app["analyst_token"]))
+        row = next(e for e in analyst.json()["stack_entries"] if e["id"] == did)
+        assert (row["items_count"], row["required_count"]) == (2, 0)
+
+        admin = seeded_app["client"].get("/api/memory/overview", headers=_auth(seeded_app["admin_token"]))
+        admin_rows = admin.json()["entries"] + admin.json()["stack_entries"]
+        admin_row = next(e for e in admin_rows if e["id"] == did)
+        assert (admin_row["items_count"], admin_row["required_count"]) == (3, 1)
 
 
 class TestMemoryDomainSuggestionTyping:

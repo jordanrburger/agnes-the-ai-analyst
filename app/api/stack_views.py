@@ -331,6 +331,12 @@ def _contributor_avatars(source_user: str | None) -> list[dict]:
     return [{"name": name, "initials": initials}]
 
 
+def _required_then_newest(item: dict) -> tuple[bool, float]:
+    created_at = item.get("created_at")
+    newest = created_at.timestamp() if isinstance(created_at, datetime) else 0.0
+    return (not item.get("is_required"), -newest)
+
+
 def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     """A memory domain's detail: metadata + the tagged items THIS caller may
     see, hydrated through the knowledge repo. Extracted from
@@ -366,7 +372,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     viewer = user if isinstance(user, dict) else {}
     viewer_id = viewer.get("id")
     is_priv = bool(_is_privileged_viewer(user, conn))
-    item_summaries = repo.list_items_of_domain(domain_id, limit=1000)
+    item_summaries = repo.list_items_of_domain(domain_id, limit=10000)
     knowledge = knowledge_repo()
     dismissed_set = set(knowledge.list_dismissed_ids(viewer_id)) if viewer_id else set()
     raw_items: list[dict] = []
@@ -377,6 +383,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
         if not _can_view_item(viewer, item, is_priv):
             continue
         raw_items.append(item)
+    raw_items.sort(key=_required_then_newest)
     _attach_follow_ups(raw_items, include_evidence=False)
     required_count = sum(1 for item in raw_items if item.get("is_required"))
     items: list[dict] = []
@@ -485,27 +492,23 @@ class MemoryOverviewResponse(BaseModel):
 
 
 def memory_overview_payload(user: dict, conn) -> dict:
-    """The corporate-memory Browse/Yours overview, as raw facts.
+    from app.api.memory import _is_privileged_viewer
 
-    Reapplies the same rules `app.web.router.corporate_memory` renders —
-    hide empty non-required domains, required-first sort, addable-only
-    Browse under auto-membership, admin-only pending count — for a second
-    reader (the `/corporate-memory` SPA page, issue #3132). Not shared
-    code with that route: the route additionally decorates each entry for
-    the `_stack_card` macro (meta text, footer copy, drilldown href) that
-    this JSON response has no use for.
-    """
     resolver = StackResolver(conn)
     domains_repo = memory_domains_repo()
     knowledge = knowledge_repo()
 
+    viewer = user if isinstance(user, dict) else {}
+    counts = domains_repo.count_items_by_domain(
+        privileged=bool(_is_privileged_viewer(user, conn)),
+        viewer_email=viewer.get("email"),
+    )
     dom_meta: dict[str, dict] = {}
     for d in domains_repo.list(limit=10000):
-        summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
-        required = sum(1 for s in summaries if s.get("is_required"))
+        items_count, required_count = counts.get(d["id"], (0, 0))
         dom_meta[d["id"]] = {
-            "items_count": len(summaries),
-            "required_count": required,
+            "items_count": items_count,
+            "required_count": required_count,
             "slug": d["slug"],
         }
 
