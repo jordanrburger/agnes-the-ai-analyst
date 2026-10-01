@@ -42,6 +42,10 @@
   var MAX_DOCUMENT_BODY = 200 * 1024;
   var LIVE_INTERVAL_MS = 10000;
   var SCROLL_GRACE_MS = 4000;
+  var RESTART_RETRY_MS = 10000;
+  var RESTART_RETRY_LIMIT_MS = 180000;
+  var RESTARTING = "Agnes is restarting. Your text is kept here; send it again in a minute.";
+  var WAITING = "Agnes is restarting. Your text is kept and will be sent automatically when it is back.";
 
   var threads = [];
   var drafts = {};
@@ -74,8 +78,15 @@
 
   function setError(node, message) {
     if (!node) { return; }
+    node.classList.remove("wait");
     node.textContent = message || "";
     node.hidden = !message;
+  }
+
+  function setWaiting(node) {
+    if (!node) { return; }
+    setError(node, WAITING);
+    node.classList.add("wait");
   }
 
   function when(value) {
@@ -106,7 +117,8 @@
     if (data && typeof data.message === "string") { return data.message; }
     if (data && typeof data.error === "string") { return data.error; }
     if (data && typeof data.detail === "string") { return data.detail; }
-    if (text) { return "HTTP " + status + ": " + text.slice(0, 300); }
+    if (status === 502 || status === 503 || status === 504) { return RESTARTING; }
+    if (text && text.trim().charAt(0) !== "<") { return "HTTP " + status + ": " + text.slice(0, 300); }
     return "HTTP " + status;
   }
 
@@ -129,6 +141,27 @@
         }
         return data;
       });
+    });
+  }
+
+  function restarting(err) {
+    return err.status === 502 || err.status === 503;
+  }
+
+  function send(path, options, errBox) {
+    var started = Date.now();
+    function attempt() {
+      return call(path, options).catch(function (err) {
+        if (!restarting(err) || Date.now() - started >= RESTART_RETRY_LIMIT_MS) { throw err; }
+        setWaiting(errBox);
+        return new Promise(function (resolve) {
+          window.setTimeout(resolve, RESTART_RETRY_MS);
+        }).then(attempt);
+      });
+    }
+    return attempt().then(function (data) {
+      setError(errBox, "");
+      return data;
     });
   }
 
@@ -421,7 +454,7 @@
 
     function setStatus(node, body) {
       run(node, function () {
-        return call(base + "/status", { method: "POST", body: body }).then(loadThreads);
+        return send(base + "/status", { method: "POST", body: body }, errBox).then(loadThreads);
       });
     }
 
@@ -431,10 +464,10 @@
         var text = box.value.trim();
         if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
         run(node, function () {
-          return call(base + "/replies", {
+          return send(base + "/replies", {
             method: "POST",
             body: { body: text.slice(0, MAX_BODY), mentions: replyMentions.collect() }
-          }).then(function () {
+          }, errBox).then(function () {
             box.value = "";
             delete drafts[thread.id];
             replyMentions.reset();
@@ -462,7 +495,7 @@
       button("Delete", "btn-danger", function (node) {
         if (!window.confirm("Delete this comment? This is permanent.")) { return; }
         run(node, function () {
-          return call(base, { method: "DELETE" }).then(loadThreads);
+          return send(base, { method: "DELETE" }, errBox).then(loadThreads);
         });
       });
     }
@@ -516,7 +549,7 @@
     var button = $("rv-post");
     button.disabled = true;
     setError($("rv-composer-error"), "");
-    call("/comments", {
+    send("/comments", {
       method: "POST",
       body: {
         version: headVersion,
@@ -526,7 +559,7 @@
         body: text.slice(0, MAX_BODY),
         mentions: passageMentions.collect()
       }
-    }).then(function () {
+    }, $("rv-composer-error")).then(function () {
       closeComposer();
       return loadThreads();
     }).catch(function (err) {
@@ -545,10 +578,10 @@
     var button = $("rv-doc-post");
     button.disabled = true;
     setError(errBox, "");
-    call("/comments", {
+    send("/comments", {
       method: "POST",
       body: { version: headVersion, body: text, mentions: documentMentions.collect() }
-    }).then(function () {
+    }, errBox).then(function () {
       box.value = "";
       documentMentions.reset();
       return loadThreads();

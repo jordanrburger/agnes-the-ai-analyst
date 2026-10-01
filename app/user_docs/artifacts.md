@@ -101,6 +101,10 @@ section of the same document still scroll to it.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
+If {{ brand }} is restarting for an update when you send a comment or reply,
+the review page says so, keeps your text and sends it on its own as soon as
+{{ brand }} is back (it keeps trying for about three minutes).
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one
