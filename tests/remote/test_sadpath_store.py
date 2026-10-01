@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-
 import pytest
 
 from tests.remote import _corpus_agnes_content as content
@@ -12,20 +10,10 @@ from tests.remote.test_content_store import STORE, _create, _entry, _require_app
 
 pytestmark = pytest.mark.remote
 
-ENV_DISPOSABLE = "AGNES_RC_DISPOSABLE"
-DISPOSABLE_REASON = (
-    f"leaves store rows, plugin trees or stub users that cleanup cannot remove; runs only on a throwaway "
-    f"instance with {ENV_DISPOSABLE}=1"
-)
 REFUSED = (400, 409, 422)
 CONTRIBUTED = "/api/admin/contributed-skills"
 REFERENCE_FILE = "references/metric-definitions.md"
 REFERENCE_TOKEN = "AGNX-7102"
-
-
-def _disposable() -> None:
-    if os.environ.get(ENV_DISPOSABLE, "").strip() != "1":
-        pytest.skip(DISPOSABLE_REASON)
 
 
 def _body(response) -> dict:
@@ -47,6 +35,7 @@ def _live_files(client, entity_id: str) -> set[str]:
     return {str(f.get("path")) for f in _body(response).get("files") or []}
 
 
+@pytest.mark.sadpath
 def test_rejected_photo_keeps_the_old_photo(analyst_a, admin, seeder, remote_config, tmp_path):
     entry = _entry("skill")
     name = content.prefixed_slug(remote_config.prefix, f"photo-{entry['name']}")
@@ -66,6 +55,7 @@ def test_rejected_photo_keeps_the_old_photo(analyst_a, admin, seeder, remote_con
     )
 
 
+@pytest.mark.sadpath
 @pytest.mark.llm
 def test_markdown_edit_keeps_the_bundle_reference_files(analyst_a, admin, seeder, remote_config, tmp_path):
     entry = _entry("skill")
@@ -106,8 +96,9 @@ def test_markdown_edit_keeps_the_bundle_reference_files(analyst_a, admin, seeder
     )
 
 
+@pytest.mark.sadpath
+@pytest.mark.disposable
 def test_bundle_round_trip_keeps_title_tagline_and_privacy(analyst_a, admin, seeder, personas, remote_config, tmp_path):
-    _disposable()
     entry = _entry("skill")
     name = content.prefixed_slug(remote_config.prefix, f"trip-{entry['name']}")
     body = _create(analyst_a, entry, tmp_path, remote_config.prefix, name=name)
@@ -133,8 +124,9 @@ def test_bundle_round_trip_keeps_title_tagline_and_privacy(analyst_a, admin, see
     assert not lost, f"SP-STORE-067: an export and re-import must keep title, tagline and privacy; changed {lost}"
 
 
+@pytest.mark.sadpath
+@pytest.mark.disposable
 def test_bundle_import_is_atomic_when_one_entry_fails(admin, seeder, personas, remote_config):
-    _disposable()
     variant = broken_store.bundle_variant(
         "missing_dir",
         prefix=remote_config.prefix,
@@ -163,6 +155,7 @@ def test_bundle_import_is_atomic_when_one_entry_fails(admin, seeder, personas, r
     )
 
 
+@pytest.mark.sadpath
 def test_contributing_an_existing_skill_name_does_not_overwrite_it(admin, seeder, remote_config):
     name = content.prefixed_slug(remote_config.prefix, "rc-x")
     seeder.register_cleanup(f"contributed skill {name}", delete_action(admin, f"{CONTRIBUTED}/{name}"))

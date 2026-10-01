@@ -26,6 +26,7 @@ def _split_lines(data: bytes) -> tuple[bytes, bytes]:
     return b"".join(lines[:half]), b"".join(lines[half:])
 
 
+@pytest.mark.sadpath
 def test_sp_sess_006_multi_member_gzip_keeps_every_member_or_is_refused(seeder, personas, admin, remote_config):
     uploader = seeder.client(SESSION_PERSONA)
     user_id = personas[SESSION_PERSONA].user_id
@@ -56,6 +57,7 @@ def test_sp_sess_006_multi_member_gzip_keeps_every_member_or_is_refused(seeder, 
     )
 
 
+@pytest.mark.sadpath
 def test_sp_chat_047_table_name_collision_across_chats_is_not_silent(seeder, analyst_a, remote_config):
     variant_a, variant_b = broken.table_name_collision_pair(token=f"{remote_config.run_id}-047")
     chat_a = new_chat(seeder, analyst_a)
@@ -126,6 +128,7 @@ def _budget_turn(seeder, analyst_a, remote_config) -> dict:
     return {"answer": answer, "named": named, "rate_limited": limited}
 
 
+@pytest.mark.sadpath
 @pytest.mark.llm
 def test_sp_chat_015_attachments_over_the_turn_budget_are_not_a_silent_partial_answer(seeder, analyst_a, remote_config):
     run = _budget_turn(seeder, analyst_a, remote_config)

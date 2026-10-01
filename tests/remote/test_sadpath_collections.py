@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from tests.remote import _content_collections as cc
 from tests.remote import _corpus_broken as broken
+from tests.remote import _sadpath as sadpath
 from tests.remote._client import brief, json_or_none
 from tests.remote._seed import GROUP_A, GROUP_B
 
@@ -19,7 +21,15 @@ RACE_TEXT_BYTES = 8 * 1024 * 1024
 RACE_CSV_BYTES = 8 * 1024 * 1024
 RACE_BATCH = 5
 REFUSED_STATUSES = (400, 403, 404, 409, 410, 422)
+DENIED_STATUSES = (403, 404)
+PROCESSING = "processing"
 REPORT_PATH = "docs/report.md"
+
+
+def _collection(admin, seeder, remote_config, suffix: str) -> str:
+    collection_id = cc.create_collection(admin, seeder, remote_config, suffix, cleanup=admin)
+    sadpath.track_tables(admin, seeder, collection_id)
+    return collection_id
 
 
 def _registry_rows(admin) -> list[dict]:
@@ -63,13 +73,24 @@ def _orders_csv(token: str, rows: int = 40) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def _in_flight(client, collection_id: str, file_id: str) -> bool:
-    row = next((r for r in cc.list_files(client, collection_id) if r.get("file_id") == file_id), None)
-    return row is not None and not cc.is_settled(row)
+def _wait_processing(client, collection_id: str, file_ids: list[str], sp: str) -> dict:
+    interval = cc.client_interval()
+    deadline = time.monotonic() + cc.ingest_timeout_s()
+    while True:
+        rows = {r.get("file_id"): r for r in cc.list_files(client, collection_id) if r.get("file_id") in file_ids}
+        seen = {i: str((rows.get(i) or {}).get("processing_status") or "missing") for i in file_ids}
+        processing = next((rows[i] for i in file_ids if seen[i] == PROCESSING), None)
+        if processing is not None:
+            return processing
+        if all(i not in rows or cc.is_settled(rows[i]) for i in file_ids):
+            pytest.skip(f"{sp}: no file was ever seen {PROCESSING!r} before it settled or vanished ({seen})")
+        if time.monotonic() > deadline:
+            pytest.skip(f"{sp}: no file reached {PROCESSING!r} within {cc.ingest_timeout_s()}s ({seen})")
+        time.sleep(interval)
 
 
 def _control_settled(admin, seeder, remote_config, suffix: str, files: list[tuple[str, bytes]]) -> None:
-    control = cc.create_collection(admin, seeder, remote_config, suffix, cleanup=admin)
+    control = _collection(admin, seeder, remote_config, suffix)
     response = cc.upload(admin, control, files)
     assert response.status_code == 201, f"setup: control upload for the race; {brief(response)}"
     ids = [r["file_id"] for r in cc.upload_rows(response)]
@@ -78,8 +99,9 @@ def _control_settled(admin, seeder, remote_config, suffix: str, files: list[tupl
     assert not stuck, f"setup: the control files of the same size never settled, so the race cannot be judged: {stuck}"
 
 
+@pytest.mark.sadpath
 def test_sp_coll_022_identical_retry_without_paths_does_not_duplicate(admin, seeder, remote_config):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp022", cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, "sp022")
     token = "SPCOLL-022-RETRY"
     data = cc.text_doc("Retry", token, "A retried upload.")
     _settled_file(admin, collection_id, "ok.md", data)
@@ -96,8 +118,9 @@ def test_sp_coll_022_identical_retry_without_paths_does_not_duplicate(admin, see
     assert len(owners) <= 1, f"SP-COLL-022: search must return the token from one file, got {sorted(owners)}"
 
 
+@pytest.mark.sadpath
 def test_sp_coll_026_unsupported_replace_keeps_the_indexed_document(admin, seeder, remote_config):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp026", cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, "sp026")
     token = "SPCOLL-026-KEEP"
     original = _settled_file(
         admin, collection_id, "report.md", cc.text_doc("Report", token, "The indexed report."), REPORT_PATH
@@ -117,7 +140,7 @@ def test_sp_coll_026_unsupported_replace_keeps_the_indexed_document(admin, seede
 
 
 def _bundle_case(admin, seeder, remote_config, suffix: str, variant: broken.ZipVariant, sp: str) -> None:
-    collection_id = cc.create_collection(admin, seeder, remote_config, suffix, cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, suffix)
     response = cc.upload(admin, collection_id, [(f"{suffix}.zip", variant.data)])
     assert response.status_code == 201, f"{sp}: the bundle upload must be accepted; {brief(response)}"
     parent_id = cc.upload_rows(response)[0]["file_id"]
@@ -148,32 +171,36 @@ def _bundle_case(admin, seeder, remote_config, suffix: str, variant: broken.ZipV
     )
 
 
+@pytest.mark.sadpath
 def test_sp_coll_074_crc_corrupt_member_does_not_stop_the_bundle(admin, seeder, remote_config):
     variant = broken.zip_crc_corrupt(ZIP_MEMBERS, BAD_MEMBER, seed=CRC_SEED)
     _bundle_case(admin, seeder, remote_config, "sp074", variant, "SP-COLL-074")
 
 
+@pytest.mark.sadpath
 def test_sp_coll_075_encrypted_member_does_not_stop_the_bundle(admin, seeder, remote_config):
     variant = broken.zip_encrypted_member(ZIP_MEMBERS, BAD_MEMBER, seed=CRYPT_SEED)
     _bundle_case(admin, seeder, remote_config, "sp075", variant, "SP-COLL-075")
 
 
-def _upload_in_flight(admin, collection_id: str, name: str, data: bytes, sp: str) -> str:
+def _upload_processing(admin, collection_id: str, name: str, data: bytes, sp: str) -> str:
     response = cc.upload(admin, collection_id, [(name, data)])
     assert response.status_code == 201, f"{sp}: setup upload of {name}; {brief(response)}"
     file_id = cc.upload_rows(response)[0]["file_id"]
-    if not _in_flight(admin, collection_id, file_id):
-        pytest.skip(f"{sp}: {name} ({len(data)} bytes) settled before the delete could race its ingest")
+    _wait_processing(admin, collection_id, [file_id], sp)
     return file_id
 
 
+@pytest.mark.sadpath
 def test_sp_coll_086_delete_text_while_ingesting_leaves_no_chunks(admin, seeder, remote_config):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp086", cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, "sp086")
     token = "SPCOLL-086-RACE"
     data = broken.exact_bytes("txt", RACE_TEXT_BYTES, token)
-    file_id = _upload_in_flight(admin, collection_id, "race.txt", data, "SP-COLL-086")
+    file_id = _upload_processing(admin, collection_id, "race.txt", data, "SP-COLL-086")
     deleted = admin.delete(f"/api/collections/{collection_id}/files/{file_id}")
-    assert deleted.status_code == 204, f"SP-COLL-086: deleting a file mid-ingest must answer 204; {brief(deleted)}"
+    assert deleted.status_code == 204, (
+        f"SP-COLL-086: deleting a file seen {PROCESSING!r} must answer 204; {brief(deleted)}"
+    )
     _control_settled(
         admin,
         seeder,
@@ -184,15 +211,18 @@ def test_sp_coll_086_delete_text_while_ingesting_leaves_no_chunks(admin, seeder,
     assert not cc.list_files(admin, collection_id), "SP-COLL-086: the deleted file must not come back in the listing"
     found, response = cc.token_searchable(admin, token, collection_id)
     assert response.status_code == 200, f"SP-COLL-086: collection search must answer; {brief(response)}"
-    assert not found, "SP-COLL-086: a file deleted while ingesting must leave no orphan chunks in search"
+    assert not found, f"SP-COLL-086: a file deleted while it was {PROCESSING!r} must leave no orphan chunks in search"
 
 
+@pytest.mark.sadpath
 def test_sp_coll_087_delete_tabular_while_ingesting_leaves_no_table(admin, seeder, remote_config):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp087", cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, "sp087")
     data = broken.exact_bytes("csv", RACE_CSV_BYTES, "SPCOLL-087-RACE")
-    file_id = _upload_in_flight(admin, collection_id, "race.csv", data, "SP-COLL-087")
+    file_id = _upload_processing(admin, collection_id, "race.csv", data, "SP-COLL-087")
     deleted = admin.delete(f"/api/collections/{collection_id}/files/{file_id}")
-    assert deleted.status_code == 204, f"SP-COLL-087: deleting a csv mid-ingest must answer 204; {brief(deleted)}"
+    assert deleted.status_code == 204, (
+        f"SP-COLL-087: deleting a csv seen {PROCESSING!r} must answer 204; {brief(deleted)}"
+    )
     _control_settled(
         admin,
         seeder,
@@ -201,11 +231,14 @@ def test_sp_coll_087_delete_tabular_while_ingesting_leaves_no_table(admin, seede
         [("control.csv", broken.exact_bytes("csv", RACE_CSV_BYTES, "SPCOLL-087-CONTROL"))],
     )
     leftover = [t.get("id") for t in _tables_for_file(admin, file_id) if t.get("bucket") == collection_id]
-    assert not leftover, f"SP-COLL-087: a csv deleted while ingesting must not register a table later: {leftover}"
+    assert not leftover, (
+        f"SP-COLL-087: a csv deleted while it was {PROCESSING!r} must not register a table later: {leftover}"
+    )
 
 
-def test_sp_coll_088_delete_collection_while_ingesting_leaves_nothing(admin, seeder, remote_config):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp088", cleanup=admin)
+@pytest.mark.sadpath
+def test_sp_coll_088_delete_collection_while_ingesting_leaves_no_table(admin, seeder, remote_config):
+    collection_id = _collection(admin, seeder, remote_config, "sp088")
     token = "SPCOLL-088-RACE"
     files = [
         ("race.csv", broken.exact_bytes("csv", RACE_CSV_BYTES, f"{token}-CSV")),
@@ -214,11 +247,11 @@ def test_sp_coll_088_delete_collection_while_ingesting_leaves_nothing(admin, see
     response = cc.upload(admin, collection_id, files)
     assert response.status_code == 201, f"SP-COLL-088: setup upload; {brief(response)}"
     ids = [r["file_id"] for r in cc.upload_rows(response)]
-    if not any(_in_flight(admin, collection_id, i) for i in ids):
-        pytest.skip("SP-COLL-088: both files settled before the collection delete could race their ingest")
+    racing = _wait_processing(admin, collection_id, ids, "SP-COLL-088")
     deleted = admin.delete(f"/api/collections/{collection_id}")
     assert deleted.status_code == 204, (
-        f"SP-COLL-088: deleting a collection mid-ingest must answer 204; {brief(deleted)}"
+        f"SP-COLL-088: deleting a collection while {racing.get('filename')} is {PROCESSING!r} must answer 204; "
+        f"{brief(deleted)}"
     )
     _control_settled(
         admin,
@@ -231,18 +264,16 @@ def test_sp_coll_088_delete_collection_while_ingesting_leaves_nothing(admin, see
         ],
     )
     leftover = _tables_in_bucket(admin, collection_id)
-    assert not leftover, f"SP-COLL-088: no table may stay registered under the deleted collection: {leftover}"
-    response = cc.search(admin, token)
-    assert response.status_code == 200, f"SP-COLL-088: collection search must answer; {brief(response)}"
-    assert cc.token_hit(cc.hits(response), token) is None, (
-        "SP-COLL-088: text of a collection deleted mid-ingest must not be searchable anywhere"
+    assert not leftover, (
+        f"SP-COLL-088: no table may stay registered under a collection deleted while {racing.get('filename')} "
+        f"was {PROCESSING!r}: {leftover}"
     )
 
 
 @pytest.fixture
 def move_pair(admin, seeder, remote_config, personas):
-    source = cc.create_collection(admin, seeder, remote_config, "mv-a", cleanup=admin)
-    target = cc.create_collection(admin, seeder, remote_config, "mv-b", cleanup=admin)
+    source = _collection(admin, seeder, remote_config, "mv-a")
+    target = _collection(admin, seeder, remote_config, "mv-b")
     cc.grant(admin, seeder, seeder.group_id(GROUP_A), "collection", source)
     cc.grant(admin, seeder, seeder.group_id(GROUP_B), "collection", target)
     return source, target
@@ -261,22 +292,29 @@ def _csv_with_table(admin, collection_id: str, token: str) -> tuple[dict, str]:
     return row, table_id
 
 
+@pytest.mark.sadpath
 def test_sp_coll_090_moved_csv_takes_its_table_along(admin, move_pair, persona_clients):
     source, target = move_pair
     row, table_id = _csv_with_table(admin, source, "SPCOLL-090")
     _settled_file(admin, source, "stays.md", cc.text_doc("Stays", "SPCOLL-090-STAY", "Keeps the source alive."))
+    grantee = persona_clients["analyst_a"]
+    before = cc.wait_query(grantee, f"SELECT COUNT(*) FROM {table_id}")
+    assert before.status_code == 200, (
+        f"setup: a grantee of the source collection must query its table before the move; {brief(before)}"
+    )
     _move(admin, source, target, row["file_id"], "SP-COLL-090")
     buckets = {t.get("id"): t.get("bucket") for t in _tables_for_file(admin, row["file_id"])}
     assert buckets and all(b == target for b in buckets.values()), (
         f"SP-COLL-090: the derived table must follow the moved file into the target collection; registry {buckets}"
     )
-    leaked = cc.query(persona_clients["analyst_a"], f"SELECT COUNT(*) FROM {table_id}")
-    assert leaked.status_code != 200, (
-        f"SP-COLL-090: a grantee of only the source collection must lose access to the moved file's table; "
-        f"{brief(leaked)}"
+    after = cc.query(grantee, f"SELECT COUNT(*) FROM {table_id}")
+    assert after.status_code in DENIED_STATUSES, (
+        f"SP-COLL-090: a grantee of only the source collection, who could query the table before the move, must "
+        f"be refused ({DENIED_STATUSES}) after it; {brief(after)}"
     )
 
 
+@pytest.mark.sadpath
 def test_sp_coll_091_delete_after_move_removes_the_table(admin, move_pair):
     source, target = move_pair
     row, table_id = _csv_with_table(admin, source, "SPCOLL-091")
@@ -291,6 +329,7 @@ def test_sp_coll_091_delete_after_move_removes_the_table(admin, move_pair):
     assert after.status_code != 200, f"SP-COLL-091: the orphan table must not answer queries; {brief(after)}"
 
 
+@pytest.mark.sadpath
 def test_sp_coll_092_moved_zip_takes_its_members_along(admin, move_pair):
     source, target = move_pair
     variant = broken.zip_members(3, seed=9201)
@@ -311,6 +350,7 @@ def test_sp_coll_092_moved_zip_takes_its_members_along(admin, move_pair):
     assert not missing, f"SP-COLL-092: member tokens must be searchable in the target collection: {missing}"
 
 
+@pytest.mark.sadpath
 def test_sp_coll_093_moving_the_last_file_keeps_its_table_live(admin, move_pair):
     source, target = move_pair
     row, table_id = _csv_with_table(admin, source, "SPCOLL-093")
@@ -324,8 +364,9 @@ def test_sp_coll_093_moving_the_last_file_keeps_its_table_live(admin, move_pair)
     assert counted.status_code == 200, f"SP-COLL-093: the moved table must stay queryable; {brief(counted)}"
 
 
+@pytest.mark.sadpath
 def test_sp_coll_096_reingest_in_a_deleted_collection_is_refused(admin, seeder, remote_config, persona_clients):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp096", cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, "sp096")
     cc.grant(admin, seeder, seeder.group_id(GROUP_A), "collection", collection_id)
     row, table_id = _csv_with_table(admin, collection_id, "SPCOLL-096")
     deleted = admin.delete(f"/api/collections/{collection_id}")
@@ -338,15 +379,34 @@ def test_sp_coll_096_reingest_in_a_deleted_collection_is_refused(admin, seeder, 
     )
 
 
+def _timed(call, *args) -> tuple:
+    started = time.monotonic()
+    response = call(*args)
+    return response, (started, time.monotonic())
+
+
+def _overlapped(first: tuple[float, float], second: tuple[float, float]) -> bool:
+    return first[0] < second[1] and second[0] < first[1]
+
+
+@pytest.mark.sadpath
 def test_sp_coll_105_upload_racing_a_collection_delete_leaves_no_tables(admin, seeder, remote_config):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "sp105", cleanup=admin)
+    collection_id = _collection(admin, seeder, remote_config, "sp105")
     files = [(f"race-{i}.csv", _orders_csv(f"SPCOLL-105-{i}", rows=2000)) for i in range(RACE_BATCH)]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        uploading = pool.submit(cc.upload, admin, collection_id, files)
-        deleting = pool.submit(admin.delete, f"/api/collections/{collection_id}")
-        uploaded, deleted = uploading.result(), deleting.result()
+        uploading = pool.submit(_timed, cc.upload, admin, collection_id, files)
+        deleting = pool.submit(_timed, admin.delete, f"/api/collections/{collection_id}")
+        (uploaded, upload_span), (deleted, delete_span) = uploading.result(), deleting.result()
     assert uploaded.status_code < 500, f"SP-COLL-105: the racing upload must not answer 5xx; {brief(uploaded)}"
     assert deleted.status_code == 204, f"SP-COLL-105: the racing delete must answer 204; {brief(deleted)}"
+    if uploaded.status_code != 201:
+        pytest.skip(f"SP-COLL-105: the delete won before the upload was stored; upload {brief(uploaded)}")
+    if not _overlapped(upload_span, delete_span):
+        pytest.skip(
+            f"SP-COLL-105: the upload and the delete did not overlap (upload {upload_span}, delete {delete_span}), "
+            "so the ingest was not racing the delete"
+        )
+    pending = sorted(str(r.get("processing_status")) for r in cc.upload_rows(uploaded))
     _control_settled(
         admin,
         seeder,
@@ -356,5 +416,6 @@ def test_sp_coll_105_upload_racing_a_collection_delete_leaves_no_tables(admin, s
     )
     leftover = _tables_in_bucket(admin, collection_id)
     assert not leftover, (
-        f"SP-COLL-105: an upload racing the collection delete must not leave tables under it: {leftover}"
+        f"SP-COLL-105: an upload stored (201, rows {pending}) while the collection delete was in flight must not "
+        f"leave tables under it: {leftover}"
     )

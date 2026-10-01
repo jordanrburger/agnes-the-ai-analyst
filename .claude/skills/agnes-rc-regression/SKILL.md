@@ -245,6 +245,8 @@ test or listed with the reason it cannot be one.
 | a route answering 5xx or leaking access | nothing to write: `test_route_sweep.py` covers every parameter-free GET; add a route to its exclusion list only with a reason | `remote` |
 | the CLI | `test_cli.py`, with an isolated HOME per test | `remote` |
 | chat turns, streaming, cancel, queueing | `test_chat_turns.py` / `test_chat_stream.py` | `remote`, `llm` |
+| a sad-path hypothesis not yet confirmed against an instance (a race, an orphan, a broken file) | `test_sadpath_*.py`; runs only with `AGNES_RC_SADPATH=1`, see "Sad-path hypotheses" below | `remote`, `sadpath` |
+| a test that leaves state cleanup cannot remove (store imports that create stub users) | the module of its area; runs only with `AGNES_RC_DISPOSABLE=1`, set only for a run against a throwaway instance and never in the shared env file | `remote`, `disposable` |
 | a rendered page (HTML content, a control that must be absent) | `test_findings.py`, asserting on the served HTML | `remote` |
 | accessibility, layout at a viewport, browser compatibility | `tests/remote/ui/` (Playwright + axe) | `remote`, `ui` |
 | anything else deterministic over HTTP | `test_findings.py`, named after the behaviour, the finding id in the assertion message | `remote` |
@@ -267,6 +269,37 @@ test or listed with the reason it cannot be one.
    not error) and, when comparable, against `<baseline-instance>` (its result
    there confirms the regression class). Run it once with no env: it must
    skip.
+
+### Sad-path hypotheses
+
+A sad-path test asserts the intended behaviour for a defect the code
+predicts but no run has reproduced yet. Until a run confirms it, it carries
+`@pytest.mark.sadpath` and stays out of the nightly lane: `_config.py` reads
+`AGNES_RC_SADPATH` into `RemoteConfig.sadpath_enabled`, and `conftest.py`
+skips every `sadpath` test without it. A `disposable` test also needs
+`AGNES_RC_DISPOSABLE=1` (`RemoteConfig.disposable`), on a throwaway instance
+only. No test module reads either variable itself.
+
+1. Confirmation run, alone, against `<rc-instance>`:
+   `AGNES_RC_SADPATH=1 pytest tests/remote -m "remote and sadpath and not disposable" -n0`.
+   Add `AGNES_RC_DISPOSABLE=1` and `-m "remote and sadpath"` only against a
+   throwaway instance.
+2. A test that fails reproduces the hypothesis: file the issue, add the
+   `known_issues.yaml` entry for its node id, and remove its `sadpath`
+   marker in the same change. It then runs nightly as a known issue.
+   `known_issues.yaml` holds confirmed bugs only; an entry for a test that
+   still carries `sadpath` fails `tests/test_rc_sadpath.py`.
+3. A test that passes disproves it: remove its `sadpath` marker, and it
+   becomes an ordinary regression test.
+4. A test that skips (the race window was not entered, the delete won)
+   proves nothing either way: it keeps `sadpath` until a run reaches it.
+
+A race test waits for the observable state the race needs (for example a
+file in `processing`, or an upload and a delete whose requests overlapped)
+and skips when it cannot reach it, never passes without it. Every table a
+sad-path test can leave behind is unregistered at teardown through
+`_sadpath.track_tables`, which removes only registry rows whose bucket is,
+or whose derived id names, a collection the test created.
 
 ### What stays manual
 
