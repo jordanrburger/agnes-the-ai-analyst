@@ -1704,6 +1704,16 @@ _EXEMPT: dict[str, str] = {
         "mirroring its grandfathered sibling /api/admin/store/submissions "
         "(predates this ratchet)."
     ),
+    "/api/admin/store/submissions/{submission_id}/detail": (
+        "admin-only read model for the /admin/store/submissions/{id} web "
+        "detail page's React rebuild — one typed call replacing the Jinja "
+        "handler's own business logic (entity lifecycle, delete scope, "
+        "sibling versions, activity timeline). Every mutating verb on this "
+        "submission (override/rescan/retry/delete) already has its own "
+        "grandfathered REST surface; this is a page read model, not a new "
+        "capability, mirroring its sibling /api/admin/store/verification-"
+        "requests above."
+    ),
     "/api/me/elevation": (
         "admin elevation consent gate — sets the browser-session cookie the "
         "elevation middleware reads; structurally a web-browser surface (the "

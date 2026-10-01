@@ -1699,6 +1699,7 @@ class TestAdminDoctorSmoke:
 class TestAdminStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/store/submissions",
+        "GET /api/admin/store/submissions/{submission_id}/detail",
         "GET /api/admin/store/verification-requests",
         "POST /api/admin/run-reap-stuck-reviews",
     }
@@ -1729,6 +1730,12 @@ class TestAdminStoreSmoke:
     def test_submissions_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
             "/api/admin/store/submissions/nonexistent", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 404
+
+    def test_submissions_detail_full_missing(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/store/submissions/nonexistent/detail", headers=_admin_headers(seeded_app_both)
         )
         assert r.status_code == 404
 

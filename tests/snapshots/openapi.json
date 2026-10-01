@@ -23666,6 +23666,29 @@
         "title": "StoreInstallEntry",
         "type": "object"
       },
+      "StoreSubmissionActionStatusResponse": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_id": {
+            "title": "Submission Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "submission_id",
+          "status"
+        ],
+        "title": "StoreSubmissionActionStatusResponse",
+        "type": "object"
+      },
       "StoreSubmissionAdminItem": {
         "description": "One store submission with its entity lifecycle fields.",
         "properties": {
@@ -23876,6 +23899,305 @@
           "updated_at"
         ],
         "title": "StoreSubmissionAdminItem",
+        "type": "object"
+      },
+      "StoreSubmissionAuditRow": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_email": {
+            "default": "",
+            "title": "Actor Email",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "StoreSubmissionAuditRow",
+        "type": "object"
+      },
+      "StoreSubmissionDetailResponse": {
+        "properties": {
+          "delete_blocked_reason": {
+            "title": "Delete Blocked Reason",
+            "type": "string"
+          },
+          "entity_audit_rows": {
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmissionAuditRow"
+            },
+            "title": "Entity Audit Rows",
+            "type": "array"
+          },
+          "entity_installer_count": {
+            "title": "Entity Installer Count",
+            "type": "integer"
+          },
+          "entity_manage_url": {
+            "title": "Entity Manage Url",
+            "type": "string"
+          },
+          "entity_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Version No"
+          },
+          "entity_visibility_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Visibility Status"
+          },
+          "guardrails_llm_ready": {
+            "title": "Guardrails Llm Ready",
+            "type": "boolean"
+          },
+          "other_count": {
+            "title": "Other Count",
+            "type": "integer"
+          },
+          "override_email": {
+            "title": "Override Email",
+            "type": "string"
+          },
+          "sibling_submissions": {
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmissionSiblingItem"
+            },
+            "title": "Sibling Submissions",
+            "type": "array"
+          },
+          "sub": {
+            "$ref": "#/components/schemas/StoreSubmissionAdminItem"
+          },
+          "submission_audit_rows": {
+            "items": {
+              "$ref": "#/components/schemas/StoreSubmissionAuditRow"
+            },
+            "title": "Submission Audit Rows",
+            "type": "array"
+          },
+          "submission_delete_scope": {
+            "enum": [
+              "record",
+              "gone",
+              "item",
+              "elsewhere"
+            ],
+            "title": "Submission Delete Scope",
+            "type": "string"
+          },
+          "submission_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submission Version No"
+          }
+        },
+        "required": [
+          "sub",
+          "other_count",
+          "override_email",
+          "submission_audit_rows",
+          "entity_audit_rows",
+          "entity_installer_count",
+          "submission_delete_scope",
+          "entity_manage_url",
+          "delete_blocked_reason",
+          "sibling_submissions",
+          "guardrails_llm_ready"
+        ],
+        "title": "StoreSubmissionDetailResponse",
+        "type": "object"
+      },
+      "StoreSubmissionOverrideResponse": {
+        "properties": {
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "submission_id": {
+            "title": "Submission Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "submission_id"
+        ],
+        "title": "StoreSubmissionOverrideResponse",
+        "type": "object"
+      },
+      "StoreSubmissionSiblingItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_current": {
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "reviewed_by_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By Model"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          }
+        },
+        "required": [
+          "id",
+          "is_current"
+        ],
+        "title": "StoreSubmissionSiblingItem",
         "type": "object"
       },
       "StoreSubmissionsListResponse": {
@@ -57587,7 +57909,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionAdminItem"
+                }
               }
             },
             "description": "Successful Response"
@@ -57678,6 +58002,71 @@
         ]
       }
     },
+    "/api/admin/store/submissions/{submission_id}/detail": {
+      "get": {
+        "description": "Everything the ``/admin/store/submissions/{id}`` detail page renders,\nas one typed read model \u2014 the React rebuild's sole data source.",
+        "operationId": "admin_get_store_submission_detail_api_admin_store_submissions__submission_id__detail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Store Submission Detail",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/store/submissions/{submission_id}/override": {
       "post": {
         "description": "Force-publish a previously-blocked submission.\n\nFlips the submission to ``status='overridden'`` and the linked\nstore_entities row to ``visibility_status='approved'``. Audit row\ncaptures who, why, and the verdict that was overridden so the next\ntime this submission shows up, the trail is intact.",
@@ -57723,7 +58112,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionOverrideResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -57786,7 +58177,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionActionStatusResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -57849,7 +58242,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StoreSubmissionActionStatusResponse"
+                }
               }
             },
             "description": "Successful Response"

@@ -14254,7 +14254,7 @@ async def admin_list_verification_requests(
     )
 
 
-@router.get("/store/submissions/{submission_id}")
+@router.get("/store/submissions/{submission_id}", response_model=StoreSubmissionAdminItem)
 async def admin_get_store_submission(
     submission_id: str,
     user: dict = Depends(require_admin),
@@ -14266,11 +14266,238 @@ async def admin_get_store_submission(
     return sub
 
 
+class StoreSubmissionSiblingItem(BaseModel):
+    id: str
+    status: str | None = None
+    version: str | None = None
+    created_at: datetime | None = None
+    version_no: int | None = None
+    reviewed_by_model: str | None = None
+    is_current: bool
+
+
+class StoreSubmissionAuditRow(BaseModel):
+    id: str | None = None
+    timestamp: datetime | None = None
+    user_id: str | None = None
+    actor_email: str = ""
+    action: str
+    resource: str | None = None
+    params: dict[str, Any] | None = None
+    result: str | None = None
+
+
+class StoreSubmissionDetailResponse(BaseModel):
+    sub: StoreSubmissionAdminItem
+    other_count: int
+    override_email: str
+    submission_audit_rows: list[StoreSubmissionAuditRow]
+    entity_audit_rows: list[StoreSubmissionAuditRow]
+    entity_visibility_status: str | None = None
+    entity_version_no: int | None = None
+    submission_version_no: int | None = None
+    entity_installer_count: int
+    submission_delete_scope: Literal["record", "gone", "item", "elsewhere"]
+    entity_manage_url: str
+    delete_blocked_reason: str
+    sibling_submissions: list[StoreSubmissionSiblingItem]
+    guardrails_llm_ready: bool
+
+
+@router.get(
+    "/store/submissions/{submission_id}/detail",
+    response_model=StoreSubmissionDetailResponse,
+)
+async def admin_get_store_submission_detail(
+    submission_id: str,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Everything the ``/admin/store/submissions/{id}`` detail page renders,
+    as one typed read model — the React rebuild's sole data source."""
+
+    subs = store_submissions_repo()
+    sub = subs.get(submission_id)
+    if sub is None:
+        raise HTTPException(status_code=404, detail="submission_not_found")
+
+    ents = store_entities_repo()
+    ent = None
+    entity_visibility_status = None
+    entity_version_no = None
+    submission_version_no = None
+    entity_installer_count = 0
+    sibling_submissions: list[dict[str, Any]] = []
+    if sub.get("entity_id"):
+        entity_installer_count = user_store_installs_repo().installer_count(sub["entity_id"])
+        ent = ents.get(sub["entity_id"])
+        if ent:
+            entity_visibility_status = ent.get("visibility_status")
+            entity_version_no = ent.get("version_no")
+            from app.api.store import _version_no_for_submission
+
+            submission_version_no = _version_no_for_submission(ent, submission_id)
+            history = ent.get("version_history") or []
+            history_by_sub: dict[str, int] = {}
+            for entry in history:
+                sid = entry.get("submission_id")
+                if sid:
+                    try:
+                        history_by_sub[sid] = int(entry.get("n"))
+                    except (TypeError, ValueError):
+                        continue
+            for row in subs.list_for_entity(sub["entity_id"]):
+                sibling_submissions.append(
+                    {
+                        "id": row["id"],
+                        "status": row.get("status"),
+                        "version": row.get("version"),
+                        "created_at": row.get("created_at"),
+                        "version_no": history_by_sub.get(row["id"]),
+                        "reviewed_by_model": row.get("reviewed_by_model"),
+                        "is_current": row["id"] == submission_id,
+                    }
+                )
+
+    from src.store_versions import LIVE_VISIBILITY_STATUSES, safe_to_remove_whole_item
+
+    entity_manage_url = ""
+    delete_blocked_reason = ""
+    if not sub.get("entity_id"):
+        submission_delete_scope: Literal["record", "gone", "item", "elsewhere"] = "record"
+    elif ent is None:
+        submission_delete_scope = "gone"
+    elif safe_to_remove_whole_item(
+        sub["entity_id"],
+        subs_repo=subs,
+        ents_repo=ents,
+        installs_repo=user_store_installs_repo(),
+    ):
+        submission_delete_scope = "item"
+    else:
+        submission_delete_scope = "elsewhere"
+        entity_manage_url = f"/marketplace/flea/{sub['entity_id']}"
+        reasons: list[tuple[str, str]] = []
+        if entity_installer_count:
+            people = (
+                f"{entity_installer_count} "
+                f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
+            )
+            reasons.append((people, people))
+        try:
+            from src.repositories import resource_grants_repo
+
+            granted_groups = {
+                g.get("group_id")
+                for g in resource_grants_repo().list_all(resource_type="store_entity")
+                if g.get("resource_id") == sub["entity_id"]
+            }
+        except Exception:
+            granted_groups = set()
+        if granted_groups:
+            shared = f"it is shared with {len(granted_groups)} {'group' if len(granted_groups) == 1 else 'groups'}"
+            reasons.append((f"{shared}, whose members can install it", shared))
+        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
+            if entity_visibility_status == "approved":
+                reasons.append(("it is published, so anyone can install it", "it is published"))
+            else:
+                reasons.append(
+                    (
+                        "it is archived, and people who installed it are still served it",
+                        "it is archived",
+                    )
+                )
+        if (entity_version_no or 1) > 1 or len(sibling_submissions) > 1:
+            reasons.append(("it has versions beyond this submission", "it has other versions"))
+        if len(reasons) > 1:
+            short = [r[1] for r in reasons]
+            delete_blocked_reason = ", ".join(short[:-1]) + f" and {short[-1]}"
+        elif reasons:
+            delete_blocked_reason = reasons[0][0]
+        else:
+            delete_blocked_reason = "its history could not be read, so it is treated as depended on"
+
+    other_count = subs.count_for_submitter(sub["submitter_id"], exclude_id=submission_id)
+
+    user_repo = users_repo()
+    override_email = ""
+    if sub.get("override_by"):
+        urow = user_repo.get_by_id(sub["override_by"])
+        if urow:
+            override_email = urow.get("email") or sub["override_by"]
+
+    submission_resources = [
+        f"store_submission:{submission_id}",
+        f"store_entity:{submission_id}",
+        submission_id,
+    ]
+    submission_audit_rows = audit_repo().query_for_resources(submission_resources, limit=100)
+    entity_audit_rows: list[dict[str, Any]] = []
+    if sub.get("entity_id"):
+        entity_audit_rows = audit_repo().query_for_resources(
+            [f"store_entity:{sub['entity_id']}"],
+            limit=100,
+        )
+        entity_audit_rows = [
+            r for r in entity_audit_rows if not (r.get("action") or "").startswith("store.submission.")
+        ]
+
+    actor_cache: dict[str, str] = {}
+
+    def _resolve_actor(rows: list[dict[str, Any]]) -> None:
+        for row in rows:
+            uid = row.get("user_id")
+            if not uid:
+                row["actor_email"] = ""
+                continue
+            if uid not in actor_cache:
+                urow = user_repo.get_by_id(uid)
+                actor_cache[uid] = (urow or {}).get("email") or uid
+            row["actor_email"] = actor_cache[uid]
+
+    _resolve_actor(submission_audit_rows)
+    _resolve_actor(entity_audit_rows)
+
+    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
+
+    return StoreSubmissionDetailResponse(
+        sub=StoreSubmissionAdminItem(**sub),
+        other_count=other_count,
+        override_email=override_email,
+        submission_audit_rows=[StoreSubmissionAuditRow(**r) for r in submission_audit_rows],
+        entity_audit_rows=[StoreSubmissionAuditRow(**r) for r in entity_audit_rows],
+        entity_visibility_status=entity_visibility_status,
+        entity_version_no=entity_version_no,
+        submission_version_no=submission_version_no,
+        entity_installer_count=entity_installer_count,
+        submission_delete_scope=submission_delete_scope,
+        entity_manage_url=entity_manage_url,
+        delete_blocked_reason=delete_blocked_reason,
+        sibling_submissions=[StoreSubmissionSiblingItem(**s) for s in sibling_submissions],
+        guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+    )
+
+
 class _OverrideRequest(BaseModel):
     reason: str = Field(..., min_length=4, max_length=2000)
 
 
-@router.post("/store/submissions/{submission_id}/override")
+class StoreSubmissionOverrideResponse(BaseModel):
+    ok: bool
+    submission_id: str
+    entity_id: str | None = None
+
+
+class StoreSubmissionActionStatusResponse(BaseModel):
+    ok: bool
+    submission_id: str
+    status: str
+
+
+@router.post(
+    "/store/submissions/{submission_id}/override",
+    response_model=StoreSubmissionOverrideResponse,
+)
 async def admin_override_store_submission(
     submission_id: str,
     body: _OverrideRequest,
@@ -14382,7 +14609,10 @@ async def admin_override_store_submission(
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
-@router.post("/store/submissions/{submission_id}/rescan")
+@router.post(
+    "/store/submissions/{submission_id}/rescan",
+    response_model=StoreSubmissionActionStatusResponse,
+)
 async def admin_rescan_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -14531,7 +14761,10 @@ async def admin_rescan_store_submission(
     return {"ok": True, "submission_id": submission_id, "status": new_status}
 
 
-@router.post("/store/submissions/{submission_id}/retry")
+@router.post(
+    "/store/submissions/{submission_id}/retry",
+    response_model=StoreSubmissionActionStatusResponse,
+)
 async def admin_retry_store_submission(
     submission_id: str,
     background: BackgroundTasks,
