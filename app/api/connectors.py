@@ -1,26 +1,12 @@
 """Connector manifest + per-tenant params — HTTP surface for the
 seed-driven connector flow.
 
-Two endpoints, two responsibilities:
-
 * ``GET /api/connectors/manifest`` — returns the validated connector
   manifest (display_name, short_summary, vendor_url, etc.) sourced from
   the seed (IWT clone first, bundled snapshot fallback). Consumers: the
   install-prompt renderer in ``app/web/setup_instructions.py`` and any
   admin-UI surface that wants to list available connectors. Auth:
   authenticated user (same scope as ``/home``).
-
-* ``GET /api/connectors/params`` — returns operator-provisioned per-tenant
-  runtime params (Atlassian base URL, the Google Workspace OAuth client,
-  etc.) sourced from the ``connectors:`` overlay in ``instance.yaml`` plus
-  the server-resolved Google Workspace OAuth client. Written by
-  ``agnes init`` / ``agnes update`` into ``<workspace>/.claude/agnes/.env``
-  for seed skills to read at runtime. The response carries secret values
-  (the Google Workspace OAuth client secret, and anything the operator put
-  in the overlay), so it is served only to a signed-in person's own
-  credential — an interactive session or their own personal access token —
-  and refused to every sandbox, agent, data-app, connector and service
-  credential (full contract in the endpoint docstring below).
 
 Cache invalidation for ``/manifest``: the underlying
 ``src.connectors_manifest.load_manifest()`` is cached by
