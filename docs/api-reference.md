@@ -5541,7 +5541,17 @@ covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, 
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
 no evaluation.
 
+`GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
+read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
+description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
+`secret`) and `state` (`connected`, `expired` or `sign_in_needed`) are set only for a `per_user`
+source; `allowed` says whether the caller may run that tool (a mutating tool needs its grant).
+Listed under the same authority as `GET /api/mcp/passthrough/tools`, so a call made for an agent
+sees only what that agent may reach. `404 connection_not_found` when the source is unknown,
+disabled, or has no tool the caller may run.
+
 - /api/mcp/oauth-client/callback
+- /api/mcp/passthrough/sources/{source_id}
 - /api/mcp/passthrough/tools
 - /api/mcp/passthrough/tools/{tool_id}/call
 - /api/mcp/query-table/{table_id}

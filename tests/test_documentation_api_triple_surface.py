@@ -1688,10 +1688,15 @@ _EXEMPT: dict[str, str] = {
         "plus /api/admin/grants expose to CLI/MCP"
     ),
     "/api/mcp/passthrough/sources/{source_id}": (
-        "admin/analyst read model for the /connections/{id} web page — "
-        "the same per-tool visibility and allow/block state the "
-        "grandfathered GET /api/mcp/passthrough/tools already exposes to "
-        "CLI (cli/mcp/_dynamic_passthrough.py) and MCP, scoped to one source"
+        "read model for the /connections/{id} web page. Its tool list and "
+        "per-tool `mutating` flag are the ones GET /api/mcp/passthrough/tools "
+        "already serves to the CLI (cli/mcp/_dynamic_passthrough.py) and the "
+        "MCP server, under the same agent-aware authority; the two fields it "
+        "adds are page-only render hints — `allowed` (whether the mutating "
+        "gate would let this caller run the tool, which a CLI/MCP call "
+        "learns by calling it) and `state` (the caller's personal "
+        "connection status, which `agnes mcp connect` and GET "
+        "/api/mcp/sources/{source_id}/my-secret already cover)"
     ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
