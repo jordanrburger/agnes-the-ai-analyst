@@ -28,6 +28,7 @@ from pydantic import BaseModel, field_validator
 from app.api.data_packages import _validate_color, _validate_status
 from app.auth.access import can_access, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import elevation_paused
 from app.resource_types import ResourceType
 from src.rbac import get_accessible_ids
 from src.repositories import audit_repo, recipes_repo, table_registry_repo
@@ -214,6 +215,17 @@ class RecipeDetail(BaseModel):
     related_tables: list[RecipeRelatedTable] = []
 
 
+def _recipe_detail_visible(user, recipe: dict, conn: duckdb.DuckDBPyConnection) -> bool:
+    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
+    if allowed is None and not elevation_paused(user.get("id")):
+        return True
+    if (recipe.get("status") or "prod") != "prod":
+        return False
+    if allowed is None:
+        return can_access(user["id"], ResourceType.RECIPE.value, recipe["id"], conn)
+    return recipe["id"] in allowed
+
+
 @public_router.get("/{slug}/detail", response_model=RecipeDetail)
 def get_recipe_detail(
     slug: str,
@@ -225,8 +237,7 @@ def get_recipe_detail(
     r = repo.get_by_slug(slug)
     if not r:
         raise HTTPException(status_code=404, detail="recipe_not_found")
-    allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
-    if allowed is not None and ((r.get("status") or "prod") != "prod" or r["id"] not in allowed):
+    if not _recipe_detail_visible(user, r, conn):
         raise HTTPException(status_code=404, detail="recipe_not_found")
     table_repo = table_registry_repo()
     related_tables = []

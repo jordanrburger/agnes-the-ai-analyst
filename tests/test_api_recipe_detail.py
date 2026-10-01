@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 
+from app.auth import elevation
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
 from src.repositories import (
@@ -148,3 +149,38 @@ class TestRecipeDetailRead:
         finally:
             seeded_app["client"].app.dependency_overrides.pop(get_current_user, None)
         assert resp.status_code == 404
+
+    def test_paused_admin_without_grant_gets_404(self, seeded_app):
+        _create_recipe("r-detail-paused-hidden", "Paused Hidden")
+        client = seeded_app["client"]
+        client.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
+        try:
+            resp = client.get(
+                "/api/recipes/r-detail-paused-hidden/detail",
+                headers=_auth(seeded_app["admin_token"]),
+            )
+        finally:
+            client.cookies.clear()
+        assert resp.status_code == 404
+
+    def test_paused_admin_sees_granted_prod_recipe_but_not_draft(self, seeded_app):
+        rid = _create_recipe("r-detail-paused-granted", "Paused Granted")
+        did = _create_recipe("r-detail-paused-draft", "Paused Draft", status="draft")
+        gid = _group_with("admin1", "Admins-recipe-paused")
+        _grant(gid, rid, "available")
+        _grant(gid, did, "available")
+        client = seeded_app["client"]
+        client.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
+        try:
+            granted = client.get(
+                "/api/recipes/r-detail-paused-granted/detail",
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            draft = client.get(
+                "/api/recipes/r-detail-paused-draft/detail",
+                headers=_auth(seeded_app["admin_token"]),
+            )
+        finally:
+            client.cookies.clear()
+        assert granted.status_code == 200
+        assert draft.status_code == 404
