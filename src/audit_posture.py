@@ -1634,6 +1634,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/recipes/{recipe_id}": "exempt:ui_support",
     "GET /api/recipes": "exempt:ui_support",
     "GET /api/recipes/{slug}": "exempt:ui_support",
+    "GET /api/recipes/{slug}/detail": "exempt:ui_support",
     # -- app.api.scripts --
     "GET /api/scripts": "exempt:ui_support",
     # -- app.api.semantic_feedback --
