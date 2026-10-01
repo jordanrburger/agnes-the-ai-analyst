@@ -176,35 +176,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # (and raises RequiresPostgresBackend on DuckDB) BEFORE FastAPI validates
     # the body, so an empty `{}` 501s on DuckDB rather than 422ing.
     "POST /api/issues": "filing an issue report writes `issue_reports`, a PG-only table (issue reporting step 1)",
-    # Artifacts (spec 2026-09-15, plan Task 6). Every field on
-    # `ArtifactCreate` is optional, so `{}` passes Pydantic validation and
-    # the `_service` dependency (which resolves `artifacts_repo()` FIRST)
-    # is what raises -- DuckDB -> typed 501, Postgres -> either a real 201
-    # (an untitled markdown-less create would actually 400 invalid_content
-    # inside the handler once reached) or the clean 503 storage_unavailable
-    # this sweep's environment has no artifacts bucket configured for.
-    # Either way the two backends diverge by construction, same shape as
-    # `POST /api/facts/search` above.
-    "POST /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
-    # Design systems (spec §12). `slug`/`name` are required on
-    # `DesignSystemCreate`, but `_repo` (design_systems_repo(), PG-only) is
-    # a route dependency resolved before Pydantic validation runs -- same
-    # empty-body-501s-on-DuckDB-first shape as the ontology drafts row above.
-    "POST /api/design-systems": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
-    ),
-    # Same `_repo` dependency as the row above, so DuckDB answers the typed
-    # 501 before the handler runs; on Postgres the handler is reached and
-    # answers 503 because this sweep configures no artifacts bucket.
-    "POST /api/admin/design-systems/import-examples": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
-    ),
-    # Readers' watch channels ride the same `_service` dependency as
-    # `POST /api/artifacts`: DuckDB answers the typed 501, Postgres reaches
-    # the service and answers 503 because this sweep configures no bucket.
-    "POST /api/me/artifact-watch-channels": (
-        "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
-    ),
     # Send test records its outcome (and its hourly rate-limit counter) in
     # PG-only tables (0169_usage_telemetry_state); DuckDB answers the typed
     # 501 before anything is sent. `PUT/DELETE .../headers` write the
@@ -227,7 +198,6 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
     # the duration of this sweep so `assert_pg_only_exemptions_fail_clean`
     # genuinely exercises `graph_repo()` on DuckDB.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)
