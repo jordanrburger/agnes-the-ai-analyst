@@ -7,7 +7,6 @@ Converts Atlassian Document Format (ADF) to plain text.
 
 import json
 import logging
-import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +16,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from connectors.jira import config as jira_config
 from connectors.jira.service import organization_detail_fields, refresh_fields
 from src.parquet_publish import atomic_publish
 
@@ -717,7 +717,7 @@ def transform_issue(raw_issue: dict) -> dict:
         # Core identifiers
         "issue_key": raw_issue.get("key"),
         "issue_id": raw_issue.get("id"),
-        "issue_url": f"https://{os.environ.get('JIRA_DOMAIN', 'your-org.atlassian.net')}/browse/{raw_issue.get('key')}",
+        "issue_url": f"https://{jira_config.setting('domain') or 'your-org.atlassian.net'}/browse/{raw_issue.get('key')}",
         # Standard fields
         "summary": fields.get("summary"),
         "description": extract_text_from_adf(fields.get("description")),

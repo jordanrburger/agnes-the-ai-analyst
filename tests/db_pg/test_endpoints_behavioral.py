@@ -1381,6 +1381,63 @@ class TestToolProjectionMapBehavioral:
         assert r.status_code == 404
 
 
+class TestToolUpdateSourceIdBehavioral:
+    COVERED_ROUTES = {
+        "PUT /api/admin/mcp-tools/{tool_id}",
+    }
+
+    @pytest.mark.parametrize("bad", ["", "   ", None])
+    def test_blank_or_null_source_id_is_rejected(self, seeded_app_both, bad):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+        source_id = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=headers).json()["source_id"]
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"source_id": bad}, headers=headers)
+
+        assert r.status_code == 422, r.text
+        got = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=headers).json()
+        assert got["source_id"] == source_id
+
+    def test_omitted_source_id_keeps_association(self, seeded_app_both):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+        source_id = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=headers).json()["source_id"]
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"enabled": False}, headers=headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["source_id"] == source_id
+
+    def test_valid_source_id_moves_tool(self, seeded_app_both):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+        other = client.post(
+            "/api/admin/mcp-sources",
+            json={"name": "kbc_other", "transport": "stdio", "command": "kbc-mcp"},
+            headers=headers,
+        )
+        assert other.status_code == 201, other.text
+        other_id = other.json()["id"]
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"source_id": other_id}, headers=headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["source_id"] == other_id
+
+    def test_unknown_source_id_is_404(self, seeded_app_both):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"source_id": "no-such-source"}, headers=headers)
+
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "mcp_source_not_found"
+
+
 # ---------------------------------------------------------------------------
 # Node graph over Collections — read surface (build order steps 2+3,
 # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).

@@ -201,6 +201,14 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     return admin_id in _user_group_ids(user_id, conn=conn)
 
 
+def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return False
+    from src.rbac import _credential_surface
+
+    return bool(is_user_admin(user.get("id") or user.get("email") or "", conn) and _credential_surface(user) == "all")
+
+
 # ---------------------------------------------------------------------------
 # God-mode observability
 # ---------------------------------------------------------------------------
@@ -864,6 +872,9 @@ def require_resource_access(
         return user
 
     return dep
+
+
+require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def can_access_collection(

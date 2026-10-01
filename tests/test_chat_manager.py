@@ -6403,6 +6403,7 @@ async def _pump_one_question_request(mgr: ChatManager, live, *, request_id: str 
         }
     )
     await _wait_until(lambda: bool(live.pending_questions))
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump

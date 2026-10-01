@@ -23,12 +23,13 @@ Usage:
     # Verbose logging:
     python -m connectors.jira.scripts.poll_sla --verbose
 
-Environment variables (loaded from .env):
-    JIRA_DOMAIN - Atlassian site host (e.g. your-org.atlassian.net)
-    JIRA_EMAIL - Email for API authentication
-    JIRA_API_TOKEN - Primary API token (account needs a JSM Agent licence)
-    JIRA_CLOUD_ID - Optional; set only for a scoped token (gateway base URL)
-    JIRA_REFRESH_FIELDS - field ids to refresh (field_id or field_id:column, comma-separated)
+Configuration (read per call from instance.yaml and the vault; the legacy
+JIRA_* environment variables, loaded from .env, are a fallback while a value
+is missing there):
+    jira.domain, jira.email - Atlassian site host and the API token's account
+    vault jira/api_token - API token (`agnes admin jira-secret set api_token`)
+    jira.cloud_id - Optional; set only for a scoped token (gateway base URL)
+    jira.refresh_fields - field ids to refresh (field_id or field_id:column, comma-separated)
     JIRA_DATA_DIR - Directory for raw Jira data (default: /data/src_data/raw/jira)
 """
 
@@ -273,7 +274,7 @@ def run(dry_run: bool = False, verbose: bool = False) -> dict:
     if verbose:
         logging.getLogger().setLevel(logging.DEBUG)
 
-    config = load_config()  # loads .env so JIRA_REFRESH_FIELDS is available below
+    config = load_config()
     raw_dir = config["data_dir"]
     parquet_dir = Path(os.environ.get("JIRA_PARQUET_DIR", "/data/src_data/parquet/jira"))
     base_url = config["base_url"]
@@ -282,8 +283,8 @@ def run(dry_run: bool = False, verbose: bool = False) -> dict:
     field_ids = configured_field_ids()
     if not field_ids:
         logger.warning(
-            "JIRA_REFRESH_FIELDS is not configured — no fields to refresh; skipping poll. "
-            "Set JIRA_REFRESH_FIELDS to e.g. 'customfield_10328:first_response' to enable."
+            "jira.refresh_fields is not configured — no fields to refresh; skipping poll. "
+            "Set jira.refresh_fields to e.g. 'customfield_10328:first_response' to enable."
         )
         return {
             "open_issues": 0,
