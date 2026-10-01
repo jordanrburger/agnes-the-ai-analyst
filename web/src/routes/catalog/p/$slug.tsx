@@ -29,6 +29,7 @@ function CatalogPackageDetailRoute() {
   const { slug } = Route.useParams()
   const { from, source } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
+  const canChat = bootstrap.user.can_chat === true
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
@@ -83,7 +84,7 @@ function CatalogPackageDetailRoute() {
         actions: (
           <>
             {pkg.effective_requirement !== 'required' &&
-              (pkg.in_stack ? (
+              (pkg.materialized ? (
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -102,12 +103,14 @@ function CatalogPackageDetailRoute() {
                   Download locally
                 </button>
               ))}
-            <a
-              className="detail-ask"
-              href={`/chat?q=${encodeURIComponent(`Tell me about the ${pkg.name} data package — what can I analyze with it?`)}`}
-            >
-              Ask Agnes
-            </a>
+            {canChat && (
+              <a
+                className="detail-ask"
+                href={`/chat?q=${encodeURIComponent(`Tell me about the ${pkg.name} data package — what can I analyze with it?`)}`}
+              >
+                Ask Agnes
+              </a>
+            )}
           </>
         ),
       })}

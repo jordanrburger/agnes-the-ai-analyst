@@ -65,6 +65,7 @@ const BASE_PACKAGE: DataPackageDetail = {
   ],
   effective_requirement: 'available',
   in_stack: false,
+  materialized: false,
   total_size_bytes: 3_400_000,
   badges: [],
 }
@@ -87,6 +88,7 @@ function mount(
   respond: Handler,
   isAdmin = false,
   detailBack?: { href: string; label: string },
+  canChat = true,
 ) {
   handlers.set('GET /api/data-packages/revenue-core/detail', respond)
   const queryClient = new QueryClient({
@@ -94,7 +96,13 @@ function mount(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'analyst@example.com', name: 'Ana', is_admin: isAdmin },
+    user: {
+      id: '1',
+      email: 'analyst@example.com',
+      name: 'Ana',
+      is_admin: isAdmin,
+      can_chat: canChat,
+    },
     csrf_token: 'csrf-test',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
@@ -186,11 +194,26 @@ describe('CatalogPackageDetail — header', () => {
     const link = await screen.findByRole('link', { name: 'Ask Agnes' })
     expect(link.getAttribute('href')).toContain(encodeURIComponent('Revenue Core'))
   })
+
+  it('hides "Ask Agnes" when the user cannot chat', async () => {
+    mount(PATH, ok(pkg()), false, undefined, false)
+    await screen.findByRole('heading', { name: 'Revenue Core' })
+    expect(screen.queryByRole('link', { name: 'Ask Agnes' })).not.toBeInTheDocument()
+  })
+
+  it('offers Download locally to an auto-member whose package is in the stack but not kept locally', async () => {
+    mount(
+      PATH,
+      ok(pkg({ effective_requirement: 'available', in_stack: true, materialized: false })),
+    )
+    expect(await screen.findByRole('button', { name: 'Download locally' })).toBeInTheDocument()
+    expect(screen.getByText('Not downloaded.')).toBeInTheDocument()
+  })
 })
 
 describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () => {
   it('shows no download button and an Automatic note when required', async () => {
-    mount(PATH, ok(pkg({ effective_requirement: 'required', in_stack: true })))
+    mount(PATH, ok(pkg({ effective_requirement: 'required', in_stack: true, materialized: true })))
     await screen.findByRole('heading', { name: 'Revenue Core' })
     expect(screen.queryByRole('button', { name: 'Download locally' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove local copy' })).not.toBeInTheDocument()
@@ -198,25 +221,28 @@ describe('CatalogPackageDetail — availability and subscribe/unsubscribe', () =
   })
 
   it('offers Download locally when available and not in stack, and downloads on click', async () => {
-    mount(PATH, ok(pkg({ effective_requirement: 'available', in_stack: false })))
+    mount(PATH, ok(pkg({ effective_requirement: 'available', materialized: false })))
     const button = await screen.findByRole('button', { name: 'Download locally' })
     handlers.set('POST /api/stack/subscribe', () => json({}))
-    handlers.set('GET /api/data-packages/revenue-core/detail', ok(pkg({ in_stack: true })))
+    handlers.set(
+      'GET /api/data-packages/revenue-core/detail',
+      ok(pkg({ in_stack: true, materialized: true })),
+    )
     fireEvent.click(button)
     expect(await screen.findByText('Downloaded locally')).toBeInTheDocument()
   })
 
   it('offers Remove local copy when available and in stack, and removes on click', async () => {
-    mount(PATH, ok(pkg({ effective_requirement: 'available', in_stack: true })))
+    mount(PATH, ok(pkg({ effective_requirement: 'available', in_stack: true, materialized: true })))
     const button = await screen.findByRole('button', { name: 'Remove local copy' })
     handlers.set('DELETE /api/stack/subscription/data_package/pkg1', () => json({}))
-    handlers.set('GET /api/data-packages/revenue-core/detail', ok(pkg({ in_stack: false })))
+    handlers.set('GET /api/data-packages/revenue-core/detail', ok(pkg({ materialized: false })))
     fireEvent.click(button)
     expect(await screen.findByText('Local copy removed')).toBeInTheDocument()
   })
 
   it('toasts an error when the download fails', async () => {
-    mount(PATH, ok(pkg({ effective_requirement: 'available', in_stack: false })))
+    mount(PATH, ok(pkg({ effective_requirement: 'available', materialized: false })))
     const button = await screen.findByRole('button', { name: 'Download locally' })
     handlers.set('POST /api/stack/subscribe', () => json({ detail: 'boom' }, 500))
     fireEvent.click(button)
