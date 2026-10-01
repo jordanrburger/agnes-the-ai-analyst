@@ -128,7 +128,7 @@
         padding: FIT_PADDING,
         animate: false,
         fit: false,
-        minNodeSpacing: 90,
+        minNodeSpacing: canvas.clientWidth < 520 ? 60 : 90,
         concentric: function (node) { return node.data("isCenter") ? 3 : node.data("type") === "decision" ? 1 : 2; },
         levelWidth: function () { return 1; },
       };
@@ -431,7 +431,7 @@
       elements: elements,
       style: stylesheet(),
       layout: layoutOptions(),
-      minZoom: 0.3,
+      minZoom: 0.05,
       maxZoom: 2.5,
       userZoomingEnabled: false,
       boxSelectionEnabled: false,
