@@ -164,7 +164,7 @@
     "subject": "Scheduled report not delivered",
     "description": "Since the migration, the platform team reviews team rituals before the customer notices anything.",
     "status": "resolved",
-    "first_response_minutes": 90,
+    "first_response_minutes": 60,
     "resolved_at": "2026-09-02T14:43:00Z"
   },
   {
@@ -716,7 +716,7 @@
     "subject": "Question about invoice",
     "description": "A change that cannot be rolled back needs a written plan and a second reviewer.",
     "status": "resolved",
-    "first_response_minutes": 230,
+    "first_response_minutes": 60,
     "resolved_at": "2026-09-07T01:41:00Z"
   },
   {
@@ -1400,7 +1400,7 @@
     "subject": "Cannot add a user",
     "description": "Every alert should point to a runbook section that explains the first safe action.",
     "status": "resolved",
-    "first_response_minutes": 168,
+    "first_response_minutes": 120,
     "resolved_at": "2026-09-12T14:23:00Z"
   },
   {
@@ -2420,7 +2420,7 @@
     "subject": "Scheduled report not delivered",
     "description": "Once a quarter, the security working group signs off on the ingest backlog and flags anything unusual early.",
     "status": "resolved",
-    "first_response_minutes": 114,
+    "first_response_minutes": 60,
     "resolved_at": "2026-09-20T17:55:00Z"
   },
   {
