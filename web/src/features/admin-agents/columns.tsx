@@ -35,12 +35,16 @@ export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
   {
     key: 'shared',
     label: 'Who can use it',
-    values: (r) => [r.shares.length > 0 ? 'Shared with a group' : 'Owner only'],
+    values: (r) => [
+      !r.shares_known ? 'Unknown' : r.shares.length > 0 ? 'Shared with a group' : 'Owner only',
+    ],
   },
   {
     key: 'tokens',
     label: 'Tokens',
-    values: (r) => [r.live_tokens > 0 ? 'Has live tokens' : 'No live tokens'],
+    values: (r) => [
+      !r.tokens_known ? 'Unknown' : r.live_tokens > 0 ? 'Has live tokens' : 'No live tokens',
+    ],
   },
   {
     key: 'reach',

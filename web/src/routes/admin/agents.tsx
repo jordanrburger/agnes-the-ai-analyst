@@ -85,7 +85,12 @@ function AdminAgentsRoute() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   useEffect(() => {
-    if (owner === 'left') setSelection(LEAVERS_ONLY)
+    setSelection((current) => {
+      const leaversOnly = owner === 'left'
+      if (leaversOnly === LEAVER_FACET_KEY in current) return current
+      if (leaversOnly) return { ...current, ...LEAVERS_ONLY }
+      return Object.fromEntries(Object.entries(current).filter(([key]) => key !== LEAVER_FACET_KEY))
+    })
   }, [owner])
 
   useEffect(() => {

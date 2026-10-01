@@ -102,11 +102,12 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
 }
 
 describe('AdminAgentsPage', () => {
@@ -152,6 +153,22 @@ describe('AdminAgentsPage', () => {
     mount({}, '/admin/agents?owner=left')
     await screen.findByText('Churn digger')
     await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
+  })
+
+  it('drops the leaver filter but keeps other choices when ?owner=left is navigated away', async () => {
+    const router = mount({}, '/admin/agents?owner=left')
+    await screen.findByText('Churn digger')
+    await waitFor(() => expect(screen.queryByText('Revenue helper')).toBeNull())
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^State/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Ready' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByText('State:')).toBeInTheDocument()
+    await router.navigate({ to: '/admin/agents' })
+    await screen.findByText('Revenue helper')
+    expect(screen.getByText('Churn digger')).toBeInTheDocument()
+    expect(screen.queryByText('Left behind:')).toBeNull()
+    expect(screen.getByText('State:')).toBeInTheDocument()
   })
 
   it('narrows the table by the search term', async () => {
