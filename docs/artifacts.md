@@ -206,7 +206,10 @@ artifacts:
 
 AWS S3 needs no `endpoint_url`; an on-prem S3-compatible store needs its own
 URL there. All four are read on every call, and the store client rebuilds on
-the next request after a change, so nothing here needs a restart.
+the next request after a change. That holds for an edit made through
+`/admin/server-config` (the writable overlay): the config cache is invalidated
+only by the overlay, so a change you make by hand to a static `instance.yaml`
+needs `docker compose up -d --force-recreate app` to be read.
 `endpoint_url` and `region` are also editable in `/admin/server-config` (the
 Artifacts section's object store). `bucket` and `prefix` are not: every
 stored artifact is addressed under them, so moving either is a migration
@@ -242,8 +245,13 @@ Only one of the two vault rows set, or a vault that cannot be read, is
 key with an environment one. Set both rows or clear both.
 
 The `AGNES_ARTIFACTS_OBJECT_STORE_*` environment variables that a
-Terraform-managed VM's `.env` carries are the legacy path too: where one is
-set it overrides the matching `instance.yaml` key. Credentials never block
+Terraform-managed VM's `.env` carries are the legacy path too. Exactly these
+override the matching `instance.yaml` key: `_BUCKET`, `_PREFIX`,
+`_ENDPOINT_URL`, `_REGION`, and the credential indirection `_ACCESS_KEY_ENV` /
+`_SECRET_KEY_ENV`. `_BACKEND` and `_ROOT` are **not** read: both are
+`instance.yaml`-only, and a warning is logged when either variable is set
+(without it, `..._BACKEND=local` is silently ignored and boot fails with
+"bucket must be set"). Credentials never block
 boot; a wrong pair surfaces when the store is first used. Local development
 and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
@@ -271,13 +279,16 @@ artifacts:
   `?download=1` is served by Agnes whatever `download_mode` says
   ([ADR 0003](adr/0003-artifacts-raw-download-mode.md)).
 - **Back it up with Postgres.** The files and the metadata rows belong
-  together; snapshot the volume and dump the database at the same time.
+  together; stop the job runners or keep clear of the daily 05:45
+  `artifacts-gc` tick, dump the database, then copy the volume (sequence and
+  reasoning: [on-prem runbook](on-prem-deployment.md#backups-and-restore)).
 - **Writes are atomic.** Each object is written to a hidden `.part` file in
   its own directory, flushed to disk and renamed into place; a hidden `.md5`
   file beside it records the checksum. Keys never leave `root`: `..`,
   absolute paths, hidden segments and symlinks that point outside are
   refused.
 - Garbage collection ages objects by file modification time.
+- Empty directories are not pruned after deletes. They are harmless.
 
 `backend` and `root` are read on every call but are not editable in
 `/admin/server-config`: changing either moves every stored artifact, so it
@@ -341,8 +352,9 @@ The guard checks that a bucket is configured, not that it works. A store
 probe does: a one-key list under the bucket prefix with a 5 s timeout and no
 retry, never raising and never putting a credential in its output. It
 reports `ok`, `backend`, `endpoint`, `bucket`, `credential_source`
-(`explicit` when an access key and secret are set, `default_chain` when the
-SDK's own credential chain is used, `none` when no bucket is configured),
+(`vault`, `legacy_env`, `default_chain`, `invalid` for an S3 store; `none` for
+`local`; `adc` or `adc:<account>` for `gcs`; `not_configured` when no store is
+set up),
 `error` and `latency_ms`. The result is cached for 45 s and the config is
 read on every probe, so a changed setting shows up on the next one.
 
@@ -353,7 +365,18 @@ It appears in two places, only while Artifacts is enabled:
   failure: a broken store stays inside Artifacts, where a publish answers
   `503 storage_failed`.
 - `GET /api/admin/artifacts/usage` (`agnes admin artifacts usage --json`) →
-  `store`, next to `bucket`.
+  `store`, next to `bucket`. The plain table output omits it.
+
+The health detail (backend, endpoint, bucket, credential source; never a
+secret value) is visible to admins only. The probe above only lists, so a
+read-only key passes it and publishing then fails. For a write check use
+`POST /api/admin/artifacts/store-probe` (admin only), or
+`agnes admin artifacts store-probe`.
+
+An `https://` endpoint signed by a corporate CA needs that CA bundle for the
+AWS SDK, which ignores `SSL_CERT_FILE`: set the standard AWS SDK variable
+`AWS_CA_BUNDLE` on the app and worker containers. A plain `http://` endpoint on
+the compose network needs nothing.
 
 Full `instance.yaml` reference (every field, every default):
 `config/instance.yaml.example` → the `artifacts:` block.
@@ -2039,7 +2062,8 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`), except for one built-in exception: a
+`fonts.googleapis.com`; set it to `[]` on an install with no Google
+egress), except for one built-in exception: a
 `fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
 self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
 since it is Agnes's own byte on the reader host and not a third-party font
