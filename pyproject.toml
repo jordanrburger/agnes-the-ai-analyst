@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.3.0"
+version = "1.4.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -376,6 +376,7 @@ dev = [
     # --group K`); see the `test-shard` matrix in `.github/workflows/ci.yml`.
     # Balanced by the committed `.test_durations` file.
     "pytest-split>=0.9.0",
+    "hypothesis>=6.100.0",
     "faker>=24.0.0",
     # jsonschema is a core dependency now (see [project].dependencies —
     # app/chat/structured_output.py needs it in production), so no separate
@@ -546,4 +547,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "8c9b75d539899e2bb120cc8c1af83814869f42524eba85394abe48a81ef6710f"
+released_changelog_sha256 = "964766a89930d4244fed514d4a6b72f91603ae5b178ba3dbc223e67279295bc6"

@@ -874,6 +874,9 @@ def require_resource_access(
     return dep
 
 
+require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
+
+
 def can_access_collection(
     user_id: str,
     collection_id: str,

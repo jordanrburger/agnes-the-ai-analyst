@@ -83,7 +83,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
-from app.auth.access import can_access, require_resource_access
+from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
@@ -102,20 +102,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/kai", tags=["kai"])
-
-#: The SAME gate every native chat route carries (`app/api/chat.py`, 13 call
-#: sites): cloud chat is an RBAC resource, denied to everyone by default and
-#: granted to a group on `/admin/access`. `POST /api/kai/sessions` creates an
-#: ordinary `chat_sessions` row and hands back a 12 h session token plus the
-#: `kai_session` credential behind it — which mints `llm` tickets and drives
-#: `/api/broker/anthropic/*` on the instance's LLM budget. So it decides who
-#: may run an agent at all, and an authenticated user an admin deliberately
-#: left out of the chat grant must not reach it merely because this instance
-#: sets `KAI_HOST_JWT_SECRET`. Not a cross-user escalation either way (the
-#: turn runs as the caller and downstream RBAC still applies) — it is the
-#: entry gate itself. The resource is a singleton, so the path template is
-#: the fixed id "chat"; admins short-circuit via god-mode.
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 #: Lifetime of a Kai session token *and* of the credential it carries. The
 #: engine hard-caps ``exp`` at 24 h and rejects anything longer (there is no
@@ -1743,17 +1729,18 @@ def _preview_skill_dir(session: Any) -> Path | None:
     contract is 200-or-204, so a missing directory is a None and never a
     raise.
     """
-    from pathlib import Path as _Path
-
     sid = getattr(session, "id", None)
     email = getattr(session, "user_email", None)
     if not sid or not email:
         return None
     # Same derivation WorkdirManager uses — imported rather than reimplemented,
     # so a change to the on-disk layout cannot leave these two disagreeing.
-    from app.chat.workdir import _safe_email_dir
+    from app.chat.workdir import session_dir_for
 
-    root = _Path(os.getenv("DATA_DIR", "data")) / "users" / _safe_email_dir(email) / "sessions" / str(sid)
+    try:
+        root = session_dir_for(email, str(sid))
+    except ValueError:
+        return None
     skills = root / ".claude" / "skills"
     if not skills.is_dir():
         return None

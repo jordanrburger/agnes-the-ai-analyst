@@ -41,6 +41,7 @@ POST /api/chat/uploads/{upload_id}/attach
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import tempfile
@@ -50,12 +51,11 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from app.auth.access import require_resource_access
+from app.auth.access import require_chat_access
 from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
 from app.chat.workdir import _safe_email_dir, user_uploads_dir
 from app.corpus_ingest import create_single_file_artefact
 from app.instance_config import get_instance_brand_short
-from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src.chat_upload_types import (
     SNIFFABLE_EXTENSIONS,
@@ -71,11 +71,6 @@ from src.sql_ident import quote_ident
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
-
-# Same resource gate as the rest of the chat API (app/api/chat.py): the caller
-# must have the "Cloud chat" feature grant (or be an Admin).  A user denied
-# chat access must not be able to write into a chat workspace via uploads.
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -303,6 +298,25 @@ async def _stream_to_temp(file: UploadFile) -> tuple[Path, int]:
     return tmp_path, total
 
 
+_UPLOAD_TABLE_READERS = {
+    ".csv": "read_csv_auto",
+    ".parquet": "read_parquet",
+    ".xlsx": "read_xlsx",
+    ".xls": "read_xlsx",
+}
+
+
+def _contained_upload_file(uploads_dir: Path, file_path: Path) -> Path:
+    try:
+        resolved = file_path.resolve(strict=True)
+        inside = resolved.is_file() and resolved.is_relative_to(uploads_dir.resolve(strict=True))
+    except (OSError, RuntimeError):
+        inside = False
+    if not inside:
+        raise HTTPException(status_code=400, detail="The uploaded file is not in this workspace's uploads folder.")
+    return resolved
+
+
 def _register_workspace_table(
     uploads_dir: Path,
     file_path: Path,
@@ -325,6 +339,9 @@ def _register_workspace_table(
 
     from src.duckdb_conn import _open_duckdb
 
+    source = _contained_upload_file(uploads_dir, file_path)
+    suffix = file_path.suffix.lower()
+    reader = _UPLOAD_TABLE_READERS.get(suffix, "read_csv_auto")
     extract_db_path = uploads_dir / "extract.duckdb"
     # Route through _open_duckdb so the session timezone is pinned to UTC
     # (enforced by tests/test_duckdb_session_tz.py — no bare duckdb.connect).
@@ -343,13 +360,7 @@ def _register_workspace_table(
             )
             """
         )
-        # Materialize the file into a self-contained table (see docstring).
-        suffix = file_path.suffix.lower()
-        if suffix == ".csv":
-            read_expr = f"read_csv_auto('{file_path}')"
-        elif suffix == ".parquet":
-            read_expr = f"read_parquet('{file_path}')"
-        elif suffix in (".xlsx", ".xls"):
+        if reader == "read_xlsx":
             # read_xlsx needs the DuckDB excel extension, which is not always
             # auto-loaded (e.g. offline/air-gapped deployments). Load it first
             # with an actionable error — matching src/ingest/tabular.py.
@@ -364,33 +375,35 @@ def _register_workspace_table(
                         "Upload the data as CSV or Parquet instead."
                     ),
                 ) from exc
-            read_expr = f"read_xlsx('{file_path}')"
-        else:
-            read_expr = f"read_csv_auto('{file_path}')"
 
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
         # extract.duckdb where this name was a VIEW — so clear both types.
-        conn.execute(f"DROP VIEW IF EXISTS {quote_ident(table_name)}")
-        conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
-        conn.execute(f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {read_expr}")
-
-        # Count rows for _meta (best-effort; zero on error).
+        conn.execute("BEGIN TRANSACTION")
         try:
-            row_count = conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_name)}").fetchone()[0]
-        except Exception:
-            row_count = 0
+            if conn.execute(
+                "SELECT COUNT(*) FROM duckdb_views() WHERE database_name = current_database() AND view_name = ?",
+                [table_name],
+            ).fetchone()[0]:
+                conn.execute(f"DROP VIEW {quote_ident(table_name)}")
+            conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
+            row_count = conn.execute(
+                f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)]
+            ).fetchone()[0]
 
-        size_bytes = file_path.stat().st_size
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            size_bytes = file_path.stat().st_size
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-        # Upsert into _meta.
-        conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_name])
-        conn.execute(
-            "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, ?)",
-            [table_name, f"Uploaded file: {file_path.name}", row_count, size_bytes, now_iso, "local"],
-        )
-        conn.commit()
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [table_name])
+            conn.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, ?)",
+                [table_name, f"Uploaded file: {file_path.name}", row_count, size_bytes, now_iso, "local"],
+            )
+            conn.commit()
+        except BaseException:
+            with contextlib.suppress(Exception):
+                conn.rollback()
+            raise
     finally:
         conn.close()
 

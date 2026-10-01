@@ -971,3 +971,187 @@ def test_docx_content_is_not_sniffed(client: TestClient) -> None:
         },
     )
     assert resp.status_code == 200, resp.text
+
+
+def _apostrophe_uploads_dir(tmp_path: Path) -> Path:
+    d = tmp_path / "o'brien" / "uploads"
+    d.mkdir(parents=True)
+    return d
+
+
+def _registered_rows(uploads_dir: Path, table_name: str):
+    from src.duckdb_conn import _open_duckdb
+    from src.sql_ident import quote_ident
+
+    conn = _open_duckdb(str(uploads_dir / "extract.duckdb"))
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table_name)}").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _table_exists(uploads_dir: Path, table_name: str) -> bool:
+    if not (uploads_dir / "extract.duckdb").exists():
+        return False
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(str(uploads_dir / "extract.duckdb"))
+    try:
+        return bool(
+            conn.execute("SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = ?", [table_name]).fetchone()[0]
+        )
+    finally:
+        conn.close()
+
+
+def test_register_csv_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "cities.csv"
+    f.write_text("city,pop\nPrague,1300000\nBrno,380000\n")
+    _register_workspace_table(uploads, f, "cities")
+    assert _registered_rows(uploads, "cities") == 2
+
+
+def test_register_parquet_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+    from src.duckdb_conn import _open_duckdb
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "nums.parquet"
+    conn = _open_duckdb(":memory:")
+    try:
+        conn.execute("COPY (SELECT range AS n FROM range(3)) TO ? (FORMAT parquet)", [str(f)])
+    finally:
+        conn.close()
+    _register_workspace_table(uploads, f, "nums")
+    assert _registered_rows(uploads, "nums") == 3
+
+
+def test_register_xlsx_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+    from src.duckdb_conn import _open_duckdb
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "sheet.xlsx"
+    conn = _open_duckdb(":memory:")
+    try:
+        try:
+            conn.execute("INSTALL excel; LOAD excel;")
+        except Exception:
+            pytest.skip("DuckDB excel extension unavailable")
+        conn.execute("COPY (SELECT 1 AS a UNION ALL SELECT 2) TO ? (FORMAT xlsx, HEADER true)", [str(f)])
+    finally:
+        conn.close()
+    _register_workspace_table(uploads, f, "sheet")
+    assert _registered_rows(uploads, "sheet") == 2
+
+
+def test_register_refuses_a_symlink_that_leaves_the_uploads_dir(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    outside = tmp_path / "secret.csv"
+    outside.write_text("k,v\na,b\n")
+    link = uploads / "innocent.csv"
+    link.symlink_to(outside)
+    with pytest.raises(HTTPException) as exc:
+        _register_workspace_table(uploads, link, "innocent")
+    assert exc.value.status_code == 400
+    assert str(outside) not in str(exc.value.detail)
+    assert not _table_exists(uploads, "innocent")
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["outside", "s3://bucket/x.csv", "http://127.0.0.1/x.csv", "https://example.com/x.parquet"],
+)
+def test_register_refuses_anything_but_a_local_file_inside_the_uploads_dir(
+    tmp_path: Path, monkeypatch, target: str
+) -> None:
+    from fastapi import HTTPException
+
+    import app.api.chat_uploads as mod
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    if target == "outside":
+        path = tmp_path / "elsewhere.csv"
+        path.write_text("k\n1\n")
+    else:
+        path = Path(target)
+    opened = []
+
+    def _refuse_to_open(*args, **kwargs):
+        opened.append(args)
+        raise AssertionError("DuckDB was opened")
+
+    monkeypatch.setattr("src.duckdb_conn._open_duckdb", _refuse_to_open)
+    with pytest.raises(HTTPException) as exc:
+        mod._register_workspace_table(uploads, path, "t")
+    assert exc.value.status_code == 400
+    assert opened == []
+
+
+def test_registering_the_same_table_name_again_replaces_the_table(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    f = uploads / "cities.csv"
+    f.write_text("city\nPrague\nBrno\n")
+    _register_workspace_table(uploads, f, "cities")
+    f.write_text("city\nPrague\nBrno\nOstrava\n")
+    _register_workspace_table(uploads, f, "cities")
+    assert _registered_rows(uploads, "cities") == 3
+
+
+def test_a_refused_registration_keeps_the_upload_and_reports_the_error(
+    client: TestClient, data_dir: Path, monkeypatch
+) -> None:
+    from fastapi import HTTPException
+
+    import app.api.chat_uploads as mod
+
+    def _refuse(uploads_dir, file_path):
+        raise HTTPException(status_code=400, detail="The uploaded file is not in this workspace's uploads folder.")
+
+    monkeypatch.setattr(mod, "_contained_upload_file", _refuse)
+    resp = client.post(
+        "/api/chat/uploads",
+        files={"file": ("cities.csv", io.BytesIO(b"city\nPrague\n"), "text/csv")},
+        data={"kind": "data", "register_as_table": "true", "table_name": "cities", "chat_id": "chat-test"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["table_name"] is None
+    assert "The uploaded file is not in this workspace's uploads folder." in body["hint"]
+    assert str(data_dir) not in body["hint"]
+    assert any(data_dir.rglob("cities.csv"))
+
+
+def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    good = uploads / "cities.csv"
+    good.write_text("city\nPrague\nBrno\n")
+    _register_workspace_table(uploads, good, "cities")
+    broken = uploads / "cities.parquet"
+    broken.write_bytes(b"PAR1" + b"\x00" * 64)
+    with pytest.raises(Exception):
+        _register_workspace_table(uploads, broken, "cities")
+    assert _registered_rows(uploads, "cities") == 2
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(str(uploads / "extract.duckdb"))
+    try:
+        meta = conn.execute("SELECT rows, description FROM _meta WHERE table_name = 'cities'").fetchall()
+    finally:
+        conn.close()
+    assert meta == [(2, "Uploaded file: cities.csv")]

@@ -1268,6 +1268,7 @@ class KaiEngineHandle:
                 delivered,
                 budget_bytes=sandbox_uploads.turn_upload_budget(text),
                 visible_names=visible_names,
+                priority_names=frozenset(sandbox_uploads.referenced_upload_names([text])),
             )
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:

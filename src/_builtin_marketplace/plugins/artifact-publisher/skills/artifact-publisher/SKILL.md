@@ -28,7 +28,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
 | skill `artifact-live-data` | the numbers must update after publishing (a dashboard, a per-reader view) |
-| skill `artifact-collaboration` | reviewing someone else's artifact, or working through the comments on your own |
+| skill `artifact-collaboration` | reviewing someone else's artifact, working through the comments on your own, mentioning a person, linking to a comment, recording decisions |
 
 ## Choose the surface
 
@@ -58,8 +58,25 @@ A rerun of a report is a new version of the same artifact, not a new
 artifact. Search first:
 `artifact_list(q="q3 revenue")` / `agnes artifact list "q3 revenue"`. It
 searches every artifact you can read (title, owner, your tags, the current
-summary and keywords); narrow with `view="mine"`, `owner=`, `keyword=`,
+summary and keywords and the text of the current version: a hit in the
+body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
+
+**Answering "what did we decide about X?"** Search first, then read the
+recorded decisions before the document text: `artifact_list(q="X")` finds
+the artifact by its body, `artifact_decisions(<id>)` lists what was decided
+(outcome, who, when, which version, which comment it came from; a
+`superseded` row is no longer current), and only then read the document or
+its comments for context. Cite the decision by its title and version. If
+none is recorded, say so and answer from the text, marked as reading, not as
+a decision.
+
+**Building on another artifact?** Link them:
+`artifact_link_add(<new id>, <other>)` (Editor of the new one; you must be
+able to read the other). `artifact_links(<id>)` shows *related*,
+*references* (links found in the document) and *referenced by*; read it
+when a document mentions or continues another. Links to artifacts you
+cannot read never appear.
 
 ## Publish
 
@@ -303,6 +320,8 @@ The full settings list and every other operation: `references/tools.md`.
   the user asked for, passwords, link rotation, final status, trash, purge,
   deleting a version, and creating or versioning a design system (its
   contents become publicly readable).
+- A decision is saved only after the user has seen and approved its
+  wording; `artifact_decision_suggest` returns drafts and saves nothing.
 - Never publish secrets or credentials; a public link is readable by anyone
   who gets it.
 
