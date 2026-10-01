@@ -142,6 +142,36 @@ def test_helper_passes_an_error_without_the_url_through_unchanged():
     )
 
 
+def test_helper_withholds_the_idna_form_of_an_internationalized_host():
+    from app.api.mcp_policy import caller_safe_upstream_error
+
+    source = {"id": "src_idn", "name": SOURCE_NAME, "url": "https://bücher.internal:8443/mcp"}
+    message = caller_safe_upstream_error(
+        _grouped(_http_401("https://xn--bcher-kva.internal:8443/mcp")), source, is_admin=False
+    )
+    assert "xn--bcher-kva" not in message
+    assert "bücher" not in message
+    assert "8443" not in message
+
+
+@pytest.mark.parametrize(
+    ("url", "netloc", "host"),
+    [
+        ("http://[fd00::5]:8080/mcp", "[fd00::5]:8080", "fd00::5"),
+        ("http://10.0.0.5:8080/mcp", "10.0.0.5:8080", "10.0.0.5"),
+        ("http://mcp.internal.example/mcp", "mcp.internal.example", "mcp.internal.example"),
+    ],
+)
+def test_helper_withholds_ipv6_ipv4_and_portless_hosts(url, netloc, host):
+    from app.api.mcp_policy import caller_safe_upstream_error
+
+    source = {"id": "src_any", "name": SOURCE_NAME, "url": url}
+    message = caller_safe_upstream_error(
+        RuntimeError(f"connect to {netloc} failed; host {host}; url {url}"), source, is_admin=False
+    )
+    assert host not in message
+
+
 def test_rest_502_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):
     _seed()
     r = _rest_call(seeded_app, "analyst_token", "err.lookup", _grouped(_http_401()))

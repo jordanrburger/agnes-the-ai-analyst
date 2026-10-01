@@ -154,7 +154,7 @@ async def _forward_with_gates(
             caller_agent_id=caller_agent_id,
         )
     except Exception as exc:
-        logger.warning("mcp tool call to source %s failed: %s", source.get("id"), exc_summary(exc))
+        logger.warning("mcp tool call to source %s failed: %s", source.get("id"), exc_summary(exc), exc_info=True)
         raise RuntimeError(caller_safe_upstream_error(exc, source, is_admin=caller_is_admin)) from exc
     if result.is_error:
         raise RuntimeError(f"upstream tool {original_name!r} returned error: {result.text[:300]}")

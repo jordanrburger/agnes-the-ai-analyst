@@ -149,7 +149,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
     """Normalize a caller (user id / user dict / ``Principal`` / ``None``)
     into a :class:`CallerAuthority`. See that class for the semantics."""
     from app.auth.access import is_user_admin
-    from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
+    from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
 
     if caller is None:
         return CallerAuthority(user_id=None)
@@ -241,7 +241,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
     :class:`AgentIdentityUnavailable` — fail closed, since the session may
     well be an agent's and ``None`` would restore the owner's authority.
     """
-    from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
+    from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
 
     if caller is None:
         return None
@@ -300,8 +300,9 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     ids = set(source_ids)
     if not ids:
         return set()
-    from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo
+
+    from app.resource_types import ResourceType
 
     granted_anywhere = {
         g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
@@ -716,17 +717,24 @@ def _source_address_literals(url: str) -> list[str]:
     literals = {url, url.rstrip("/")}
     try:
         parts = urlsplit(url)
-        host = parts.hostname or ""
+        port = parts.port
     except ValueError:
-        host = ""
-        parts = None
-    if parts is not None:
-        netloc_host = parts.netloc.rsplit("@", 1)[-1]
-        if parts.scheme and netloc_host:
-            literals.add(f"{parts.scheme}://{netloc_host}")
-        literals.add(netloc_host)
-    literals.add(host)
+        return sorted((literal for literal in literals if literal), key=len, reverse=True)
+    host = parts.hostname or ""
+    for name in {host, _idna(host)} - {""}:
+        netloc = f"[{name}]" if ":" in name else name
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+        origin = f"{parts.scheme}://{netloc}"
+        literals |= {name, netloc, origin, f"{origin}{parts.path}"}
     return sorted((literal for literal in literals if literal), key=len, reverse=True)
+
+
+def _idna(host: str) -> str:
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
 
 
 # ---------------------------------------------------------------------------
