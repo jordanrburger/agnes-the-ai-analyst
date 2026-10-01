@@ -36,3 +36,11 @@ def test_context_assets_use_tokens_only():
     assert "cdn" not in js.lower()
     assert "NODE_TYPES" in js and "EDGE_KINDS" in js
     assert "getComputedStyle" in js
+
+
+def test_link_changes_refresh_the_context_map():
+    links = Path("app/web/static/js/artifact_links.js").read_text(encoding="utf-8")
+    context = Path("app/web/static/js/artifact_context.js").read_text(encoding="utf-8")
+    assert links.count("artifact-links-changed") == 2
+    assert 'addEventListener("artifact-links-changed"' in context
+    assert "cy.destroy()" in context

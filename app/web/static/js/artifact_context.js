@@ -171,7 +171,20 @@
     });
   }
 
+  function clear() {
+    if (cy) {
+      cy.destroy();
+      cy = null;
+    }
+    showSide(null);
+    canvas.hidden = true;
+    emptyEl.hidden = true;
+    legendEl.hidden = true;
+    layoutBtn.hidden = true;
+  }
+
   function render(data) {
+    clear();
     var nodes = data.nodes || [];
     var edges = data.edges || [];
     if (nodes.length < 2 || !edges.length) {
@@ -221,6 +234,12 @@
         say("Could not load the context map.");
       });
   }
+
+  document.addEventListener("artifact-links-changed", function () {
+    if (!started) return;
+    started = false;
+    start();
+  });
 
   layoutBtn.addEventListener("click", function () {
     ringsOn = !ringsOn;

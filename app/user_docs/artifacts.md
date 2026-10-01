@@ -214,7 +214,7 @@ has three lists:
 You only see links to artifacts you can open; the others are left out
 entirely.
 
-The **Context** card beside it draws the same connections as a map. Open it
+The **Context** card on the same page draws the same connections as a map. Open it
 to see this artifact in the middle with the artifacts it is connected to
 around it: solid lines are related links, dashed arrows are references, and a
 draft is drawn lighter than a final one. Click an artifact to highlight its

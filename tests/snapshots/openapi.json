@@ -1583,6 +1583,7 @@
       "ArtifactContextEdge": {
         "properties": {
           "kind": {
+            "description": "related or reference between artifacts; decision (artifact to decision); supersedes (newer decision to older).",
             "title": "Kind",
             "type": "string"
           },
@@ -1622,6 +1623,7 @@
                 "type": "null"
               }
             ],
+            "description": "Decision nodes only: accepted, rejected or deferred.",
             "title": "Outcome"
           },
           "status": {
@@ -1644,6 +1646,7 @@
                 "type": "null"
               }
             ],
+            "description": "Decision nodes only: a newer decision replaces it.",
             "title": "Superseded"
           },
           "title": {

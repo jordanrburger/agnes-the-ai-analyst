@@ -892,7 +892,7 @@ def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service))
     """One-hop graph around the artifact: nodes and edges over the links the caller may read."""
     user, pub, _level = ctx
     try:
-        decisions = svc.decisions.repo.list(pub["id"])
+        decisions = svc.decisions.repo.list_for_graph(pub["id"], links_view.MAX_CONTEXT_DECISIONS)
     except RequiresPostgresBackend:
         decisions = []
     return links_view.context_graph(svc.repo, user, pub, decisions)

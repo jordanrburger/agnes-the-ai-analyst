@@ -98,7 +98,9 @@
       body: JSON.stringify({ target: targetId }),
     }).then(function (res) {
       if (!res.ok) return errorText(res).then(say);
-      return load();
+      return load().then(function () {
+        document.dispatchEvent(new CustomEvent("artifact-links-changed"));
+      });
     });
   }
 
@@ -109,7 +111,9 @@
       credentials: "same-origin",
     }).then(function (res) {
       if (!res.ok) return errorText(res).then(say);
-      return load();
+      return load().then(function () {
+        document.dispatchEvent(new CustomEvent("artifact-links-changed"));
+      });
     });
   }
 
