@@ -347,3 +347,10 @@
   margin: 4px 0 0;
   color: var(--ds-text-muted);
 }
+
+.pattern-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
