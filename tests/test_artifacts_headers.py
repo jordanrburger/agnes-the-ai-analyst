@@ -150,10 +150,17 @@ def test_agnes_owned_static_assets_revalidate_on_every_load(reader_client):
     assert stale.content == first.content
 
 
-def test_vendored_static_assets_keep_the_day_long_cache(reader_client):
-    response = reader_client.get("/_static/chart.umd.min.js")
+def test_the_shared_markdown_sanitizer_revalidates_on_every_load(reader_client):
+    response = reader_client.get("/_static/markdown-safe.js")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_vendored_static_assets_keep_the_day_long_cache(reader_client):
+    for name in ("chart.umd.min.js", "marked.min.js"):
+        response = reader_client.get(f"/_static/{name}")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=86400"
 
 
 def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
