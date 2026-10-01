@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -13,6 +12,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.chat.workdir import session_dir_for
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo
 from app.chat.readiness import (
@@ -343,7 +343,12 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.send_json({"type": "no_log", "reason": "chat_data_dir_not_configured"})
         await ws.close()
         return
-    log_path = Path(chat_data_dir) / "users" / s.user_email / "sessions" / chat_id / "run.log"
+    try:
+        log_path = session_dir_for(s.user_email, chat_id) / "run.log"
+    except ValueError:
+        await ws.send_json({"type": "no_log"})
+        await ws.close()
+        return
     if not log_path.exists():
         await ws.send_json({"type": "no_log"})
         await ws.close()

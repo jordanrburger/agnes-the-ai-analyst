@@ -1068,3 +1068,16 @@ def test_traceback_suppression_lifts_after_a_recovery(monkeypatch):
     assert mod._first_engine_listing_failure(chat) is False
     mod._engine_listing_recovered(chat)
     assert mod._first_engine_listing_failure(chat) is True
+
+
+def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
+    from app.chat.workdir import _safe_email_dir
+
+    bad = "x.y"
+    sdir = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "sessions" / bad
+    (sdir / "outputs").mkdir(parents=True)
+    (sdir / "outputs" / "report.txt").write_text("secret")
+    client = TestClient(_make_app(data_dir=data_dir, sessions={bad: TEST_USER["email"]}))
+    assert client.get(f"/api/chat/sessions/{bad}/files").status_code == 404
+    r = client.get(f"/api/chat/sessions/{bad}/files/download", params={"path": "outputs/report.txt"})
+    assert r.status_code == 404

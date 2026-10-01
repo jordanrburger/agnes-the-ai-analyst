@@ -92,7 +92,13 @@ from app.chat.kai_engine_files import (
     open_engine_download,
 )
 from app.chat.sandbox_uploads import visible_upload_names
-from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES, _safe_email_dir, user_uploads_dir
+from app.chat.workdir import (
+    UPLOADS_DIRNAME,
+    WORKSPACE_LINK_ENTRIES,
+    _safe_email_dir,
+    session_dir_for,
+    user_uploads_dir,
+)
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src import deck_preview
@@ -641,8 +647,10 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
 
 
 def _session_dir(email: str, chat_id: str) -> Path:
-    slug = _safe_email_dir(email)
-    return get_data_dir() / "users" / slug / "sessions" / chat_id
+    try:
+        return session_dir_for(email, chat_id)
+    except ValueError:
+        raise HTTPException(status_code=404) from None
 
 
 def _containment_bases(email: str, chat_id: str) -> tuple[Path, ...]:
@@ -650,10 +658,8 @@ def _containment_bases(email: str, chat_id: str) -> tuple[Path, ...]:
     the caller's own workspace (the session dir symlinks ``.claude``,
     ``snapshots`` etc. into it — deliverables written through those links
     physically live there)."""
-    slug = _safe_email_dir(email)
-    sdir = get_data_dir() / "users" / slug / "sessions" / chat_id
-    ws = get_data_dir() / "users" / slug / "workspace"
-    return (sdir.resolve(), ws.resolve())
+    ws = get_data_dir() / "users" / _safe_email_dir(email) / "workspace"
+    return (_session_dir(email, chat_id), ws.resolve())
 
 
 def _is_contained(resolved: Path, bases: tuple[Path, ...]) -> bool:

@@ -1743,17 +1743,18 @@ def _preview_skill_dir(session: Any) -> Path | None:
     contract is 200-or-204, so a missing directory is a None and never a
     raise.
     """
-    from pathlib import Path as _Path
-
     sid = getattr(session, "id", None)
     email = getattr(session, "user_email", None)
     if not sid or not email:
         return None
     # Same derivation WorkdirManager uses — imported rather than reimplemented,
     # so a change to the on-disk layout cannot leave these two disagreeing.
-    from app.chat.workdir import _safe_email_dir
+    from app.chat.workdir import session_dir_for
 
-    root = _Path(os.getenv("DATA_DIR", "data")) / "users" / _safe_email_dir(email) / "sessions" / str(sid)
+    try:
+        root = session_dir_for(email, str(sid))
+    except ValueError:
+        return None
     skills = root / ".claude" / "skills"
     if not skills.is_dir():
         return None
