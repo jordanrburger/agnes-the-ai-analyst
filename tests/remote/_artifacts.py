@@ -17,6 +17,9 @@ ARTIFACT_API_PATHS = ("/api/artifacts", "/api/artifacts/tags", "/api/me/artifact
 ARTIFACT_MENU_MARKER = 'data-upload-action="artifact"'
 ARTIFACT_APPROVAL_PREFIX = "agnes:artifact_"
 ARTIFACT_APPROVAL_PROBE = "agnes:artifact_create"
+READER_HOST_PREFIX = "artifacts."
+READER_SCHEME = "https"
+READER_PORTS = (None, 443)
 
 
 def artifacts_flag_effective(admin: RemoteClient) -> bool:
@@ -28,6 +31,30 @@ def artifacts_flag_effective(admin: RemoteClient) -> bool:
     if flag is None:
         pytest.skip(f"server-config lists no {ARTIFACTS_FLAG!r} feature flag")
     return flag.get("effective") is True
+
+
+def reader_url(label: str, url: object, instance_url: str | None) -> str:
+    try:
+        instance_host = httpx.URL(instance_url or "").host
+    except httpx.InvalidURL:
+        instance_host = ""
+    if not instance_host:
+        pytest.skip("the instance URL has no host, so no reader host can be trusted with credentials")
+    expected = f"{READER_HOST_PREFIX}{instance_host}"
+    if not isinstance(url, str) or not url:
+        pytest.fail(f"with artifacts on, an artifact must carry its {label}")
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        pytest.fail(f"{label} is not a valid URL; no credentials were sent to it")
+    if parsed.host != expected:
+        pytest.skip(f"{label} host is not {expected}; credentials go only to the instance's own hosts")
+    if parsed.scheme != READER_SCHEME or parsed.port not in READER_PORTS or parsed.userinfo:
+        pytest.fail(
+            f"{label} must be {READER_SCHEME}://{expected} on the default port without userinfo, got "
+            f"scheme {parsed.scheme!r} port {parsed.port!r}; no credentials were sent to it"
+        )
+    return url
 
 
 def artifact_plugins(client: RemoteClient, finding: str) -> list[dict]:

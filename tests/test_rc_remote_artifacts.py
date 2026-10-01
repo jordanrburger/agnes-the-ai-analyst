@@ -1,14 +1,23 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
-from tests.remote._artifacts import ARTIFACTS_PATH, SERVER_CONFIG_PATH, artifacts_flag_effective, create_artifact
+from tests.remote import test_artifacts_flag_on as flag_on
+from tests.remote._artifacts import (
+    ARTIFACTS_PATH,
+    SERVER_CONFIG_PATH,
+    artifacts_flag_effective,
+    create_artifact,
+    reader_url,
+)
 from tests.remote._seed import SeedError
 
 BASE_URL = "https://instance.example.com"
+READER = "https://artifacts.instance.example.com"
 
 
 def _response(method: str, path: str, status: int, body: Any = None) -> httpx.Response:
@@ -99,3 +108,80 @@ def test_a_refused_cleanup_is_reported():
     create_artifact(FakeClient(), seeder, "rcqa-run1-x", "# x")
     with pytest.raises(SeedError, match="status=409"):
         seeder.cleanups[0][1]()
+
+
+@pytest.mark.parametrize(
+    "url", [f"{READER}/a/art1", f"{READER}:443/a/art1/raw", "https://ARTIFACTS.instance.example.com/a"]
+)
+def test_a_reader_url_on_the_instance_reader_host_is_trusted(url):
+    assert reader_url("raw_url", url, BASE_URL) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://cdn.example.net/a/art1/raw",
+        "https://artifacts.instance.example.com.evil.net/a",
+        "https://instance.example.com/a/art1",
+        "https://artifacts.other.example.com/a",
+    ],
+)
+def test_a_reader_url_on_another_host_skips(url):
+    with pytest.raises(pytest.skip.Exception, match="raw_url host is not artifacts.instance.example.com"):
+        reader_url("raw_url", url, BASE_URL)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://artifacts.instance.example.com/a/art1/raw",
+        "https://artifacts.instance.example.com:8443/a/art1/raw",
+        "https://artifacts.instance.example.com:80/a",
+        "https://user:pw@artifacts.instance.example.com/a",
+    ],
+)
+def test_an_insecure_reader_url_on_the_reader_host_fails(url):
+    with pytest.raises(pytest.fail.Exception, match="no credentials were sent to it"):
+        reader_url("raw_url", url, BASE_URL)
+
+
+@pytest.mark.parametrize("url", [None, "", "https://artifacts.instance.example.com:abc/"])
+def test_a_missing_or_invalid_reader_url_fails(url):
+    with pytest.raises(pytest.fail.Exception):
+        reader_url("raw_url", url, BASE_URL)
+
+
+def test_an_instance_url_without_a_host_skips():
+    with pytest.raises(pytest.skip.Exception, match="no host"):
+        reader_url("url", f"{READER}/a", None)
+
+
+class RecordingClient:
+    def __init__(self, created: dict | None = None) -> None:
+        self.created = created or {}
+        self.requests: list[str] = []
+
+    def post(self, path: str, json: dict, **kwargs: Any) -> httpx.Response:
+        return _response("POST", path, 201, {"id": "art1", "head_version": 1, **self.created})
+
+    def get(self, path: str, **kwargs: Any) -> httpx.Response:
+        self.requests.append(path)
+        return _response("GET", path, 500)
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "outcome"),
+    [
+        ("https://cdn.example.net/a/art1/raw", pytest.skip.Exception),
+        ("http://artifacts.instance.example.com/a/art1/raw", pytest.fail.Exception),
+        ("https://artifacts.instance.example.com:8443/a/art1/raw", pytest.fail.Exception),
+    ],
+    ids=["other-host", "http", "odd-port"],
+)
+def test_the_reader_host_test_sends_no_credentials_for_a_malicious_raw_url(raw_url, outcome):
+    owner = RecordingClient({"url": f"{READER}/a/art1", "raw_url": raw_url})
+    other, anonymous = RecordingClient(), RecordingClient()
+    config = SimpleNamespace(prefix="rcqa-run1-", base_url=BASE_URL)
+    with pytest.raises(outcome):
+        flag_on.test_artifact_renders_on_reader_host(owner, other, anonymous, FakeSeeder(FakeClient()), config)
+    assert owner.requests == other.requests == anonymous.requests == []

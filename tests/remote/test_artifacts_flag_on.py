@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from urllib.parse import urlsplit
-
+import httpx
 import pytest
 
 from tests.remote._artifacts import (
@@ -13,6 +12,7 @@ from tests.remote._artifacts import (
     artifact_plugins,
     create_artifact,
     put_tool_approvals,
+    reader_url,
     tool_approvals,
 )
 from tests.remote._client import brief, error_code, json_or_none
@@ -180,12 +180,9 @@ def test_artifact_renders_on_reader_host(analyst_a, analyst_b, anonymous, seeder
     title = f"{remote_config.prefix}render"
     marker = f"{title}-marker"
     created = create_artifact(analyst_a, seeder, title, f"# {title}\n\n{marker}\n")
-    url, raw_url = created.get("url"), created.get("raw_url")
-    assert url and raw_url, "with artifacts on, an artifact must carry its reader-host links"
-    reader_host = urlsplit(url).hostname
-    expected_host = f"artifacts.{urlsplit(remote_config.base_url or '').hostname}"
-    if reader_host != expected_host:
-        pytest.skip(f"reader host is not {expected_host}; credentials go only to the instance's own hosts")
+    url = reader_url("url", created.get("url"), remote_config.base_url)
+    raw_url = reader_url("raw_url", created.get("raw_url"), remote_config.base_url)
+    reader_host = httpx.URL(url).host
 
     health = anonymous.get(f"https://{reader_host}/health")
     assert health.status_code == 200 and _body(health).get("surface") == "artifacts", (
