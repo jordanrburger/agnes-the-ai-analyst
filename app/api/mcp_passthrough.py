@@ -363,12 +363,6 @@ async def invoke_passthrough_tool(
     if source is None or not source.get("enabled", True):
         raise HTTPException(status_code=409, detail="upstream MCP source missing or disabled")
 
-    # Runtime twin of the admin-time url policy (#1216), behind
-    # mcp.source_url_runtime_enforce (default off). Refuses a credentialed
-    # dial to a url the CURRENT policy would refuse, even on a row enabled
-    # before the policy — or this switch — existed. Shared with the SSE /
-    # Streamable-HTTP transport closures (app/api/mcp/tools_generator) via one
-    # helper so the two seams cannot drift apart.
     try:
         enforce_source_url_runtime_policy(source)
     except SourceUrlRefused as exc:

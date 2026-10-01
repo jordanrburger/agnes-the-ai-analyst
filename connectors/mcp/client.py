@@ -875,6 +875,9 @@ async def _open_session(
         url = source.get("url")
         if not url:
             raise ValueError(f"{transport!r} transport requires 'url'")
+        from app.api.mcp_policy import enforce_source_url_runtime_policy
+
+        enforce_source_url_runtime_policy(source)
         headers = await _resolve_http_headers_async(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
