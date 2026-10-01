@@ -30634,6 +30634,11 @@ export interface components {
             badges: string[];
             /** Category */
             category?: string | null;
+            /**
+             * Deliverable
+             * @default true
+             */
+            deliverable: boolean;
             /** Description */
             description?: string | null;
             /** Effective Requirement */
