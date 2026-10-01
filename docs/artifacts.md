@@ -144,23 +144,56 @@ reader-host block yet.
 
 ### 3. Bucket (any S3-compatible endpoint)
 
-GCS works through its S3-interop endpoint:
+Where the blobs go is four `instance.yaml` keys. GCS works through its
+S3-interop endpoint:
 
 ```yaml
 artifacts:
   object_store:
-    bucket: my-agnes-artifacts        # Terraform-managed VMs get all of this via .env instead
+    bucket: my-agnes-artifacts
     prefix: agnes/artifacts
     endpoint_url: https://storage.googleapis.com
     region: auto
-    access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-    secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 ```
 
-AWS S3 needs no `endpoint_url`. The `*_env` indirection means the yaml
-never holds a credential — only the NAME of the environment variable the
-process reads it from at runtime (the one Terraform's `runtime_secret_env`
-populated). Local development and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
+AWS S3 needs no `endpoint_url`; an on-prem S3-compatible store needs its own
+URL there. All four are read on every call, and the store client rebuilds on
+the next request after a change, so nothing here needs a restart.
+`endpoint_url` and `region` are also editable in `/admin/server-config` (the
+Artifacts section's object store). `bucket` and `prefix` are not: every
+stored artifact is addressed under them, so moving either is a migration
+(copy the objects first, then change `instance.yaml`), never a setting.
+
+**Credentials.** The access key and secret key are a pair of vault rows
+(`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
+never `instance.yaml` keys. Set or rotate them on a running instance:
+
+```bash
+agnes admin artifacts store-credentials set      # prompts with hidden input, or reads two lines from stdin
+agnes admin artifacts store-credentials status   # source: vault | legacy_env | default_chain | invalid
+agnes admin artifacts store-credentials clear
+```
+
+(`PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`, admin only;
+a value is never returned or audited.) The next store call uses the new pair,
+with no restart. Which pair the store uses:
+
+1. **`vault`**: both vault rows are set.
+2. **`legacy_env`**: the vault holds neither row, and `object_store.access_key_env`
+   / `secret_key_env` name environment variables that both hold a key (the
+   ones Terraform's `runtime_secret_env` fills on a managed VM). Existing
+   deployments keep working unchanged; the vault pair wins once it is set.
+3. **`default_chain`**: no key pair; the S3 client's own credential chain.
+
+Only one of the two vault rows set, or a vault that cannot be read, is
+**`invalid`**: the store refuses to start a client rather than pair a vault
+key with an environment one. Set both rows or clear both.
+
+The `AGNES_ARTIFACTS_OBJECT_STORE_*` environment variables that a
+Terraform-managed VM's `.env` carries are the legacy path too: where one is
+set it overrides the matching `instance.yaml` key. Credentials never block
+boot; a wrong pair surfaces when the store is first used. Local development
+and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
@@ -1002,8 +1035,9 @@ config". Saving writes `artifacts.summaries.llm_enabled` to the
 server-config overlay, takes effect without a restart, and is audited as
 `instance_config.update` with the diff (also `GET`/`PUT
 /api/admin/artifacts/summaries`). Only this one key is editable there: the
-rest of the `artifacts` block holds the reader host and bucket credentials
-and stays in `instance.yaml`. When the env var pins the switch, the panel is
+rest of the `artifacts` block holds the reader host and the object store,
+whose endpoint and region the object-store fields manage and whose key pair
+the store-credentials endpoint manages. When the env var pins the switch, the panel is
 read-only and names it.
 
 **Pointing it at a local model.** Summaries use the same `ai:` block as
@@ -3631,9 +3665,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
 section). They are NOT editable in
-`/admin/server-config`: that section also holds the reader host and the
-object-store bucket, which must not be changed from a live panel. Edit
-`instance.yaml` and restart:
+`/admin/server-config`. Edit `instance.yaml` and restart:
 
 | Limit | Default |
 |---|---|

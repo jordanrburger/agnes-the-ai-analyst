@@ -1,0 +1,4 @@
+### Changed
+
+- The artifact object store's access key and secret key now live in the vault. An admin sets or rotates them on a running instance with `agnes admin artifacts store-credentials set|clear|status` (`PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`); a value is never returned or audited. The vault pair wins over the legacy `access_key_env` / `secret_key_env` environment source, which keeps working for existing deployments. A half-set vault pair is reported as `invalid` and never combined with an environment key.
+- `artifacts.object_store.endpoint_url` and `region` are editable in `/admin/server-config`, and the artifact store client rebuilds when its settings or credentials change, so neither a key rotation nor an endpoint change needs a restart. `bucket` and `prefix` stay `instance.yaml` keys: moving them is a migration.

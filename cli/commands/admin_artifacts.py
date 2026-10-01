@@ -16,7 +16,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
 
-admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC", no_args_is_help=True)
+admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
 
 _BASE = "/api/admin/artifacts"
 
@@ -198,6 +198,67 @@ def telemetry_headers(
         if resp.status_code != 200:
             _fail(resp)
         typer.echo(f"has_value={resp.json().get('has_value')}")
+    else:
+        typer.echo("Error: action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)
+
+
+_STORE_CREDENTIALS_PATH = f"{_BASE}/store-credentials"
+
+
+def _read_store_key_pair() -> tuple[str, str]:
+    import sys
+
+    if sys.stdin.isatty():
+        access_key = typer.prompt("Access key", hide_input=True)
+        secret_key = typer.prompt("Secret key", hide_input=True)
+        return access_key.strip(), secret_key.strip()
+    access_key = sys.stdin.readline().strip()
+    secret_key = sys.stdin.readline().strip()
+    return access_key, secret_key
+
+
+def _echo_store_credentials(body: dict, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(
+        f"source={body.get('source')} access_key_set={body.get('access_key_set')} "
+        f"secret_key_set={body.get('secret_key_set')}"
+    )
+
+
+@admin_artifacts_app.command("store-credentials")
+def store_credentials(
+    action: str = typer.Argument(..., help="set | clear | status"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """The artifact object store's access key and secret key, a write-only
+    vault secret — `PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`.
+
+    `set` never takes a key on the command line: it prompts with hidden
+    input on a terminal, or reads two lines (access key, then secret key)
+    from stdin when piped. `status` shows which source the store uses:
+    vault, legacy_env, default_chain or invalid."""
+    if action == "set":
+        access_key, secret_key = _read_store_key_pair()
+        if not access_key or not secret_key:
+            typer.echo("Error: both an access key and a secret key are required", err=True)
+            raise typer.Exit(2)
+        resp = api_put(_STORE_CREDENTIALS_PATH, json={"access_key": access_key, "secret_key": secret_key})
+        if resp.status_code != 200:
+            _fail(resp)
+        _echo_store_credentials(resp.json(), as_json)
+    elif action == "clear":
+        resp = api_delete(_STORE_CREDENTIALS_PATH)
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo("artifact store credentials cleared")
+    elif action == "status":
+        resp = api_get(_STORE_CREDENTIALS_PATH)
+        if resp.status_code != 200:
+            _fail(resp)
+        _echo_store_credentials(resp.json(), as_json)
     else:
         typer.echo("Error: action must be one of set|clear|status", err=True)
         raise typer.Exit(2)

@@ -24694,6 +24694,48 @@
         "title": "StatsRebuildRequest",
         "type": "object"
       },
+      "StoreCredentialsBody": {
+        "properties": {
+          "access_key": {
+            "title": "Access Key",
+            "type": "string"
+          },
+          "secret_key": {
+            "title": "Secret Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_key",
+          "secret_key"
+        ],
+        "title": "StoreCredentialsBody",
+        "type": "object"
+      },
+      "StoreCredentialsStatus": {
+        "description": "Presence of the artifact store's key pair and which source is in use. Never a value.",
+        "properties": {
+          "access_key_set": {
+            "title": "Access Key Set",
+            "type": "boolean"
+          },
+          "secret_key_set": {
+            "title": "Secret Key Set",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_key_set",
+          "secret_key_set",
+          "source"
+        ],
+        "title": "StoreCredentialsStatus",
+        "type": "object"
+      },
       "StoreEntityListResponse": {
         "properties": {
           "items": {
@@ -35851,6 +35893,173 @@
         "summary": "Trigger Artifacts Gc",
         "tags": [
           "admin",
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/store-credentials": {
+      "delete": {
+        "description": "Drop both vault rows. The store falls back to the legacy environment\nsource, or to the S3 client's own credential chain.",
+        "operationId": "clear_store_credentials_api_admin_artifacts_store_credentials_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Store Credentials",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Whether the vault holds the artifact object store's access key and secret\nkey, and which credential source the store uses now: `vault` (both rows\nset), `legacy_env` (the legacy `access_key_env`/`secret_key_env`\nindirection), `default_chain` (no key pair; the S3 client's own\ncredential chain) or `invalid` (only one vault row set, or the vault is\nunreadable; the store refuses to start a client). Never returns a value.",
+        "operationId": "get_store_credentials_api_admin_artifacts_store_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreCredentialsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Store Credentials",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the artifact object store's key pair in the vault.\nWrite-only: both values are required, never echoed back and never\naudited. The vault pair wins over the legacy environment source and the\nnext store call uses it, with no restart.",
+        "operationId": "set_store_credentials_api_admin_artifacts_store_credentials_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreCredentialsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreCredentialsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Store Credentials",
+        "tags": [
           "artifacts"
         ]
       }
