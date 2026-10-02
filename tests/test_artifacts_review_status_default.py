@@ -300,3 +300,103 @@ def test_a_comment_posted_under_oldest_first_is_scrolled_into_view(order, scroll
     )
     expected = ["rv-thread-t0", "rv-thread-t1"] if order == "oldest" else ["rv-thread-t1", "rv-thread-t0"]
     assert result == {"visible": expected, "seen": scrolled}
+
+
+def test_status_and_order_sit_in_a_menu_that_is_closed_until_asked_for():
+    from app.artifacts.pages import review_page
+
+    page = review_page("shrA", "Doc", version=3, comments_open=True, signed_in=True)
+    button = page.index('id="rv-filter-btn"')
+    menu = page.index('id="rv-filter-pop"')
+    menu_tag = page[page.rindex("<", 0, menu) : page.index(">", menu)]
+    assert " hidden" in menu_tag
+    assert 'aria-controls="rv-filter-pop"' in page[button : page.index(">", button)]
+    assert 'aria-expanded="false"' in page[button : page.index(">", button)]
+    for control in ('id="rv-status-filter"', 'id="rv-sort"', 'id="rv-clear-filters"'):
+        assert page.index(control) > menu
+    assert page.index('id="rv-people-btn"') < button
+
+
+def test_the_filter_button_opens_the_menu_and_escape_or_a_click_elsewhere_closes_it():
+    result = _run(
+        _MIXED,
+        """
+        const state = () => [nodes['rv-filter-pop'].hidden, nodes['rv-filter-btn'].getAttribute('aria-expanded')];
+        let focused = null;
+        nodes['rv-filter-btn'].focus = () => { focused = 'button'; };
+        nodes['rv-filter-btn'].fire('click');
+        const opened = state();
+        pickStatus('all');
+        const afterPick = state();
+        nodes['rv-fmenu'].fire('keydown', { key: 'Escape' });
+        const afterEsc = state().concat([focused]);
+        nodes['rv-filter-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
+        const toggled = state();
+        nodes['rv-filter-btn'].fire('click');
+        document.listeners.click.forEach((f) => f({ target: new El('div') }));
+        console.log(JSON.stringify({ opened, afterPick, afterEsc, toggled, afterOutside: state() }));
+        """,
+    )
+    assert result["opened"] == [False, "true"]
+    assert result["afterPick"] == [False, "true"]
+    assert result["afterEsc"] == [True, "false", "button"]
+    assert result["toggled"] == [True, "false"]
+    assert result["afterOutside"] == [True, "false"]
+
+
+def test_a_click_inside_the_menu_keeps_it_open():
+    result = _run(
+        _MIXED,
+        """
+        nodes['rv-filter-btn'].fire('click');
+        const inside = nodes['rv-fmenu'].fire('click');
+        document.listeners.click.forEach((f) => f(inside));
+        console.log(JSON.stringify({ hidden: nodes['rv-filter-pop'].hidden }));
+        """,
+    )
+    assert result["hidden"] is False
+
+
+def test_the_filter_button_is_marked_while_threads_are_hidden():
+    result = _run(
+        _MIXED,
+        """
+        const marked = () => nodes['rv-filter-btn'].classList.contains('is-on');
+        const hiding = marked();
+        pickStatus('all');
+        console.log(JSON.stringify({ hiding, showingAll: marked() }));
+        """,
+    )
+    assert result == {"hiding": True, "showingAll": False}
+
+
+def test_the_menus_close_on_a_click_whose_propagation_a_field_stops():
+    result = _run(
+        [_thread("t1", "open"), _thread("t2", "open", author_name="Bob", author_key="bbbb")],
+        """
+        nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-btn'].fire('click');
+        const before = [nodes['rv-filter-pop'].hidden, nodes['rv-people-pop'].hidden];
+        const inside = { target: nodes['rv-people-search'] };
+        nodes['rv-people'].appendChild(nodes['rv-people-search']);
+        captured.forEach((f) => f(inside));
+        const afterInsidePeople = [nodes['rv-filter-pop'].hidden, nodes['rv-people-pop'].hidden];
+        captured.forEach((f) => f({ target: new El('textarea') }));
+        console.log(JSON.stringify({ captured: captured.length, before, afterInsidePeople,
+          menu: nodes['rv-filter-pop'].hidden, people: nodes['rv-people-pop'].hidden }));
+        """,
+        setup="""
+        const captured = [];
+        const plainListen = document.addEventListener;
+        document.addEventListener = function (name, handler, capture) {
+          if (name === 'click' && capture === true) captured.push(handler);
+          return plainListen.call(this, name, handler);
+        };
+        """,
+    )
+    assert result["captured"] >= 1
+    assert result["before"] == [False, False]
+    assert result["afterInsidePeople"] == [True, False]
+    assert result["menu"] is True
+    assert result["people"] is True

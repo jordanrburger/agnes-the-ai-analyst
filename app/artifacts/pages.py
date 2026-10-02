@@ -1272,18 +1272,6 @@ older version may no longer match this text.</p>
 <div class="rv-filterbar">
 <span class="rv-when" id="rv-count"></span>
 <div class="rv-filters" id="rv-filters" hidden>
-<label class="rv-sr" for="rv-status-filter">Filter by status</label>
-<select class="rv-field rv-select" id="rv-status-filter">
-<option value="all">All statuses</option>
-<option value="open">Open</option>
-<option value="addressed">Addressed</option>
-<option value="dismissed">Dismissed</option>
-</select>
-<label class="rv-sr" for="rv-sort">Sort threads</label>
-<select class="rv-field rv-select" id="rv-sort">
-<option value="newest">Newest first</option>
-<option value="oldest">Oldest first</option>
-</select>
 <div class="rv-people" id="rv-people">
 <button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
   aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>
@@ -1294,7 +1282,27 @@ older version may no longer match this text.</p>
 <ul class="rv-people-list" id="rv-people-list"></ul>
 </div>
 </div>
+<div class="rv-fmenu" id="rv-fmenu">
+<button type="button" class="btn btn-sm rv-iconbtn" id="rv-filter-btn" aria-haspopup="true"
+  aria-expanded="false" aria-controls="rv-filter-pop" aria-label="Filter and sort threads"
+  title="Filter and sort threads"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+  focusable="false"><path d="M2 3h12l-4.6 5.4v4.1l-2.8 1.5V8.4z"/></svg></button>
+<div class="rv-filter-pop" id="rv-filter-pop" role="group" aria-label="Filter and sort threads" hidden>
+<label for="rv-status-filter">Status</label>
+<select class="rv-field rv-select" id="rv-status-filter">
+<option value="all">All statuses</option>
+<option value="open">Open</option>
+<option value="addressed">Addressed</option>
+<option value="dismissed">Dismissed</option>
+</select>
+<label for="rv-sort">Order</label>
+<select class="rv-field rv-select" id="rv-sort">
+<option value="newest">Newest first</option>
+<option value="oldest">Oldest first</option>
+</select>
 <button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
+</div>
+</div>
 </div>
 </div>
 <ul class="rv-chips" id="rv-chips" aria-label="Active people filters"></ul>

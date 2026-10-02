@@ -1387,7 +1387,13 @@ never does.
 thread the caller may see; which of them the page shows is decided in the
 browser (`app/web/static/artifacts/review.js`). It opens on the `open` ones:
 an addressed or dismissed thread is hidden, card and in-document highlight
-alike, until the reader picks another status or *Clear filters*. The count
+alike, until the reader picks another status or *Clear filters*. Status,
+order and *Clear filters* sit in one menu behind the *Filter and sort
+threads* icon button (`rv-filter-btn` → `rv-filter-pop`), which carries a dot
+while a filter hides a thread; the People filter keeps its own button. Both
+popovers close on a click outside them, listened for in the capture phase:
+the comment fields stop click propagation for their mention picker, so a
+bubbling listener on the document never saw a click into them. The count
 reads "N of M threads" whenever something is hidden, and a page whose threads
 are all resolved says how many are hidden instead of looking empty. A fragment
 link (`#rv-thread-<id>`, `#rv-reply-<id>`) to a hidden thread switches that

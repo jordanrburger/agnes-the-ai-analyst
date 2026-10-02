@@ -71,8 +71,8 @@
   var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
   var peopleSearch = "";
   var peopleOpen = false;
+  var filterMenuOpen = false;
   var pendingFocusKey = null;
-  var lastInsidePeopleClick = null;
   var pinnedOnOpen = [];
   var MENTION_DEBOUNCE_MS = 200;
   var MOBILE_QUERY = "(max-width: 55rem)";
@@ -535,6 +535,14 @@
     applyFilters();
   }
 
+  function setFilterMenu(open, refocus) {
+    filterMenuOpen = open;
+    $("rv-filter-btn").setAttribute("aria-expanded", open ? "true" : "false");
+    show($("rv-filter-pop"), open);
+    if (open) { $("rv-status-filter").focus(); }
+    if (refocus) { $("rv-filter-btn").focus(); }
+  }
+
   function openPeople() {
     peopleOpen = true;
     pinnedOnOpen = peopleFilter.slice();
@@ -657,6 +665,7 @@
     show($("rv-nomatch"), threads.length > 0 && shown.length === 0);
     show($("rv-filters"), threads.length > 0 || peopleFilter.length > 0);
     show($("rv-clear-filters"), peopleFilter.length > 0 || shown.length < threads.length);
+    $("rv-filter-btn").classList[shown.length < threads.length ? "add" : "remove"]("is-on");
     orderedThreads(shown).forEach(function (thread) { list.appendChild(threadCard(thread)); });
     renderPeople();
     renderChips();
@@ -1257,6 +1266,18 @@
   }
   setMView("reading");
   $("rv-live-go").addEventListener("click", reloadFrame);
+  $("rv-filter-btn").addEventListener("click", function () { setFilterMenu(!filterMenuOpen, false); });
+  $("rv-fmenu").addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && filterMenuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setFilterMenu(false, true);
+    }
+  });
+  document.addEventListener("click", function (event) {
+    if (filterMenuOpen && !$("rv-fmenu").contains(event.target)) { setFilterMenu(false, false); }
+    if (peopleOpen && !$("rv-people").contains(event.target)) { closePeople(false); }
+  }, true);
   $("rv-sort").value = threadOrder;
   $("rv-sort").addEventListener("change", function () {
     setThreadOrder($("rv-sort").value);
@@ -1275,17 +1296,12 @@
     peopleSearch = $("rv-people-search").value;
     renderPeople();
   });
-  $("rv-people").addEventListener("click", function (event) { lastInsidePeopleClick = event; });
   $("rv-people").addEventListener("keydown", function (event) {
     if (event.key === "Escape" && peopleOpen) {
       event.preventDefault();
       event.stopPropagation();
       closePeople(true);
     }
-  });
-  document.addEventListener("click", function (event) {
-    if (!peopleOpen || event === lastInsidePeopleClick) { return; }
-    closePeople(false);
   });
 
   /* ------------------------------------------------------------ start */
