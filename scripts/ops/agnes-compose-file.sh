@@ -251,7 +251,7 @@ agnes_gcp_logging_probe() {
 # data-migrate at all, precisely so it stays loadable without the
 # postgres overlay) — so it is always last.
 agnes_database_backend() {
-    awk '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*$/); next } in_database && /^[ \t]+backend:/ { sub(/^[ \t]+backend:[ \t]*/, ""); gsub(/"/, ""); sub(/[ \t]+$/, ""); print; exit }' "$1" 2>/dev/null
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
 }
 
 agnes_resolve_compose_file() {

@@ -217,10 +217,7 @@ if [ -f "$ENV_FILE" ]; then
     #    The startup script derives COMPOSE_FILE from instance.yaml on boot,
     #    but a live DuckDB→Postgres migration (agnes-state-applier) updates
     #    only instance.yaml — auto-upgrade then re-runs `docker compose up`
-    #    from the stale .env and silently drops the postgres sidecar. The
-    #    backend read below deliberately mirrors the startup script's own
-    #    (first `backend:` line wins) — the point is to predict what the
-    #    writer of COMPOSE_FILE would do, not to parse YAML better than it.
+    #    from the stale .env and silently drops the postgres sidecar.
     BACKEND=""
     if [ -f "$INSTANCE_YAML" ]; then
         BACKEND=$(agnes_database_backend "$INSTANCE_YAML" || true)

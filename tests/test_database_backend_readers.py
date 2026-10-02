@@ -15,7 +15,7 @@ READERS = (
     REPO / "infra" / "modules" / "customer-instance" / "files" / "agnes-db-backup.sh",
 )
 FIRST_BACKEND_LINE = re.compile(r"sed -n 's/\^\[\[:space:\]\]\*backend:")
-SECTION_AWK = re.compile(r"awk '/\^\[\^ \\t#\]/ \{ in_database = \(\$0 ~ /\^database:\[ \\t\]\*\$/\); next \}")
+READER_AWK = re.compile(r"awk -v quote=\"'\" '[^\n]*?print line; exit \}'")
 
 
 def _backend(tmp_path: Path, text: str) -> str:
@@ -36,6 +36,9 @@ def _backend(tmp_path: Path, text: str) -> str:
         "artifacts:\n  object_store:\n    backend: gcs\ndatabase:\n  backend: side_car\n",
         "database:\n  backend: side_car\nartifacts:\n  object_store:\n    backend: local\n",
         'coordination:\n  backend: redis\ndatabase:\n  url: postgresql://x\n  backend: "side_car"\n',
+        "database:\n  backend: side_car # app state\n",
+        "database:  # managed by the state applier\n  options:\n    backend: duckdb\n  backend: 'side_car'\n",
+        "database:\n\n    # four-space indent\n    backend: side_car\n",
     ],
 )
 def test_the_database_backend_is_read_from_the_database_section_only(tmp_path, text):
@@ -65,4 +68,11 @@ def test_the_resolver_engages_the_side_car_when_artifacts_sort_first(tmp_path):
 def test_no_reader_takes_the_first_backend_line_of_the_file(reader):
     text = reader.read_text()
     assert not FIRST_BACKEND_LINE.search(text), f"{reader.name} reads the first backend: line of instance.yaml"
-    assert SECTION_AWK.search(text) or "agnes_database_backend" in text, reader.name
+    assert READER_AWK.search(text) or "agnes_database_backend" in text, reader.name
+
+
+def test_every_copy_of_the_reader_is_the_one_the_tests_exercise():
+    canonical = READER_AWK.search(COMPOSE_LIB.read_text()).group(0)
+    for reader in READERS:
+        for copy in READER_AWK.findall(reader.read_text()):
+            assert copy == canonical, f"{reader.name} carries a different database.backend reader"

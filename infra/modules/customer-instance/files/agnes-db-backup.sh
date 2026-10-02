@@ -60,7 +60,7 @@ LABEL="${ENV_LABEL:-$EMOJI ${STAGE^^} ($HOST)}"
 # a reboot or mid-migration state even when the container isn't running).
 pg_backend_active() {
     local backend
-    backend=$(awk '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*$/); next } in_database && /^[ \t]+backend:/ { sub(/^[ \t]+backend:[ \t]*/, ""); gsub(/"/, ""); sub(/[ \t]+$/, ""); print; exit }' "$INSTANCE_YAML" 2>/dev/null)
+    backend=$(awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$INSTANCE_YAML" 2>/dev/null)
     [ "$backend" = "side_car" ] || return 1
     docker ps --format '{{.Names}}' 2>/dev/null | grep -Fxq "$POSTGRES_CONTAINER"
 }
