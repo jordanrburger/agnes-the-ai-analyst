@@ -28,6 +28,7 @@ from app.api.admin_registry_models import RegistryListResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
+from app.coordination import CoordinationUnavailable
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -73,6 +74,7 @@ from src.scheduler import (
     refresh_mode_for_row,
 )
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
 
 logger = logging.getLogger(__name__)
@@ -14323,6 +14325,7 @@ class StoreSubmissionDetailResponse(BaseModel):
     delete_blocked_reason: str
     sibling_submissions: list[StoreSubmissionSiblingItem]
     guardrails_llm_ready: bool
+    review_state: Literal["held", "in_flight"] | None = None
 
 
 @router.get(
@@ -14496,6 +14499,7 @@ async def admin_get_store_submission_detail(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=[StoreSubmissionSiblingItem(**s) for s in sibling_submissions],
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
 
 
@@ -14630,6 +14634,27 @@ async def admin_override_store_submission(
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
+def _claim_review_slot(submission_id: str) -> None:
+    try:
+        claimed = review_marker.mark_scheduled(submission_id)
+    except CoordinationUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "review_state_unavailable",
+                "hint": "Cannot tell whether a review is already running for this submission. Try again shortly.",
+            },
+        )
+    if not claimed:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "review_in_flight",
+                "hint": "A review is already running for this submission. Wait for its verdict.",
+            },
+        )
+
+
 @router.post(
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
@@ -14737,6 +14762,8 @@ async def admin_rescan_store_submission(
     schedule_async_llm = guardrails_enabled and provider_ready
     guardrails_on = hold_for_review  # retained for audit-log compat
     new_status = "pending_llm" if hold_for_review else "approved"
+    if schedule_async_llm:
+        _claim_review_slot(submission_id)
     subs.set_inline_result(
         submission_id,
         inline_checks=inline.to_response_dict(),
@@ -14801,7 +14828,10 @@ async def admin_retry_store_submission(
         from a clean slate (review rules may have shifted since).
       * ``pending_llm`` — submission was held when the LLM provider had
         no credentials in env (fail-CLOSED matrix: intent True + not
-        ready). Admin sets the key and re-fires from here.
+        ready). Admin sets the key and re-fires from here. A row whose
+        review is already running (``review_state="in_flight"`` on the
+        detail payload) is refused with 409 ``review_in_flight`` rather
+        than reviewed a second time.
       * ``unpublished`` — the entity was created Private, so it was never
         put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is
         the path an admin takes to review one BEFORE publishing it: the
@@ -14858,13 +14888,18 @@ async def admin_retry_store_submission(
     if not plugin_dir.exists():
         raise HTTPException(status_code=410, detail="bundle_missing")
 
-    subs.update_status(submission_id, status="pending_llm")
-    audit_repo().log(
-        user_id=user["id"],
-        action="store.submission.retry",
-        resource=f"store_submission:{submission_id}",
-        params={"entity_id": entity_id},
-    )
+    _claim_review_slot(submission_id)
+    try:
+        subs.update_status(submission_id, status="pending_llm")
+        audit_repo().log(
+            user_id=user["id"],
+            action="store.submission.retry",
+            resource=f"store_submission:{submission_id}",
+            params={"entity_id": entity_id},
+        )
+    except BaseException:
+        review_marker.clear(submission_id)
+        raise
     background.add_task(
         run_llm_review,
         submission_id,

@@ -282,10 +282,21 @@ Action buttons:
 - **Rescan** (any submission with a live bundle) — Re-runs all checks
   (inline + LLM) against the current bundle. Use after check rules
   change to re-evaluate prior verdicts.
-- **Retry LLM** (on `review_error` / `blocked_llm`) — Re-queues the
-  LLM review only. Useful when the model timed out or the verdict
-  looks like a false negative under a different model tier (bump
-  `guardrails.review_model` and retry).
+- **Retry LLM** (on `review_error` / `blocked_llm`, and on a
+  `pending_llm` row that is *held*) — Re-queues the LLM review only.
+  Useful when the model timed out or the verdict looks like a false
+  negative under a different model tier (bump `guardrails.review_model`
+  and retry). A `pending_llm` row is either **held** (no review was
+  scheduled because no LLM provider was ready) or **in flight** (a
+  review is running); the detail page and
+  `GET /api/admin/store/submissions/{id}/detail` report which as
+  `review_state`. Retry and Override are offered only for a held row,
+  and `POST …/retry` (or `…/rescan`) on an in-flight one answers `409`
+  `review_in_flight`. The in-flight marker lives on the coordination
+  backend and expires after `guardrails.stuck_review_grace_seconds`
+  (1800 when that is 0), the same moment the reaper gives the row up.
+  A verdict is written only while the row is still `pending_llm`, so a
+  review that finishes late cannot overwrite a newer one.
 - **Download bundle** (any submission with a live, un-purged bundle) —
   Streams the on-disk bundle as a fresh ZIP for forensic inspection.
   Audit-logged.

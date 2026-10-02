@@ -1347,3 +1347,107 @@ def test_update_status_expected_status_is_a_real_compare_and_set(store_repos):
     # Without the parameter the existing unconditional behaviour is unchanged.
     assert repos["submissions"].update_status(sub_id, status="approved") is True
     assert repos["submissions"].get(sub_id)["status"] == "approved"
+
+
+_SAFE_VERDICT = {
+    "risk_level": "safe",
+    "summary": "OK",
+    "findings": [],
+    "template_placeholders_found": 0,
+    "reviewed_by_model": "claude-haiku-4-5-20251001",
+    "error": None,
+}
+_BLOCKING_VERDICT = {
+    "risk_level": "high",
+    "summary": "bad",
+    "findings": [{"file": "SKILL.md", "explanation": "exfiltrates"}],
+    "template_placeholders_found": 0,
+    "reviewed_by_model": "claude-haiku-4-5-20251001",
+    "error": None,
+}
+
+
+def _run_review(repos, conn, backend, sub_id, plugin_dir, verdict):
+    from src.store_guardrails.runner import run_llm_review
+
+    with patch("src.store_guardrails.runner.llm_review.review_bundle", return_value=verdict):
+        return run_llm_review(
+            sub_id,
+            plugin_dir=plugin_dir,
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+            subs_repo=repos["submissions"],
+            ents_repo=repos["entities"],
+            audit=_audit_for_backend(repos, conn, backend),
+        )
+
+
+def _pending_submission(repos, tmp_path):
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"])
+    sub_id = repos["submissions"].create(
+        submitter_id="user-1",
+        submitter_email="alice@x.com",
+        type="skill",
+        name="raced-skill",
+        version="1.0.0",
+        status="pending_llm",
+        entity_id="entity-1",
+        inline_checks={"manifest": {"status": "pass"}},
+    )
+    plugin_dir = tmp_path / "bundle"
+    plugin_dir.mkdir()
+    (plugin_dir / "SKILL.md").write_text("# Test\nbody " * 30)
+    return sub_id, plugin_dir
+
+
+def test_a_stale_approving_review_cannot_overwrite_a_blocking_verdict(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+    assert repos["submissions"].get(sub_id)["status"] == "blocked_llm"
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _SAFE_VERDICT)
+
+    assert repos["submissions"].get(sub_id)["status"] == "blocked_llm"
+    assert repos["entities"].get("entity-1")["visibility_status"] != "approved"
+    audit = _audit_for_backend(repos, conn, backend)
+    timeline = audit.query_for_resources([f"store_submission:{sub_id}"])
+    actions = [row["action"] for row in timeline]
+    assert "store.submission.approved" not in actions
+    skipped = next(r for r in timeline if r["action"] == "store.submission.bg_verdict_skipped")
+    assert skipped["params"]["attempted_verdict"] == "approved"
+    assert not skipped["params"]["reason"].startswith("submission already at terminal status")
+
+
+def test_a_stale_blocking_review_cannot_overwrite_a_newer_verdict(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+    assert repos["submissions"].update_status(sub_id, status="review_error") is True
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+
+    assert repos["submissions"].get(sub_id)["status"] == "review_error"
+
+
+def test_a_stale_review_error_cannot_overwrite_a_blocking_verdict(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _BLOCKING_VERDICT)
+    errored = dict(_SAFE_VERDICT, error="anthropic_timeout")
+    _run_review(repos, conn, backend, sub_id, plugin_dir, errored)
+
+    assert repos["submissions"].get(sub_id)["status"] == "blocked_llm"
+
+
+def test_a_review_still_lands_on_a_row_that_is_pending(store_repos, tmp_path):
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _SAFE_VERDICT)
+
+    assert repos["submissions"].get(sub_id)["status"] == "approved"

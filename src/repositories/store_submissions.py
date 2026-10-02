@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
 
+TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
+
 VALID_STATUSES = {
     "pending_inline",
     "blocked_inline",
@@ -258,7 +260,7 @@ class StoreSubmissionsRepository:
     # was still running when the admin deleted must not rewrite the
     # tombstone as approved/blocked — that would drop the row from the
     # queue's Deleted filter and announce a verdict for removed content.
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
+    _TERMINAL_STATUSES = TERMINAL_STATUSES
 
     def update_status(
         self,

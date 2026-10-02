@@ -28,15 +28,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from src.repositories.store_submissions import TERMINAL_STATUSES
+
 from . import (
     content_check,
     llm_review,
     manifest_check,
     quality_check,
+    review_marker,
     static_scan,
 )
 
 logger = logging.getLogger(__name__)
+
+_AWAITING_VERDICT = "pending_llm"
+
+
+def _skip_reason(subs_repo: Any, submission_id: str) -> str:
+    current = (subs_repo.get(submission_id) or {}).get("status")
+    if current in TERMINAL_STATUSES:
+        return "submission already at terminal status (CAS no-op)"
+    return f"submission moved to {current} before this verdict landed (CAS no-op)"
 
 
 @dataclass
@@ -218,6 +230,7 @@ def run_llm_review(
             status="review_error",
             llm_findings=llm_findings,
             reviewed_by_model=reviewed_by_model,
+            expected_status=_AWAITING_VERDICT,
         )
         if written:
             audit.log(
@@ -234,7 +247,7 @@ def run_llm_review(
             resource=f"store_submission:{submission_id}",
             params={
                 "attempted_verdict": "review_error",
-                "reason": "submission already at terminal status (CAS no-op)",
+                "reason": _skip_reason(subs_repo, submission_id),
                 # What the review would have reported, kept under its own
                 # key so `reason` stays the suppression reason across all
                 # three bg_verdict_skipped branches.
@@ -313,6 +326,7 @@ def run_llm_review(
                 status="approved",
                 llm_findings=verdict,
                 reviewed_by_model=model,
+                expected_status=_AWAITING_VERDICT,
             )
             if not written:
                 # The row hit a terminal status (approved / overridden /
@@ -329,7 +343,7 @@ def run_llm_review(
                     resource=f"store_submission:{submission_id}",
                     params={
                         "attempted_verdict": "approved",
-                        "reason": "submission already at terminal status (CAS no-op)",
+                        "reason": _skip_reason(subs_repo, submission_id),
                         "model": model,
                     },
                     result="skipped",
@@ -449,6 +463,7 @@ def run_llm_review(
                 status="blocked_llm",
                 llm_findings=verdict,
                 reviewed_by_model=model,
+                expected_status=_AWAITING_VERDICT,
             )
             if not written:
                 # CAS no-op: row hit a terminal status before this
@@ -462,7 +477,7 @@ def run_llm_review(
                     resource=f"store_submission:{submission_id}",
                     params={
                         "attempted_verdict": "blocked_llm",
-                        "reason": "submission already at terminal status (CAS no-op)",
+                        "reason": _skip_reason(subs_repo, submission_id),
                         "model": model,
                     },
                     result="skipped",
@@ -496,10 +511,7 @@ def run_llm_review(
 
         return LlmResult(verdict=verdict, reviewed_by_model=model)
     finally:
-        # Repositories come from the factory — a process-wide DuckDB
-        # singleton or a pooled Postgres engine. Neither is owned by this
-        # call, so there is nothing instance-scoped to close here.
-        pass
+        review_marker.clear(submission_id)
 
 
 # Convenience: default factories the API layer wires up. Kept here so

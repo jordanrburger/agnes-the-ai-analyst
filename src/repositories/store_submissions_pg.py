@@ -13,11 +13,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.store_submissions import VALID_STATUSES
+from src.repositories.store_submissions import TERMINAL_STATUSES, VALID_STATUSES
 
 
 class StoreSubmissionsPgRepository:
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
+    _TERMINAL_STATUSES = TERMINAL_STATUSES
 
     _SORT_COLUMNS: Dict[str, str] = {
         # PG: EXTRACT(EPOCH FROM ts) replaces DuckDB's epoch(ts).

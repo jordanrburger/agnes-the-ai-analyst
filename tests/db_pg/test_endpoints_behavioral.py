@@ -669,6 +669,7 @@ class TestStoreBehavioral:
         )
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        monkeypatch.setattr("app.api.store.run_llm_review", lambda *a, **kw: None)
 
         s = seeded_app_both
         client = s["client"]
@@ -720,6 +721,7 @@ class TestStoreBehavioral:
         )
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        monkeypatch.setattr("app.api.store.run_llm_review", lambda *a, **kw: None)
 
         s = seeded_app_both
         client = s["client"]
@@ -2036,3 +2038,170 @@ class TestFactsWriteSurfaceSmoke:
 
         deleted = client.delete("/api/graph/corrections/fact/f_write_smoke", headers=headers)
         assert deleted.status_code == 204, deleted.text
+
+
+class TestStoreReviewSingleFlight:
+    """A `pending_llm` row is either held (no review scheduled) or in flight."""
+
+    @pytest.fixture(autouse=True)
+    def _memory_coordination(self, monkeypatch):
+        from app.coordination import reset_coordination_for_tests
+
+        monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
+        reset_coordination_for_tests()
+        for module in ("app.api.store", "src.store_guardrails.runner"):
+            monkeypatch.setattr(f"{module}.default_api_key_loader", lambda: "sk-test")
+            monkeypatch.setattr(f"{module}.default_model_loader", lambda: "mock-model")
+        yield
+        reset_coordination_for_tests()
+
+    def _upload(self, s, name, monkeypatch, *, provider_ready):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: provider_ready)
+        r = s["client"].post(
+            "/api/store/entities",
+            files={"file": ("bundle.zip", io.BytesIO(make_skill_zip(name)), "application/zip")},
+            data={"type": "skill"},
+            headers=_admin_headers(s),
+        )
+        assert r.status_code == 201, r.text
+        from src.repositories import store_submissions_repo
+
+        return store_submissions_repo().latest_for_entity(r.json()["id"])["id"]
+
+    def _detail(self, s, sub_id):
+        r = s["client"].get(f"/api/admin/store/submissions/{sub_id}/detail", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def _fail_if_reviewed(self, monkeypatch):
+        def _boom(*a, **kw):
+            raise AssertionError("a second review must not start")
+
+        monkeypatch.setattr("src.store_guardrails.llm_review.review_bundle", _boom)
+
+    def _verdict(self, monkeypatch, risk_level):
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": risk_level,
+                "summary": "mock",
+                "findings": [] if risk_level == "low" else [{"file": "x", "explanation": "mock"}],
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+
+    def test_a_row_held_without_a_provider_reports_held_and_can_be_retried(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "held-skill", monkeypatch, provider_ready=False)
+
+        assert self._detail(s, sub_id)["review_state"] == "held"
+
+        self._verdict(monkeypatch, "low")
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+
+        from src.repositories import store_submissions_repo
+
+        assert store_submissions_repo().get(sub_id)["status"] == "approved"
+
+    def test_a_scheduled_review_reports_in_flight_and_refuses_a_second_retry(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "inflight-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        assert review_marker.mark_scheduled(sub_id)
+        assert self._detail(s, sub_id)["review_state"] == "in_flight"
+
+        self._fail_if_reviewed(monkeypatch)
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"
+        from src.repositories import store_submissions_repo
+
+        assert store_submissions_repo().get(sub_id)["status"] == "pending_llm"
+
+    def test_a_blocked_review_is_single_flight_too(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "blocked-skill", monkeypatch, provider_ready=False)
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails import review_marker
+
+        store_submissions_repo().update_status(sub_id, status="blocked_llm")
+        assert review_marker.mark_scheduled(sub_id)
+
+        self._fail_if_reviewed(monkeypatch)
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert store_submissions_repo().get(sub_id)["status"] == "blocked_llm"
+
+    def test_a_finished_review_leaves_nothing_in_flight(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        self._verdict(monkeypatch, "high")
+        sub_id = self._upload(s, "finished-skill", monkeypatch, provider_ready=True)
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails import review_marker
+
+        assert store_submissions_repo().get(sub_id)["status"] == "blocked_llm"
+        assert review_marker.is_in_flight(sub_id) is False
+        detail = self._detail(s, sub_id)
+        assert detail["review_state"] is None
+
+        self._verdict(monkeypatch, "low")
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        assert review_marker.is_in_flight(sub_id) is False
+
+    def test_scheduling_a_review_marks_it_in_flight(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        seen = []
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: seen.append(review_marker.is_in_flight(submission_id)),
+        )
+        sub_id = self._upload(s, "marked-skill", monkeypatch, provider_ready=True)
+
+        assert seen == [True]
+        assert self._detail(s, sub_id)["review_state"] == "in_flight"
+
+    def test_rescan_is_refused_while_a_review_is_in_flight(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "rescan-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        assert review_marker.mark_scheduled(sub_id)
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+        self._fail_if_reviewed(monkeypatch)
+
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/rescan", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"
+
+    def test_retry_fails_closed_when_the_marker_cannot_be_read(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "unreachable-skill", monkeypatch, provider_ready=False)
+        from app.coordination import CoordinationUnavailable
+        from src.store_guardrails import review_marker
+
+        class _Down:
+            def lease_acquire(self, *a, **kw):
+                raise CoordinationUnavailable("down")
+
+            def lease_owner(self, *a, **kw):
+                raise CoordinationUnavailable("down")
+
+        monkeypatch.setattr(review_marker, "coordination", lambda: _Down())
+        self._fail_if_reviewed(monkeypatch)
+
+        assert self._detail(s, sub_id)["review_state"] is None
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"]["code"] == "review_state_unavailable"

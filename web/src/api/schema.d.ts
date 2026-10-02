@@ -11161,7 +11161,10 @@ export interface paths {
          *         from a clean slate (review rules may have shifted since).
          *       * ``pending_llm`` — submission was held when the LLM provider had
          *         no credentials in env (fail-CLOSED matrix: intent True + not
-         *         ready). Admin sets the key and re-fires from here.
+         *         ready). Admin sets the key and re-fires from here. A row whose
+         *         review is already running (``review_state="in_flight"`` on the
+         *         detail payload) is refused with 409 ``review_in_flight`` rather
+         *         than reviewed a second time.
          *       * ``unpublished`` — the entity was created Private, so it was never
          *         put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is
          *         the path an admin takes to review one BEFORE publishing it: the
@@ -36950,6 +36953,8 @@ export interface components {
             other_count: number;
             /** Override Email */
             override_email: string;
+            /** Review State */
+            review_state?: ("held" | "in_flight") | null;
             /** Sibling Submissions */
             sibling_submissions: components["schemas"]["StoreSubmissionSiblingItem"][];
             sub: components["schemas"]["StoreSubmissionAdminItem"];

@@ -30,6 +30,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
+from . import review_marker
+
 logger = logging.getLogger(__name__)
 
 
@@ -80,6 +82,7 @@ def reap_stuck_llm_reviews(
     )
 
     for sub_id, submitter_id in reaped_rows:
+        review_marker.clear(sub_id)
         audit.log(
             user_id=submitter_id,
             action="store.submission.review_error",
