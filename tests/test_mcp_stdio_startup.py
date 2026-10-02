@@ -1,11 +1,3 @@
-"""The stdio MCP server must answer ``initialize`` before its heavy imports.
-
-Codex starts the first turn without waiting for an optional MCP server, so a
-server that spends seconds importing duckdb/pyarrow/the pull machinery is
-simply absent from that turn. The fix is structural: nothing heavy at module
-scope of ``cli/mcp/server.py``; each tool imports what it needs in its body.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -52,8 +44,6 @@ def test_server_module_has_no_heavy_top_level_imports():
 
 
 def test_heavy_modules_are_not_loaded_by_importing_the_server():
-    """The AST check cannot see a transitive import (``cli.v2_client`` used to
-    pull pyarrow in); ask a fresh interpreter what actually got loaded."""
     code = (
         "import sys, cli.mcp.server;"
         "print(sorted(m for m in ('duckdb','pyarrow','pandas','numpy','sqlalchemy') if m in sys.modules))"
@@ -65,12 +55,6 @@ def test_heavy_modules_are_not_loaded_by_importing_the_server():
 
 
 def test_initialize_answers_quickly(tmp_path):
-    """`agnes mcp serve` in a fresh interpreter answers ``initialize`` fast.
-
-    The bound is generous on purpose (shared CI hosts); the import-set tests
-    above are the precise guard. `mcp serve` is the hidden explicit spelling
-    of bare `agnes mcp`.
-    """
     env = {**os.environ, "AGNES_CONFIG_DIR": str(tmp_path), "PYTHONPATH": str(REPO)}
     p = subprocess.Popen(
         [sys.executable, "-m", "cli.main", "mcp", "serve"],
@@ -159,3 +143,26 @@ def test_fast_path_declines_without_serving_on_windows_without_the_token(tmp_pat
     _config_with(tmp_path, monkeypatch, "server_features:\n  - mcp-fast-start-windows\n")
     assert cli_main._stdio_server_fast_path() is True
     assert served == [1]
+
+
+def test_fast_path_repairs_the_proxy_environment_before_serving(tmp_path, monkeypatch):
+    import importlib.util
+    import os
+
+    import cli.mcp.server  # noqa: F401
+    from cli import main as cli_main
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a, **k: None if name == "socksio" else real(name, *a, **k)
+    )
+    for name in ("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALL_PROXY", "socks5h://127.0.0.1:1080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "argv", ["agnes", "mcp"])
+    seen: list[str | None] = []
+    monkeypatch.setattr("cli.mcp.server.run", lambda: seen.append(os.environ.get("ALL_PROXY")))
+    assert cli_main._stdio_server_fast_path() is True
+    assert seen == [None]

@@ -1,5 +1,3 @@
-"""Every `agnes ...` command the instructions tell an agent to run has an MCP counterpart."""
-
 import pathlib
 import re
 
@@ -77,7 +75,6 @@ def test_every_instructed_command_has_an_mcp_counterpart():
 
 
 def test_counterpart_names_are_real_tools():
-    """A counterpart that names a tool nobody defines would make the map lie."""
     available = set(STDIO_TOOL_NAMES) | set(FOUNDATION_TOOL_NAMES)
     for verb, tools in COUNTERPART.items():
         assert tools & available, f"{verb!r} maps to no tool that exists: {sorted(tools)}"

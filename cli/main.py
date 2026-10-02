@@ -8,6 +8,20 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
 
+def _prefer_http_proxy_over_unusable_socks() -> None:
+    import importlib.util
+    import os
+
+    if importlib.util.find_spec("socksio") is not None:
+        return
+    http_proxy_set = any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"))
+    if not http_proxy_set:
+        return
+    for name in ("ALL_PROXY", "all_proxy"):
+        if os.environ.get(name, "").lower().startswith("socks"):
+            del os.environ[name]
+
+
 def _fast_path_allowed() -> bool:
     if sys.platform != "win32":
         return True
@@ -25,17 +39,6 @@ def _fast_path_allowed() -> bool:
 
 
 def _stdio_server_fast_path() -> bool:
-    """Start the stdio MCP server without importing the whole CLI.
-
-    An MCP host launches `agnes mcp` on every session and some hosts do not
-    wait for a slow server before the first turn (Codex gives an optional
-    server under a second). Importing every command group below costs about
-    half of a cold `initialize`, and none of it is needed to serve stdio, so
-    the two spellings that mean "serve" (`agnes mcp`, `agnes mcp serve`)
-    branch off here before `typer` and the command modules load. Any other
-    invocation — `agnes mcp connect`, `agnes mcp --help` — takes the normal
-    path. Returns True when it served (and the process should exit).
-    """
     if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
         return False
     import os
@@ -48,27 +51,13 @@ def _stdio_server_fast_path() -> bool:
         from cli.mcp.server import run
     except ImportError:
         return False
+    _prefer_http_proxy_over_unusable_socks()
     run()
     return True
 
 
 if _stdio_server_fast_path():
     sys.exit(0)
-
-
-def _prefer_http_proxy_over_unusable_socks() -> None:
-    import importlib.util
-    import os
-
-    if importlib.util.find_spec("socksio") is not None:
-        return
-    http_proxy_set = any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"))
-    if not http_proxy_set:
-        return
-    for name in ("ALL_PROXY", "all_proxy"):
-        if os.environ.get(name, "").lower().startswith("socks"):
-            del os.environ[name]
-
 
 _prefer_http_proxy_over_unusable_socks()
 

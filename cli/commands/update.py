@@ -864,6 +864,10 @@ def update(
         # a combined quiet flag.
         step_quiet = quiet or as_json
 
+        from cli.lib.server_features import refresh_server_features
+
+        refresh_server_features()
+
         # Step 1 — CLI binary (workspace-independent; always runs).
         _run_step("cli", lambda: _step_cli(quiet=step_quiet, report=report), report)
 
