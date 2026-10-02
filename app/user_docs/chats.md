@@ -198,6 +198,11 @@ Good to know:
   file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
+- A document or image you attach is also saved to your [Library](/library)
+  so it outlives the conversation. Legacy Word `.doc` files and `.svg`
+  images stay with the conversation only; when that happens the upload tells
+  you, and saving as `.docx` or exporting a PNG gives you a copy that is
+  searchable too.
 - A file you attach is only for your conversation. It does not change the
   data your organization shares in the Library.
 

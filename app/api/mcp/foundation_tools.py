@@ -546,6 +546,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    "glossary_get",
     # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
     # rules for a named business metric. Triple-surface with GET /api/metrics
     # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
@@ -1730,6 +1731,30 @@ def register_foundation_tools(
                 f"{base_url}/api/glossary/search",
                 headers=headers_fn(),
                 params={"q": query, "limit": k},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def glossary_get(term_id: str) -> dict:
+        """Read one business-term definition (glossary) by its id.
+
+        Use the `id` a `glossary_search` hit carries. Same RBAC tier as
+        `glossary_search` (any authenticated user). Mirrors
+        `GET /api/glossary/{id}` and `agnes glossary show`.
+
+        Args:
+            term_id: The glossary term id from `glossary_search`.
+        """
+        from urllib.parse import quote
+
+        if not term_id or any(segment in ("", ".", "..") for segment in term_id.split("/")):
+            raise ValueError("term_id must be a glossary term id, without empty or dot path segments")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/glossary/{quote(term_id, safe='/')}",
+                headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
