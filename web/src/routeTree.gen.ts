@@ -16,6 +16,7 @@ import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowle
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
+import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
@@ -25,6 +26,7 @@ import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as AdminMcpToolsTool_idGrantsRouteImport } from './routes/admin/mcp-tools/$tool_id/grants'
 import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
 import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
 
@@ -61,6 +63,11 @@ const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
 const AdminSemanticSourcesRoute = AdminSemanticSourcesRouteImport.update({
   id: '/admin/semantic-sources',
   path: '/admin/semantic-sources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminSyncRoute = AdminSyncRouteImport.update({
+  id: '/admin/sync',
+  path: '/admin/sync',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminTokensRoute = AdminTokensRouteImport.update({
@@ -109,6 +116,12 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminMcpToolsTool_idGrantsRoute =
+  AdminMcpToolsTool_idGrantsRouteImport.update({
+    id: '/admin/mcp-tools/$tool_id/grants',
+    path: '/admin/mcp-tools/$tool_id/grants',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminStoreSubmissionsIndexRoute =
   AdminStoreSubmissionsIndexRouteImport.update({
     id: '/admin/store/submissions/',
@@ -130,6 +143,7 @@ export interface FileRoutesByFullPath {
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
+  '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -139,6 +153,7 @@ export interface FileRoutesByFullPath {
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
@@ -150,6 +165,7 @@ export interface FileRoutesByTo {
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
+  '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -159,6 +175,7 @@ export interface FileRoutesByTo {
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsIndexRoute
 }
@@ -171,6 +188,7 @@ export interface FileRoutesById {
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
+  '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -180,6 +198,7 @@ export interface FileRoutesById {
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
@@ -193,6 +212,7 @@ export interface FileRouteTypes {
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
     | '/admin/semantic-sources'
+    | '/admin/sync'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -202,6 +222,7 @@ export interface FileRouteTypes {
     | '/catalog/t/$table_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions/'
   fileRoutesByTo: FileRoutesByTo
@@ -213,6 +234,7 @@ export interface FileRouteTypes {
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
     | '/admin/semantic-sources'
+    | '/admin/sync'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -222,6 +244,7 @@ export interface FileRouteTypes {
     | '/catalog/t/$table_id'
     | '/admin/data-packages'
     | '/admin/store'
+    | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions'
   id:
@@ -233,6 +256,7 @@ export interface FileRouteTypes {
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
     | '/admin/semantic-sources'
+    | '/admin/sync'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -242,6 +266,7 @@ export interface FileRouteTypes {
     | '/catalog/t/$table_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions/'
   fileRoutesById: FileRoutesById
@@ -254,6 +279,7 @@ export interface RootRouteChildren {
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
+  AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -263,6 +289,7 @@ export interface RootRouteChildren {
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
+  AdminMcpToolsTool_idGrantsRoute: typeof AdminMcpToolsTool_idGrantsRoute
   AdminStoreSubmissionsSubmission_idRoute: typeof AdminStoreSubmissionsSubmission_idRoute
   AdminStoreSubmissionsIndexRoute: typeof AdminStoreSubmissionsIndexRoute
 }
@@ -316,6 +343,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/semantic-sources'
       fullPath: '/admin/semantic-sources'
       preLoaderRoute: typeof AdminSemanticSourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/sync': {
+      id: '/admin/sync'
+      path: '/admin/sync'
+      fullPath: '/admin/sync'
+      preLoaderRoute: typeof AdminSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/tokens': {
@@ -381,6 +415,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/mcp-tools/$tool_id/grants': {
+      id: '/admin/mcp-tools/$tool_id/grants'
+      path: '/admin/mcp-tools/$tool_id/grants'
+      fullPath: '/admin/mcp-tools/$tool_id/grants'
+      preLoaderRoute: typeof AdminMcpToolsTool_idGrantsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/submissions/': {
       id: '/admin/store/submissions/'
       path: '/admin/store/submissions'
@@ -406,6 +447,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminMarketplacesRoute: AdminMarketplacesRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
+  AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
@@ -415,6 +457,7 @@ const rootRouteChildren: RootRouteChildren = {
   CatalogTTable_idRoute: CatalogTTable_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
+  AdminMcpToolsTool_idGrantsRoute: AdminMcpToolsTool_idGrantsRoute,
   AdminStoreSubmissionsSubmission_idRoute:
     AdminStoreSubmissionsSubmission_idRoute,
   AdminStoreSubmissionsIndexRoute: AdminStoreSubmissionsIndexRoute,

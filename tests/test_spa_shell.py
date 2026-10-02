@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from pathlib import Path
@@ -501,6 +502,10 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
 
 @pytest.fixture
 def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    return _shell_client(tmp_path, monkeypatch, list(ROUTES))
+
+
+def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[SpaRoute]) -> TestClient:
     tdir = tmp_path / "templates"
     tdir.mkdir()
     (tdir / "spa_shell_admin.html").write_text(
@@ -518,7 +523,7 @@ def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
 
     app = FastAPI()
-    app.include_router(spa.build_spa_router(list(ROUTES)))
+    app.include_router(spa.build_spa_router(routes))
     app.dependency_overrides[spa.require_admin] = lambda: ADMIN_USER
     app.dependency_overrides[spa.get_current_user] = lambda: PLAIN_USER
     return TestClient(app)
@@ -757,6 +762,24 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
             f"{dockerfile}: the final stage does not copy the built bundle, so the image "
             "serves pages whose island script 404s"
         )
+
+
+def _forced_mcp_tool_grants_route() -> SpaRoute:
+    route = next(r for r in load_spa_routes() if r.path == "/admin/mcp-tools/{tool_id}/grants")
+    return dataclasses.replace(route, spa=True)
+
+
+def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    route = _forced_mcp_tool_grants_route()
+    assert route.entity == "mcp_tool"
+    monkeypatch.setitem(ENTITIES, "mcp_tool", EntityLookup(lambda tool_id: tool_id == "tool1", "mcp_tool_not_found"))
+    client = _shell_client(tmp_path, monkeypatch, [route])
+    found = client.get("/admin/mcp-tools/tool1/grants")
+    assert found.status_code == 200
+    assert found.text.startswith("ADMIN|Tool grants|")
+    missing = client.get("/admin/mcp-tools/gone/grants")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "mcp_tool_not_found"
 
 
 @pytest.mark.parametrize(
