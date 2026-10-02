@@ -12,9 +12,6 @@ logger = logging.getLogger(__name__)
 
 
 def _maybe_convert(turns: list[dict]) -> list[dict]:
-    """A Codex rollout (first record ``session_meta``) becomes Claude-shaped
-    records here, at the one reader every processor and viewer shares, so no
-    consumer needs to know a second format exists."""
     if turns:
         from services.session_pipeline import codex_rollout
 

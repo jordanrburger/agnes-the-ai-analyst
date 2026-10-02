@@ -1,23 +1,3 @@
-"""Convert an OpenAI Codex CLI rollout into the Claude-shaped records every
-session processor already consumes.
-
-A rollout line is ``{"ordinal", "timestamp", "type", "payload"}``; the types
-this converter reads are ``session_meta``, ``turn_context``, ``response_item``
-(``message`` / ``function_call`` / ``function_call_output``) and
-``event_msg`` / ``token_count``. Anything else (``reasoning``, ``task_complete``,
-future types) is ignored, so a newer CLI never breaks the reader.
-
-Token usage is the one place the two formats disagree in kind: a rollout
-reports CUMULATIVE totals on each ``token_count``, where a Claude record
-carries the usage of one call. Summing the snapshots would count the early
-turns again on every later line, so a turn's usage is the difference between
-the last total seen in it and the last total of the turn before. Codex's
-``input_tokens`` includes the cached part, Claude's does not, hence the
-subtraction; reasoning tokens are already inside ``output_tokens``.
-
-Pure: no DB, no I/O.
-"""
-
 from __future__ import annotations
 
 import json
@@ -64,7 +44,6 @@ def _tool_input(arguments: Any) -> Any:
 
 
 def _turn_usage(records: list[dict]) -> dict[int, dict[str, int]]:
-    """``{turn index: Claude-keyed usage}`` from the cumulative totals."""
     last_by_turn: dict[int, dict[str, int]] = {}
     turn = -1
     for rec in records:
@@ -96,7 +75,6 @@ def _turn_usage(records: list[dict]) -> dict[int, dict[str, int]]:
 
 
 def convert(records: list[dict]) -> list[dict]:
-    """Claude-shaped records for one rollout. Never raises on odd records."""
     records = [r for r in records if isinstance(r, dict)]
     meta: dict[str, Any] = {}
     for rec in records:

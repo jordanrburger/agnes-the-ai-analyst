@@ -1,5 +1,3 @@
-"""Codex rollout locator + the `agnes push` Codex branch."""
-
 import json
 import os
 from pathlib import Path
