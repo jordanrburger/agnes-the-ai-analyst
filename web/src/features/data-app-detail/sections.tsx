@@ -105,7 +105,7 @@ export function factsSection(app: DataAppDetail): DetailSection {
       )),
     })
   }
-  return { id: 'facts', title: 'Details', body: <FactList facts={facts} /> }
+  return { id: 'facts', title: 'Details', body: <FactList facts={facts} layout="grid" /> }
 }
 
 function HandoffSection({ app }: { app: DataAppDetail }) {
