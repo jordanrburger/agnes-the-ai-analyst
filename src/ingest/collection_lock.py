@@ -24,15 +24,38 @@ class CollectionIngestBusy(RuntimeError):
     pass
 
 
+class CollectionLockLost(RuntimeError):
+    pass
+
+
+class CollectionLock:
+    def __init__(self, corpus_id: str, held: bool) -> None:
+        self.corpus_id = corpus_id
+        self.held = held
+        self._lost = threading.Event()
+
+    def mark_lost(self) -> None:
+        self._lost.set()
+
+    @property
+    def lost(self) -> bool:
+        return self._lost.is_set()
+
+    def ensure_held(self) -> None:
+        if self.lost:
+            raise CollectionLockLost(f"the ingest lease for collection {self.corpus_id} was lost mid-ingest")
+
+
 def _lock_name(corpus_id: str) -> str:
     return f"ingest:collection:{corpus_id}"
 
 
-def _renew_until_stopped(name: str, holder: str, stop: threading.Event) -> None:
+def _renew_until_stopped(name: str, holder: str, stop: threading.Event, lock: CollectionLock) -> None:
     while not stop.wait(RENEW_INTERVAL_S):
         try:
             if not coordination().lease_renew(name, holder, ttl_s=LOCK_TTL_S):
                 logger.warning("collection ingest lock %s was lost before its holder finished", name)
+                lock.mark_lost()
                 return
         except CoordinationUnavailable:
             logger.warning("collection ingest lock %s: coordination unavailable while renewing", name)
@@ -52,18 +75,19 @@ def _wait_for_lease(name: str, holder: str, corpus_id: str) -> bool:
 
 
 @contextlib.contextmanager
-def collection_ingest_lock(corpus_id: str) -> Iterator[None]:
+def collection_ingest_lock(corpus_id: str) -> Iterator[CollectionLock]:
     name = _lock_name(corpus_id)
     holder = f"{default_holder_id()}:{uuid.uuid4().hex}"
     if not _wait_for_lease(name, holder, corpus_id):
-        yield
+        yield CollectionLock(corpus_id, held=False)
         return
 
+    lock = CollectionLock(corpus_id, held=True)
     stop = threading.Event()
-    renewer = threading.Thread(target=_renew_until_stopped, args=(name, holder, stop), daemon=True)
+    renewer = threading.Thread(target=_renew_until_stopped, args=(name, holder, stop, lock), daemon=True)
     renewer.start()
     try:
-        yield
+        yield lock
     finally:
         stop.set()
         renewer.join(timeout=5)
@@ -76,15 +100,17 @@ def collection_ingest_lock(corpus_id: str) -> Iterator[None]:
 def master_view_answers(table_id: str) -> bool:
     from src.db import get_analytics_db_readonly
 
-    conn = get_analytics_db_readonly()
+    conn = None
     try:
+        conn = get_analytics_db_readonly()
         conn.execute(f"SELECT 1 FROM {quote_ident(table_id)} LIMIT 0")
         return True
     except Exception as exc:  # noqa: BLE001
         logger.info("master view %s does not answer yet: %s", table_id, exc)
         return False
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 def ensure_master_view(corpus_id: str, table_id: str) -> bool:

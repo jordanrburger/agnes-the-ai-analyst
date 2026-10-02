@@ -195,3 +195,55 @@ def test_a_lock_timeout_leaves_the_file_for_review_not_rejected(monkeypatch, tmp
     assert runner_mod.ingest_file("f-busy") == "needs_review"
     assert statuses[-1][0] == "needs_review"
     assert statuses[-1][1]["reason"].startswith("collection_ingest_busy")
+
+
+def test_a_lease_lost_mid_ingest_leaves_the_file_for_review_not_indexed(monkeypatch, tmp_path, memory_coordination):
+    import src.ingest.collection_lock as lock_mod
+    import src.ingest.runner as runner_mod
+
+    monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
+    monkeypatch.setattr(memory_coordination, "lease_renew", lambda *a, **k: False)
+    statuses: list[tuple[str, dict]] = []
+
+    class Repo:
+        def get(self, file_id):
+            return {
+                "id": file_id,
+                "corpus_id": "c-lost",
+                "storage_path": str(tmp_path / "a.csv"),
+                "file_type": "csv",
+                "filename": "a.csv",
+            }
+
+        def set_status(self, file_id, *, status, detail=None):
+            statuses.append((status, detail or {}))
+
+    (tmp_path / "a.csv").write_text("x\n1\n")
+    monkeypatch.setattr(runner_mod, "corpus_files_repo", lambda: Repo())
+    monkeypatch.setattr(runner_mod, "file_corpora_repo", lambda: type("C", (), {"get": lambda self, cid: {}})())
+
+    def slow_ingest(*args, **kwargs):
+        time.sleep(0.1)
+        return "collection_c-lost_a_fid"
+
+    monkeypatch.setattr(runner_mod, "ingest_tabular", slow_ingest)
+    monkeypatch.setattr(
+        runner_mod,
+        "ensure_master_view",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rebuild after a lost lease")),
+    )
+
+    assert runner_mod.ingest_file("f-lost") == "needs_review"
+    assert statuses[-1][0] == "needs_review"
+    assert statuses[-1][1]["reason"].startswith("collection_lock_lost")
+
+
+def test_a_view_probe_that_cannot_open_the_analytics_db_is_a_missing_view_not_an_error(monkeypatch):
+    import src.db as db_mod
+    from src.ingest.collection_lock import master_view_answers
+
+    def boom():
+        raise RuntimeError("analytics file is locked")
+
+    monkeypatch.setattr(db_mod, "get_analytics_db_readonly", boom)
+    assert master_view_answers("collection_x_t_abc") is False
