@@ -538,12 +538,18 @@
   function setFilterMenu(open, refocus) {
     filterMenuOpen = open;
     peopleListOpen = false;
-    if (open) { pinnedOnOpen = peopleFilter.slice(); }
     $("rv-filter-btn").setAttribute("aria-expanded", open ? "true" : "false");
     show($("rv-filter-pop"), open);
     renderPeople();
     if (open) { $("rv-status-filter").focus(); }
     if (refocus) { $("rv-filter-btn").focus(); }
+  }
+
+  function setPeopleList(open) {
+    if (open === peopleListOpen) { return; }
+    peopleListOpen = open;
+    if (open) { pinnedOnOpen = peopleFilter.slice(); }
+    renderPeople();
   }
 
   function peopleRow(key, name, count, checked, onChange) {
@@ -1262,8 +1268,13 @@
     }
   });
   document.addEventListener("click", function (event) {
-    if (filterMenuOpen && !$("rv-fmenu").contains(event.target)) { setFilterMenu(false, false); }
+    if (!filterMenuOpen) { return; }
+    if (!$("rv-fmenu").contains(event.target)) { setFilterMenu(false, false); return; }
+    if (!$("rv-people-field").contains(event.target)) { setPeopleList(false); }
   }, true);
+  $("rv-fmenu").addEventListener("focusin", function (event) {
+    if (!$("rv-people-field").contains(event.target)) { setPeopleList(false); }
+  });
   $("rv-sort").value = threadOrder;
   $("rv-sort").addEventListener("change", function () {
     setThreadOrder($("rv-sort").value);
@@ -1275,15 +1286,11 @@
     applyFilters();
   });
   $("rv-clear-filters").addEventListener("click", clearFilters);
-  $("rv-people-search").addEventListener("focus", function () {
-    if (peopleListOpen) { return; }
-    peopleListOpen = true;
-    renderPeople();
-  });
+  $("rv-people-search").addEventListener("focus", function () { setPeopleList(true); });
+  $("rv-people-search").addEventListener("click", function () { setPeopleList(true); });
   $("rv-people-search").addEventListener("input", function () {
     peopleSearch = $("rv-people-search").value;
-    peopleListOpen = true;
-    renderPeople();
+    if (peopleListOpen) { renderPeople(); } else { setPeopleList(true); }
   });
 
   /* ------------------------------------------------------------ start */

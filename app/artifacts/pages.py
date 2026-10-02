@@ -1292,9 +1292,11 @@ older version may no longer match this text.</p>
 </select>
 <div class="rv-people" id="rv-people" hidden>
 <label for="rv-people-search">People</label>
+<div class="rv-people-field" id="rv-people-field">
 <input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
   placeholder="Search people">
 <ul class="rv-people-list" id="rv-people-list" aria-label="Filter by person" hidden></ul>
+</div>
 </div>
 <button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
 </div>

@@ -435,3 +435,66 @@ def test_typing_in_the_people_field_unfolds_the_list_too():
         """,
     )
     assert result == {"hidden": False, "rows": 1}
+
+
+_DROPDOWN_SETUP = """
+const captured = [];
+const plainListen = document.addEventListener;
+document.addEventListener = function (name, handler, capture) {
+  if (name === 'click' && capture === true) captured.push(handler);
+  return plainListen.call(this, name, handler);
+};
+const wire = () => {
+  const field = document.getElementById('rv-people-field');
+  ['rv-people-search', 'rv-people-list'].forEach((id) => field.appendChild(document.getElementById(id)));
+  ['rv-status-filter', 'rv-people-field'].forEach((id) => nodes['rv-fmenu'].appendChild(document.getElementById(id)));
+};
+const clickAt = (target) => captured.forEach((f) => f({ target }));
+const shown = () => [nodes['rv-filter-pop'].hidden, nodes['rv-people-list'].hidden];
+"""
+
+
+def test_the_people_list_is_a_dropdown_that_closes_when_the_reader_moves_elsewhere_in_the_menu():
+    result = _run(
+        [_thread("t1", "open"), _thread("t2", "open", author_name="Bob", author_key="bbbb")],
+        """
+        wire();
+        nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
+        const entered = shown();
+        clickAt(nodes['rv-people-list'].children[0]);
+        const afterClickInList = shown();
+        clickAt(nodes['rv-status-filter']);
+        const afterClickOnStatus = shown();
+        nodes['rv-people-search'].fire('click');
+        const afterClickBackInField = shown();
+        nodes['rv-fmenu'].fire('focusin', { target: nodes['rv-status-filter'] });
+        const afterFocusMovedToStatus = shown();
+        nodes['rv-people-search'].fire('focus');
+        nodes['rv-fmenu'].fire('focusin', { target: nodes['rv-people-list'].children[0] });
+        const afterFocusInsideList = shown();
+        clickAt(new El('textarea'));
+        console.log(JSON.stringify({ entered, afterClickInList, afterClickOnStatus, afterClickBackInField,
+          afterFocusMovedToStatus, afterFocusInsideList, afterClickOutside: shown() }));
+        """,
+        setup=_DROPDOWN_SETUP,
+    )
+    assert result == {
+        "entered": [False, False],
+        "afterClickInList": [False, False],
+        "afterClickOnStatus": [False, True],
+        "afterClickBackInField": [False, False],
+        "afterFocusMovedToStatus": [False, True],
+        "afterFocusInsideList": [False, False],
+        "afterClickOutside": [True, True],
+    }
+
+
+def test_the_people_list_hangs_under_its_field_in_the_markup():
+    from app.artifacts.pages import review_page
+
+    page = review_page("shrA", "Doc", version=3, comments_open=True, signed_in=True)
+    field = page.index('id="rv-people-field"')
+    end = page.index("</div>", field)
+    assert field < page.index('id="rv-people-search"') < page.index('id="rv-people-list"') < end
+    assert 'for="rv-people-search"' in page[:field]

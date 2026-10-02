@@ -1391,9 +1391,10 @@ alike, until the reader picks another status or *Clear filters*. Status,
 order, the People filter and *Clear filters* sit in one menu behind the
 *Filter and sort threads* icon button (`rv-filter-btn` → `rv-filter-pop`),
 which carries a dot while a filter hides a thread, so the only things above
-the list are the count and that button; the people list stays folded, and
-unrendered, until the reader enters the *People* field (focus or typing), and
-folds again when the menu closes. The menu closes on a click outside it, listened for
+the list are the count and that button; the people list is a dropdown that
+hangs under the *People* field (`rv-people-field`), over the menu rather than
+inside its layout, rendered when the reader enters the field (focus, click or
+typing) and closed when a click or the focus goes anywhere else in the menu. The menu closes on a click outside it, listened for
 in the capture phase: the comment fields stop click propagation for their
 mention picker, so a bubbling listener on the document never saw a click into
 them. The count
