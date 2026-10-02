@@ -2192,7 +2192,6 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
 
 
 def _run_wallet_reconcile(payload: dict) -> dict:
-    """``wallet-reconcile`` — see ``app.worker.kinds_wallet_reconcile``."""
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
     return run_wallet_reconcile(payload)

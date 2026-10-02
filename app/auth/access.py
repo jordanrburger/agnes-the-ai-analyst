@@ -733,7 +733,6 @@ def require_graph_enabled() -> None:
 
 
 def require_wallet_spending_enabled() -> None:
-    """Dependency: 404 new spending authority when the ``wallet`` switch is off."""
     from app.switches import switch_value
 
     if not switch_value("wallet"):

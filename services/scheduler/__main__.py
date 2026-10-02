@@ -922,13 +922,13 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
-    # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
-    # outbox is a Postgres-only table; both handlers no-op while
-    # `artifacts.usage_telemetry.enabled` is off, read live on every tick.
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
     },
+    # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
+    # outbox is a Postgres-only table; both handlers no-op while
+    # `artifacts.usage_telemetry.enabled` is off, read live on every tick.
     "artifacts-usage-telemetry-flush": {
         "kind": "artifacts-usage-telemetry-flush",
         "idempotency_key": "artifacts-usage-telemetry-flush",
@@ -1459,8 +1459,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
-    # Workspace usage telemetry (spec 2026-09-26 §2) — Postgres only, see
-    # `_artifacts_usage_telemetry_schedules`.
     wallet_sched = _wallet_reconcile_schedule()
     if wallet_sched is not None:
         jobs.append(
@@ -1474,6 +1472,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    # Workspace usage telemetry (spec 2026-09-26 §2) — Postgres only, see
+    # `_artifacts_usage_telemetry_schedules`.
     telemetry_scheds = _artifacts_usage_telemetry_schedules()
     if telemetry_scheds is not None:
         for name, sched in zip(("artifacts-usage-telemetry-flush", "artifacts-usage-daily"), telemetry_scheds):

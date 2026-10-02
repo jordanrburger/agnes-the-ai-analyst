@@ -3372,8 +3372,6 @@ class TestAgentSessionAnswerRoutesSmoke:
 
 
 class TestAdminWalletSecrets:
-    """The Agent Wallet key and RPC provisioning. PG-only: the DuckDB side answers the typed 501."""
-
     COVERED_ROUTES = {
         "GET /api/admin/wallet/secrets",
         "PUT /api/admin/wallet/key",
@@ -3408,8 +3406,6 @@ class TestAdminWalletSecrets:
 
 
 class TestWalletMandates:
-    """Spending Allowances and Mandates. PG-only: the DuckDB side answers the typed 501."""
-
     COVERED_ROUTES = {
         "PUT /api/v1/wallet/allowances/{user_id}",
         "GET /api/v1/wallet/allowances",
@@ -3449,8 +3445,6 @@ class TestWalletMandates:
 
 
 class TestWalletPurchases:
-    """Sandbox-only Wallet Purchase routes: 403 without an agent session, typed 501 on DuckDB."""
-
     COVERED_ROUTES = {
         "POST /api/v1/wallet/purchases",
         "GET /api/v1/wallet/status",
@@ -3493,8 +3487,6 @@ class TestWalletPurchases:
 
 
 class TestWalletFinance:
-    """Finance overview, purchases, merchants and freeze. PG-only: the DuckDB side answers the typed 501."""
-
     COVERED_ROUTES = {
         "GET /api/v1/wallet/overview",
         "GET /api/v1/wallet/finance/purchases",

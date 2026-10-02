@@ -816,11 +816,6 @@ _human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
 
 
 def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
-    """Human-only gate for spending-authority writes: an interactive session
-    or the person's own full-surface (``surface='all'``) user PAT. Refuses
-    agent PATs, restricted principals, stack-surface and chat-sandbox
-    credentials, service tokens, and any identity replayed by the chat
-    broker (``scope="chat"`` / ``chat_session_id``)."""
     user = _human_credential_base(request, user)
     denied = HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
