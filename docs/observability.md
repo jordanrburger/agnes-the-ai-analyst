@@ -191,6 +191,57 @@ version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old
 values.
 
+**A message copied into a second session file is counted in one of them.**
+Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
+starts the new transcript with a copy of the earlier history. The copied
+lines keep their `uuid`, `parentUuid`, `timestamp`, `message.id`, `requestId`
+and `usage`; only `sessionId` is rewritten, and nothing in either file says
+which one is the original. The API was called once for those messages, so
+they were billed once. On Postgres the usage processor therefore records
+each message under one session file per user: a turn whose `turn_uuid`
+another session file of the same user already holds in `usage_turns` is left
+out of this file's turn rows and subtracted from its summary's four token
+counters. The result:
+
+- A forked session reports the tokens of the calls it made itself. Those
+  already include the history, re-read from the prompt cache on each call.
+- A fork that was never continued has all four counters at zero. The
+  transcript header shows 0 for it. The sessions browser cannot tell that
+  zero from a file whose usage was never summed, so it shows a dash and
+  counts the session as unmeasured in `session_coverage`.
+- A user's sessions add up to what the API billed, in every aggregate and in
+  an analyst's own `SUM` over `agnes_sessions` or `agnes_turns`, and a
+  session's turn rows still sum to its summary.
+- The session file recorded first keeps the message. In the normal flow that
+  is the original, uploaded when it ended, before the fork existed. When both
+  files arrive unprocessed, whichever is processed first keeps it. After
+  that, reprocessing either file in any order keeps the split, so a figure
+  already shown does not move.
+- Where two files both already hold a turn (rows written before processor
+  version 13), the file whose `session_file` sorts first in byte order keeps
+  it, and the other drops it when the version bump reprocesses it. This is
+  the one case in which a row the current version wrote can be deleted: a row
+  for a turn recorded under another session file is removed whatever version
+  wrote it.
+- The check and the write run in one transaction under a per-user advisory
+  lock, so two uploads processed at the same moment cannot both record a
+  message.
+- The transcript viewer's header and its per-turn costs leave out the same
+  turns, so they agree with the session's summary.
+
+What this does not cover:
+
+- A plain `--resume` appends to the same file (measured on Claude Code
+  2.1.280) and was never double-counted.
+- The summary's other columns (`assistant_messages`, `started_at`,
+  `active_seconds`, the tool counts) and the `usage_events` rows still
+  describe the whole file, copied history included.
+- The frozen DuckDB app-state backend has no `usage_turns` to consult, so
+  there both files keep counting the copied history.
+- A session whose file is no longer on disk is not reprocessed. If it holds a
+  duplicate written before version 13 and sorts after the other holder, both
+  rows stay.
+
 The first five tables are filtered to the caller's own rows (admins see
 everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
@@ -560,7 +611,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`),
+`session_analysis`, `artifacts`, `wallet`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a

@@ -53,6 +53,12 @@ called, with their results. Whatever appeared in the session is part of it,
 including query results the agent printed. The data files copied to your
 laptop are not uploaded.
 
+If you fork a Claude Code session, the new session starts with a copy of the
+earlier conversation. {{ brand }} counts the tokens and cost of those earlier
+messages once, in the session that was uploaded first, because they were
+only paid for once. A forked session can therefore show fewer tokens than its
+transcript seems to contain, and a fork you never continued shows none.
+
 Some secrets that look like tokens are removed before upload. Don't rely on
 that. Never paste passwords or keys into a conversation.
 

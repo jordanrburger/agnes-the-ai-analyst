@@ -1,0 +1,279 @@
+import json
+
+import httpx
+import pytest
+from eth_abi import encode
+from eth_utils import keccak
+
+from src.wallet import chain as chain_mod
+from src.wallet.chain import ChainClient, ChainUnavailable
+from src.wallet.networks import BASE_SEPOLIA
+from src.wallet.refusals import Refusal, WalletRefused
+
+ME = "0x" + "11" * 20
+OTHER = "0x" + "22" * 20
+USDC = BASE_SEPOLIA.usdc
+TX = "0x" + "aa" * 32
+BLOCK_HASH = "0x" + "bb" * 32
+NONCE = "0x" + "cc" * 32
+
+
+def topic(sig):
+    return "0x" + keccak(text=sig).hex()
+
+
+def pad(addr):
+    return "0x" + "00" * 12 + addr[2:]
+
+
+def rpc_client(handler):
+    def wrapper(request):
+        body = json.loads(request.content)
+        result = handler(body["method"], body["params"])
+        if isinstance(result, Exception):
+            return httpx.Response(
+                200, json={"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32000, "message": "boom"}}
+            )
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    return ChainClient("https://rpc.example", transport=httpx.MockTransport(wrapper))
+
+
+def block_json(number=10):
+    return {
+        "number": hex(number),
+        "hash": BLOCK_HASH,
+        "parentHash": "0x" + "dd" * 32,
+        "timestamp": hex(1700000000),
+    }
+
+
+def test_token_domain_decodes():
+    def handler(method, params):
+        assert method == "eth_call"
+        selector = params[0]["data"]
+        if selector == "0x" + keccak(text="name()")[:4].hex():
+            return "0x" + encode(["string"], ["USDC"]).hex()
+        if selector == "0x" + keccak(text="version()")[:4].hex():
+            return "0x" + encode(["string"], ["2"]).hex()
+        raise AssertionError(selector)
+
+    assert rpc_client(handler).token_domain(USDC) == ("USDC", "2")
+
+
+def test_balance_of_and_chain_id():
+    def handler(method, params):
+        if method == "eth_chainId":
+            return hex(84532)
+        assert params[0]["data"].startswith("0x70a08231")
+        return "0x" + encode(["uint256"], [1234567]).hex()
+
+    client = rpc_client(handler)
+    assert client.chain_id() == 84532
+    assert client.balance_of(USDC, ME) == 1234567
+
+
+def test_finalized_block_uses_finalized_tag():
+    seen = {}
+
+    def handler(method, params):
+        seen["method"], seen["params"] = method, params
+        return block_json(77)
+
+    block = rpc_client(handler).finalized_block()
+    assert seen["method"] == "eth_getBlockByNumber"
+    assert seen["params"][0] == "finalized"
+    assert (block.number, block.hash, block.timestamp) == (77, BLOCK_HASH, 1700000000)
+    assert block.parent_hash == "0x" + "dd" * 32
+
+
+def test_block_by_number():
+    def handler(method, params):
+        assert params[0] == hex(5)
+        return block_json(5)
+
+    assert rpc_client(handler).block(5).number == 5
+
+
+def log(topics, data, index):
+    return {
+        "address": USDC,
+        "topics": topics,
+        "data": data,
+        "transactionHash": TX,
+        "logIndex": hex(index),
+        "blockNumber": hex(10),
+        "blockHash": BLOCK_HASH,
+    }
+
+
+def test_events_decode_all_four_kinds_with_log_index():
+    transfer = topic("Transfer(address,address,uint256)")
+    used = topic("AuthorizationUsed(address,bytes32)")
+    canceled = topic("AuthorizationCanceled(address,bytes32)")
+    amount = "0x" + encode(["uint256"], [250000]).hex()
+    logs_in = [log([transfer, pad(OTHER), pad(ME)], amount, 1)]
+    logs_out = [log([transfer, pad(ME), pad(OTHER)], amount, 2)]
+    logs_auth = [
+        log([used, pad(ME), NONCE], "0x", 3),
+        log([canceled, pad(ME), NONCE], "0x", 4),
+    ]
+
+    def handler(method, params):
+        assert method == "eth_getLogs"
+        topics = params[0]["topics"]
+        assert params[0]["address"] == USDC
+        assert params[0]["fromBlock"] == hex(1) and params[0]["toBlock"] == hex(20)
+        if topics[0] == transfer and topics[1] is None:
+            return logs_in
+        if topics[0] == transfer:
+            return logs_out
+        return logs_auth
+
+    events = rpc_client(handler).events(USDC, ME, 1, 20)
+    by_index = {e.log_index: e for e in events}
+    assert by_index[1].kind == "transfer_in"
+    assert by_index[1].counterparty.lower() == OTHER
+    assert by_index[1].amount_atomic == 250000
+    assert by_index[2].kind == "transfer_out"
+    assert by_index[2].counterparty.lower() == OTHER
+    assert by_index[3].kind == "authorization_used"
+    assert by_index[3].nonce == NONCE and by_index[3].counterparty is None
+    assert by_index[4].kind == "authorization_canceled"
+    assert by_index[4].tx_hash == TX
+    assert by_index[4].block_number == 10
+    assert by_index[4].block_hash == BLOCK_HASH
+
+
+def test_receipt_ok():
+    assert rpc_client(lambda m, p: {"status": "0x1"}).receipt_ok(TX) is True
+    assert rpc_client(lambda m, p: {"status": "0x0"}).receipt_ok(TX) is False
+    assert rpc_client(lambda m, p: None).receipt_ok(TX) is False
+
+
+def test_rpc_error_raises_chain_unavailable():
+    with pytest.raises(ChainUnavailable):
+        rpc_client(lambda m, p: RuntimeError()).chain_id()
+
+
+def test_transport_error_raises_chain_unavailable():
+    def boom(request):
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(ChainUnavailable):
+        ChainClient("https://rpc.example", transport=httpx.MockTransport(boom)).chain_id()
+
+
+class FakeVault:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self, key):
+        assert key == "wallet/rpc_url"
+        return self.value
+
+
+def test_chain_client_missing_rpc_url_is_not_configured(monkeypatch):
+    monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault(None))
+    with pytest.raises(WalletRefused) as exc:
+        chain_mod.chain_client()
+    assert exc.value.code == Refusal.wallet_not_configured
+
+
+def test_chain_client_reads_vault(monkeypatch):
+    monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault("https://rpc.example"))
+    assert chain_mod.chain_client()._rpc_url == "https://rpc.example"
+
+
+def test_http_error_does_not_leak_rpc_url():
+    def unauthorized(request):
+        return httpx.Response(401, json={})
+
+    client = ChainClient("https://rpc.example/v1/SECRETKEY", transport=httpx.MockTransport(unauthorized))
+    with pytest.raises(ChainUnavailable) as exc:
+        client.chain_id()
+    assert "SECRETKEY" not in str(exc.value)
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True
+    assert "SECRETKEY" not in repr(client)
+
+
+def _unavailable(fn):
+    with pytest.raises(ChainUnavailable) as exc:
+        fn()
+    assert "rpc.example" not in str(exc.value)
+    return exc.value
+
+
+@pytest.mark.parametrize("result", [None, "zz", 7, {"a": 1}])
+def test_malformed_chain_id_is_chain_unavailable(result):
+    _unavailable(lambda: rpc_client(lambda m, p: result).chain_id())
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"number": hex(10)},
+        {**block_json(), "timestamp": None},
+        {**block_json(), "number": "not hex"},
+        {**block_json(), "hash": 5},
+    ],
+)
+def test_malformed_block_is_chain_unavailable(raw):
+    _unavailable(lambda: rpc_client(lambda m, p: raw).finalized_block())
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not a log",
+        {"topics": []},
+        {"topics": [topic("Transfer(address,address,uint256)"), pad(OTHER)], "data": "0x"},
+        {
+            "topics": [topic("Transfer(address,address,uint256)"), pad(OTHER), pad(ME)],
+            "data": "0xzz",
+            "transactionHash": TX,
+            "logIndex": hex(1),
+            "blockNumber": hex(10),
+            "blockHash": BLOCK_HASH,
+        },
+        {
+            "topics": [topic("Transfer(address,address,uint256)"), pad(OTHER), pad(ME)],
+            "data": "0x" + encode(["uint256"], [1]).hex(),
+            "transactionHash": TX,
+            "blockNumber": hex(10),
+            "blockHash": BLOCK_HASH,
+        },
+    ],
+)
+def test_malformed_logs_are_chain_unavailable(bad):
+    def handler(method, params):
+        topics = params[0]["topics"]
+        return [bad] if topics[0] == topic("Transfer(address,address,uint256)") and topics[1] is None else []
+
+    _unavailable(lambda: rpc_client(handler).events(USDC, ME, 1, 20))
+
+
+def test_malformed_auth_log_is_chain_unavailable():
+    def handler(method, params):
+        if isinstance(params[0]["topics"][0], list):
+            return [log([topic("AuthorizationUsed(address,bytes32)"), pad(ME)], "0x", 3)]
+        return []
+
+    _unavailable(lambda: rpc_client(handler).events(USDC, ME, 1, 20))
+
+
+def test_malformed_receipt_status_is_chain_unavailable():
+    _unavailable(lambda: rpc_client(lambda m, p: {"status": "garbage"}).receipt_ok(TX))
+
+
+def test_authorization_topic_comparison_is_case_insensitive():
+    used = "0x" + keccak(text="AuthorizationUsed(address,bytes32)").hex().upper()
+
+    def handler(method, params):
+        if isinstance(params[0]["topics"][0], list):
+            return [log([used, pad(ME), NONCE], "0x", 3)]
+        return []
+
+    events = rpc_client(handler).events(USDC, ME, 1, 20)
+    assert [e.kind for e in events] == ["authorization_used"]

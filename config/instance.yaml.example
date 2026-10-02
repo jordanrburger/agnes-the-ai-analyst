@@ -2737,3 +2737,23 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+
+# ---------------------------------------------------------------------------
+# Agent Wallet (experimental, Postgres app-state only, Base Sepolia testnet)
+# ---------------------------------------------------------------------------
+# Agents pay x402 services from one company wallet within a Spending Mandate a
+# user gives them. The operating key and the chain RPC URL are never set here:
+# an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key
+# below is editable in /admin/server-config and read on every call.
+#
+# wallet:
+#   enabled: false
+#   intent_check_enabled: true
+#   authorization_validity_seconds: 120
+#   reserved_lease_seconds: 60
+#   duplicate_window_seconds: 600
+#   max_purchase_usd: "5"
+#   request_timeout_seconds: 30
+#   low_balance_usd: "10"
+#   unresolved_alert_minutes: 15
+#   intent_check_timeout_seconds: 15

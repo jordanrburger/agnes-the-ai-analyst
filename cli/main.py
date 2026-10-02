@@ -123,6 +123,7 @@ from cli.commands.statusline import statusline_app
 from cli.commands.store import store_app
 from cli.commands.update import update_app
 from cli.commands.update_workspace import update_workspace_app
+from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
 
 
@@ -451,6 +452,7 @@ app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLE
 # --- Agents & Tools ---
 app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group

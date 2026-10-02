@@ -229,5 +229,7 @@ kept.
   `agnes push` like Claude Code's; see
   [Privacy and your data](/documentation/privacy-and-your-data) for what that
   covers and how to keep a session off the record.
+  The whole Codex setup is on
+  [Using {{ brand }} from Codex](/documentation/using-agnes-from-codex).
 
 More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).
