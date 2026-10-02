@@ -90,6 +90,8 @@ def import_metrics(
 def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
     from src.db import get_system_db
 
+    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
+    # must never be opened on a Postgres instance (get_system_db raises there).
     conn = None if use_pg() else get_system_db()
     try:
         repo = metric_repo()
@@ -102,6 +104,9 @@ def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, 
                 on_delete=lambda mid: _audit_prune(mid, source_ref=source_ref),
             )
         except ValueError as e:
+            # The repo refuses prune shapes that would delete the whole scope.
+            # Surface the reason, not a traceback — the operator is one flag
+            # away from the safe form.
             typer.echo(f"Error: {e}", err=True)
             raise typer.Exit(1)
     finally:

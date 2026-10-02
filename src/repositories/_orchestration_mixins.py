@@ -135,6 +135,11 @@ class MetricYamlMixin:
 
         existing = {m["id"]: m for m in self.list()}
 
+        # Ids this importer owns right now — the only rows prune may remove.
+        # Each --source-ref owns its own partition and the unlabeled import owns
+        # the unlabeled one, so labelling an export genuinely protects it: an
+        # unlabeled prune that also swept labelled rows would contradict the
+        # coexistence the flag exists to provide.
         in_scope = {
             mid
             for mid, m in existing.items()
@@ -146,7 +151,14 @@ class MetricYamlMixin:
         parsed = [dict(row, source=source, source_ref=source_ref) for row in result.rows]
         written = [row["id"] for row in parsed]
 
+        # Every guard below reads only the SHAPE of the input, which is known
+        # before a single row is written — so a refused run leaves the registry
+        # exactly as it found it rather than half-applying the readable files.
         if prune and unreadable:
+            # The dangerous middle case. All-or-nothing shapes are caught below,
+            # but a half-written export has SOME files that parse — and the ones
+            # that do not look exactly like metrics the source dropped. Refusing
+            # keeps a truncated download from trimming the registry.
             listed = ", ".join(sorted(unreadable)[:5])
             raise ValueError(
                 f"refusing to prune: {len(unreadable)} file(s) could not be read as a metric "
@@ -155,12 +167,23 @@ class MetricYamlMixin:
             )
 
         if prune and not written:
+            # Files existing is not the same as metrics parsing out of them: a
+            # directory one level too shallow globs to nothing, and a truncated
+            # or half-written export has files that yield nothing. Both arrive
+            # here as an empty parse, which is exactly how you tell prune to
+            # delete the whole scope.
             raise ValueError(
                 f"refusing to prune: no metrics parsed from {origin} — expected "
                 "<dir>/<category>/<name>.yml files with a `name:` each. Pruning on an empty "
                 "read would delete every metric this importer previously wrote."
             )
 
+        # `added` means "did not exist", not "is not mine". An incoming id that
+        # already belongs to another writer is ADOPTED: create() upserts, so the
+        # row is overwritten and its `source` re-stamped — which also moves it
+        # into this importer's prune scope. Reporting that as an addition told
+        # the operator a new metric would appear while a hand-authored one was
+        # about to be taken over.
         added = [mid for mid in written if mid not in existing]
         updated = [mid for mid in written if mid in in_scope]
         adopted = [mid for mid in written if mid in existing and mid not in in_scope]
@@ -170,6 +193,8 @@ class MetricYamlMixin:
             for row in parsed:
                 self.create(**row)
             for metric_id in deleted:
+                # Before the delete, never after: an interruption between the
+                # two would otherwise leave a metric gone with no record of it.
                 if on_delete is not None:
                     on_delete(metric_id)
                 self.delete(metric_id)
@@ -180,6 +205,9 @@ class MetricYamlMixin:
             "adopted": adopted,
             "written": written,
             "deleted": deleted,
+            # Reported, not swallowed: skipping is right (one broken file must
+            # not abort a directory) but silence makes a partial import read as
+            # a complete one.
             "unreadable": unreadable,
             "skipped": [],
         }
