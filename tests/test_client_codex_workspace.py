@@ -382,3 +382,71 @@ def test_a_config_agnes_never_granted_is_left_alone_on_removal(tmp_path, monkeyp
     (ws / ".codex" / "config.toml").write_text(mine)
     W.remove_files(ws)
     assert (ws / ".codex" / "config.toml").read_text() == mine
+
+
+def test_adding_a_client_to_an_unsafe_directory_is_refused_before_any_write(tmp_path, monkeypatch):
+    from cli.commands.init import init_app
+
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "init-complete").write_text("server_url: https://agnes.example.com\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+    for args in (["--client", "codex"], ["--remove-client", "codex"]):
+        result = CliRunner().invoke(init_app, ["--workspace", str(home), *args])
+        assert result.exit_code == 1, result.output
+        assert "unsafe_workspace" in result.output or "dedicated workspace folder" in result.output
+    assert not (home / "AGENTS.md").exists() and not (home / ".agnes").exists() and not (home / ".codex").exists()
+
+
+def test_a_codex_only_workspace_drops_its_manifest_when_codex_is_removed(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=["--client", "codex"])
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["codex"]
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert not (ws / ".agnes").exists()
+    from cli import clients
+
+    assert clients.workspace_clients(ws) == ["claude-code"]
+
+
+def test_adding_codex_uses_the_server_the_workspace_was_initialized_against(init_workspace_default_mode, monkeypatch):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=[])
+    monkeypatch.setenv("AGNES_SERVER", "https://another-instance.example.org")
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 0, result.output
+    cfg = tomllib.loads((ws / ".codex/config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"agnes.example.com": "allow"}
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["server"] == "https://agnes.example.com"
+
+
+def test_a_codex_setup_that_fails_is_reported_and_exits_non_zero(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=[])
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("this is [not toml\n")
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 1, result.output
+    assert "codex/cli_access" in result.output and "not fully set up" in result.output
+    assert (ws / ".codex" / "config.toml").read_text() == "this is [not toml\n"
+
+
+def test_a_removal_that_fails_keeps_the_client_listed_so_a_retry_works(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=["--client", "claude-code", "--client", "codex"])
+    good = (ws / ".codex" / "config.toml").read_text()
+    (ws / ".codex" / "config.toml").write_text("this is [not toml\n")
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 1, result.output
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+    (ws / ".codex" / "config.toml").write_text(good)
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert not (ws / ".codex").exists() and not (ws / ".agnes").exists()

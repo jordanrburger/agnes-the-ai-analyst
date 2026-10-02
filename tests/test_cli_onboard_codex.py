@@ -150,3 +150,47 @@ def test_global_enable_on_a_machine_without_claude_targets_only_codex(monkeypatc
     assert result.exit_code == 0, result.output
     assert seen["clients"] == ["codex"]
     assert Path(cfg_dir / "config.yaml").read_text(encoding="utf-8").count("codex") >= 1
+
+
+def test_a_busy_update_does_not_skip_adding_the_client(monkeypatch, tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "init-complete").write_text("", encoding="utf-8")
+    monkeypatch.setattr(onb, "_run_update", lambda: {"early_exit": True})
+    seen: list[list[str]] = []
+
+    def finalize(workspace, server_url, selected, version):
+        seen.append(selected)
+        return []
+
+    monkeypatch.setattr("cli.commands.init._finalize_clients", finalize)
+    rows = onb._step_init(tmp_path, server_url="https://agnes.example.com", quiet=True, clients=["codex"])
+    assert seen == [["claude-code", "codex"]]
+    assert rows[0]["status"] == "already-configured" and "added codex" in rows[0]["detail"]
+
+
+def test_a_client_that_could_not_be_set_up_is_a_warning_not_a_success(monkeypatch, tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "init-complete").write_text("", encoding="utf-8")
+    monkeypatch.setattr(onb, "_run_update", lambda: {"steps": []})
+    monkeypatch.setattr(
+        "cli.commands.init._finalize_clients",
+        lambda workspace, server_url, selected, version: ["codex/cli_access: cannot parse config.toml"],
+    )
+    rows = onb._step_init(tmp_path, server_url="https://agnes.example.com", quiet=True, clients=["codex"])
+    assert rows[0]["status"] == "warning" and "cannot parse config.toml" in rows[0]["detail"]
+
+
+def test_codex_only_onboarding_leaves_the_claude_project_marketplace_alone(monkeypatch, tmp_path):
+    called: list[str] = []
+    monkeypatch.setattr("cli.commands.refresh_marketplace.ensure_clone", lambda: called.append("clone") or None)
+    monkeypatch.setattr(
+        "cli.commands.refresh_marketplace.refresh_marketplace", lambda **kw: called.append("claude-project")
+    )
+    row = onb._step_marketplace(workspace=tmp_path, quiet=True, clients=["codex"])
+    assert called == ["clone"] and row["status"] == "ok"
+    called.clear()
+    monkeypatch.setattr("cli.commands.refresh_marketplace.ensure_clone", lambda: "could not clone")
+    assert onb._step_marketplace(workspace=tmp_path, quiet=True, clients=["codex"])["status"] == "failed"
+    called.clear()
+    onb._step_marketplace(workspace=tmp_path, quiet=True, clients=["claude-code", "codex"])
+    assert called == ["claude-project"]
