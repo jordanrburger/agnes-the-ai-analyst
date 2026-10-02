@@ -163,6 +163,10 @@ Click **+** next to the message box to add a file:
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+After you send, the conversation shows the file as a chip with your question,
+and the file appears in the **Files** panel straight away, even if the panel is
+already open. **Show original text** under the message reveals what was sent
+to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
 artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
