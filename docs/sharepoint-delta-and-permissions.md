@@ -20,8 +20,9 @@ Raw evidence lives in the researcher's local, git-ignored `.scratch/sharepoint-d
 - the setup order against a test tenant and the tenant and site guards;
 - the permission catalogue (P01–P58) and the probes;
 - a table that maps the E and P ids used in this document to its commands. E05, E22b, E26 and E32–E34 were one-off re-checks and are not ported.
+- the app-only SharePoint REST app (`sprest`, "Office 365 SharePoint Online" Sites.Read.All) that §10.3–§11 rely on.
 
-Experiments added in later rounds (E-A to E-G, E-F) exist only as scripts in the local evidence folder above.
+The later rounds are ported too: E-A to E-G (§10–§11) as the probes `selected_fullcontrol`, `readall_escapes`, `changelog_apponly`, `prefer_matrix`, `sitegroups_apponly` and `changelog_primary`, plus an offline `deltalab changelog decode|start` helper that turns a delta token into a change-log start token.
 
 ## 0. What was tested
 
