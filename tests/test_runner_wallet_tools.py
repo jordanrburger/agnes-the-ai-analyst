@@ -284,3 +284,62 @@ def test_wallet_status_tool_reads_status(monkeypatch):
     _transport(monkeypatch, handler)
     out = asyncio.run(runner._wallet_status())
     assert out["remaining_usd"] == "0.75"
+
+
+WALLET_DISCOVER = "mcp__agnes-wallet__wallet_discover"
+
+
+def test_wallet_discover_is_an_ungated_wallet_tool():
+    assert runner._mandate_authorized_tool(WALLET_DISCOVER)
+    assert not runner._mandate_authorized_tool("mcp__agnes__wallet_discover")
+
+
+def test_wallet_discover_reads_the_catalog_route(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "network": "eip155:84532",
+                "services": [{"resource": "https://a.example/x", "price_usd": "0.001", "method": "GET"}],
+            },
+        )
+
+    _transport(monkeypatch, handler)
+    out = asyncio.run(runner._wallet_discover({"query": "weather now", "max_price_usd": "0.05"}))
+    assert seen[0].method == "GET"
+    assert seen[0].url.path.endswith("/api/v1/wallet/discover")
+    assert seen[0].url.params["query"] == "weather now"
+    assert seen[0].url.params["max_price_usd"] == "0.05"
+    assert out["services"][0]["resource"] == "https://a.example/x"
+    assert "not an endorsement" in out["note"]
+
+
+def test_wallet_discover_omits_empty_price_and_surfaces_errors(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(503, json={"error": "discovery_unavailable"})
+
+    _transport(monkeypatch, handler)
+    out = asyncio.run(runner._wallet_discover({"query": "x"}))
+    assert "max_price_usd" not in seen[0].url.params
+    assert out["error"] == "discovery_unavailable"
+
+
+def test_wallet_discover_description_says_quote_first():
+    text = runner._WALLET_DISCOVER_DESCRIPTION
+    assert "not an endorsement" in text
+    assert "quote" in text.lower()
+
+
+def test_wallet_discover_wrapper_never_raises(monkeypatch):
+    async def boom(args):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(runner, "_wallet_discover", boom)
+    out = asyncio.run(runner._wallet_discover_tool_result({}))
+    assert json.loads(out["content"][0]["text"])["error"] == "wallet_tool_failed"

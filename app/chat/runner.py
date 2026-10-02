@@ -293,7 +293,9 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     return server == _AGNES_MCP_SERVER_NAME and tool in _READ_ONLY_AGNES_MCP_TOOLS
 
 
-_MANDATE_AUTHORIZED_TOOLS = frozenset({"mcp__agnes-wallet__paid_fetch", "mcp__agnes-wallet__wallet_status"})
+_MANDATE_AUTHORIZED_TOOLS = frozenset(
+    {"mcp__agnes-wallet__paid_fetch", "mcp__agnes-wallet__wallet_status", "mcp__agnes-wallet__wallet_discover"}
+)
 
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
@@ -2117,6 +2119,21 @@ _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
     "with their states. Free; call it before buying to check what you can still spend."
 )
+_WALLET_DISCOVER_DESCRIPTION = (
+    "Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, "
+    "USDC, exact scheme), cheapest first. Every word of the query must appear in the service's description "
+    "or URL. The catalog lists services others have paid; it is not an endorsement. Free and read-only; "
+    "quote a service with paid_fetch quote_only true before buying it."
+)
+_WALLET_DISCOVER_NOTE = "Listed services are not an endorsement; quote one with paid_fetch quote_only before buying."
+_WALLET_DISCOVER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "query": {"type": "string", "description": 'Words to look for, e.g. "weather forecast"'},
+        "max_price_usd": {"type": "string", "description": 'Highest price per call in USD, e.g. "0.05"'},
+    },
+    "required": ["query"],
+}
 _PAID_FETCH_SCHEMA = {
     "type": "object",
     "properties": {
@@ -2252,6 +2269,19 @@ async def _wallet_status() -> dict:
     return data if status == 200 else _wallet_error(status, data)
 
 
+async def _wallet_discover(args: dict) -> dict:
+    from urllib.parse import urlencode
+
+    params = {"query": str(args.get("query") or "")}
+    max_price = str(args.get("max_price_usd") or "").strip()
+    if max_price:
+        params["max_price_usd"] = max_price
+    status, data = await _wallet_request("GET", f"/api/v1/wallet/discover?{urlencode(params)}")
+    if status != 200:
+        return _wallet_error(status, data)
+    return {**data, "note": _WALLET_DISCOVER_NOTE}
+
+
 def _wallet_tool_text(result: dict) -> dict:
     return {"content": [{"type": "text", "text": json.dumps(result)}]}
 
@@ -2275,6 +2305,14 @@ async def _wallet_status_tool_result() -> dict:
         return _wallet_tool_text(_WALLET_TOOL_FAILED)
 
 
+async def _wallet_discover_tool_result(args: dict) -> dict:
+    try:
+        return _wallet_tool_text(await _wallet_discover(args))
+    except Exception as exc:  # noqa: BLE001
+        print(f"wallet_discover tool failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return _wallet_tool_text(_WALLET_TOOL_FAILED)
+
+
 def _wallet_mcp_server():
     try:
         from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
@@ -2289,7 +2327,11 @@ def _wallet_mcp_server():
     async def _wallet_status_tool(args: dict) -> dict:
         return await _wallet_status_tool_result()
 
-    return create_sdk_mcp_server("agnes-wallet", tools=[_paid_fetch_tool, _wallet_status_tool])
+    @tool("wallet_discover", _WALLET_DISCOVER_DESCRIPTION, _WALLET_DISCOVER_SCHEMA)
+    async def _wallet_discover_tool(args: dict) -> dict:
+        return await _wallet_discover_tool_result(args)
+
+    return create_sdk_mcp_server("agnes-wallet", tools=[_paid_fetch_tool, _wallet_status_tool, _wallet_discover_tool])
 
 
 def _register_workspace_marketplace(workdir: Path) -> list[str]:
