@@ -3484,6 +3484,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "chat_user_memory": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_user_memory", False),
+            "hint": (
+                "Web chat on the kai-agent provider remembers its user between "
+                "conversations: the agent proposes a note, nothing is saved until "
+                "the user approves it, and approved notes load into every later "
+                "conversation. OFF by default. Requires a Postgres-backed instance "
+                "and agent profiles. Turning it off keeps saved notes and stops "
+                "using them."
+            ),
+        },
     },
     "mcp": {
         "allow_query_param_token": {
