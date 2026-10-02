@@ -110,6 +110,11 @@ def describe(state: StepState, workflow_url: str) -> str:
         return f"{step.id}: no run of {where} for tonight ({workflow_url})"
     if state.status == RUNNING:
         return f"{step.id}: the run is still {state.run.status} ({state.run.url})"
+    if step.job_step is not None:
+        return (
+            f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} before the step "
+            f"'{step.job_step}' of its job '{step.job}' succeeded ({state.run.url})"
+        )
     if step.job is not None and state.run.conclusion == "success":
         return f"{step.id}: the run finished, but its job '{step.job}' did not succeed ({state.run.url})"
     if state.run.conclusion == "success":

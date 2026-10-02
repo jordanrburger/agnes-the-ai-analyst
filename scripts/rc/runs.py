@@ -43,6 +43,7 @@ class Step:
     repo: str
     workflow: str
     job: str | None = None
+    job_step: str | None = None
     event: str | None = None
     optional: bool = False
 
@@ -105,6 +106,11 @@ def _step(data: Any, where: str) -> Step:
     for key in ("job", "event"):
         if data.get(key) is not None and not isinstance(data[key], str):
             raise RunsError(f"{where}: {key!r} must be a string")
+    if data.get("job_step") is not None:
+        if not isinstance(data["job_step"], str) or not data["job_step"]:
+            raise RunsError(f"{where}: 'job_step' must be a non-empty string")
+        if data.get("job") is None:
+            raise RunsError(f"{where}: 'job_step' is matched only inside a named 'job'")
     if not isinstance(data.get("optional", False), bool):
         raise RunsError(f"{where}: 'optional' must be true or false")
     return Step(
@@ -112,6 +118,7 @@ def _step(data: Any, where: str) -> Step:
         repo=data["repo"],
         workflow=data["workflow"],
         job=data.get("job"),
+        job_step=data.get("job_step"),
         event=data.get("event"),
         optional=data.get("optional", False),
     )
@@ -149,6 +156,15 @@ def needs_jobs(run: dict[str, Any], step: Step) -> bool:
 def did_work(run: dict[str, Any], jobs: Sequence[dict[str, Any]], step: Step, gate_jobs: Sequence[str]) -> bool:
     if not needs_jobs(run, step):
         return False
+    if step.job is not None and step.job_step is not None:
+        return any(
+            job.get("name") == step.job
+            and any(
+                entry.get("name") == step.job_step and entry.get("conclusion") == "success"
+                for entry in job.get("steps") or []
+            )
+            for job in jobs
+        )
     if step.job is not None:
         return any(job.get("name") == step.job and job.get("conclusion") == "success" for job in jobs)
     return any(job.get("name") not in gate_jobs and job.get("conclusion") == "success" for job in jobs)

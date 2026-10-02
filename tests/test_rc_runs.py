@@ -65,6 +65,8 @@ def test_the_committed_chain_loads():
     assert [step.id for step in chain.steps] == ["rc-freeze", "rc-cut", "rc-qa apply", "rc-nightly"]
     assert chain.step("rc-qa apply").optional is True
     assert chain.steps[-1].job == "Semaphore"
+    freeze = chain.step("rc-freeze")
+    assert (freeze.job, freeze.job_step) == ("Freeze tonight's candidate", "Start the fleet candidate cut")
     with pytest.raises(runs.RunsError, match="no step"):
         chain.step("nope")
 
@@ -89,6 +91,18 @@ def test_the_committed_chain_loads():
         (
             "gate_jobs: []\nbaseline: {id: b, repo: agnes}\nchain: [{id: a, repo: agnes, workflow: a.yml}]\n",
             "'workflow'",
+        ),
+        (
+            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job_step: Cut}]\n",
+            "only inside a named 'job'",
+        ),
+        (
+            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job: J, job_step: 3}]\n",
+            "'job_step' must be a non-empty string",
+        ),
+        (
+            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job: J, job_step: ''}]\n",
+            "'job_step' must be a non-empty string",
         ),
     ],
 )
@@ -134,6 +148,51 @@ def test_did_work_with_a_named_job():
     assert runs.did_work(DONE, jobs, JOB_STEP, ["Clock gate"]) is False
     jobs[1]["conclusion"] = "success"
     assert runs.did_work(DONE, jobs, JOB_STEP, ["Clock gate"]) is True
+
+
+FREEZE_STEP = runs.Step(
+    id="rc-freeze",
+    repo="agnes",
+    workflow="rc-freeze.yml",
+    job="Freeze tonight's candidate",
+    job_step="Start the fleet candidate cut",
+)
+
+
+def _freeze_jobs(cut):
+    return [
+        {"name": "Clock gate", "conclusion": "success"},
+        {
+            "name": FREEZE_STEP.job,
+            "conclusion": "failure",
+            "steps": [
+                {"name": "Check out", "conclusion": "success"},
+                {"name": FREEZE_STEP.job_step, "conclusion": cut},
+                {"name": "Upload the candidate", "conclusion": "failure"},
+            ],
+        },
+    ]
+
+
+def test_a_named_step_counts_once_it_succeeded_even_when_its_job_went_red():
+    failed = {"status": "completed", "conclusion": "failure"}
+    assert runs.did_work(failed, _freeze_jobs("success"), FREEZE_STEP, ["Clock gate"]) is True
+    assert runs.did_work(failed, _freeze_jobs("failure"), FREEZE_STEP, ["Clock gate"]) is False
+    assert runs.did_work(failed, _freeze_jobs("skipped"), FREEZE_STEP, ["Clock gate"]) is False
+    running = {"status": "in_progress", "conclusion": None}
+    assert runs.did_work(running, _freeze_jobs("success"), FREEZE_STEP, ["Clock gate"]) is False
+
+
+def test_a_named_step_counts_only_inside_its_named_job():
+    jobs = [
+        {
+            "name": "Clock gate",
+            "conclusion": "success",
+            "steps": [{"name": FREEZE_STEP.job_step, "conclusion": "success"}],
+        },
+        {"name": FREEZE_STEP.job, "conclusion": "success"},
+    ]
+    assert runs.did_work(DONE, jobs, FREEZE_STEP, ["Clock gate"]) is False
 
 
 class FakeGitHub:

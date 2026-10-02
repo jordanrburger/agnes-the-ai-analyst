@@ -11,6 +11,8 @@ chain:
   - id: rc-freeze
     repo: agnes
     workflow: rc-freeze.yml
+    job: Freeze tonight's candidate
+    job_step: Start the fleet candidate cut
   - id: rc-cut
     repo: fleet
     workflow: rc-cut.yml

@@ -176,6 +176,15 @@ def test_gate_only_run_is_described():
     assert "only passed its clock gate" in wd.describe(state, "u")
 
 
+def test_a_freeze_that_never_started_the_cut_is_described():
+    step = CHAIN.step("rc-freeze")
+    state = wd.StepState(step, REPOS["agnes"], wd.FAILED, _info(2, 22, worked=False, conclusion="failure"))
+    assert wd.describe(state, "u") == (
+        "rc-freeze: the run ended failure before the step 'Start the fleet candidate cut' of its job "
+        "'Freeze tonight's candidate' succeeded (https://github.com/x/actions/runs/2)"
+    )
+
+
 def test_slack_and_summary_carry_the_links():
     report = _report(
         _fetched(**{"rc-cut": [_info(3, 22, 45, day=1, worked=False, conclusion="failure")], "rc-nightly": []})
@@ -216,6 +225,21 @@ def _run(run_id, created, *, title="", event="workflow_dispatch"):
     }
 
 
+def _freeze_job(cut="success", conclusion="success"):
+    return {
+        "name": "Freeze tonight's candidate",
+        "conclusion": conclusion,
+        "steps": [
+            {"name": "Check out", "conclusion": "success"},
+            {"name": "Start the fleet candidate cut", "conclusion": cut},
+            {"name": "Upload the candidate", "conclusion": "skipped" if conclusion == "failure" else "success"},
+        ],
+    }
+
+
+FREEZE_JOB = _freeze_job()
+
+
 def test_cli_end_to_end_reports_a_missing_fleet_workflow(tmp_path, monkeypatch):
     agnes = FakeGitHub(
         {
@@ -227,7 +251,7 @@ def test_cli_end_to_end_reports_a_missing_fleet_workflow(tmp_path, monkeypatch):
                 {"name": "Clock gate", "conclusion": "success"},
                 {"name": "Run tests/remote on qa-baseline", "conclusion": "success"},
             ],
-            2: [{"name": "Clock gate", "conclusion": "success"}, {"name": "Freeze", "conclusion": "success"}],
+            2: [{"name": "Clock gate", "conclusion": "success"}, FREEZE_JOB],
         },
     )
     fleet = FakeGitHub({}, {}, errors={"rc-cut.yml": runs.GitHubError(404, "/x")})
@@ -267,7 +291,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
                 {"name": "Clock gate", "conclusion": "success"},
                 {"name": "Run tests/remote on qa-baseline", "conclusion": "success"},
             ],
-            2: [{"name": "Clock gate", "conclusion": "success"}, {"name": "Freeze", "conclusion": "success"}],
+            2: [{"name": "Clock gate", "conclusion": "success"}, FREEZE_JOB],
             5: [{"name": "Semaphore", "conclusion": "success"}],
         },
     )
@@ -310,6 +334,53 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
     assert "rc-qa apply: no run of instances.yml in keboola/agnes-fleet for tonight" in text
     assert "rc-nightly: done (https://github.com/x/actions/runs/5)" in text
     assert "did not succeed" not in text
+
+
+@pytest.mark.parametrize(
+    ("cut", "done"),
+    [("success", True), ("failure", False), ("skipped", False)],
+)
+def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_path, monkeypatch, cut, done):
+    freeze = {**_run(2, "2026-10-01T22:37:00Z", event="schedule"), "conclusion": "failure"}
+    agnes = FakeGitHub(
+        {
+            "rc-baseline.yml": [_run(1, "2026-10-01T20:07:00Z", event="schedule")],
+            "rc-freeze.yml": [freeze],
+        },
+        {
+            1: [
+                {"name": "Clock gate", "conclusion": "success"},
+                {"name": "Run tests/remote on qa-baseline", "conclusion": "success"},
+            ],
+            2: [{"name": "Clock gate", "conclusion": "success"}, _freeze_job(cut=cut, conclusion="failure")],
+        },
+    )
+    fleet = FakeGitHub({}, {})
+    monkeypatch.setenv("AGNES_TOKEN", "a")
+    monkeypatch.setenv("FLEET_TOKEN", "f")
+    monkeypatch.setattr(runs, "GitHub", lambda api_url, token, timeout_s: agnes if token == "a" else fleet)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "gh_out"))
+    summary, slack_out = tmp_path / "summary.md", tmp_path / "slack.json"
+    code = wd.main(
+        [
+            "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
+            "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
+            "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
+            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--summary-out", str(summary), "--slack-out", str(slack_out),
+        ]
+    )  # fmt: skip
+    assert code == 0
+    text = summary.read_text()
+    if done:
+        assert "rc-freeze: done (https://github.com/x/actions/runs/2)" in text
+        assert "The chain stopped at rc-cut." in text
+    else:
+        assert "The chain stopped at rc-freeze." in text
+        assert (
+            "rc-freeze: the run ended failure before the step 'Start the fleet candidate cut' of its job "
+            "'Freeze tonight's candidate' succeeded (https://github.com/x/actions/runs/2)"
+        ) in text
 
 
 def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys):
