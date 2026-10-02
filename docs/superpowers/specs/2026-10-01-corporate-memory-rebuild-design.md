@@ -3,7 +3,7 @@
 **Status:** Proposal. Nothing here is built.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
-**Tracking:** #3258 / TEAG-293. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
+**Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
 
 ## 0. Summary
 
@@ -236,7 +236,8 @@ Other signal sources write the same `memory_signals` row shape directly:
 | Session annotation (`session_annotations`) with a note | `user_corrected` or `knowledge_missing` | An admin's note on a transcript ("should have used the assignments table") is the strongest single signal. |
 | Thumbs-down with a free-text reason | `knowledge_missing` | Via the facet reconcile rules; Rule 1 already outranks the model. |
 | `CLAUDE.local.md` change | `user_taught` | Diff-based: only changed sections produce signals. Replaces the whole-catalogue collector. |
-| A user's explicit "remember this for everyone" | `user_taught` | From the personal-memory write path proposed in #3113: a personal memory can be **proposed to the organisation**, which writes a signal. It never writes an item. |
+| Explicit capture during a chat | `user_taught` or `user_corrected` | The `memory_suggest` tool (§5.8): the agent offers to record a fact the user stated, the user confirms, a signal is written and fast-tracked. Also the target of #3113's "propose to the organisation" bridge from a personal memory. It never writes an item. |
+| An external knowledge base: Kai's approved notes | `user_taught` | Read from the Keboola Metastore by the Keboola connector (§5.9), marked as approved upstream. |
 | Next-action chip mining | `user_taught` | `kinds_next_action_mining.py` writes signals instead of pending items. |
 
 ### 5.2 The signal pass
@@ -401,6 +402,99 @@ The delivery channel is kept; the selection is rewritten.
   `resolve_conflict` proposal; items with no use and no re-verification in a
   configured window are proposed for retirement. The fixed confidence decay goes.
 
+### 5.8 Explicit capture during a chat
+
+Session analysis finds what a user taught after the conversation ends. The
+strongest form of the same signal arrives earlier: a user says, in so many
+words, "our fiscal year starts in July — always use that". Kai ships exactly
+this loop (§8.6): one write tool, an admin review, and the approved note in every
+later chat. Phase 1 takes the capture half of it and routes it through the same
+pipeline as every other signal.
+
+**The tool.** One MCP tool, `memory_suggest(statement, kind)`, with `kind` in
+`user_taught | user_corrected`. It replaces the `memory_flag` tool and is the
+organisation-side endpoint of #3113's bridge, so there is one way to say "this
+is true for everyone", not two. Its description carries the policy, because
+the description is what decides how often a model calls it. Port Kai's wording,
+which has been tuned for that, and keep its limits:
+
+- only a fact, rule, definition or source of truth the **user stated**, never one
+  the agent inferred;
+- true of the organisation in general, not of this conversation or task;
+- written as a standalone sentence a reader with no context understands;
+- at most once per fact, and never for something already delivered as an item.
+
+**Provenance is the server's.** The tool takes no session, user or thread
+argument. They come from the authenticated request: the server-minted
+`chat_session_id` claim that #3113 relies on, the caller's user id, and the turn
+id. A model cannot forge which conversation a signal came from, and the signal
+links to that conversation as evidence.
+
+**The user confirms first.** The call renders as one line under the answer —
+the confirm-or-dismiss line #3113 proposes for personal memory — and nothing is
+written until the user confirms. On a surface with no such line (the one-shot
+agent API), the signal is written with `confirmed_by_user = false` and the
+reviewer sees that. The agent tells the user the fact is **queued for review**,
+never that it is saved or known to everyone.
+
+**Fast path.** The statement is already distilled, so an explicit signal skips
+the facet field and the excerpt pass. Writing it enqueues an improvement-agent
+run for that one signal: group against existing items and open proposals, write
+the proposal, draft and run its memory check. The proposal reaches the review
+queue within minutes, not on the next scheduled cycle. Everything after that is
+§5.5 unchanged: an explicit signal is one distinct user's support, so the `auto`
+policy's `min_distinct_users` still applies and a person approves it by default.
+
+**Guards.** The PII scan and the directive scan run on the statement before it
+is stored. Writes are rate-limited per user and per hour, statements are capped
+in length, and an unconfirmed signal never counts towards auto-approval
+support. These reuse the limits the agent-memory write path already enforces
+(`app/chat/config.py`).
+
+### 5.9 External knowledge bases: Kai's approved notes
+
+Kai stores its organisation notes in the Keboola Metastore as `kai-memory`
+objects (`{content, status: pending | approved, chatId, createdBy}`, project
+scoped), and an organisation that runs both Kai and Agnes otherwise keeps two
+lists of what every agent should know. The Metastore cannot be phase 1's store:
+it is a Keboola service and on-prem instances may have no Keboola connection at
+all. It is a **signal source** instead, read by the connector that already reads
+the semantic layer from it.
+
+- **Read.** `connectors/keboola/` reads `GET /repository/kai-memory` with the
+  connection's master token, in the same scheduled sweep as the semantic
+  sources, and keeps only `approved` objects. An object that does not parse is
+  skipped, named in the pipeline view and never treated as approved. A 404 for an
+  unregistered schema means no notes.
+- **Signal.** Each approved note becomes a `user_taught` signal with source
+  `keboola_kai_memory`, `source_ref` the connection id, and the object's UUID as
+  its external id. It is idempotent on that pair. The evidence is the upstream
+  approval (project id, `createdBy` when present, `lastUpdated`), not a
+  conversation: the Kai chat it came from is not in Agnes.
+- **Proposal.** The improvement agent treats it like any other signal, so a
+  note that duplicates, refines or contradicts an existing item becomes an
+  `update` or a `resolve_conflict`, never a second item. The proposal is marked
+  **approved upstream**.
+- **Review.** By default a person reviews it as usual. An instance may opt in
+  to `trust_upstream_approval`, under which an approved-upstream `create` or
+  `update` is applied without a second person when its check is `verified` and
+  the subject has no open conflict, regardless of `min_distinct_users`.
+- **Removal.** Kai deletes a rejected note, and an admin can delete an approved
+  one. A UUID that disappears from a successful read opens a `retire` proposal
+  for the item it fed. As everywhere, a retirement is never automatic, and a
+  `200` with an empty list is not a removal of everything (the `safe_prune`
+  rule the semantic sync already follows).
+- **Audience.** A Kai note is scoped to one Keboola project, and an Agnes
+  instance can hold several connections. The note's audience is the memory
+  domain tagged to that connection (`resource_source_tags`, already what the
+  coverage report's *knowledge base* domain counts). With no tagged domain, the
+  proposal waits for a person to choose one.
+
+The Keboola connector stays read-only towards the Metastore. Writing Agnes's
+items back as `kai-memory` objects would be Agnes's first write to Keboola, and
+it needs a source-of-truth decision across two review queues. It is out of
+scope for phase 1 (§13).
+
 ## 6. Data model
 
 All new tables are Postgres-only Alembic revisions under the A3 ratchet, reached
@@ -409,7 +503,7 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 
 | Table | Purpose |
 |---|---|
-| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)`; carries `consumed_by_proposal_id`. |
+| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id)` for an explicit capture (§5.8), and on `(source, source_ref, external_id)` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
 | `improvement_proposals` | `target_kind` (`memory` in phase 1), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
 | `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. There is no `is_personal` flag: personal memory belongs to #3113's notebook, not to this table. |
@@ -449,10 +543,10 @@ classification.
   gated. `GET /api/memory/bundle` keeps its path and response shape.
 - **CLI:** `agnes admin memory proposals list|show|approve|reject`,
   `agnes admin memory items list|show|retire`, `agnes admin memory checks run`.
-- **MCP:** read-only. `knowledge_search` keeps its knowledge leg; a
-  `memory_flag` tool lets an agent record a user's correction as a signal. No MCP
-  tool approves, applies or runs checks: an agent must never grade or land its own
-  changes.
+- **MCP:** read-only except for signals. `knowledge_search` keeps its knowledge
+  leg; `memory_suggest` (§5.8) lets an agent record, once the user confirms, a
+  fact the user taught or corrected, as a signal. No MCP tool approves, applies
+  or runs checks: an agent must never grade or land its own changes.
 - **User documentation:** `app/user_docs/corporate-memory.md` is rewritten in the
   same PR that switches the feature on.
 
@@ -490,7 +584,10 @@ engine provider. That is **personal** memory and stays separate. The boundary:
 personal memory is about the user and is never delivered to anyone else;
 corporate memory is about the organisation and is always evidence-backed and
 reviewed. The bridge is one-way: a personal memory can be proposed to the
-organisation, which writes a signal (§5.1).
+organisation, which writes a signal (§5.1) through the same `memory_suggest`
+path as an in-chat capture (§5.8). `remember()` and `memory_suggest` stay two
+tools because they differ in who sees the result and who reviews it; their
+descriptions tell the model which one a statement belongs to.
 
 ### 8.4 Eval harness (#2525, #2531)
 
@@ -504,7 +601,34 @@ capture is reused for the tool-argument expectations; its chain grader is not
 #3226 (dedup merges contradictions) is closed by construction. #757 (knowledge
 janitor agent) is the improvement agent's lifecycle duty. TEAG-283 is closed by
 switching phase 1 on for that instance. #221 (memory and sessions UI
-consolidation) is narrowed to the sessions half.
+consolidation) is narrowed to the sessions half. #3326 (in-chat capture and
+Kai's knowledge base) is folded into §5.8 and §5.9.
+
+### 8.6 Kai's organisation knowledge base
+
+Kai announced an organisation knowledge base on 2026-10-02 (introduced in
+keboola/ui `f18d8a73ed`): a `save_to_knowledge_base` tool writes a `pending` `kai-memory`
+Metastore object, a project admin approves or rejects it in Kai's settings, and
+every approved note is put into the system prompt of every later chat in the
+project. The Metastore's own ACL limits review to project and organisation
+admins. A rejected note is deleted.
+
+Adopted: the explicit, user-stated capture tool and its description; provenance
+supplied by the server rather than the model; telling the user the fact is
+queued, not saved; and failing closed on a note that cannot be read rather than
+silently dropping it (§5.8, §5.9).
+
+Not adopted, because they are the failure modes §1 describes: a note is written
+directly as an item awaiting approval rather than as a signal, with no evidence
+beyond the chat id; nothing detects a duplicate or a contradiction; nothing
+measures whether a note changes an answer; and every approved note is injected
+into every prompt with no budget, which holds at ten notes and not at a thousand
+(§5.6 keeps a bounded core set and leaves the rest to `knowledge_search`).
+
+The tool is registered only on Kai's Keboola host. The JWT host Agnes uses to
+embed the engine does not register it, so an Agnes chat on the engine provider
+gets capture through Agnes's own `memory_suggest`, served over `/api/kai/mcp`
+like the other foundation tools.
 
 ## 9. Keep, replace, delete
 
@@ -563,6 +687,18 @@ judgement.
 8. **On-prem parity.** No new cloud-provider dependency; the feature works
    without the embeddings extra (lexical fallback) and says so in the pipeline
    view.
+9. **Explicit capture is fast and honest.** An end-to-end test: a confirmed
+   `memory_suggest` call produces a proposal with a run check in the review
+   queue within five minutes. The signal's session, user and thread come from the
+   request, never from tool arguments. An unconfirmed call writes nothing on a
+   surface with a confirm line. The labelled corpus (criterion 2) gains cases
+   where the agent must **not** call the tool: inferred facts, task-local
+   details, and facts already delivered.
+10. **Kai's notes arrive once and leave cleanly.** Against a recorded Metastore:
+    re-reading the same approved notes creates no new signals; a note that
+    contradicts an item produces `resolve_conflict`; a deleted note opens a
+    `retire` proposal; an empty `200` retires nothing; and with no Keboola
+    connection the source is absent, not failing.
 
 ## 11. Phases 2 and 3 (sketch)
 
@@ -613,3 +749,7 @@ can regress anything.
 | 5 | Daily check budget default. | A conservative USD cap per instance; unverified proposals still reach review. |
 | 6 | What happens to legacy items that never get a passing check. | Proposed for retirement after the re-check window, with the failing runs as evidence. |
 | 7 | Should a user see why an item reached them (evidence count, source)? | Yes; it is also how flagging (a `user_corrected` signal) becomes natural. |
+| 8 | Does an explicit in-chat capture need the user's confirmation before a signal is written? | Yes, on every surface that can show the confirm line. It keeps the tool from becoming a second, noisier detector. |
+| 9 | Does Kai's admin approval count as review in Agnes? | Not by default. `trust_upstream_approval` is an opt-in per instance, and it still requires a `verified` check and no open conflict. |
+| 10 | What is the audience of an imported Kai note? | The memory domain tagged to its Keboola connection; with none tagged, a person chooses one at review. |
+| 11 | Should Agnes write its items back to Kai's Metastore? | Not in phase 1. Revisit once both products have run with one-way import, and decide which side owns review before writing. |
