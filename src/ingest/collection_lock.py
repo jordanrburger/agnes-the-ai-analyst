@@ -29,17 +29,22 @@ class CollectionLockLost(RuntimeError):
 
 
 class CollectionLock:
-    def __init__(self, corpus_id: str, held: bool) -> None:
+    def __init__(self, corpus_id: str, held: bool, ttl_s: float = LOCK_TTL_S) -> None:
         self.corpus_id = corpus_id
         self.held = held
+        self._ttl_s = ttl_s
         self._lost = threading.Event()
+        self._confirmed_until = time.monotonic() + ttl_s if held else float("inf")
 
     def mark_lost(self) -> None:
         self._lost.set()
 
+    def mark_renewed(self) -> None:
+        self._confirmed_until = time.monotonic() + self._ttl_s
+
     @property
     def lost(self) -> bool:
-        return self._lost.is_set()
+        return self._lost.is_set() or time.monotonic() >= self._confirmed_until
 
     def ensure_held(self) -> None:
         if self.lost:
@@ -57,6 +62,7 @@ def _renew_until_stopped(name: str, holder: str, stop: threading.Event, lock: Co
                 logger.warning("collection ingest lock %s was lost before its holder finished", name)
                 lock.mark_lost()
                 return
+            lock.mark_renewed()
         except CoordinationUnavailable:
             logger.warning("collection ingest lock %s: coordination unavailable while renewing", name)
 
@@ -82,7 +88,7 @@ def collection_ingest_lock(corpus_id: str) -> Iterator[CollectionLock]:
         yield CollectionLock(corpus_id, held=False)
         return
 
-    lock = CollectionLock(corpus_id, held=True)
+    lock = CollectionLock(corpus_id, held=True, ttl_s=LOCK_TTL_S)
     stop = threading.Event()
     renewer = threading.Thread(target=_renew_until_stopped, args=(name, holder, stop, lock), daemon=True)
     renewer.start()

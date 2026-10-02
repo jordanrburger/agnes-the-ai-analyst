@@ -247,3 +247,59 @@ def test_a_view_probe_that_cannot_open_the_analytics_db_is_a_missing_view_not_an
 
     monkeypatch.setattr(db_mod, "get_analytics_db_readonly", boom)
     assert master_view_answers("collection_x_t_abc") is False
+
+
+def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_path, memory_coordination):
+    import src.ingest.collection_lock as lock_mod
+    import src.ingest.runner as runner_mod
+    from app.coordination.base import CoordinationUnavailable
+
+    monkeypatch.setattr(lock_mod, "LOCK_TTL_S", 0.2)
+    monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
+
+    def unavailable(*a, **k):
+        raise CoordinationUnavailable("redis is down")
+
+    monkeypatch.setattr(memory_coordination, "lease_renew", unavailable)
+    statuses: list[tuple[str, dict]] = []
+
+    class Repo:
+        def get(self, file_id):
+            return {
+                "id": file_id,
+                "corpus_id": "c-outage",
+                "storage_path": str(tmp_path / "a.csv"),
+                "file_type": "csv",
+                "filename": "a.csv",
+            }
+
+        def set_status(self, file_id, *, status, detail=None):
+            statuses.append((status, detail or {}))
+
+    (tmp_path / "a.csv").write_text("x\n1\n")
+    monkeypatch.setattr(runner_mod, "corpus_files_repo", lambda: Repo())
+    monkeypatch.setattr(runner_mod, "file_corpora_repo", lambda: type("C", (), {"get": lambda self, cid: {}})())
+
+    def slow_ingest(*args, **kwargs):
+        time.sleep(0.4)
+        return "collection_c-outage_a_fid"
+
+    monkeypatch.setattr(runner_mod, "ingest_tabular", slow_ingest)
+    monkeypatch.setattr(
+        runner_mod,
+        "ensure_master_view",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rebuild after an expired lease")),
+    )
+
+    assert runner_mod.ingest_file("f-outage") == "needs_review"
+    assert statuses[-1][1]["reason"].startswith("collection_lock_lost")
+
+
+def test_a_renewed_lease_stays_held_past_the_original_ttl(monkeypatch, memory_coordination):
+    import src.ingest.collection_lock as lock_mod
+
+    monkeypatch.setattr(lock_mod, "LOCK_TTL_S", 0.2)
+    monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
+    with lock_mod.collection_ingest_lock("c-renewed") as lock:
+        time.sleep(0.45)
+        lock.ensure_held()
