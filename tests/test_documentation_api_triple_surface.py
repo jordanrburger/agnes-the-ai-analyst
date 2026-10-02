@@ -1706,8 +1706,10 @@ _EXEMPT: dict[str, str] = {
         "tool there would duplicate the CLI surface without adding reach"
     ),
     "/api/me/display-name": (
-        "self-service display-name edit (issue #1036) — UI-only affordance on "
-        "/profile; a one-field personal profile edit with no CLI/MCP analogue"
+        "self-service display-name edit (issue #1036) — reachable from the "
+        "profile page and `agnes auth set-name`; deliberately no MCP tool: a "
+        "one-off personal profile edit is not worth a slot on the agent's "
+        "tool surface"
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
     "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,

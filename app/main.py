@@ -824,7 +824,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
-from app.web.spa import anchor_param_routes, spa_router
+from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -3660,6 +3660,7 @@ def create_app() -> FastAPI:
     # docstring in app/web/spa.py for why this reorders rather than reordering
     # the include_router calls above.
     anchor_param_routes(app)
+    anchor_literal_routes(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.
@@ -3682,7 +3683,6 @@ def create_app() -> FastAPI:
         "/marketplace/info",
         "/marketplace/cowork/",
         "/admin/chat",
-        "/_legacy/admin/chat",
     )
 
     # Reader-facing copy for every status the error page can render, keyed by

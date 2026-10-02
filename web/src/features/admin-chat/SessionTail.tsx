@@ -47,7 +47,11 @@ export function SessionTail({
             setStatus('no_log')
           }
         }
-        socket.onclose = () => setStatus((current) => (current === 'no_log' ? current : 'closed'))
+        socket.onclose = (ev: CloseEvent) => {
+          const normal = ev.code === 1000 || ev.code === 1001
+          if (!normal) onError(`Tail failed: connection closed (${ev.code})`)
+          setStatus((current) => (current === 'no_log' ? current : normal ? 'closed' : 'failed'))
+        }
       },
       (e: Error) => {
         if (cancelled) return

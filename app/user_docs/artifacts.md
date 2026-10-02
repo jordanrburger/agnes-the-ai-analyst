@@ -133,6 +133,13 @@ dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
 
+A comparison can show the two versions side by side, as they look: the
+blocks of text that changed are highlighted (green in the newer version, red
+in the older one) and a small counter steps between them. Both versions
+scroll together while **Scroll both versions together** is ticked; untick it
+to scroll each one on its own. This works the same in the compare dialog on
+the artifact's page and on the visual diff page of the artifact's link.
+
 ### Mentioning people and linking to a comment
 
 Type `@` in a comment or reply on the review page and pick a name to

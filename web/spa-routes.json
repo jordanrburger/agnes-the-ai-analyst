@@ -168,6 +168,13 @@
       "title": "Chat runners",
       "chrome": "admin",
       "admin": true
+    },
+    {
+      "path": "/apps",
+      "spa": false,
+      "title": "Data apps",
+      "chrome": "app",
+      "admin": false
     }
   ]
 }
