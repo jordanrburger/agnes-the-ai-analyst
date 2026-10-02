@@ -132,3 +132,24 @@ class TestCatalogPackageDetail:
         bad = c.get('/library?section="+alert(1)+"', headers=_auth(token))
         assert bad.status_code == 200
         assert 'const OPEN_SEC = ""' in bad.text
+
+
+def test_coming_soon_package_offers_no_download(seeded_app):
+    from src.repositories import data_packages_repo
+
+    slug = f"soon-{uuid.uuid4().hex[:6]}"
+    pkg_id = _make_pkg(slug, "Soon pkg")
+    data_packages_repo().update(pkg_id, status="coming-soon")
+    resp = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 200
+    assert 'id="pkg-add-btn"' not in resp.text
+    assert "Coming soon" in resp.text
+    assert "Download it to query the tables locally" not in resp.text
+
+
+def test_prod_package_offers_download(seeded_app):
+    slug = f"prod-{uuid.uuid4().hex[:6]}"
+    _make_pkg(slug, "Prod pkg")
+    resp = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 200
+    assert 'id="pkg-add-btn"' in resp.text

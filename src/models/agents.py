@@ -328,6 +328,9 @@ class AgentRun(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     attention_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The first tool call an unattended run had refused (0179) — what
+    #: "Allow the tool it needed" pre-selects. Null for every other run.
+    attention_tool: Mapped[str | None] = mapped_column(String, nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -344,4 +347,11 @@ class AgentRun(Base):
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
         Index("ix_agent_runs_owner_status", "owner_user_id", "status"),
+        # The activity surface's two reads (migration 0148): "how did this
+        # schedule go last time" seeks on the equality pair with the ordering
+        # already in the index, and "which conversations did nobody start" is
+        # an IN over session_id. Without them both were sequential scans over
+        # the one table in this feature with no natural ceiling.
+        Index("ix_agent_runs_trigger", "trigger_kind", "trigger_ref", "started_at"),
+        Index("ix_agent_runs_session", "session_id"),
     )

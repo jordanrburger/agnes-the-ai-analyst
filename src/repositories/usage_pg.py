@@ -965,6 +965,153 @@ class UsagePgRepository:
             for r in rows
         ]
 
+    def _priced_contributions_sql(self, where_sql: str, bucket_expr: str) -> str:
+        return f"""WITH s AS (
+                SELECT session_file,
+                       primary_model,
+                       {bucket_expr} AS bucket,
+                       CASE WHEN {_CHAT_FILE_PREDICATE}
+                            THEN regexp_replace(session_file, '^.*/', '')
+                            ELSE session_file END AS turn_key,
+                       COALESCE(input_tokens, 0) AS i,
+                       COALESCE(output_tokens, 0) AS o,
+                       COALESCE(cache_read_tokens, 0) AS cr,
+                       COALESCE(cache_creation_tokens, 0) AS cc
+                FROM usage_session_summary WHERE {where_sql}
+            ),
+            t AS (
+                SELECT session_file AS turn_key,
+                       model,
+                       SUM(COALESCE(input_tokens, 0)) AS i,
+                       SUM(COALESCE(output_tokens, 0)) AS o,
+                       SUM(COALESCE(cache_read_tokens, 0)) AS cr,
+                       SUM(COALESCE(cache_creation_tokens, 0)) AS cc
+                FROM usage_turns
+                WHERE session_file IN (SELECT turn_key FROM s)
+                GROUP BY session_file, model
+            ),
+            tt AS (
+                SELECT turn_key, SUM(i) AS i, SUM(o) AS o, SUM(cr) AS cr, SUM(cc) AS cc
+                FROM t GROUP BY turn_key
+            ),
+            dup AS (
+                SELECT turn_key FROM (
+                    SELECT CASE WHEN {_CHAT_FILE_PREDICATE}
+                                THEN regexp_replace(session_file, '^.*/', '')
+                                ELSE session_file END AS turn_key
+                    FROM usage_session_summary
+                ) a
+                WHERE turn_key IN (SELECT turn_key FROM s)
+                GROUP BY turn_key HAVING COUNT(*) > 1
+            ),
+            ok AS (
+                SELECT s.session_file, s.turn_key
+                FROM s JOIN tt ON tt.turn_key = s.turn_key
+                WHERE tt.i = s.i AND tt.o = s.o AND tt.cr = s.cr AND tt.cc = s.cc
+                  AND s.i + s.o + s.cr + s.cc > 0
+                  AND s.turn_key NOT IN (SELECT turn_key FROM dup)
+            ),
+            g AS (
+                SELECT s.session_file, s.bucket, t.model, 'per_model' AS basis,
+                       t.i, t.o, t.cr, t.cc
+                FROM ok
+                JOIN s ON s.session_file = ok.session_file
+                JOIN t ON t.turn_key = ok.turn_key
+                WHERE t.i + t.o + t.cr + t.cc > 0
+                UNION ALL
+                SELECT s.session_file, s.bucket, s.primary_model, 'primary_model' AS basis,
+                       s.i, s.o, s.cr, s.cc
+                FROM s
+                WHERE s.session_file NOT IN (SELECT session_file FROM ok)
+            )"""
+
+    def sessions_priced_token_groups(self, filters: dict, *, unit: str | None = None) -> list[dict]:
+        if unit is not None and unit not in self._BUCKET_UNITS:
+            raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
+        where_sql, params = self._sessions_where(filters)
+        if unit is None:
+            bucket_expr = "CAST(NULL AS timestamp)"
+        else:
+            anchor_col = self._anchor_col(filters.get("anchor"))
+            bucket_expr = f"date_trunc('{unit}', ({anchor_col}) AT TIME ZONE 'UTC')"
+        cte = self._priced_contributions_sql(where_sql, bucket_expr)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""{cte}
+                        SELECT bucket, model, basis,
+                               SUM(i), SUM(o), SUM(cr), SUM(cc),
+                               COUNT(DISTINCT CASE WHEN i + o + cr + cc > 0 THEN session_file END)
+                        FROM g
+                        GROUP BY bucket, model, basis
+                        ORDER BY bucket, model, basis"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "bucket": r[0],
+                "model": r[1],
+                "basis": r[2],
+                "input_tokens": int(r[3] or 0),
+                "output_tokens": int(r[4] or 0),
+                "cache_read_tokens": int(r[5] or 0),
+                "cache_creation_tokens": int(r[6] or 0),
+                "measured_sessions": int(r[7] or 0),
+            }
+            for r in rows
+        ]
+
+    def sessions_cost_basis_counts(self, filters: dict, unpriced_models: list[str | None]) -> dict:
+        where_sql, params = self._sessions_where(filters)
+        cte = self._priced_contributions_sql(where_sql, "CAST(NULL AS timestamp)")
+        named = [m for m in unpriced_models if m is not None]
+        terms = ["model IS NULL"] if None in unpriced_models else []
+        if named:
+            terms.append("model IN :unpriced_models")
+        unpriced_sql = " OR ".join(terms) or "FALSE"
+        statement = sa.text(
+            f"""{cte}
+                SELECT COUNT(DISTINCT CASE WHEN basis = 'per_model' THEN session_file END),
+                       COUNT(DISTINCT CASE WHEN {unpriced_sql} THEN session_file END)
+                FROM g
+                WHERE i + o + cr + cc > 0"""
+        )
+        if named:
+            statement = statement.bindparams(sa.bindparam("unpriced_models", expanding=True))
+            params = {**params, "unpriced_models": named}
+        with self._engine.connect() as conn:
+            row = conn.execute(statement, params).one()
+        return {"per_model_sessions": int(row[0] or 0), "default_priced_sessions": int(row[1] or 0)}
+
+    def sessions_model_split(self, session_files: list[str]) -> dict[str, list[dict]]:
+        if not session_files:
+            return {}
+        cte = self._priced_contributions_sql("session_file IN :split_files", "CAST(NULL AS timestamp)")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""{cte}
+                        SELECT session_file, model, i, o, cr, cc
+                        FROM g
+                        WHERE basis = 'per_model'
+                        ORDER BY session_file, i + o + cr + cc DESC, model"""
+                ).bindparams(sa.bindparam("split_files", expanding=True)),
+                {"split_files": list(session_files)},
+            ).fetchall()
+        out: dict[str, list[dict]] = {}
+        for r in rows:
+            out.setdefault(r[0], []).append(
+                {
+                    "model": r[1],
+                    "input_tokens": int(r[2] or 0),
+                    "output_tokens": int(r[3] or 0),
+                    "cache_read_tokens": int(r[4] or 0),
+                    "cache_creation_tokens": int(r[5] or 0),
+                }
+            )
+        return out
+
     def sessions_duration_percentiles(self, filters: dict) -> dict:
         """Mirror of ``UsageRepository.sessions_duration_percentiles`` —
         ``None`` on an empty window, never 0."""
@@ -1926,7 +2073,16 @@ class UsagePgRepository:
         engine.begin(); returns per-table deleted counts. When
         ``clear_processors`` is given, the matching ``session_processor_state``
         rows are deleted in the SAME transaction (reported under ``state_rows``)
-        so the reprocess reset is all-or-nothing — see the DuckDB sibling."""
+        so the reprocess reset is all-or-nothing — see the DuckDB sibling.
+
+        Deliberately NOT mirroring the DuckDB sibling's batched, multi-checkpoint
+        ``usage_events`` deletion: that works around a DuckDB app-state storage
+        bug (a single DELETE that (nearly) empties a large ``usage_events``
+        crashes DuckDB at its next CHECKPOINT), which Postgres does not have —
+        measured at 1,000,000 expired rows, a single unbatched DELETE here costs
+        ~1.3s. ``events`` stays in this one transaction with everything else, so
+        this side keeps the plain all-or-nothing reset the DuckDB sibling's
+        docstring describes giving up for events."""
         out: dict[str, int] = {}
         with self._engine.begin() as conn:
             if clear_processors:

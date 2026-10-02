@@ -1454,8 +1454,12 @@ def test_api_sync_endpoint(seeded_app, fake_remote):
     r = client.post("/api/marketplaces/sync-hello/sync", headers=token_headers)
     assert r.status_code == 200, r.text
     body = r.json()
+    assert body["id"] == "sync-hello"
+    assert body["name"] == "Hello"
     assert body["commit"] == fake_remote["sha"]
     assert body["action"] == "clone"
+    assert isinstance(body["path"], str) and body["path"]
+    assert isinstance(body["plugin_count"], int)
 
 
 def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):

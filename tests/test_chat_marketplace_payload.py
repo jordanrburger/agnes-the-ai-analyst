@@ -15,7 +15,7 @@ The fixtures mirror ``tests/test_chat_skills_catalog.py``'s conventions.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -23,6 +23,8 @@ import pytest
 from app.chat.marketplace_payload import (
     export_marketplace_tree,
     materialize_plugin_components,
+    materialize_plugin_roots,
+    plugin_path_hooks,
 )
 
 
@@ -39,12 +41,12 @@ def db_conn(tmp_path, monkeypatch):
 def _register_marketplace(conn, *, id: str, plugins: list[dict]) -> None:
     conn.execute(
         "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, ?, ?)",
-        [id, id.upper(), f"https://example.test/{id}.git", datetime.now(timezone.utc)],
+        [id, id.upper(), f"https://example.test/{id}.git", datetime.now(UTC)],
     )
     for p in plugins:
         conn.execute(
             "INSERT INTO marketplace_plugins (marketplace_id, name, version, raw, updated_at) VALUES (?, ?, ?, ?, ?)",
-            [id, p["name"], p.get("version"), json.dumps(p), datetime.now(timezone.utc)],
+            [id, p["name"], p.get("version"), json.dumps(p), datetime.now(UTC)],
         )
 
 
@@ -95,6 +97,17 @@ def _full_plugin(root: Path, name: str) -> Path:
         json.dumps({"mcpServers": {"probe-mcp": {"command": "echo", "args": ["noop"]}}}), encoding="utf-8"
     )
     return d
+
+
+def _hook_group(*commands: str, matcher: str | None = None) -> dict:
+    group: dict = {"hooks": [{"type": "command", "command": command} for command in commands]}
+    if matcher is not None:
+        group["matcher"] = matcher
+    return group
+
+
+def _write_hooks(plugin_dir: Path, hooks: dict) -> None:
+    (plugin_dir / "hooks" / "hooks.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
 
 
 @pytest.fixture
@@ -244,6 +257,75 @@ class TestMaterializePluginComponents:
         assert "PreToolUse" not in hooks
         assert "PostToolUse" in hooks
 
+    def test_two_plugins_hooking_the_same_event_both_survive(self, stacked):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        _register_marketplace(conn, id="mkt2", plugins=[{"name": "other", "version": "1.0.0"}])
+        _grant_and_subscribe(conn, user_id="u1", marketplace="mkt2", plugin="other")
+        other = _full_plugin(get_marketplaces_dir() / "mkt2" / "plugins", "other")
+        _write_hooks(other, {"PreToolUse": [_hook_group("echo other", matcher="Write")]})
+
+        _files, hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert hooks["PreToolUse"] == [
+            _hook_group("true", matcher="Bash"),
+            _hook_group("echo other", matcher="Write"),
+        ]
+
+    def test_a_root_hook_costs_only_itself_within_an_event(self, stacked, caplog):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        _write_hooks(
+            get_marketplaces_dir() / "mkt" / "plugins" / "kbl",
+            {
+                "PreToolUse": [
+                    _hook_group("${CLAUDE_PLUGIN_ROOT}/bin/gate", "echo plain", matcher="Bash"),
+                    _hook_group("${CLAUDE_PLUGIN_ROOT}/bin/gate", matcher="Write"),
+                    _hook_group("echo edit", matcher="Edit"),
+                ]
+            },
+        )
+
+        with caplog.at_level("WARNING", logger="app.chat.marketplace_payload"):
+            _files, hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert hooks["PreToolUse"] == [
+            _hook_group("echo plain", matcher="Bash"),
+            _hook_group("echo edit", matcher="Edit"),
+        ]
+        assert "it needs an installed plugin root" in caplog.text
+
+    def test_a_hook_event_that_is_not_a_list_is_skipped(self, stacked):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        _write_hooks(
+            get_marketplaces_dir() / "mkt" / "plugins" / "kbl",
+            {"PreToolUse": {"matcher": "Bash"}, "PostToolUse": ["not-a-group", _hook_group("true")]},
+        )
+
+        _files, hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert hooks == {"PostToolUse": [_hook_group("true")]}
+
+    def test_a_hooks_file_that_is_not_an_object_costs_only_its_hooks(self, stacked):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        (get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / "hooks" / "hooks.json").write_text("[]", encoding="utf-8")
+
+        files, hooks, mcp = materialize_plugin_components(conn, user)
+
+        assert ".claude/skills/keboola-cli/SKILL.md" in files
+        assert hooks == {}
+        assert "probe-mcp" in mcp
+
     def test_a_malformed_plugin_does_not_cost_the_others(self, stacked, tmp_path, monkeypatch):
         conn, user = stacked
 
@@ -294,3 +376,160 @@ class TestMaterializePluginComponents:
         from app.chat.runner import _AGNES_MCP_SERVER_NAME
 
         assert _AGNES_MCP_SERVER_NAME in RESERVED_MCP_SERVER_NAMES
+
+
+PLUGIN_ROOT = ".claude/agnes-marketplace/plugins/mkt-kbl"
+
+
+@pytest.fixture
+def rooted(stacked):
+    from app.utils import get_marketplaces_dir
+
+    plugin = get_marketplaces_dir() / "mkt" / "plugins" / "kbl"
+    (plugin / "bin").mkdir()
+    (plugin / "bin" / "kbl").write_text("#!/bin/sh\necho kbl\n", encoding="utf-8")
+    (plugin / "bin" / "kbl").chmod(0o755)
+    (plugin / "scripts").mkdir()
+    (plugin / "scripts" / "migrate.py").write_text("print('migrate')\n", encoding="utf-8")
+    (plugin / "skills" / "keboola-cli" / "SKILL.md").write_text(
+        "---\nname: keboola-cli\ndescription: Skill.\n---\n\nRun `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/migrate.py`.\n",
+        encoding="utf-8",
+    )
+    (plugin / "commands" / "kbl-ship.md").write_text(
+        "---\ndescription: Command.\n---\n\nRun ${CLAUDE_PLUGIN_ROOT}/scripts/migrate.py now.\n", encoding="utf-8"
+    )
+    return stacked
+
+
+class TestMaterializePluginRoots:
+    def test_the_whole_plugin_root_travels_under_the_marketplace_tree(self, rooted):
+        conn, user = rooted
+
+        roots = materialize_plugin_roots(conn, user)
+
+        assert roots.members[f"{PLUGIN_ROOT}/scripts/migrate.py"] == b"print('migrate')\n"
+        assert f"{PLUGIN_ROOT}/bin/kbl" in roots.members
+        assert f"{PLUGIN_ROOT}/skills/keboola-cli/references/deep.md" in roots.members
+        manifest = json.loads(roots.members[".claude/agnes-marketplace/.claude-plugin/marketplace.json"])
+        assert [p["name"] for p in manifest["plugins"]] == ["kbl"]
+
+    def test_only_source_executables_are_marked_executable(self, rooted):
+        conn, user = rooted
+
+        roots = materialize_plugin_roots(conn, user)
+
+        assert roots.executables == frozenset({f"{PLUGIN_ROOT}/bin/kbl"})
+
+    def test_a_plugin_root_reference_in_a_flattened_skill_resolves_to_the_shipped_root(self, rooted):
+        conn, user = rooted
+
+        roots = materialize_plugin_roots(conn, user)
+
+        skill = roots.rendered[".claude/skills/keboola-cli/SKILL.md"].decode("utf-8")
+        assert f"python3 {PLUGIN_ROOT}/scripts/migrate.py" in skill
+        assert "${CLAUDE_PLUGIN_ROOT}" not in skill
+
+    def test_a_plugin_root_reference_in_a_flattened_command_resolves_to_the_shipped_root(self, rooted):
+        conn, user = rooted
+
+        roots = materialize_plugin_roots(conn, user)
+
+        command = roots.rendered[".claude/commands/kbl-ship.md"].decode("utf-8")
+        assert f"Run {PLUGIN_ROOT}/scripts/migrate.py now." in command
+
+    def test_a_flattened_skill_names_its_plugin_root(self, stacked):
+        conn, user = stacked
+
+        roots = materialize_plugin_roots(conn, user)
+
+        skill = roots.rendered[".claude/skills/keboola-cli/SKILL.md"].decode("utf-8")
+        assert skill.startswith("---\nname: keboola-cli\ndescription: Skill.\n---\n\nBody.")
+        assert f"Plugin root: `{PLUGIN_ROOT}`" in skill
+
+    def test_markdown_without_a_plugin_root_reference_is_left_to_the_flattened_file(self, stacked):
+        conn, user = stacked
+
+        roots = materialize_plugin_roots(conn, user)
+
+        assert ".claude/commands/kbl-ship.md" not in roots.rendered
+        assert ".claude/agents/kbl-reviewer.md" not in roots.rendered
+        assert ".claude/skills/keboola-cli/references/deep.md" not in roots.rendered
+
+    def test_each_plugin_bin_directory_is_listed(self, rooted):
+        conn, user = rooted
+
+        roots = materialize_plugin_roots(conn, user)
+
+        assert roots.executable_dirs == (f"{PLUGIN_ROOT}/bin",)
+
+    def test_a_plugin_without_a_bin_directory_lists_none(self, stacked):
+        conn, user = stacked
+
+        assert materialize_plugin_roots(conn, user).executable_dirs == ()
+
+    def test_an_empty_stack_has_no_roots(self, db_conn):
+        roots = materialize_plugin_roots(db_conn, {"id": "nobody"})
+
+        assert roots.members == {}
+        assert roots.rendered == {}
+        assert roots.executable_dirs == ()
+
+    def test_flattening_is_unchanged_by_root_delivery(self, rooted):
+        conn, user = rooted
+
+        files, _hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert ".claude/skills/keboola-cli/SKILL.md" in files
+        assert ".claude/commands/kbl-ship.md" in files
+        assert not any(name.startswith(".claude/agnes-marketplace/") for name in files)
+
+
+class TestPluginPathHooks:
+    def test_bin_directories_are_appended_to_the_session_path(self):
+        hooks = plugin_path_hooks((f"{PLUGIN_ROOT}/bin",))
+
+        command = hooks["SessionStart"][0]["hooks"][0]["command"]
+        assert f'"$CLAUDE_PROJECT_DIR/{PLUGIN_ROOT}/bin"' in command
+        assert '>> "$CLAUDE_ENV_FILE"' in command
+
+    def test_no_bin_directories_means_no_hook(self):
+        assert plugin_path_hooks(()) == {}
+
+    def test_a_directory_name_the_shell_would_interpret_is_left_out(self):
+        assert plugin_path_hooks(('.claude/agnes-marketplace/plugins/x"; rm -rf ~; "/bin',)) == {}
+
+    def test_the_hook_puts_the_directory_on_path(self, tmp_path):
+        import subprocess
+
+        bin_dir = tmp_path / PLUGIN_ROOT / "bin"
+        bin_dir.mkdir(parents=True)
+        env_file = tmp_path / "session.env"
+        command = plugin_path_hooks((f"{PLUGIN_ROOT}/bin",))["SessionStart"][0]["hooks"][0]["command"]
+
+        subprocess.run(
+            ["sh", "-c", command],
+            check=True,
+            env={"CLAUDE_PROJECT_DIR": str(tmp_path), "CLAUDE_ENV_FILE": str(env_file), "PATH": "/usr/bin:/bin"},
+        )
+        resolved = subprocess.run(
+            ["sh", "-c", f'. "{env_file}"; printf %s "$PATH"'],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin"},
+        ).stdout
+
+        assert resolved == f"/usr/bin:/bin:{bin_dir}"
+
+    def test_the_hook_is_a_no_op_without_a_session_env_file(self, tmp_path):
+        import subprocess
+
+        command = plugin_path_hooks((f"{PLUGIN_ROOT}/bin",))["SessionStart"][0]["hooks"][0]["command"]
+
+        result = subprocess.run(
+            ["sh", "-c", command],
+            check=False,
+            env={"CLAUDE_PROJECT_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        )
+
+        assert result.returncode == 0

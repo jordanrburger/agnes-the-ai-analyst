@@ -473,6 +473,13 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
+    "jira.secret.clear": AuditEvent(
+        "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
+    ),
+    "jira.secret.read": AuditEvent(
+        "jira.secret.read", "read", "The Jira connector's secret and setting sources were read."
+    ),
     "support.secret.set": AuditEvent(
         "support.secret.set", "mutation", "A support-mirror shared secret was set/rotated in the vault."
     ),
@@ -972,6 +979,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_schedule.run_now": AuditEvent(
+        "agent_schedule.run_now",
+        "mutation",
+        "A person ran an agent schedule once, outside its cadence (Run now).",
+    ),
+    "agent_run.acknowledge_bulk": AuditEvent(
+        "agent_run.acknowledge_bulk",
+        "mutation",
+        "A human dismissed every agent run asking for them, or every run of one schedule, in one action.",
+    ),
     "agent.run_outcome.record": AuditEvent(
         "agent.run_outcome.record",
         "mutation",
@@ -1368,7 +1385,7 @@ CATALOG: dict[str, AuditEvent] = {
         "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
-        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents)."
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
@@ -2062,6 +2079,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
     ),
+    "artifact.related.add": AuditEvent(
+        "artifact.related.add", "mutation", "An Editor linked an artifact to another as related."
+    ),
+    "artifact.related.remove": AuditEvent(
+        "artifact.related.remove", "mutation", "An Editor removed a related link between two artifacts."
+    ),
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
     ),
@@ -2111,6 +2134,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A version's author or an artifact manager asked the server-side model for a summary "
         "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
+    ),
+    "artifact.decision.create": AuditEvent(
+        "artifact.decision.create", "mutation", "An Editor recorded a decision on an artifact."
+    ),
+    "artifact.decision.update": AuditEvent(
+        "artifact.decision.update", "mutation", "An Editor edited or superseded a decision recorded on an artifact."
+    ),
+    "artifact.decision.delete": AuditEvent(
+        "artifact.decision.delete", "mutation", "An Editor deleted a decision recorded on an artifact."
+    ),
+    "artifact.decision.suggest": AuditEvent(
+        "artifact.decision.suggest",
+        "mutation",
+        "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
+        "the model call itself is in the llm_calls ledger).",
     ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
@@ -2179,6 +2217,18 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
     ),
+    # Desktop/MCP access to an agent run's generated output files (TEAG-234).
+    # The LIST route (GET /api/v1/jobs/{job_id}/files) stays `exempt:self`,
+    # same as its sibling GET /api/v1/sessions/{session_id}/artifacts — it
+    # hands back filenames and sizes only, never content. The DOWNLOAD route
+    # hands back the actual bytes, so it is a real, cataloged read action —
+    # same tier as `agent.job_read` and `agent.session.artifact_download`.
+    "agent.job_file_download": AuditEvent(
+        "agent.job_file_download",
+        "read",
+        "A file produced by a background agent-response job's run was downloaded by its owner "
+        "(GET /api/v1/jobs/{job_id}/files/download).",
+    ),
     "observability.otlp_headers.set": AuditEvent(
         "observability.otlp_headers.set",
         "mutation",
@@ -2193,6 +2243,16 @@ CATALOG: dict[str, AuditEvent] = {
         "observability.otlp_headers.read",
         "read",
         "The OTLP trace collector's auth headers' presence was read (never a value).",
+    ),
+    "observability.otlp_test": AuditEvent(
+        "observability.otlp_test",
+        "mutation",
+        "An admin sent one synthetic span to the configured OTLP trace collector (an outbound request).",
+    ),
+    "observability.otlp_status.read": AuditEvent(
+        "observability.otlp_status.read",
+        "read",
+        "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
 }
 

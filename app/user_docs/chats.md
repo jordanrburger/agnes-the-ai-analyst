@@ -15,11 +15,16 @@ A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
   questions based on what you have access to. Click one to use it.
-- **Discussing an artifact.** A conversation opened from an artifact says
-  what it is about ("Discussing: …"), and if the artifact's Editor wrote
-  suggested questions they appear as chips there while the conversation is
-  empty. Clicking one fills the question into the message box for you to
-  edit and send — nothing is sent on its own — and the chips go away once
+- **Discussing an artifact.** **Ask {{ brand }}** and **Discuss in
+  {{ brand }}** on an artifact open its one conversation here, with the
+  document docked beside it (**Show beside chat** brings it back, or shows
+  another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Every write in it asks for your approval; it closes when the artifact's
+  chat is turned off or its pinned agent changes, and **New conversation**
+  starts over. It says what it is about ("Discussing: …"), and if the
+  artifact's Editor wrote suggested questions they appear as chips there
+  while the conversation is empty. Clicking one fills the question into the
+  message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
 - **Choosing an agent.** If your instance has agents turned on and you can
@@ -31,6 +36,18 @@ A few things on the new-chat page are worth knowing:
   the skills and commands available to you, then keep typing to filter.
 - **Jumping between conversations.** On the chat page, press **Ctrl+K**
   (**Cmd+K** on a Mac) to search your conversations and open one.
+
+### Commands {{ brand }} will not run
+
+{{ brand }} runs shell commands in a sandbox with a built-in guard. Some
+commands are refused outright, and {{ brand }} tells you when that happens
+instead of running them: printing the sandbox's environment variables,
+listing system folders outside its own working folder, contacting an
+internet host that is not on the instance's short allowlist, and deleting
+its saved snapshots or scripts. A command that merely contains a web address
+to such a host is refused too. If a refusal stands in the way of something
+you need, say what you want to achieve rather than which command to run;
+there is usually another route.
 
 ### When {{ brand }} asks for permission
 
@@ -162,7 +179,8 @@ artifact.
 
 Good to know:
 
-- An uploaded file is available in the conversation you added it to. To use
+- An uploaded file is available in the conversation you added it to, and
+  is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - Some formats are not accepted — for example HEIC photos from a phone or
@@ -197,7 +215,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   [Artifacts](/documentation/artifacts).
 
 Each message also has a copy button, and code blocks can be copied on their
-own.
+own. A chart {{ brand }} draws always appears as a picture, even when it
+writes the chart out as SVG code. To get that SVG source, copy the message.
 
 ## Artifacts in a conversation
 

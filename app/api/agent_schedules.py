@@ -29,9 +29,10 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -41,7 +42,9 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat.structured_output import response_format_error, schema_directive
+from src.audit_helpers import log_safe
 from src.repositories import (
+    RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
     agents_repo,
@@ -49,7 +52,7 @@ from src.repositories import (
     jobs_repo,
     users_repo,
 )
-from src.scheduler import is_table_due, is_valid_schedule
+from src.scheduler import describe_schedule, is_table_due, is_valid_schedule
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +65,15 @@ router = APIRouter(
 #: Design doc "Storage" — the "unattended fan-out needs a ceiling" cap.
 MAX_SCHEDULES_PER_AGENT = 20
 
-#: A single safe path-ish segment (mirrors the run-type-label examples in
-#: the design doc, e.g. "morning-briefing") — letters/digits/dash/underscore
-#: only, no "/" or "..", so a schedule name is never mistakable for a path.
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+#: A schedule's name is what a PERSON calls it — "Morning delivery check",
+#: 每日营收 — and it is shown as the row's title everywhere. It used to be a
+#: path-ish slug ("morning-briefing"), but nothing uses it as a path or a key:
+#: it is stored, shown, matched by the CLI, and carried as job metadata. So
+#: any printable text up to 64 characters, trimmed; control characters are
+#: refused (they would break a terminal listing and every rendering of it).
+#: Every name the old rule allowed is still valid.
+_NAME_MAX = 64
+_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
@@ -77,14 +85,14 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
-def _audit(actor: Optional[str], action: str, target: str, params: Optional[dict] = None) -> None:
+def _audit(actor: str | None, action: str, target: str, params: dict | None = None) -> None:
     try:
         audit_repo().log(user_id=actor, action=action, resource=f"agent_schedule:{target}", params=params)
     except Exception:
         logger.exception("audit_log write failed for %s; continuing", action)
 
 
-def _load_agent_by_slug(slug: str, user: dict) -> Dict[str, Any]:
+def _load_agent_by_slug(slug: str, user: dict) -> dict[str, Any]:
     """404 (never 403) for an unknown or not-owned slug — existence of
     another owner's agent is never leaked, matching
     `app/api/agent_webhooks.py::_load_agent_by_slug`."""
@@ -94,7 +102,25 @@ def _load_agent_by_slug(slug: str, user: dict) -> Dict[str, Any]:
     return agent
 
 
-def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
+class ScheduleOut(BaseModel):
+    """Public shape of one schedule row — mirrors :func:`_serialize`."""
+
+    id: str
+    agent_id: str
+    name: str
+    schedule: str
+    schedule_label: str | None = None
+    prompt: str
+    enabled: bool
+    response_format: dict[str, Any] | None = None
+    last_run_at: str | None = None
+    last_status: str | None = None
+    last_job_id: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
@@ -105,16 +131,28 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     # that contract visible at the API layer too, rather than depending
     # entirely on repo internals a future repo change could silently drop.
     out.setdefault("response_format", None)
+    # The cadence as a person says it — the same words the Schedules tab
+    # shows (`app.services.agent_activity._row`), from the same function.
+    out["schedule_label"] = describe_schedule(out.get("schedule"))
     return out
+
+
+def _has_invisible_format(name: str) -> bool:
+    """Unicode FORMAT characters (category Cf): the bidi overrides that let a
+    name display reversed or re-ordered in a listing or a notification, and
+    zero-width marks that make two names look identical. The zero-width
+    joiner stays allowed, since emoji sequences are built from it
+    (Devin Review on #3066)."""
+    return any(unicodedata.category(ch) == "Cf" and ch != "\u200d" for ch in name)
 
 
 def _validate_name(name: str) -> str:
     name = (name or "").strip()
-    if not _NAME_RE.match(name):
+    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",
-            "name must be a single path-ish segment: letters, digits, '-' or '_' only, max 64 chars",
+            f"name must be 1 to {_NAME_MAX} characters of plain text (no line breaks, control or invisible formatting characters)",
         )
     return name
 
@@ -136,7 +174,7 @@ def _validate_prompt(prompt: str) -> str:
     return prompt
 
 
-def _validate_response_format(response_format: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _validate_response_format(response_format: dict[str, Any] | None) -> dict[str, Any] | None:
     # A schedule fires unattended, so a format `validate()` can never satisfy
     # would spend a paid turn on every tick — refuse it when it is saved.
     error = response_format_error(response_format)
@@ -159,15 +197,15 @@ class CreateScheduleRequest(BaseModel):
     #: non-null value with the typed 501. Checked when saved (`400
     #: invalid_response_format`). REST-only for now: `agnes agent schedule
     #: add` has no `--response-format`, just as `agnes agent ask` has none.
-    response_format: Optional[Dict[str, Any]] = None
+    response_format: dict[str, Any] | None = None
 
 
 class UpdateScheduleRequest(BaseModel):
-    name: Optional[str] = None
-    schedule: Optional[str] = None
-    prompt: Optional[str] = None
-    enabled: Optional[bool] = None
-    response_format: Optional[Dict[str, Any]] = None
+    name: str | None = None
+    schedule: str | None = None
+    prompt: str | None = None
+    enabled: bool | None = None
+    response_format: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +221,55 @@ async def list_schedules(
 ):
     agent = _load_agent_by_slug(slug, user)
     rows = agent_schedules_repo().list_for_agent(agent["id"])
-    return {"data": [_serialize(r) for r in rows], "has_more": False, "next_cursor": None}
+    outcomes, runs_available = _outcomes_for(user["id"], agent["id"]) if rows else ({}, _runs_recorded())
+    return {
+        "data": [{**_serialize(r), **outcomes.get(r["id"], _NO_OUTCOME)} for r in rows],
+        "has_more": False,
+        "next_cursor": None,
+        # Whether this deployment records runs at all (Postgres app-state):
+        # without it Run now always answers 501, so the builder does not
+        # offer it — the same flag the Schedules tab reads.
+        "runs_available": runs_available,
+    }
+
+
+def _runs_recorded() -> bool:
+    try:
+        agent_runs_repo()
+    except RequiresPostgresBackend:
+        return False
+    return True
+
+
+#: What a schedule row carries when its outcome is unknown (no runs yet, or
+#: an instance that cannot record them).
+_NO_OUTCOME: dict[str, Any] = {"last_run": None, "attention_count": 0, "run_count": 0}
+
+
+def _outcomes_for(owner_user_id: str, agent_id: str) -> tuple[dict[str, dict[str, Any]], bool]:
+    """``{schedule_id: {last_run, attention_count, run_count}}`` for one agent —
+    taken from the SAME assembly the Schedules tab renders
+    (`app.services.agent_activity.owner_schedules`), so the builder and that
+    tab cannot disagree about whether a schedule is healthy. They used to: the
+    builder knew only the dispatch status, and called a schedule "Queued"
+    while the tab called it "Failed". Best-effort: a failed read costs the
+    outcomes, never the list.
+    """
+    from app.services.agent_activity import owner_schedules
+
+    try:
+        listing = owner_schedules(owner_user_id, only_agent_id=agent_id)
+    except Exception:
+        logger.exception("agent_schedules: reading outcomes for agent %s failed", agent_id)
+        return {}, _runs_recorded()
+    return (
+        {
+            r["id"]: {"last_run": r["last_run"], "attention_count": r["attention_count"], "run_count": r["run_count"]}
+            for r in listing.rows
+            if r["agent_id"] == agent_id
+        },
+        listing.runs_available,
+    )
 
 
 @router.post("/{slug}/schedules", status_code=201)
@@ -233,7 +319,7 @@ async def create_schedule(
     return _serialize(row)
 
 
-@router.patch("/{slug}/schedules/{schedule_id}")
+@router.patch("/{slug}/schedules/{schedule_id}", response_model=ScheduleOut)
 async def update_schedule(
     slug: str,
     schedule_id: str,
@@ -270,9 +356,18 @@ async def update_schedule(
     if updates.get("response_format") is not None:  # an explicit null is a "clear"
         updates["response_format"] = _validate_response_format(updates["response_format"])
 
+    # A CADENCE change re-anchors the schedule at now, so the next run is the
+    # new cadence's next tick — never a catch-up run fired because the old
+    # anchor makes a slot look missed (see `reanchor`). Only a real change:
+    # re-sending the same cadence must not quietly delay the next run.
+    cadence_changed = "schedule" in updates and updates["schedule"] != row["schedule"]
     if updates:
         try:
-            repo.update(schedule_id, **updates)
+            # One statement: the cadence and its new anchor together. Written
+            # apart, a sweep between the two read the new cadence against the
+            # old anchor and fired the very catch-up run the re-anchor exists
+            # to prevent (Devin Review on #3066).
+            repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
         _audit(user["id"], "agent_schedule.update", schedule_id, {"fields": sorted(updates)})
@@ -298,12 +393,116 @@ async def delete_schedule(
     _audit(user["id"], "agent_schedule.delete", schedule_id, {"agent_id": agent["id"]})
 
 
+#: A run of the schedule already in flight: Run now waits for it instead of
+#: stacking a second one on top.
+_IN_FLIGHT = ("queued", "running")
+
+
+class RunNowOut(BaseModel):
+    """Body of `POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs`."""
+
+    #: The recorded run to follow (`GET /api/v1/agents/{slug}/runs/{run_id}`);
+    #: null only if the run row could not be written, while the job still runs.
+    run_id: str | None = None
+    job_id: str
+
+
+@router.post("/{slug}/schedules/{schedule_id}/runs", status_code=202, response_model=RunNowOut)
+async def run_schedule_now(
+    slug: str,
+    schedule_id: str,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Run this schedule once, now — the way to test one without waiting for
+    its next tick (scheduled-agents UX plan, Task 8).
+
+    The same job the sweep would send (`_enqueue_schedule_job`: the
+    schedule's own prompt and `response_format`), with three differences,
+    each on purpose:
+
+    - it never touches the cadence: no claim, no `last_run_at` /
+      `last_status` write, so the next scheduled run happens when it would
+      have anyway (D4);
+    - it runs a DISABLED schedule, and one on a DRAFT agent (D3): a person is
+      testing it while they watch, and the draft rule exists to stop runs
+      nobody watches;
+    - the run records who started it (`triggered_by_user_id`), which keeps a
+      failure out of the owner's attention badge — the person who clicked is
+      looking at the result (D5).
+
+    `409 run_in_progress` while this schedule's newest run is still queued or
+    running. Owner only (404 for anyone else's agent, like every schedule
+    route), interactive session only. Postgres app-state only: without
+    `agent_runs` there is no run to record or to show, so the DuckDB backend
+    answers the typed `501`.
+    """
+    agent = _load_agent_by_slug(slug, user)
+    row = agent_schedules_repo().get(schedule_id)
+    if row is None or row["agent_id"] != agent["id"]:
+        raise _err(404, "schedule_not_found", "Schedule not found")
+    runs = agent_runs_repo()  # RequiresPostgresBackend -> the typed 501
+    latest = runs.latest_for_trigger("schedule", row["id"])
+    if latest is not None and latest.get("status") in _IN_FLIGHT:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "run_in_progress",
+                "message": "This schedule is already running. Wait for that run to finish.",
+                "run_id": latest["id"],
+            },
+        )
+    owner = users_repo().get_by_id(agent["owner_user_id"]) or user
+    now = datetime.now(UTC)
+    # One key per SCHEDULE, not per second: the jobs table de-duplicates a key
+    # while its job is still queued or running, in the insert itself — so two
+    # presses (or two tabs) at once land on ONE job, and so does a retry after
+    # a run row that failed to record, which the run check above cannot see.
+    # Once that job finishes the key is free again (Devin Review on #3066).
+    idempotency_key = f"agent-schedule-manual:{row['id']}"
+    try:
+        job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key, manual=True)
+    except Exception:
+        logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
+        raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
+    existing = runs.get_by_job_id(job["id"])
+    if job.get("deduped"):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "run_in_progress",
+                "message": "This schedule is already running. Wait for that run to finish.",
+                "run_id": existing["id"] if existing else None,
+            },
+        )
+    run_id = (
+        existing["id"]
+        if existing
+        else _open_run_for_schedule(row, agent, job["id"], now, triggered_by_user_id=user["id"])
+    )
+    log_safe(
+        user_id=user["id"],
+        action="agent_schedule.run_now",
+        resource=f"agent_schedule:{row['id']}",
+        params={"agent_id": agent["id"], "job_id": job["id"], "run_id": run_id},
+        result="success",
+    )
+    return {"run_id": run_id, "job_id": job["id"]}
+
+
 # ---------------------------------------------------------------------------
 # Admin/scheduler-driven sweep
 # ---------------------------------------------------------------------------
 
 
-def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: str, now: datetime) -> None:
+def _open_run_for_schedule(
+    row: dict[str, Any],
+    agent: dict[str, Any],
+    job_id: str,
+    now: datetime,
+    *,
+    triggered_by_user_id: str | None = None,
+) -> str | None:
     """Record an ``agent_runs`` row for a schedule tick that just enqueued.
 
     Opened at DISPATCH, not at completion, so a queued run is a visible run
@@ -318,32 +517,90 @@ def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: s
     be able to stop the run — the schedule has already claimed its tick and
     enqueued its job above, and ``last_status``/``last_job_id`` still carry
     the dispatch outcome exactly as they did before this table existed.
+
+    ``triggered_by_user_id`` is set only by Run now: the sweep's runs are
+    unattended and record nobody, which is what keeps them in the owner's
+    attention set while a Run now — watched by the person who clicked it —
+    stays out of it (``_ATTENTION_SQL``). Returns the run id, or None when
+    no row could be recorded.
     """
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
         agent_runs_repo().open_run(
-            id=f"run_{uuid.uuid4().hex[:16]}",
+            id=run_id,
             agent_id=agent["id"],
             owner_user_id=agent["owner_user_id"],
             trigger_kind="schedule",
             prompt=row["prompt"],
             trigger_ref=row["id"],
+            triggered_by_user_id=triggered_by_user_id,
             job_id=job_id,
             started_at=now,
         )
     except Exception:
-        logger.warning(
-            "agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True
-        )
-        return
+        logger.warning("agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True)
+        return None
     # The job was enqueued BEFORE this row existed, and an enqueue wakes an
     # idle worker at once — so a short run can already be finished by now,
     # its close having found no row. See `reconcile_run_with_job`.
     from app.chat.agent_run_close import reconcile_run_with_job
 
     reconcile_run_with_job(job_id)
+    return run_id
 
 
-def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
+def _enqueue_schedule_job(
+    row: dict[str, Any],
+    agent: dict[str, Any],
+    owner: dict[str, Any],
+    *,
+    idempotency_key: str,
+    manual: bool = False,
+) -> dict[str, Any]:
+    """Enqueue one ``agent_response`` job for this schedule — the part of a
+    dispatch the sweep and Run now share. Raises on an enqueue failure; each
+    caller records that its own way.
+
+    Prompt-steering, exactly as the direct path does it
+    (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
+    validates the final answer against `response_format` but never adds the
+    JSON directive itself -- only whoever enqueues the job does. Without it a
+    schedule's prose answer fails EVERY run with `schema_validation_failed`.
+    `row["prompt"]` stays what `agent_runs.prompt` records
+    (`_open_run_for_schedule`): the directive is transport, not authorship.
+    """
+    response_format = row.get("response_format")
+    prompt = row["prompt"]
+    if response_format is not None:
+        prompt = f"{prompt}\n\n{schema_directive(response_format, keep_prose=True)}"
+    metadata: dict[str, Any] = {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]}
+    if manual:
+        # Nothing branches on this today; it says, in the job itself, that a
+        # person asked for this run rather than the cadence.
+        metadata["manual"] = True
+    return jobs_repo().enqueue(
+        _JOB_KIND,
+        {
+            "mode": "fresh",
+            "owner_user_id": agent["owner_user_id"],
+            "owner_email": owner["email"],
+            "agent_id": agent["id"],
+            "prompt": prompt,
+            "metadata": metadata,
+            # The schedule's OWN response_format — was hardcoded to None,
+            # which meant a scheduled run could never request structured
+            # output, so nothing durable ever survived between two runs of
+            # the same schedule. See
+            # app/chat/agent_run_close.py::close_agent_run_for_job for the
+            # read-back half: the validated answer this produces lands in
+            # agent_runs.outcome_json.
+            "response_format": response_format,
+        },
+        idempotency_key=idempotency_key,
+    )
+
+
+def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     """Evaluate one ``agent_schedules`` row and, if due, claim + dispatch it.
 
     Returns True iff this call won the claim (i.e. the row was due and no
@@ -352,11 +609,30 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     (a failed enqueue still records `last_status='failed_enqueue'` so the
     row isn't silently stuck). Returns False for every other outcome
     (disabled — filtered by the caller already, agent missing/soft-deleted,
-    not due yet, or lost the claim race). Never raises: the caller wraps
-    this per-row and keeps sweeping regardless.
+    still a draft, not due yet, or lost the claim race). Never raises: the
+    caller wraps this per-row and keeps sweeping regardless.
     """
     agent = agents_repo().get_by_id(row["agent_id"])
     if agent is None or agent.get("deleted_at") is not None:
+        return False
+
+    # A draft is unfinished by its author's own say-so, and `status` is a
+    # toggle both ways — an agent that was Ready and carried schedules can be
+    # switched back to Draft. Firing it anyway is the one place the label
+    # turns into an action nobody watched: an unattended run, every cadence
+    # tick, of a configuration its owner has said isn't done. The composer's
+    # agent picker already withholds drafts for the same reason.
+    #
+    # The tick is NOT claimed and no dispatch is recorded: `last_run_at` must
+    # keep meaning "last actually ran", and the schedule resumes on its own
+    # the moment the agent is marked Ready. `/agents/schedules` derives the
+    # explanation from the same `status`, so the row says why instead of
+    # showing a Next run that will never arrive.
+    #
+    # Only the literal 'draft' stops a run. An unrecognised status on some
+    # instance is not evidence of intent, and silently stopping a schedule
+    # that works today would be the worse failure of the two.
+    if (agent.get("status") or "") == "draft":
         return False
 
     last_run_at = row.get("last_run_at")
@@ -405,40 +681,10 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     # `src.repositories.jobs.JobsRepository.enqueue`).
     idempotency_key = f"agent-schedule:{row['id']}:{int(now.timestamp() // 60)}"
     try:
-        # Prompt-steering, exactly as the direct path does it
-        # (`_create_agent_response_impl`, "Prompt-steering (C12)"): the worker
-        # validates the final answer against `response_format` but never adds
-        # the JSON directive itself -- only whoever enqueues the job does.
-        # Without it a schedule's prose answer fails EVERY run with
-        # `schema_validation_failed`. `row["prompt"]` stays what
-        # `agent_runs.prompt` records (`_open_run_for_schedule`): the directive
-        # is transport, not authorship. Inside the `try` so a malformed stored
-        # schema is recorded as `failed_enqueue` like any other dispatch error
-        # rather than escaping after the tick has already been claimed.
-        response_format = row.get("response_format")
-        prompt = row["prompt"]
-        if response_format is not None:
-            prompt = f"{prompt}\n\n{schema_directive(response_format)}"
-        job = jobs_repo().enqueue(
-            _JOB_KIND,
-            {
-                "mode": "fresh",
-                "owner_user_id": agent["owner_user_id"],
-                "owner_email": owner["email"],
-                "agent_id": agent["id"],
-                "prompt": prompt,
-                "metadata": {"trigger": "agent_schedule", "schedule_id": row["id"], "schedule_name": row["name"]},
-                # The schedule's OWN response_format — was hardcoded to
-                # None, which meant a scheduled run could never request
-                # structured output, so nothing durable ever survived
-                # between two runs of the same schedule. See
-                # app/chat/agent_run_close.py::close_agent_run_for_job for
-                # the read-back half: the validated answer this produces
-                # lands in agent_runs.outcome_json.
-                "response_format": response_format,
-            },
-            idempotency_key=idempotency_key,
-        )
+        # Inside the `try` so a malformed stored schema is recorded as
+        # `failed_enqueue` like any other dispatch error rather than escaping
+        # after the tick has already been claimed.
+        job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key)
     except Exception:
         logger.exception("agent_schedule %s: enqueue failed", row["id"])
         repo.record_dispatch_result(row["id"], "failed_enqueue")
@@ -462,9 +708,9 @@ async def run_due_agent_schedules(
     in `services/scheduler/__main__.py`, `every 1m`, gated on
     `SCHEDULER_AGENT_SCHEDULES` (default on).
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo = agent_schedules_repo()
-    dispatched: List[str] = []
+    dispatched: list[str] = []
     for row in repo.list_enabled():
         try:
             if _dispatch_if_due(row, now):

@@ -60,7 +60,7 @@ The configuration panel's sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
-| **Boundaries** | Set by your admin and shown read-only: the model, the monthly token cap, and that sensitive actions need confirmation |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -69,6 +69,15 @@ afterwards, Preview says so. Choose **Restart preview** to start a fresh
 conversation with the configuration as it now stands. If a save fails
 before a conversation is running, Preview does not start and your message
 comes back to the box.
+
+Preview and the builder's own conversation run as chats whenever you have
+chat access, and then count against **your daily AI spend limit** — one limit
+per person, set by your admin for the whole workspace, covering every chat you
+have here. (Without chat access the builder answers through a simpler
+assistant that this limit does not meter.) When the limit is used up, both
+stop answering until it resets at midnight UTC; **Boundaries** shows how much
+of it you had used when you opened the page. It is not the agent's monthly
+token cap, which is set on the agent itself.
 
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent
@@ -109,7 +118,29 @@ one it should refuse.
   pick a skill to draft the prompt for you. A new schedule does not fire
   immediately; its first run is the next tick. Each run executes on your
   identity with the agent's usual scope. An agent can have up to 20
-  schedules.
+  schedules. **Edit** changes a schedule without losing its history (a new
+  cadence counts from the edit, so it never fires a catch-up run), and
+  **Run now** tests it once without moving its next run.
+
+**When a schedule needs you.** Every schedule across your agents is on the
+**Schedules** tab of [Agents](/agents/schedules), with its next run and how
+the last one went. A run that failed, asked a question or had a tool call
+refused while nobody was watching adds to the count beside
+[Agents](/agents), and the tab's **N schedules need you** card lists each schedule once
+with one next step:
+
+- **Try again** for a problem that is usually temporary (the model was busy,
+  a restart).
+- **Answer in chat** answers a question for that run; **Edit the prompt**
+  puts the answer in the schedule's prompt so later runs don't ask again.
+- **Allow the tool it needed** opens the agent's Unattended approvals on the
+  refused tool.
+- **Raise the run budget** / **See its monthly token cap** open the part of
+  the agent that sets them; a cause only an admin can fix says so.
+
+A later successful run clears a schedule's earlier failures on its own.
+**Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt
+with them; the runs stay in the schedule's history.
 
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
@@ -163,7 +194,9 @@ agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
 agnes agent memory archive <slug> <memory-id>
-agnes agent schedule list <slug>
+agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
+agnes agent schedule edit <slug> <name> --prompt "…"
+agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs and their status
 ```
 
@@ -174,6 +207,14 @@ needs an interactive sign-in: the server refuses those for a personal access
 token. If one of these answers with a 403, that is why; make the change at
 [Agents](/agents) where you can, or ask your admin.
 
+**Scheduled structured output.** A schedule can be given a JSON Schema to check and store
+each run's answer against (`response_format`, set through the API — there is no UI or CLI
+control for it yet), so a later run — or you, via `agnes agent runs <slug>` — can read back
+what a previous one found. Unlike a direct API call below, which asks for JSON only, a
+scheduled run still writes its answer like an ordinary chat message, prose and all, ending
+with the JSON in a ```json block: the run's conversation stays readable, and only the JSON
+is checked and stored. See [API documentation](/documentation/api) for the schema contract.
+
 **Calling an agent as an API.** An automation (a cron job, a workflow tool,
 another system) can call an agent with
 `POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.
@@ -182,6 +223,16 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+**Fetching a run's generated files.** A one-shot run (`agent_ask` /
+`POST /responses`) that writes a file — a report, a spreadsheet, a generated
+deck — used to leave it reachable only from the web chat UI. From Desktop or
+an MCP client, list a job's files with the `agent_job_files` tool and fetch
+one with `agent_job_file_download`, both keyed on the job id `agent_ask`
+returned. A small file (under 256 KB) comes back inline in the tool's
+response; a larger one comes back as a `download_url` you fetch yourself with
+the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
+`GET /api/v1/jobs/<job_id>/files/download`.
 
 ## Handing a request to another agent
 
@@ -197,5 +248,5 @@ cannot delegate; start a new conversation to delegate.
 - Name it last, once you know what it is for — the address is fixed when
   you mark it ready.
 - Re-test in Preview after you change instructions or scope.
-- Check a scheduled agent's runs now and then, so a failing schedule does
-  not go unnoticed.
+- Test a new schedule with **Run now** before you rely on it.
+- If a schedule keeps asking the same question, answer it in the prompt.

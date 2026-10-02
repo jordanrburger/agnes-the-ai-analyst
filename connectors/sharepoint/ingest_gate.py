@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from connectors.sharepoint.acl_sync import active_zone_rows
+from connectors.sharepoint.drive_paths import nested_under, under_prefix
 from src.repositories import source_connections_repo
 
 
@@ -54,11 +55,6 @@ class SourceAclIndex:
     excluded_stable_ids: "frozenset[str]"
     excluded_rel_prefixes: "tuple[str, ...]"
     foreign_zone_prefixes: "tuple[str, ...]"
-
-
-def _nested_under(rel_path: str, root: str) -> bool:
-    """Component-safe prefix test — ``rel_path`` sits at or under ``root``."""
-    return bool(rel_path) and (rel_path == root or rel_path.startswith(root + "/"))
 
 
 def _scope_exclusions(scope: Dict[str, Any], *, under: Optional[str] = None) -> "tuple[frozenset, tuple]":
@@ -73,7 +69,7 @@ def _scope_exclusions(scope: Dict[str, Any], *, under: Optional[str] = None) -> 
         if not isinstance(entry, dict):
             continue
         rel_path = entry.get("rel_path")
-        if under is not None and not _nested_under(rel_path or "", under):
+        if under is not None and not nested_under(rel_path or "", under):
             continue
         item_id = entry.get("item_id")
         kind = entry.get("kind")
@@ -136,7 +132,7 @@ def source_acl_index_for_collection(collection_id: str) -> Optional[SourceAclInd
                 and other.get("collection_id") != collection_id
                 and other.get("rel_path")
                 and zone_rel
-                and _nested_under(other["rel_path"], zone_rel)
+                and nested_under(other["rel_path"], zone_rel)
             )
             return SourceAclIndex(
                 excluded_stable_ids=stable_ids,
@@ -145,10 +141,6 @@ def source_acl_index_for_collection(collection_id: str) -> Optional[SourceAclInd
             )
 
     return None
-
-
-def _prefix_match(path: str, prefixes: "tuple[str, ...]") -> bool:
-    return any(path == p or path.startswith(p + "/") for p in prefixes)
 
 
 def source_acl_refusal(index: SourceAclIndex, *, path: Optional[str], stable_id: Optional[str]) -> Optional[str]:
@@ -161,8 +153,8 @@ def source_acl_refusal(index: SourceAclIndex, *, path: Optional[str], stable_id:
     if stable_id and stable_id in index.excluded_stable_ids:
         return "source_acl_excluded"
     if path:
-        if _prefix_match(path, index.excluded_rel_prefixes):
+        if under_prefix(path, index.excluded_rel_prefixes):
             return "source_acl_excluded"
-        if _prefix_match(path, index.foreign_zone_prefixes):
+        if under_prefix(path, index.foreign_zone_prefixes):
             return "source_acl_zone_mismatch"
     return None

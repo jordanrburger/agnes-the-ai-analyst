@@ -231,3 +231,9 @@
 0175_google_group_sync_state
 0176_artifact_chat_questions
 0177_chat_delegation_depth
+0178_agent_runs_trigger_index
+0179_agent_runs_attention_tool
+0180_artifact_decisions
+0181_artifact_comment_mentions
+0182_artifact_search_links
+0183_artifact_search_reindex

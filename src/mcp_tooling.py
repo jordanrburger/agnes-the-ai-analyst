@@ -755,6 +755,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "catalog": "List Available Tables",
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
+    "agent_schedules": "List Your Scheduled Runs",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "graph_type_map": "List Node Types With Counts",
     "graph_facets": "List Filterable Entity Values",
@@ -805,6 +806,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_comment": "Add Issue Comment",
     "issue_reply": "Add Issue Reply",
     "issue_resolve": "Close Issue Report",
+    # An agent run's generated output files (TEAG-234) — "files" and
+    # "download" are bare nouns/verbs the derived-title scheme alone
+    # wouldn't flag as an action clearly enough on their own for the first.
+    "agent_job_files": "List Agent Job Files",
+    "agent_job_file_download": "Download Agent Job File",
 }
 
 

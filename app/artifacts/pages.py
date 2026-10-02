@@ -34,10 +34,13 @@ Deviations from the Hub, and why:
 
 from __future__ import annotations
 
+import base64
 import html
+import mimetypes
 import re
 from collections.abc import Sequence
-from urllib.parse import quote
+from pathlib import Path
+from urllib.parse import quote, unquote
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -173,6 +176,8 @@ _CONTROLS_CSS = """
 .err { font-family: var(--font-mono); font-size: .78rem; color: var(--danger);
   margin: .7rem 0 0; overflow-wrap: anywhere; }
 .err::before { content: "! "; font-weight: 700; }
+.err.wait { color: var(--muted); }
+.err.wait::before { content: none; }
 .empty { font-family: var(--font-mono); font-size: .84rem; color: var(--muted);
   padding: .8rem 0; }
 """
@@ -286,6 +291,53 @@ _AI_SECTION_CSS = """
 READER_MENU_LABEL = "What can I do with this document?"
 
 
+_STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+DEFAULT_FAVICON = "img/agnes-orb.png"
+_INLINE_FAVICON = "img/agnes-orb-32.png"
+_INLINE_FAVICON_MAX_BYTES = 16 * 1024
+
+
+def favicon_file(href: str) -> Path | None:
+    relative = href.split("?", 1)[0]
+    if not relative.startswith("/static/"):
+        return None
+    try:
+        root = _STATIC_ROOT.resolve(strict=True)
+        resolved = (root / unquote(relative[len("/static/") :])).resolve(strict=True)
+    except OSError:
+        return None
+    if root not in resolved.parents or not resolved.is_file():
+        return None
+    return resolved
+
+
+def _data_uri(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_INLINE_FAVICON_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > _INLINE_FAVICON_MAX_BYTES:
+        return None
+    media_type = mimetypes.guess_type(path.name)[0] or "image/png"
+    return f"data:{media_type};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def favicon_link() -> str:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith("data:image/"):
+        uri: str | None = href
+    else:
+        custom = favicon_file(href)
+        uri = _data_uri(custom) if custom and custom != (_STATIC_ROOT / DEFAULT_FAVICON).resolve() else None
+    uri = uri or _data_uri(_STATIC_ROOT / _INLINE_FAVICON)
+    if not uri:
+        return ""
+    return f'<link rel="icon" href="{html.escape(uri, quote=True)}">\n'
+
+
 def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> str:
     """Wrap a body fragment in the shared, self-contained HTML skeleton.
 
@@ -299,6 +351,7 @@ def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> st
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(title)}</title>\n"
+        f"{favicon_link()}"
         f"<style>{_CSS}{extra_css}</style>\n"
         "</head>\n<body>\n"
         f"{body}\n"
@@ -1162,7 +1215,7 @@ def review_page(
     frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
 
-    body = f"""<div class="rv">
+    body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
@@ -1177,11 +1230,17 @@ def review_page(
 <iframe id="rv-frame" title="{html.escape(title, quote=True)}"
   sandbox="{REVIEW_FRAME_SANDBOX}" src="{frame_src}"></iframe>
 </div>
-<aside class="rv-side" id="rv-side">
+<aside class="rv-side" id="rv-side" aria-label="Comments">
+<div class="rv-mhead">
+<strong id="rv-mtitle">Comments</strong>
+<button type="button" class="btn btn-sm" id="rv-mclose">Close</button>
+</div>
+<div class="rv-info">
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>
 <h2>comment</h2>
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
+</div>
 <div id="rv-composer" hidden>
 <div class="rv-quote" id="rv-quote"></div>
 <label for="rv-comment">Your comment</label>
@@ -1206,12 +1265,45 @@ older version may no longer match this text.</p>
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
+<div class="rv-threadsec">
 <h2>threads</h2>
-<div class="rv-thread-top"><span class="rv-when" id="rv-count"></span></div>
+<div class="rv-filterbar">
+<span class="rv-when" id="rv-count"></span>
+<div class="rv-filters" id="rv-filters" hidden>
+<label class="rv-sr" for="rv-status-filter">Filter by status</label>
+<select class="rv-field rv-select" id="rv-status-filter">
+<option value="all">All statuses</option>
+<option value="open">Open</option>
+<option value="addressed">Addressed</option>
+<option value="dismissed">Dismissed</option>
+</select>
+<div class="rv-people" id="rv-people">
+<button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
+  aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>
+<div class="rv-people-pop" id="rv-people-pop" role="group" aria-label="Filter by person" hidden>
+<label class="rv-sr" for="rv-people-search">Search people</label>
+<input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
+  placeholder="Search people">
+<ul class="rv-people-list" id="rv-people-list"></ul>
+</div>
+</div>
+<button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
+</div>
+</div>
+<ul class="rv-chips" id="rv-chips" aria-label="Active people filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
+<p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>
 <ul class="rv-threads" id="rv-threads"></ul>
+</div>
 </aside>
+</div>
+<div class="rv-backdrop" id="rv-backdrop"></div>
+<div class="rv-mbar" id="rv-mbar">
+<button type="button" class="btn btn-sm" id="rv-mcount">No comments yet</button>
+<span class="spacer"></span>
+<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to thread</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Add comment</button>
 </div>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
@@ -1221,6 +1313,8 @@ it</button>
 </div>
 </div>
 <link rel="stylesheet" href="/_static/review.css">
+<script src="/_static/marked.min.js"></script>
+<script src="/_static/markdown-safe.js"></script>
 <script src="/_static/review.js" data-share="{safe_id}"
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
@@ -1422,6 +1516,9 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
 
 
 __all__ = [
+    "DEFAULT_FAVICON",
+    "favicon_file",
+    "favicon_link",
     "DOCUMENT_HELP",
     "HELP_DOCUMENTS",
     "READER_MENU_LABEL",

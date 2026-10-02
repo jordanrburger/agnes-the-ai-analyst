@@ -62,9 +62,14 @@ export function countText(visible: number, total: number, noun: string): string 
 }
 
 /** One option of an `ExclusiveFacet`. */
+export type ExclusiveFacetOptionTone = 'success' | 'warn' | 'danger' | 'muted'
+
 export interface ExclusiveFacetOption {
   value: string
   label: string
+  count?: number
+  disabled?: boolean
+  tone?: ExclusiveFacetOptionTone
 }
 
 /**

@@ -32,6 +32,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from connectors.sharepoint.crawler import PLAN_FORMAT_VERSION
+
 BASE = "/api/admin/sharepoint/connections"
 
 
@@ -62,8 +64,8 @@ def _self_signed_pem() -> str:
         .issuer_name(issuer)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+        .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
     cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -3211,6 +3213,41 @@ class TestExtractionTrigger:
         assert r.status_code == 202, r.text
 
 
+class TestShardRerunRejectsAnUnversionedPlan:
+    def _unversioned_drive_plan(self):
+        return {
+            "shards_total": 1,
+            "shards": [
+                {
+                    "scope_id": "b!drive1",
+                    "label": "part 1/1",
+                    "expected": 10,
+                    "exclude_prefixes": [],
+                    "targets": [{"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}],
+                }
+            ],
+        }
+
+    def test_a_plan_without_a_format_version_is_refused_before_anything_moves(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin_sharepoint import ExtractionRunOptions, _trigger_shard_rerun
+        from connectors.sharepoint import crawler
+
+        calls = []
+        monkeypatch.setattr(crawler, "load_state", lambda connection_id: {"shard_plan": self._unversioned_drive_plan()})
+        monkeypatch.setattr(crawler, "_enqueue_shard_plan", lambda *a, **k: calls.append("enqueue"))
+        monkeypatch.setattr(crawler, "_clear_stale_stop_for_trigger", lambda *a, **k: calls.append("clear"))
+        monkeypatch.setattr(crawler, "claim_run_generation", lambda *a, **k: calls.append("claim"))
+
+        with pytest.raises(HTTPException) as caught:
+            _trigger_shard_rerun("conn1", {"id": "conn1"}, [1], ExtractionRunOptions(shards=[1]))
+
+        assert caught.value.status_code == 409
+        assert caught.value.detail["error"] == "stale_shard_plan"
+        assert calls == []
+
+
 class TestExtractionTriggerShardRerun:
     """``POST .../extract`` with ``{"shards": [...]}`` — re-run named
     shards from the connection's last persisted plan (2026-09-03
@@ -3257,6 +3294,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [
@@ -3325,6 +3363,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 1,
                     "shards": [
@@ -3351,20 +3390,6 @@ class TestExtractionTriggerShardRerun:
         assert (row["config"].get("extraction") or {}).get("stop_requested_at") == stamp
 
     def test_409_stale_shard_plan_when_the_persisted_plan_predates_the_fix(self, seeded_app, monkeypatch):
-        """A named re-run must apply the SAME staleness rule an ordinary
-        trigger does (`_reusable_shard_plan`), or it becomes the one door
-        left open onto a pre-fix plan: shard 2 here is a FOLDER scope's
-        remainder still pointing at the drive root, so running it by index
-        would crawl the whole drive instead of that folder's leftovers.
-
-        The scope id carries the kind structurally (`_scope_kind`): "f!..."
-        has no comma and no "b!" prefix, so it is a folder — unlike the
-        "b!drive1" used by the sibling tests, whose remainder legitimately
-        has `root_item_id=None` too and must keep working. That negative
-        control is not repeated here: `test_named_shards_are_enqueued_as_a
-        _fresh_parent_run` below re-runs exactly such a drive-scope
-        remainder by index, so a guard that over-matched would fail it.
-        """
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         self._idle_running_repo(monkeypatch)
         c = seeded_app["client"]
@@ -3501,6 +3526,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [shard_a, shard_b],
@@ -3593,7 +3619,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3670,7 +3701,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3790,7 +3826,7 @@ class TestRetryEmptyExtraction:
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="retry-empty-dup")
-        first = c.post("{base}/{cid}/extract".format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
+        first = c.post(f"{BASE}/{conn_id}/extract", headers=_auth(seeded_app["admin_token"]))
         assert first.status_code == 202, first.text
 
         second = c.post(self.RETRY_EMPTY.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))

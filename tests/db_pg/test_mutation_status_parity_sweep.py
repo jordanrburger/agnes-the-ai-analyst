@@ -212,6 +212,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    # Dismiss-all on the Schedules tab stamps `agent_runs` rows, and run
+    # history is Postgres-only; DuckDB answers the typed 501.
+    "POST /api/v1/agent-runs/attention/acknowledge": (
+        "agent_runs_repo() is PG-only (A3 ratchet); see src/repositories/agent_runs_pg.py"
+    ),
 }
 
 
