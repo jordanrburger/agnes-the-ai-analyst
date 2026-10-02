@@ -1,4 +1,5 @@
 import { Badge, StatusDot, Truncated } from '@keboola/design'
+import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import { RowActions, type Column, type RowAction } from '../../patterns'
 import { fmtDate, shortRef, shortSha } from './format'
 import type { Marketplace } from './types'
@@ -21,16 +22,17 @@ function LastSync({ m }: { m: Marketplace }) {
   }
   if (m.last_error) {
     return (
-      <Badge color="red" title={m.last_error}>
+      <Badge variant="pill" color="red" title={m.last_error}>
         failed {fmtDate(m.last_synced_at)}
       </Badge>
     )
   }
   if (m.last_synced_at) {
     return (
-      <>
-        <StatusDot status="success" /> {fmtDate(m.last_synced_at)}
-      </>
+      <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:whitespace-nowrap">
+        <StatusDot status="success" size="large" className="tw:size-2.5" />
+        {fmtDate(m.last_synced_at)}
+      </span>
     )
   }
   return <span>never</span>
@@ -38,15 +40,21 @@ function LastSync({ m }: { m: Marketplace }) {
 
 function MarketplaceCell({ m }: { m: Marketplace }) {
   return (
-    <>
-      <code>{m.id}</code>
-      {m.name && (
-        <>
-          <br />
-          <small>{m.name}</small>
-        </>
-      )}
-    </>
+    <span className="tw:flex tw:items-center tw:gap-2.5">
+      <span className="tw:inline-flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted tw:text-muted-foreground">
+        {m.is_builtin ? (
+          <PackageIcon className="tw:size-4" aria-hidden="true" />
+        ) : (
+          <GitForkIcon className="tw:size-4" aria-hidden="true" />
+        )}
+      </span>
+      <span className="tw:flex tw:min-w-0 tw:flex-col">
+        <span className="tw:font-mono tw:text-xs tw:font-semibold tw:whitespace-nowrap">
+          {m.id}
+        </span>
+        {m.name && <small className="tw:text-muted-foreground">{m.name}</small>}
+      </span>
+    </span>
   )
 }
 
@@ -71,6 +79,7 @@ function UrlCell({ m }: { m: Marketplace }) {
   if (m.is_builtin) {
     return (
       <Badge
+        variant="pill"
         color="gray"
         title="Content ships with Agnes and is re-seeded on boot — there is no git remote to sync from"
       >
@@ -87,6 +96,7 @@ function UrlCell({ m }: { m: Marketplace }) {
         <>
           <br />
           <Badge
+            variant="pill"
             color="amber"
             title={`Pinned to ${m.ref} — nightly/manual syncs stay here regardless of upstream changes`}
           >
@@ -96,7 +106,7 @@ function UrlCell({ m }: { m: Marketplace }) {
       ) : m.branch ? (
         <>
           <br />
-          <Badge color="blue" title={`Tracks branch ${m.branch}`}>
+          <Badge variant="pill" color="blue" title={`Tracks branch ${m.branch}`}>
             branch: {m.branch}
           </Badge>
         </>
@@ -114,7 +124,12 @@ function TokenCell({ m }: { m: Marketplace }) {
   return (
     <>
       <span title={title}>
-        <StatusDot status={m.has_token ? 'success' : 'neutral'} label={title} />
+        <StatusDot
+          status={m.has_token ? 'success' : 'neutral'}
+          size="large"
+          label={title}
+          className={m.has_token ? 'tw:size-2.5' : 'tw:size-2.5 tw:bg-border'}
+        />
       </span>
       {m.has_token && m.token_set_by && (
         <small>
@@ -139,7 +154,13 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
     header: 'Plugins',
     headTitle: 'Plugins discovered in .claude-plugin/marketplace.json on last sync',
     cell: (m) =>
-      m.plugin_count > 0 ? <Badge color="green">{m.plugin_count}</Badge> : <span>0</span>,
+      m.plugin_count > 0 ? (
+        <Badge variant="pill" color="green">
+          {m.plugin_count}
+        </Badge>
+      ) : (
+        <span>0</span>
+      ),
   },
   {
     id: 'last_sync',
