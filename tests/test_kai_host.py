@@ -1031,21 +1031,21 @@ def test_workspace_archive_is_byte_stable_across_a_second_boundary(seeded_app, k
     assert first[4:8] == b"\x00\x00\x00\x00"
 
 
-def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env):
+def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env, monkeypatch, tmp_path):
+    import shutil
     import tarfile
 
-    from app.chat.workdir import session_dir_for
+    from app.api import kai as kai_module
 
-    minted = _mint_session(seeded_app)
-    claims = _claims(minted["token"])
-    sid = minted.get("chat_id") or minted.get("session_id") or claims.get("chat_id") or claims.get("session_id")
-    email = claims.get("email") or claims.get("sub") or "analyst@test.com"
-    uploads = session_dir_for(email, str(sid)) / "uploads"
-    (uploads / ".objects" / ("cup_" + "f" * 16)).mkdir(parents=True, exist_ok=True)
-    (uploads / ".objects" / ("cup_" + "f" * 16) / "secret.csv").write_bytes(b"s\n1\n")
-    (uploads / "other-chat.csv").write_bytes(b"o\n1\n")
+    template = tmp_path / "template"
+    shutil.copytree(kai_module._workspace_source()[0], template)
+    objects = template / "uploads" / ".objects" / ("cup_" + "f" * 16)
+    objects.mkdir(parents=True)
+    (objects / "secret.csv").write_bytes(b"s\n1\n")
+    (template / "uploads" / "other-chat.csv").write_bytes(b"o\n1\n")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (template, False))
 
-    credential = claims["downstream_credential"]
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
     assert resp.status_code == 200, resp.text
     with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
