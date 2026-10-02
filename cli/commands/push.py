@@ -165,25 +165,21 @@ def _other_client_candidates(
             continue
         from cli.clients.codex import CODEX_HOME
 
-        if transcript is not None:
-            rollouts = [transcript] if _codex_sessions.is_session_path(transcript, CODEX_HOME()) else []
-        else:
-            rollouts = get(cid).session_files(workspace)
-            skips.extend(
-                (r.session_id, p, reason)
-                for p, reason in _codex_sessions.skipped(workspace, CODEX_HOME())
-                if (r := _codex_sessions.read_rollout_meta(p)) is not None and _SAFE_ID.match(r.session_id)
-            )
-        for p in rollouts:
-            r = _codex_sessions.read_rollout_meta(p)
-            if r is None or not _SAFE_ID.match(r.session_id):
-                continue
-            ok, reason = _codex_sessions.belongs_to(r, workspace)
-            if not ok:
-                if transcript is not None and reason != "other_cwd":
-                    skips.append((r.session_id, p, reason))
-                continue
-            found.append((f"codex-{r.session_id}", r.session_id, p))
+        if transcript is None:
+            mine, elsewhere = _codex_sessions.scan(workspace, CODEX_HOME())
+            found.extend((f"codex-{r.session_id}", r.session_id, r.path) for r in mine if _SAFE_ID.match(r.session_id))
+            skips.extend((r.session_id, r.path, reason) for r, reason in elsewhere if _SAFE_ID.match(r.session_id))
+            continue
+        if not _codex_sessions.is_session_path(transcript, CODEX_HOME()):
+            continue
+        r = _codex_sessions.read_rollout_meta(transcript)
+        if r is None or not _SAFE_ID.match(r.session_id):
+            continue
+        ok, reason = _codex_sessions.belongs_to(r, workspace)
+        if ok:
+            found.append((f"codex-{r.session_id}", r.session_id, transcript))
+        elif reason != "other_cwd":
+            skips.append((r.session_id, transcript, reason))
     return found, skips
 
 
@@ -191,6 +187,7 @@ def _partition(
     workspace: Path,
     clients: list[str] | None = None,
     transcript: Path | None = None,
+    other: list[tuple[str, str, Path]] | None = None,
 ) -> tuple[list[tuple[str, Path, int]], list[tuple[str, Path]], int, int]:
     """Scan the workspace session folder and split transcripts into
     ``(to_upload, private_hits, skipped_unchanged, skipped_failed)``.
@@ -212,7 +209,8 @@ def _partition(
                 candidates.append((transcript.stem, transcript.stem, transcript))
         else:
             candidates.extend((p.stem, p.stem, p) for p in list_session_files(workspace))
-    other, _skips = _other_client_candidates(workspace, clients, transcript)
+    if other is None:
+        other, _skips = _other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
     uploaded = read_uploaded(workspace)
     private_ids = read_all_private(workspace)
@@ -257,8 +255,7 @@ def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Pat
     return workspace_clients(workspace) or [_CLAUDE]
 
 
-def _log_resumed_skips(workspace: Path, clients: list[str], transcript: Path | None, now: datetime) -> None:
-    _found, skips = _other_client_candidates(workspace, clients, transcript)
+def _log_resumed_skips(workspace: Path, skips: list[tuple[str, Path, str]], now: datetime) -> None:
     for sid, p, reason in skips:
         if not session_skip_logged(workspace, sid, reason):
             mark_session_skipped(workspace, sid, p, reason, now)
@@ -407,7 +404,10 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
-        to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
+        other, session_skips = _other_client_candidates(workspace, clients, transcript)
+        to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(
+            workspace, clients, transcript, other=other
+        )
 
         results: dict = {
             "sessions": 0,
@@ -434,7 +434,7 @@ def push(
 
         # One capability probe per run, and only when there is work — a
         # no-change push (the common SessionEnd case) makes no extra request.
-        _log_resumed_skips(workspace, clients, transcript, now)
+        _log_resumed_skips(workspace, session_skips, now)
         use_gzip = bool(to_upload) and _server_accepts_gzip()
 
         for sid, p, size in to_upload:

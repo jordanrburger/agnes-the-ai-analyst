@@ -40,6 +40,12 @@ _logged_turns_unavailable = False
 _CHAT_SESSION_PREFIX = "chat-"
 
 
+def turn_surface(turns: list[dict]) -> str:
+    if any(isinstance(turn, dict) and turn.get("client") == "codex" for turn in turns):
+        return "codex"
+    return "claude_code"
+
+
 class UsageProcessor:
     name: str = "usage"
     cadence_minutes: int = 10
@@ -205,13 +211,14 @@ class UsageProcessor:
                     summary["cache_creation_tokens"] = totals["cache_creation_tokens"]
                 return 0
 
+            surface = turn_surface(turns)
             rows = [
                 {
                     **turn,
                     "session_file": session_key,
                     "session_id": session_id,
                     "user_id": user_id,
-                    "surface": "claude_code",
+                    "surface": surface,
                     "processor_version": USAGE_PROCESSOR_VERSION,
                 }
                 for turn in iter_turn_usage(turns)

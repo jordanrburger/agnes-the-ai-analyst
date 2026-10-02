@@ -97,10 +97,10 @@ def convert(records: list[dict]) -> list[dict]:
     cwd = session_cwd
     usage_pending = True
 
-    def emit(rec: dict, index: int, kind: str, message: dict) -> None:
+    def emit(rec: dict, index: int, kind: str, message: dict, suffix: str = "") -> None:
         nonlocal prev_uuid
         ordinal = rec.get("ordinal")
-        uuid = f"{sid}:{ordinal if isinstance(ordinal, int) else index}"
+        uuid = f"{sid}:{ordinal if isinstance(ordinal, int) else index}{suffix}"
         record = {
             "type": kind,
             "uuid": uuid,
@@ -123,13 +123,29 @@ def convert(records: list[dict]) -> list[dict]:
             usage_pending = False
         emit(rec, index, "assistant", message)
 
+    turn_rec: dict = {}
+    turn_index = 0
+
+    def flush_unreported_usage(*, final: bool = False) -> None:
+        nonlocal usage_pending
+        if turn < 0 and not final:
+            return
+        key = max(turn, 0)
+        if not usage_pending or key not in usage_by_turn:
+            return
+        message = {"role": "assistant", "model": model, "content": [], "usage": dict(usage_by_turn[key])}
+        usage_pending = False
+        emit(turn_rec, turn_index, "assistant", message, suffix=":usage")
+
     for index, rec in enumerate(records):
         rtype = rec.get("type")
         payload = rec.get("payload")
         if not isinstance(payload, dict):
             continue
         if rtype == "turn_context":
+            flush_unreported_usage()
             turn += 1
+            turn_rec, turn_index = rec, index
             usage_pending = True
             model = _str(payload.get("model")) or model
             cwd = _str(payload.get("cwd")) or session_cwd
@@ -173,4 +189,5 @@ def convert(records: list[dict]) -> list[dict]:
                     ],
                 },
             )
+    flush_unreported_usage(final=True)
     return out

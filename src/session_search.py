@@ -147,6 +147,16 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
                         and isinstance(item.get("text"), str)
                     ):
                         yield role, item["text"]
+        elif isinstance(payload, dict) and payload.get("type") == "function_call_output":
+            output = payload.get("output")
+            if isinstance(output, dict):
+                output = output.get("content")
+            if isinstance(output, str):
+                yield "tool", output
+            elif isinstance(output, list):
+                for item in output:
+                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                        yield "tool", item["text"]
         return
     message = obj.get("message")
     if isinstance(message, dict):
