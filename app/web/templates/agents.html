@@ -301,6 +301,8 @@
    js/components/agent_boundaries.js). #}
 <script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
+<script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false)} | tojson }}</script>
+
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
 {# The builder conversation's paperclip opens this. Outside the view so a
@@ -358,6 +360,9 @@
   var collapsed = {};           // sectionKey -> bool, per open agent
   var plugins = null;           // all marketplace items available to the caller
   var pluginsErr = false;
+  var connSources = null;
+  var connErr = false;
+  var IS_ADMIN = !!(JSON.parse(document.getElementById('ag-viewer').textContent || '{}').is_admin);
   var query = { knowledge: '', capabilities: '' };  // picker search text
   var picker = null;            // null | 'knowledge' | 'capabilities' — open picker modal
 
@@ -395,7 +400,7 @@
      `baseline` is a snapshot of the open agent taken at the last agreement
      with the server: on open, and after every successful save. Anything that
      differs from it is unsaved. */
-  var EDITABLE = ['name', 'role', 'instructions', 'tone', 'greeting', 'knowledge', 'plugins', 'surfaces', 'status'];
+  var EDITABLE = ['name', 'role', 'instructions', 'tone', 'greeting', 'knowledge', 'plugins', 'connections', 'surfaces', 'status'];
   var baseline = null;      // JSON string, or null when no agent is open
   var isNewAgent = false;   // the open agent is a placeholder never yet saved
   var saving = false;
@@ -437,7 +442,7 @@
     var p = {
       name: a.name, role: a.role, instructions: a.instructions,
       tone: a.tone, greeting: a.greeting, knowledge: a.knowledge,
-      plugins: a.plugins, surfaces: a.surfaces, status: a.status
+      plugins: a.plugins, connections: conns(a), surfaces: a.surfaces, status: a.status
     };
     /* A git-bound prompt is owned by the template repo. Omitting it — rather
        than relying on the textarea's `readonly` — is what keeps an UNRELATED
@@ -510,7 +515,7 @@
     return {
       name: '', role: '', instructions: '', tone: 'concise',
       greeting: STOCK_GREETING,
-      knowledge: [], plugins: [],
+      knowledge: [], plugins: [], connections: [],
       surfaces: { web: true, slack: false, telegram: false, cli: false, mcp: false },
       status: 'draft',
       updated: new Date().toISOString()
@@ -523,6 +528,29 @@
      tells us which are already in the stack so we can mark them. There is no
      single "all" tab, so the two are fetched in parallel and merged here. */
   function loadPlugins() {
+    return Promise.all([loadMarketplace(), loadConnections()]).then(function () {});
+  }
+
+  function conns(a) { return a.connections || (a.connections = []); }
+  function loadConnections() {
+    if (connSources !== null && !connErr) return Promise.resolve();
+    return fetch('/api/mcp/passthrough/tools', { credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (tools) {
+        var by = {}, out = [];
+        (tools || []).forEach(function (t) {
+          var g = by[t.source_id];
+          if (!g) { g = by[t.source_id] = { id: t.source_id, name: t.source_name || t.source_id, tools: [] }; out.push(g); }
+          g.tools.push({ name: t.exposed_name, mutating: !!t.mutating });
+        });
+        out.sort(function (x, y) { return String(x.name).localeCompare(String(y.name)); });
+        connSources = out;
+        connErr = false;
+      })
+      .catch(function () { connSources = []; connErr = true; });
+  }
+
+  function loadMarketplace() {
     if (plugins !== null) return Promise.resolve();
     var pull = function (tab) {
       return fetch('/api/marketplace/items?tab=' + tab + '&page_size=100', { credentials: 'same-origin' })
@@ -1407,15 +1435,53 @@
     '</div>';
   }
 
+  function connectionRow(a, c, mode) {
+    var on = conns(a).indexOf(c.id) >= 0;
+    var label = mode === 'pick' ? (on ? '✓ Added' : 'Add') : 'Remove';
+    var writes = c.tools.some(function (t) { return t.mutating; });
+    var names = c.tools.map(function (t) { return t.name; });
+    var shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ' +' + (names.length - 6) + ' more' : '');
+    return '<div class="ag-row" data-added="' + (on ? 'yes' : 'no') + '">' +
+      '<div class="ag-row-body">' +
+        '<div class="ag-row-name">' + esc(c.name) +
+          '<span class="ag-kind ag-kind--plugin">Connection</span>' +
+          (writes ? '<span class="ag-row-meta">Can change data</span>' : '<span class="ag-row-meta">Read-only</span>') + '</div>' +
+        '<div class="ag-row-desc">' + esc(shown) + '</div>' +
+        (writes ? '<div class="ag-row-desc">Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones. It uses the agent owner’s login for the system.</div>' : '') +
+      '</div>' +
+      '<button type="button" class="ag-tglbtn' + (mode === 'pick' && on ? ' on' : '') +
+        (mode === 'attached' ? ' ag-tglbtn--rm' : '') + '" data-ag-conn="' + esc(c.id) + '">' + label + '</button>' +
+    '</div>';
+  }
+
+  function connectionMatches(q, c) {
+    return matchesQuery(q, [c.name, 'connection mcp'].concat(c.tools.map(function (t) { return t.name; })));
+  }
+
+  function connectionEmpty() {
+    return '<p class="ag-emptyrows">' + (connErr
+      ? 'Could not load connections right now — try reloading the page.'
+      : 'No connections yet. ' + (IS_ADMIN
+        ? 'Register an MCP server in <a href="/admin/mcp-sources">MCP sources</a>.'
+        : 'Ask an admin to register an MCP server.')) + '</p>';
+  }
+
   function capabilityRows(a) {
     var q = query.capabilities;
     var list = plugins.filter(function (p) { return matchesQuery(q, [p.name, p.description, p.category, p.type]); });
+    var cl = (connSources || []).filter(function (c) { return connectionMatches(q, c); });
+    if (cl.length) {
+      return list.map(function (p) { return capabilityRow(a, p, 'pick'); }).join('') +
+        cl.map(function (c) { return connectionRow(a, c, 'pick'); }).join('');
+    }
     if (!list.length) {
       return '<p class="ag-emptyrows">' + (plugins.length
         ? 'No plugins or skills match “' + esc(q) + '”.'
-        : 'No plugins or skills are available to you yet — browse the <a href="/catalog?kind=plugins">Catalog</a>.') + '</p>';
+        : 'No plugins or skills are available to you yet — browse the <a href="/catalog?kind=plugins">Catalog</a>.') + '</p>' +
+        (!plugins.length && !(connSources || []).length ? connectionEmpty() : '');
     }
-    return list.map(function (p) { return capabilityRow(a, p, 'pick'); }).join('');
+    return list.map(function (p) { return capabilityRow(a, p, 'pick'); }).join('') +
+      (!(connSources || []).length && !(q || '').trim() ? connectionEmpty() : '');
   }
 
   function capabilitiesBody(a) {
@@ -1429,18 +1495,25 @@
     var unknown = a.plugins.filter(function (id) {
       return !pool.some(function (p) { return p.id === id; });
     });
-    if (!attached.length && !unknown.length) {
-      if (plugins === null) return '<p class="ag-emptyrows">Loading…</p>';
+    var pool2 = connSources || [];
+    var attachedConn = pool2.filter(function (c) { return conns(a).indexOf(c.id) >= 0; });
+    var unknownConn = conns(a).filter(function (id) {
+      return !pool2.some(function (c) { return c.id === id; });
+    });
+    if (!attached.length && !unknown.length && !attachedConn.length && !unknownConn.length) {
+      if (plugins === null || connSources === null) return '<p class="ag-emptyrows">Loading…</p>';
       return emptySlot('capabilities',
         'No tools yet.',
-        'Tell the builder what it should be able to do and it picks the plugin or skill. Or add one by hand.',
-        'Add a plugin or skill');
+        'Tell the builder what it should be able to do and it picks the plugin or skill. Or add a plugin, skill or connection by hand.',
+        'Add a plugin, skill or connection');
     }
     return '<div class="ag-rows">' +
         attached.map(function (p) { return capabilityRow(a, p, 'attached'); }).join('') +
         unknown.map(function (id) { return unknownRow(id, 'data-ag-cap'); }).join('') +
+        attachedConn.map(function (c) { return connectionRow(a, c, 'attached'); }).join('') +
+        unknownConn.map(function (id) { return unknownRow(id, 'data-ag-conn'); }).join('') +
       '</div>' +
-      '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin or skill</button>';
+      '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
   }
 
   /* ── The picker ──
@@ -1461,9 +1534,9 @@
       foot: 'Discover more in the <a href="/catalog">Catalog</a>, or upload files in <a href="/artefacts">Files</a>.'
     },
     capabilities: {
-      title: 'Add a plugin or skill',
-      sub: 'Any plugin or skill available to you — not only the ones your agents already use.',
-      search: 'Search plugins & skills…',
+      title: 'Add a plugin, skill or connection',
+      sub: 'Any plugin, skill or connected system (MCP server) available to you — not only the ones your agents already use.',
+      search: 'Search plugins, skills & connections…',
       foot: 'Browse the full set in the <a href="/catalog?kind=plugins">Catalog</a>.'
     }
   };
@@ -1474,7 +1547,8 @@
     var pool = picker === 'knowledge' ? KNOWLEDGE : (plugins || []);
     var shown = picker === 'knowledge'
       ? KNOWLEDGE.length            // the engine narrows this after the paint
-      : pool.filter(function (p) { return matchesQuery(query.capabilities, [p.name, p.description, p.category, p.type]); }).length;
+      : pool.filter(function (p) { return matchesQuery(query.capabilities, [p.name, p.description, p.category, p.type]); }).length +
+        (connSources || []).filter(function (c) { return connectionMatches(query.capabilities, c); }).length;
     return BuilderShell.picker({
       key: picker,
       title: def.title,
@@ -1482,7 +1556,7 @@
       searchPlaceholder: def.search,
       query: query[picker],
       shown: shown,
-      total: pool.length,
+      total: picker === 'knowledge' ? pool.length : pool.length + (connSources || []).length,
       toolbarExtra: picker === 'knowledge' ? kindControlsHtml() : '',
       controls: picker === 'knowledge' ? kindChipsHtml() : '',
       rows: picker === 'knowledge' ? knowledgeRows(a) : capabilityRows(a),
@@ -1568,10 +1642,10 @@
   function syncPickerRow() {
     var a = current(); if (!a) return;
     document.querySelectorAll('#ag-picker .ag-pick-rows .ag-row').forEach(function (row) {
-      var btn = row.querySelector('[data-ag-kn], [data-ag-cap]');
+      var btn = row.querySelector('[data-ag-kn], [data-ag-cap], [data-ag-conn]');
       if (!btn) return;
-      var id = btn.getAttribute('data-ag-kn') || btn.getAttribute('data-ag-cap');
-      var list = btn.hasAttribute('data-ag-kn') ? a.knowledge : a.plugins;
+      var id = btn.getAttribute('data-ag-kn') || btn.getAttribute('data-ag-cap') || btn.getAttribute('data-ag-conn');
+      var list = btn.hasAttribute('data-ag-kn') ? a.knowledge : (btn.hasAttribute('data-ag-conn') ? conns(a) : a.plugins);
       var on = list.indexOf(id) >= 0;
       btn.classList.toggle('on', on);
       btn.textContent = on ? '✓ Added' : 'Add';
@@ -2815,8 +2889,8 @@
         'What this agent is allowed to reach. Outside of this it says it cannot help, rather than guessing.',
         a.knowledge.length + ' source' + (a.knowledge.length === 1 ? '' : 's'), knowledgeBody(a), 'knowledge') +
       section('capabilities', 3, 'Capabilities', 'what it can do',
-        'The tools it can use — plugins and skills.',
-        a.plugins.length + ' enabled', capabilitiesBody(a), 'capabilities') +
+        'The tools it can use — plugins, skills and connected systems.',
+        (a.plugins.length + conns(a).length) + ' enabled', capabilitiesBody(a), 'capabilities') +
       section('surfaces', 4, 'Surfaces', 'where it runs',
         'Web chat today; the rest as each surface lands.',
         surfaceSummary(a), surfacesBody(a)) +
@@ -4063,7 +4137,7 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
@@ -4206,6 +4280,12 @@
       var kid = t.getAttribute('data-ag-kn');
       var ki = a.knowledge.indexOf(kid);
       ki >= 0 ? a.knowledge.splice(ki, 1) : a.knowledge.push(kid);
+      afterIngredientChange();
+    } else if (t.hasAttribute('data-ag-conn') && a) {
+      var cid = t.getAttribute('data-ag-conn');
+      var cl = conns(a);
+      var ci = cl.indexOf(cid);
+      ci >= 0 ? cl.splice(ci, 1) : cl.push(cid);
       afterIngredientChange();
     } else if (t.hasAttribute('data-ag-cap') && a) {
       var pid = t.getAttribute('data-ag-cap');
@@ -4544,7 +4624,12 @@
             ? matchesQuery(query.knowledge, [it.name, it.description, KIND_LABEL[it.kind]])
             : matchesQuery(query.capabilities, [it.name, it.description, it.category, it.type]);
         }).length;
-        cntEl.textContent = shown + ' of ' + pool.length;
+        var total = pool.length;
+        if (sk === 'capabilities') {
+          shown += (connSources || []).filter(function (c) { return connectionMatches(query.capabilities, c); }).length;
+          total += (connSources || []).length;
+        }
+        cntEl.textContent = shown + ' of ' + total;
       }
       return;
     }

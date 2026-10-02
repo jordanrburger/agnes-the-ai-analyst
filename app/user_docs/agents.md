@@ -56,7 +56,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins and skills it may use |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups, and the agent uses the agent owner's login for that system |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |

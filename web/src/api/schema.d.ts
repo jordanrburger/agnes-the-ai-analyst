@@ -29775,6 +29775,8 @@ export interface components {
         };
         /** CreateAgentRequest */
         CreateAgentRequest: {
+            /** Connections */
+            connections?: string[] | null;
             /** Description */
             description?: string | null;
             /** Greeting */
@@ -37821,6 +37823,8 @@ export interface components {
         };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
+            /** Connections */
+            connections?: string[] | null;
             /** Connections Mode */
             connections_mode?: string | null;
             /** Description */
