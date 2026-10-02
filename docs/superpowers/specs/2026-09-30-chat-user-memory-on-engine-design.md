@@ -430,3 +430,16 @@ reviewed is unchanged in what the user sees.
 | Jinja or SPA, decided at build time | a brand-new page is React | React, behind a route guard (§5) |
 | the write route moves to "covered" | a cohort entry needs a CLI command too | stays exempt, reason rewritten |
 | the notebook icon exists | it is not in the sprite | added |
+
+## Corrections after the server build (2026-10-02)
+
+Found by the reviews of the server PR (#3352). The first three change what
+the chat PR has to do.
+
+| This document says | What was built, and why | For the next PRs |
+|---|---|---|
+| §4: no card for `remember` | the engine asks for a generic approval before every MCP tool call that is not read-only, and denies it when chat approvals are off; the server PR did not mark a writing tool read-only to avoid that | the chat PR makes the provider answer the engine's approval request for `remember` itself, as it does for `AskUserQuestion`, and tests it with the stub engine. The switch stays off until then |
+| §6: the rule file is pinned to the session's start | notes are read when a conversation's sandbox starts; the table has no approval timestamp to pin to | "Applies from your next conversation" in §4 becomes "from the next time a conversation starts"; pin only if a prompt-cache cost shows up |
+| §3: the tool is listed to a chat session | it is listed only to a caller whose call would pass every check and whose memory is on; a profiled session (agent builder, Studio, Discuss) is out of scope for both the notes and the tool | the composer control in the chat PR can rely on the same predicate (`app/chat/user_memory.py`) |
+| §6: a note is flattened and cannot close the fence | `<` and `>` in a note are written as entities in one pass; stripping tags was quadratic and missed variants | the page and the proposal line show the stored text, not the escaped one |
+| §4: the approve response | the memories API returns `origin`, `reason` and `replaces_id` | the proposal line and the page read them from there |
