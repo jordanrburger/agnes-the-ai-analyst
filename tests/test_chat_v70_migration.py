@@ -1,7 +1,6 @@
 """DuckDB v68→v70 migration coverage: per-source MCP env (v69) + co-presence
 columns/participants table (v70). After the main merge the co-presence schema
 landed at v70, on top of main's v68→v69 MCP-env step."""
-
 import duckdb
 import pytest
 
@@ -12,7 +11,8 @@ def _cols(conn, table):
     return {
         r[0]
         for r in conn.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = ?",
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = ?",
             [table],
         ).fetchall()
     }
@@ -29,7 +29,9 @@ def test_fresh_install_has_v70_shape(tmp_path):
     assert "sender_email" in _cols(conn, "chat_messages")
     tables = {
         r[0]
-        for r in conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'").fetchall()
+        for r in conn.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+        ).fetchall()
     }
     assert "chat_session_participants" in tables
     conn.close()
@@ -95,12 +97,7 @@ def test_dataclass_defaults_and_participant():
     assert sig.parameters["ephemeral"].default is False
     assert inspect.signature(ChatMessage).parameters["sender_email"].default is None
     p = SessionParticipant(
-        id="p1",
-        session_id="s1",
-        user_email="a@x.com",
-        user_id="u1",
-        role="owner",
-        joined_at=None,
-        left_at=None,
+        id="p1", session_id="s1", user_email="a@x.com", user_id="u1",
+        role="owner", joined_at=None, left_at=None,
     )
     assert p.role == "owner" and p.left_at is None

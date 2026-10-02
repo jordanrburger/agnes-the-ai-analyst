@@ -72,7 +72,9 @@ def test_sprite_symbols_match_canonical_list():
 
 def test_js_allowlist_matches_inline_names():
     js = _JS_MODULE.read_text(encoding="utf-8")
-    m = re.search(r"export const CHAT_INLINE_ICON_NAMES = \[(.*?)\];", js, flags=re.DOTALL)
+    m = re.search(
+        r"export const CHAT_INLINE_ICON_NAMES = \[(.*?)\];", js, flags=re.DOTALL
+    )
     assert m, "CHAT_INLINE_ICON_NAMES array not found in chat_icons.js"
     js_names = re.findall(r'"([a-z0-9-]+)"', m.group(1))
     assert js_names == list(CHAT_INLINE_ICON_NAMES)
@@ -97,7 +99,9 @@ def _user():
 
 
 def test_sandbox_prompt_carries_the_icon_rule(conn):
-    out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True)
+    out = compute_default_claude_md(
+        conn, user=_user(), server_url="https://example.com", is_sandbox=True
+    )
     assert "NEVER use emoji" in out
     assert "icon:<name>" in out
     # Every offered name is one the UI renders — and the model is offered all
@@ -107,7 +111,9 @@ def test_sandbox_prompt_carries_the_icon_rule(conn):
 
 def test_laptop_prompt_has_no_icon_rule(conn):
     # A terminal renders no icon: tokens — the rule is chat-sandbox-only.
-    out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=False)
+    out = compute_default_claude_md(
+        conn, user=_user(), server_url="https://example.com", is_sandbox=False
+    )
     assert "NEVER use emoji" not in out
     assert "icon:<name>" not in out
 

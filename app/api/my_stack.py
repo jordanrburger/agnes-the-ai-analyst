@@ -150,7 +150,9 @@ async def get_my_stack(
         )
 
     # Granted entities are served too — see `granted_store_entity_ids`.
-    installs = user_store_installs_repo().list_for_user(user["id"], sorted(granted_store_entity_keys(conn, user["id"])))
+    installs = user_store_installs_repo().list_for_user(
+        user["id"], sorted(granted_store_entity_keys(conn, user["id"]))
+    )
     store_items: List[StoreInstallEntry] = []
     from app.api.store import entity_cover_url
     from src.store_naming import strip_archive_suffix

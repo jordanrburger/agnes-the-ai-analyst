@@ -6,7 +6,6 @@ seed into that same system DB rather than an isolated ``:memory:`` connection
 — otherwise the route 404s on a user the test thinks it created. We point
 ``DATA_DIR`` at a tmp dir and use ``get_system_db()`` throughout.
 """
-
 from __future__ import annotations
 
 import uuid
@@ -133,7 +132,6 @@ def test_hard_delete_removes_workdir(tmp_path: Path, monkeypatch):
     (bundled / "CLAUDE.md").write_text("d")
     from app.chat.workdir import WorkdirManager
     from app.chat.persistence import ChatRepository as CR
-
     repo = CR(conn)
     wm = WorkdirManager(
         data_dir=tmp_path / "data",
@@ -171,7 +169,9 @@ def test_soft_delete_does_not_purge_chat(tmp_path: Path, monkeypatch):
     assert r.status_code == 204
 
     # Chat sessions must still exist (soft delete does not purge)
-    rows = conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [TARGET_EMAIL]).fetchone()[0]
+    rows = conn.execute(
+        "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [TARGET_EMAIL]
+    ).fetchone()[0]
     assert rows == 1
 
 

@@ -40,7 +40,8 @@ def _tip_position_fn() -> str:
 
 def _positions(cases: list) -> list:
     script = _tip_position_fn() + (
-        f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(([r, t, v]) => _tipPosition(r, t, v))));\n"
+        f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}"
+        ".map(([r, t, v]) => _tipPosition(r, t, v))));\n"
     )
     return json.loads(_node_run(script))
 

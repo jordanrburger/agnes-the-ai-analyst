@@ -1,7 +1,6 @@
 """Deep-link: /chat?session=<id> threads the param into the page DOM hook
 without 404-ing on unknown/forbidden ids (RBAC is enforced later by the
 session-scoped JS endpoints, not by the page route)."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace

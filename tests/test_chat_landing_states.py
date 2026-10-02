@@ -496,14 +496,10 @@ def reach(monkeypatch):
 
         monkeypatch.setattr(web_router, "metric_repo", _metric_repo)
         monkeypatch.setattr(
-            api_metrics,
-            "_first_inaccessible_table",
+            api_metrics, "_first_inaccessible_table",
             lambda m, allowed: next(
-                (
-                    t
-                    for t in (m.get("tables") or ([m["table_name"]] if m.get("table_name") else []))
-                    if allowed is not None and t not in allowed
-                ),
+                (t for t in (m.get("tables") or ([m["table_name"]] if m.get("table_name") else []))
+                 if allowed is not None and t not in allowed),
                 None,
             ),
         )
@@ -850,17 +846,8 @@ def plain(monkeypatch):
     """Drive `_chat_default_starters` — the block the landing shows when no
     agent is selected, which is what a reader sees first."""
 
-    def run(
-        packages,
-        metrics,
-        *,
-        tools=frozenset({"query", "glossary_search"}),
-        accessible=frozenset({"p1"}),
-        all_tables=("subscriptions",),
-        unreadable=(),
-        queryable=None,
-        members=None,
-    ):
+    def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"}), accessible=frozenset({"p1"}),
+            all_tables=("subscriptions",), unreadable=(), queryable=None, members=None):
         import app.api.metrics as api_metrics
         import app.services.admin_dashboard as admin_dash
         import src.rbac as rbac
@@ -883,22 +870,16 @@ def plain(monkeypatch):
         # whose source cannot authenticate; the registry rows and the readable
         # connection set are what the resolver builds that from.
         monkeypatch.setattr(
-            repos,
-            "table_registry_repo",
-            lambda: _TableRegistry(
-                [{"id": t, "connection_id": ("c_dead" if t in unreadable else None)} for t in (all_tables or [])]
-            ),
+            repos, "table_registry_repo",
+            lambda: _TableRegistry([{"id": t, "connection_id": ("c_dead" if t in unreadable else None)}
+                                    for t in (all_tables or [])]),
         )
         monkeypatch.setattr(admin_dash, "readable_connection_ids", lambda: {"c_live"})
         monkeypatch.setattr(
-            api_metrics,
-            "_first_inaccessible_table",
+            api_metrics, "_first_inaccessible_table",
             lambda m, allowed: next(
-                (
-                    t
-                    for t in (m.get("tables") or ([m["table_name"]] if m.get("table_name") else []))
-                    if allowed is not None and t not in allowed
-                ),
+                (t for t in (m.get("tables") or ([m["table_name"]] if m.get("table_name") else []))
+                 if allowed is not None and t not in allowed),
                 None,
             ),
         )
@@ -1446,14 +1427,8 @@ class TestAScopedAgentGetsTheDerivedFallbackToo:
         something the schema does not, and must never be outranked."""
         out = reach(
             [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
-            [
-                {
-                    **PKG,
-                    "id": "p1",
-                    "name": "Revenue Core",
-                    "example_questions": ["Which accounts churned after the price change?"],
-                }
-            ],
+            [{**PKG, "id": "p1", "name": "Revenue Core",
+              "example_questions": ["Which accounts churned after the price change?"]}],
             accessible={"p1"},
             status={"p1": "ready"},
             metrics=[MRR],
@@ -1504,7 +1479,10 @@ class TestAScopedAgentGetsTheDerivedFallbackToo:
         """Several agents can need the fallback on one page. The list is the
         same for all of them, and a read per agent is the N+1 this resolver
         has already had removed from it once."""
-        agents = [{"id": f"ag{i}", "slug": f"a{i}", "name": f"A{i}", "knowledge": json.dumps(["p1"])} for i in range(4)]
+        agents = [
+            {"id": f"ag{i}", "slug": f"a{i}", "name": f"A{i}", "knowledge": json.dumps(["p1"])}
+            for i in range(4)
+        ]
         out = reach(
             agents,
             [{**PKG, "id": "p1", "name": "Revenue Core", "example_questions": []}],
@@ -1525,12 +1503,8 @@ class TestTheResolveCapDoesNotDecideWhatWasAuthored:
         chat offered that very question — one page, two answers."""
         ids = [f"p{i}" for i in range(1, 26)]
         packages = [
-            {
-                **PKG,
-                "id": i,
-                "name": f"Bucket {i}",
-                "example_questions": ["The question on the last one"] if i == "p25" else [],
-            }
+            {**PKG, "id": i, "name": f"Bucket {i}",
+             "example_questions": ["The question on the last one"] if i == "p25" else []}
             for i in ids
         ]
         out = reach(
@@ -1598,7 +1572,10 @@ class TestScopeResolutionIsBulk:
     def test_many_items_across_many_agents_do_not_probe_per_item(self, reach):
         ids = [f"p{i}" for i in range(1, 21)]
         packages = [{**PKG, "id": i, "name": f"Bucket {i}", "example_questions": []} for i in ids]
-        agents = [{"id": f"ag{n}", "slug": f"a{n}", "name": f"A{n}", "knowledge": json.dumps(ids)} for n in range(3)]
+        agents = [
+            {"id": f"ag{n}", "slug": f"a{n}", "name": f"A{n}", "knowledge": json.dumps(ids)}
+            for n in range(3)
+        ]
         reach(agents, packages, accessible=set(ids), status={i: "ready" for i in ids})
         assert reach.package_gets == 0, (
             f"resolved by probing {reach.package_gets} time(s); the index should have answered"
@@ -1638,8 +1615,8 @@ class TestADelegatedGrantOutlivesItsGranterOnlyIfTheyStillHaveIt:
             [self._row()],
             [PKG],
             status={"p1": "ready"},
-            grants={"data_package": frozenset()},  # the owner reaches nothing
-            admins=(),  # …and the granter is not an admin
+            grants={"data_package": frozenset()},        # the owner reaches nothing
+            admins=(),                                    # …and the granter is not an admin
             granter_reach={"colleague-7": frozenset({"p1"}) if granter_has else frozenset()},
             scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "colleague-7"}]},
         )
@@ -1670,7 +1647,7 @@ class TestAGrantIsNotQueryAccess:
         out = plain(
             [{**PKG, "example_questions": ["Which accounts churned after the price change?"]}],
             [],
-            queryable=frozenset(),  # granted, but not in the stack
+            queryable=frozenset(),          # granted, but not in the stack
             members={"p1": ["subscriptions"]},
         )
         assert out["starters"] == []

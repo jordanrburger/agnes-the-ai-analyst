@@ -31,7 +31,6 @@ import duckdb
 from src.repositories import (
     audit_repo,
 )
-
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/query", tags=["query"])
 
@@ -49,7 +48,9 @@ async def hybrid_query(
 ):
     t0 = time.monotonic()
     bq_table = next(iter(request.register_bq), None) if request.register_bq else None
-    resource = (f"hybrid:{bq_table}" if bq_table else "hybrid:multi" if request.register_bq else "hybrid:local")[:256]
+    resource = (
+        f"hybrid:{bq_table}" if bq_table else "hybrid:multi" if request.register_bq else "hybrid:local"
+    )[:256]
     config = load_config()
     analytics = get_analytics_db_readonly()
     try:
@@ -69,12 +70,10 @@ async def hybrid_query(
                         user_id=user.get("id"),
                         action="query.hybrid",
                         resource=resource,
-                        params={
-                            "sql_preview": (request.sql or "")[:200],
-                            "bq_subqueries_count": len(request.register_bq),
-                            "error": f"BQ '{alias}': {e.error_type}: {e}"[:200],
-                            "duration_ms": int((time.monotonic() - t0) * 1000),
-                        },
+                        params={"sql_preview": (request.sql or "")[:200],
+                                "bq_subqueries_count": len(request.register_bq),
+                                "error": f"BQ '{alias}': {e.error_type}: {e}"[:200],
+                                "duration_ms": int((time.monotonic() - t0) * 1000)},
                         result="error.400",
                         client_kind=client_kind_from_user(user),
                     )
@@ -89,12 +88,10 @@ async def hybrid_query(
                     user_id=user.get("id"),
                     action="query.hybrid",
                     resource=resource,
-                    params={
-                        "sql_preview": (request.sql or "")[:200],
-                        "bq_subqueries_count": len(request.register_bq),
-                        "error": f"Query: {e.error_type}: {e}"[:200],
-                        "duration_ms": int((time.monotonic() - t0) * 1000),
-                    },
+                    params={"sql_preview": (request.sql or "")[:200],
+                            "bq_subqueries_count": len(request.register_bq),
+                            "error": f"Query: {e.error_type}: {e}"[:200],
+                            "duration_ms": int((time.monotonic() - t0) * 1000)},
                     result="error.400",
                     client_kind=client_kind_from_user(user),
                 )

@@ -2621,7 +2621,9 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id),
+            "threads": _thread_payload(
+                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id
+            ),
         }
     )
     apply_chrome_headers(response)
@@ -2705,11 +2707,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 mentions=mentions,
             )
         _audit_comment(
-            ctx,
-            "artifact.comment.create",
-            thread["id"],
-            kind=thread["kind"],
-            mentions=len(thread.get("mentions") or []),
+            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
         )
         return thread
 

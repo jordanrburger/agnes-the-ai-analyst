@@ -1,7 +1,6 @@
 """Static-source guards for the cross-surface badge + deep-link auto-open
 in chat.js / chat.css. No headless browser in CI — we assert the source
 contract the way test_design_system_contract.py guards templates/CSS."""
-
 from pathlib import Path
 
 CHAT_JS = Path("app/web/static/js/chat.js")
@@ -13,7 +12,6 @@ def _js() -> str:
 
 
 # --- Deep-link one-shot auto-open ---------------------------------------
-
 
 def test_js_reads_initial_session_from_body_hook():
     js = _js()
@@ -36,7 +34,6 @@ def test_js_deep_link_open_helper_defined():
 
 
 # --- Surface badge (Slack pill) -----------------------------------------
-
 
 def test_js_badge_class_emitted_in_make_sidebar_item():
     js = _js()
@@ -72,4 +69,6 @@ def test_chat_css_surface_badge_uses_only_ds_tokens():
     block = m.group(1)
     assert "var(--ds-" in block, "badge must use --ds-* design tokens"
     assert not re.search(r"#[0-9a-fA-F]{3,6}\b", block), "no raw hex allowed"
-    assert not re.search(r"var\(\s*--primary[-)\s,]", block), "use var(--ds-primary…), not legacy var(--primary…)"
+    assert not re.search(r"var\(\s*--primary[-)\s,]", block), (
+        "use var(--ds-primary…), not legacy var(--primary…)"
+    )

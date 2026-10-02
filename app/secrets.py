@@ -349,7 +349,7 @@ def decrypt_client_secret(stored: Optional[str]) -> Optional[str]:
     the SDK treats as "no secret required" and would let the client in)."""
     if not stored or not stored.startswith(_CLIENT_SECRET_ENC_PREFIX):
         return stored
-    token = stored[len(_CLIENT_SECRET_ENC_PREFIX) :]
+    token = stored[len(_CLIENT_SECRET_ENC_PREFIX):]
     try:
         return _client_secret_fernet().decrypt(token.encode()).decode()
     except Exception:

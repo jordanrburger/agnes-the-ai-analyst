@@ -176,7 +176,9 @@ try:
                 "total_ms": total_ms,
             }
 
-        async def generate_server_timing(self, request: Request, response: Response) -> list[tuple[str, str, float]]:
+        async def generate_server_timing(
+            self, request: Request, response: Response
+        ) -> list[tuple[str, str, float]]:
             store = _request_store.get() or []
             return [("Postgres", "Postgres queries", sum(q.ms for q in store))]
 

@@ -369,7 +369,9 @@ def build_package_overview(
         optional = _people([s for s in sharing if s.requirement != "required"])
         cutoff = now - timedelta(days=delivery.cutoff_days)
         pulled = sum(
-            1 for uid in auto if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
+            1
+            for uid in auto
+            if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
         )
         delivery = OverviewDelivery(
             auto_people=len(auto),

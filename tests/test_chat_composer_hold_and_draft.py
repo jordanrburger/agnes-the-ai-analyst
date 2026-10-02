@@ -41,11 +41,7 @@ def _read() -> str:
 
 def _draft_block() -> str:
     js = _read()
-    return js[
-        js.index("const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;") : js.index(
-            "// Gap C (TEAG-126, minimal)"
-        )
-    ]
+    return js[js.index("const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;") : js.index("// Gap C (TEAG-126, minimal)")]
 
 
 def _hold_block() -> str:
@@ -147,7 +143,7 @@ def test_a_draft_typed_behind_a_refused_send_survives_the_sign_in_recovery():
     if not node:
         pytest.skip("node not available")
     js = _read()
-    start = js.index('{\n  const _draftTa = $("chat-input");\n  const _savedDraft = _readComposerDraft();')
+    start = js.index("{\n  const _draftTa = $(\"chat-input\");\n  const _savedDraft = _readComposerDraft();")
     block = js[start : js.index("\n}\n", start) + 3]
     script = (
         "const out = [];\n"
@@ -164,7 +160,9 @@ def test_a_draft_typed_behind_a_refused_send_survives_the_sign_in_recovery():
         "  const queueMicrotask = (fn) => tasks.push(fn);\n"
         # The sign-in recovery that refilled the box queued its own deferred autosize.
         "  if (box) queueMicrotask(autosizeComposer);\n"
-        "  const window = { location: { search: '' } };\n" + block + "  tasks.forEach((fn) => fn());\n"
+        "  const window = { location: { search: '' } };\n"
+        + block
+        + "  tasks.forEach((fn) => fn());\n"
         "  out.push({ shown: ta.value, stored });\n}\n"
         "console.log(JSON.stringify(out));\n"
     )
@@ -276,7 +274,7 @@ def test_a_cleared_first_message_keeps_its_draft_until_the_socket_settles():
 def _submit_body() -> str:
     js = _read()
     start = js.index("async function submitUserMessage")
-    return js[start : js.index("\n}\n", js.index('ws.send(JSON.stringify({ type: "user_msg"', start))]
+    return js[start : js.index("\n}\n", js.index("ws.send(JSON.stringify({ type: \"user_msg\"", start))]
 
 
 def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
@@ -285,7 +283,7 @@ def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
     not-sent row, the onboarding card or another conversation's queue takes it
     over — and only while it is still that message's."""
     body = _submit_body()
-    assert 'if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");' in body
+    assert "if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft(\"\");" in body
     send = body.index('ws.send(JSON.stringify({ type: "user_msg"')
     assert body.index("_dropDraft();", send) > send
     never_left = body.index("const _neverLeft = () => {")

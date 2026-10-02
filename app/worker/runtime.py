@@ -960,7 +960,9 @@ async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
         job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
         if job_row is not None:
             _notify_agent_response_webhooks(job_row, status)
-            _close_agent_run_for_job(job_row, status, result=(job_row.get("payload_json") or {}).get("result"))
+            _close_agent_run_for_job(
+                job_row, status, result=(job_row.get("payload_json") or {}).get("result")
+            )
     except Exception:
         logger.warning(
             "worker: agent_response webhook notify (shutdown drain) failed for job %s", job_id, exc_info=True

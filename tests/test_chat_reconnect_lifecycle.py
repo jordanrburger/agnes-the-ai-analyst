@@ -1321,8 +1321,7 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     )
     assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
     assert (
-        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);"
-        in submit
+        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
     assert "if (taFailed && !keepComposer && !taFailed.value) {" in submit
@@ -1835,8 +1834,6 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     assert switched_exit < refreshed
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
-        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index(
-            "_reattachGuessedTurn = false;"
-        )
+        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
     ]
     assert "_neverLeft" not in takeover

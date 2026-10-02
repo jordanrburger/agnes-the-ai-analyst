@@ -1055,9 +1055,7 @@ def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
         # Only the XML spelling of the root's end tag ends a chart. HTML would
         # tokenize a quoted attribute here, but a chart never needs one, and
         # declining it keeps every mistake on the "shows as code" side.
-        pytest.param(
-            '```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">">\n```\n', id="end-tag-quoted-bracket"
-        ),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">">\n```\n', id="end-tag-quoted-bracket"),
         pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">\n```\n', id="end-tag-open-quote"),
     ],
 )

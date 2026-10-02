@@ -376,6 +376,22 @@ def test_a_finished_turn_is_attributed_to_itself_not_to_a_queued_one(
     asyncio.run(_run())
 
 
+def test_scripts_never_spend_the_file_budget_before_a_deliverable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    from app.chat.artifact_harvest import harvest_session_artifacts
+
+    async def _run() -> None:
+        files = _FakeFiles({"a.py": b"1", "b.py": b"2", "report.docx": b"deliverable", "c.sh": b"3"})
+        await harvest_session_artifacts(
+            "s1", None, OWNER["id"], SimpleNamespace(files=files), max_files=2, max_bytes=10_000
+        )
+        names = sorted(r["filename"] for r in fake_repo.list_for_session("s1"))
+        assert "report.docx" in names and len(names) == 2
+
+    asyncio.run(_run())
+
+
 def test_delete_path_harvest_carries_no_turn_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:

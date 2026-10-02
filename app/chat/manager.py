@@ -2526,6 +2526,7 @@ class ChatManager:
         drains nothing at all.
         """
         self._harvest_rerun.clear()
+        self._harvest_rerun_turn_ids.clear()
         self._harvest_closed.update(self._live.keys())
         self._harvest_closed.update(self._harvest_tasks.keys())
 
@@ -2533,6 +2534,7 @@ class ChatManager:
         announced = False
         while True:
             self._harvest_rerun.clear()
+            self._harvest_rerun_turn_ids.clear()
             tasks = [t for t in self._harvest_tasks.values() if not t.done()]
             if not tasks:
                 return
@@ -5531,6 +5533,7 @@ class ChatManager:
         """
         self._harvest_closed.add(session_id)
         self._harvest_rerun.discard(session_id)
+        self._harvest_rerun_turn_ids.pop(session_id, None)
         task = self._harvest_tasks.get(session_id)
         if task is not None and not task.done():
             logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
