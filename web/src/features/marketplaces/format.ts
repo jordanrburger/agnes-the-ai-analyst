@@ -50,3 +50,13 @@ export function syncScheduleFacts(m: Marketplace | null | undefined): SyncSchedu
     status,
   }
 }
+
+export function safeHttpUrl(href: string | null | undefined): string | null {
+  if (!href) return null
+  try {
+    const url = new URL(href)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+  } catch {
+    return null
+  }
+}

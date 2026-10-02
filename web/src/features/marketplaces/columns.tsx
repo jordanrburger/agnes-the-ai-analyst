@@ -1,7 +1,7 @@
 import { Badge, StatusDot, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import { RowActions, type Column, type RowAction } from '../../patterns'
-import { fmtDate, shortRef, shortSha } from './format'
+import { fmtDate, safeHttpUrl, shortRef, shortSha } from './format'
 import type { Marketplace } from './types'
 
 export function matchesFilter(m: Marketplace, filter: string): boolean {
@@ -80,24 +80,33 @@ function UrlCell({ m }: { m: Marketplace }) {
     return (
       <Badge
         variant="pill"
-        color="gray"
+        color="gray-inverse"
         title="Content ships with Agnes and is re-seeded on boot — there is no git remote to sync from"
       >
         bundled
       </Badge>
     )
   }
+  const href = safeHttpUrl(m.url)
   return (
     <>
-      <code>
-        <Truncated text={m.url} title={m.url} noTooltip />
-      </code>
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="tw:block tw:max-w-64">
+          <Truncated text={m.url} title={m.url} noTooltip className="tw:font-mono tw:text-xs" />
+        </a>
+      ) : (
+        <Truncated
+          text={m.url}
+          title={m.url}
+          noTooltip
+          className="tw:max-w-64 tw:font-mono tw:text-xs tw:text-muted-foreground"
+        />
+      )}
       {m.ref ? (
         <>
-          <br />
           <Badge
             variant="pill"
-            color="amber"
+            color="amber-inverse"
             title={`Pinned to ${m.ref} — nightly/manual syncs stay here regardless of upstream changes`}
           >
             pinned: {shortRef(m.ref)}
@@ -105,8 +114,7 @@ function UrlCell({ m }: { m: Marketplace }) {
         </>
       ) : m.branch ? (
         <>
-          <br />
-          <Badge variant="pill" color="blue" title={`Tracks branch ${m.branch}`}>
+          <Badge variant="pill" color="blue-inverse" title={`Tracks branch ${m.branch}`}>
             branch: {m.branch}
           </Badge>
         </>
@@ -155,7 +163,7 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
     headTitle: 'Plugins discovered in .claude-plugin/marketplace.json on last sync',
     cell: (m) =>
       m.plugin_count > 0 ? (
-        <Badge variant="pill" color="green">
+        <Badge variant="pill" color="green-inverse">
           {m.plugin_count}
         </Badge>
       ) : (

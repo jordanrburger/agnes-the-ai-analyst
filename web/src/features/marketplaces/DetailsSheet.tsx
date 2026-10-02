@@ -2,18 +2,8 @@ import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
-import { syncScheduleFacts } from './format'
+import { safeHttpUrl, syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
-
-function safeHomepage(href: string | null | undefined): string | null {
-  if (!href) return null
-  try {
-    const url = new URL(href)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
-  } catch {
-    return null
-  }
-}
 
 const REACH_HELP_TEXT =
   'Whether this plugin exists on this instance. Off: hidden everywhere, even from groups granted it on Access. Available: it can be granted, and the groups granted it get it. Off is also set by the nightly sync when the marketplace marks a plugin deprecated. Who gets an available plugin is decided on Access.'
@@ -40,7 +30,7 @@ function PluginItem({
   const meta: ReactNode[] = []
   if (plugin.author_name) meta.push(`by ${plugin.author_name}`)
   if (plugin.category) meta.push(`category: ${plugin.category}`)
-  const homepage = safeHomepage(plugin.homepage)
+  const homepage = safeHttpUrl(plugin.homepage)
   if (homepage)
     meta.push(
       <a href={homepage} target="_blank" rel="noopener noreferrer">
@@ -50,8 +40,8 @@ function PluginItem({
 
   const badges = (
     <>
-      {plugin.source_type && <Badge color="gray">{plugin.source_type}</Badge>}
-      {plugin.version && <Badge color="gray">{plugin.version}</Badge>}
+      {plugin.source_type && <Badge color="gray-inverse">{plugin.source_type}</Badge>}
+      {plugin.version && <Badge color="gray-inverse">{plugin.version}</Badge>}
       {plugin.admin_disabled && (
         <Badge
           color="red"
