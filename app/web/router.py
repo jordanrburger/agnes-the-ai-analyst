@@ -11249,6 +11249,11 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/marketplaces",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/marketplaces", response_class=HTMLResponse)
 async def admin_marketplaces_page(
     request: Request,

@@ -107,6 +107,13 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/admin/marketplaces",
+      "spa": false,
+      "title": "Marketplaces",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
