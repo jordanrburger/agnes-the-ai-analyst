@@ -234,6 +234,8 @@ def _authority_refusal(
 ) -> Refusal | None:
     if wallet is None or wallet["status"] != "active":
         return Refusal.wallet_frozen
+    if wallet["scan_halted_reason"]:
+        return Refusal.wallet_halted
     if allowance is None:
         return Refusal.allowance_missing
     if allowance["frozen"]:
@@ -287,6 +289,15 @@ class WalletNotActive(Exception):
     pass
 
 
+class PurchasesInFlight(Exception):
+    pass
+
+
+_OPEN_PURCHASES_SQL = (
+    "SELECT 1 FROM wallet_purchases WHERE wallet_id = ANY(:ids) AND state IN ('reserved', 'signed') LIMIT 1"
+)
+
+
 class WalletPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -319,6 +330,9 @@ class WalletPgRepository:
         wallet_id = _new_id()
         with self._engine.begin() as conn:
             live = conn.execute(sa.text("SELECT * FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")).all()
+            moving = [r.id for r in live if r.network != network]
+            if moving and conn.execute(sa.text(_OPEN_PURCHASES_SQL), {"ids": moving}).first() is not None:
+                raise PurchasesInFlight()
             if live:
                 frozen = any(r.status == "frozen" for r in live)
             else:
@@ -354,6 +368,10 @@ class WalletPgRepository:
                 },
             ).first()
         return dict(row._mapping)
+
+    def has_open_purchases(self, wallet_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text(_OPEN_PURCHASES_SQL), {"ids": [wallet_id]}).first() is not None
 
     def retire_live_wallet(self) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
@@ -1106,6 +1124,17 @@ class WalletPgRepository:
                 return False
             _insert_notice(conn, notice)
         return True
+
+    def resume_scan(self, wallet_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_halted_reason = NULL, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND scan_halted_reason IS NOT NULL RETURNING *"
+                ),
+                {"id": wallet_id},
+            ).first()
+        return _row(row)
 
     def ingest_scan(
         self,

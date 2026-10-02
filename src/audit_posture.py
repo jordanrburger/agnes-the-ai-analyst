@@ -323,6 +323,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/wallet/merchants/{merchant_id}": "wallet.merchant.update",
     "POST /api/v1/wallet/freeze": "wallet.freeze",
     "POST /api/v1/wallet/unfreeze": "wallet.unfreeze",
+    "POST /api/v1/wallet/resume-scan": "wallet.scan.resume",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",

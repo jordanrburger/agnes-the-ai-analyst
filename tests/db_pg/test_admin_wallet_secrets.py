@@ -72,11 +72,21 @@ def test_invalid_key_is_422_without_echo(api):
 def test_get_secrets_presence_only(api):
     client, admin = api
     empty = client.get(f"{BASE}/secrets", headers=admin).json()
-    assert empty == {"key": False, "rpc_url": False, "address": None}
+    assert empty == {
+        "key": False,
+        "rpc_url": False,
+        "rpc_urls": {"base-sepolia": False, "base": False},
+        "address": None,
+    }
     client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
     assert client.put(f"{BASE}/rpc-url", headers=admin, json={"url": RPC}).status_code == 204
     r = client.get(f"{BASE}/secrets", headers=admin)
-    assert r.json() == {"key": True, "rpc_url": True, "address": Account.from_key(KEY).address}
+    assert r.json() == {
+        "key": True,
+        "rpc_url": True,
+        "rpc_urls": {"base-sepolia": True, "base": False},
+        "address": Account.from_key(KEY).address,
+    }
     assert KEY[2:] not in r.text
     assert RPC not in r.text
 
@@ -255,3 +265,112 @@ def test_put_key_refuses_an_unknown_configured_network(api, monkeypatch):
 
     assert wallet_repo().get_active_wallet() is None
     assert system_secrets_repo().get("wallet/operating_key") is None
+
+
+def test_rpc_url_is_stored_per_network(api, monkeypatch):
+    client, admin = api
+    from src.repositories import system_secrets_repo
+
+    assert client.put(f"{BASE}/rpc-url", headers=admin, json={"url": RPC}).status_code == 204
+    mainnet = "https://mainnet.example.test/v1/other-token"
+    assert client.put(f"{BASE}/rpc-url", headers=admin, json={"url": mainnet, "network": "base"}).status_code == 204
+    secrets = system_secrets_repo()
+    assert secrets.get("wallet/rpc_url/base-sepolia") == RPC
+    assert secrets.get("wallet/rpc_url/base") == mainnet
+    assert secrets.get("wallet/rpc_url") is None
+    body = client.get(f"{BASE}/secrets", headers=admin).json()
+    assert body["rpc_urls"] == {"base-sepolia": True, "base": True}
+
+    _network_setting(monkeypatch, "base")
+    newer = "https://mainnet.example.test/v1/newer-token"
+    assert client.put(f"{BASE}/rpc-url", headers=admin, json={"url": newer}).status_code == 204
+    assert secrets.get("wallet/rpc_url/base") == newer
+    assert secrets.get("wallet/rpc_url/base-sepolia") == RPC
+
+
+def test_rpc_url_refuses_an_unknown_network(api):
+    client, admin = api
+    r = client.put(f"{BASE}/rpc-url", headers=admin, json={"url": RPC, "network": "ethereum"})
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("unsupported_wallet_network")
+
+
+def test_legacy_rpc_row_counts_for_base_sepolia_only(api):
+    client, admin = api
+    from src.repositories import system_secrets_repo
+
+    system_secrets_repo().upsert("wallet/rpc_url", RPC)
+    body = client.get(f"{BASE}/secrets", headers=admin).json()
+    assert body["rpc_url"] is True
+    assert body["rpc_urls"] == {"base-sepolia": True, "base": False}
+
+
+def _open_purchase(pg_engine, wallet_id, state):
+    from src.repositories import wallet_repo
+
+    mandate = wallet_repo().create_mandate(
+        wallet_id=wallet_id,
+        funding_user_id="u1",
+        agent_id="a1",
+        session_id=None,
+        task="t",
+        amount_atomic=5_000_000,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                " idempotency_key, method, url, request_sha256, amount_atomic, state)"
+                " VALUES (:id, :w, :m, 'u1', 'a1', :id, 'GET', 'https://m.example', 'x', 1, :s)"
+            ),
+            {"id": uuid.uuid4().hex, "w": wallet_id, "m": mandate["id"], "s": state},
+        )
+
+
+@pytest.mark.parametrize("state", ["reserved", "signed"])
+@pytest.mark.parametrize("same_key", [True, False])
+def test_switching_network_with_purchases_in_flight_is_409(api, pg_engine, monkeypatch, state, same_key):
+    client, admin = api
+    client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    from src.repositories import system_secrets_repo, wallet_repo
+
+    first = wallet_repo().get_active_wallet()
+    _open_purchase(pg_engine, first["id"], state)
+    _network_setting(monkeypatch, "base")
+    new_key = KEY if same_key else "0x" + "22" * 32
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": new_key})
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("purchases_in_flight")
+    assert wallet_repo().get_active_wallet()["id"] == first["id"]
+    assert system_secrets_repo().get("wallet/operating_key") == KEY
+
+
+def test_switching_network_after_purchases_resolve_is_allowed(api, pg_engine, monkeypatch):
+    client, admin = api
+    client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    from src.repositories import wallet_repo
+
+    first = wallet_repo().get_active_wallet()
+    _open_purchase(pg_engine, first["id"], "settled")
+    _network_setting(monkeypatch, "base")
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    assert r.status_code == 200
+    assert wallet_repo().get_active_wallet()["network"] == "base"
+
+
+def test_create_wallet_refuses_a_network_switch_with_purchases_in_flight(api, pg_engine):
+    client, admin = api
+    client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    from src.repositories import wallet_repo
+    from src.repositories.wallet_pg import PurchasesInFlight
+    from src.wallet.networks import network_for
+
+    mainnet = network_for("base")
+    first = wallet_repo().get_active_wallet()
+    _open_purchase(pg_engine, first["id"], "signed")
+    with pytest.raises(PurchasesInFlight):
+        wallet_repo().create_wallet(first["address"], mainnet.key, mainnet.usdc)
+    assert wallet_repo().get_active_wallet()["id"] == first["id"]

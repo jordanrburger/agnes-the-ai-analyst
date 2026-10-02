@@ -238,10 +238,51 @@ def test_base_wallet_pays_only_mainnet_usdc(repo, world, account, version):
         chain_id=base.chain_id,
     )
     signer = CountingSigner(account)
-    outcome = _purchase(_service(repo, merchant, account, signer=signer), _request())
+    chain = FakeChain(chain_id_value=base.chain_id)
+    outcome = _purchase(_service(repo, merchant, account, signer=signer, chain=chain), _request())
     assert outcome.paid is True
     assert [p.valid for p in merchant.paid] == [True]
     assert signer.calls == 1
+
+
+def test_rpc_on_another_chain_refuses_before_signing_and_releases(repo, world, account):
+    base = _base_world(repo, account)
+    merchant = FakeMerchant(network=base.caip2, asset=base.usdc, chain_id=base.chain_id)
+    signer = CountingSigner(account)
+    with pytest.raises(WalletRefused) as exc:
+        _purchase(_service(repo, merchant, account, signer=signer, chain=FakeChain()), _request())
+    assert exc.value.code is Refusal.chain_unavailable
+    assert "84532" in exc.value.detail
+    assert signer.calls == 0
+    assert merchant.paid == []
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).all()
+    assert [tuple(r) for r in rows] == [("released", "chain_unavailable")]
+
+
+def test_default_chain_is_the_wallets_network(repo, world, account, monkeypatch):
+    base = _base_world(repo, account)
+    asked: list[str] = []
+
+    def chain_for(network):
+        asked.append(network)
+        return FakeChain(chain_id_value=base.chain_id)
+
+    monkeypatch.setattr("src.wallet.chain.chain_client", chain_for)
+    merchant = FakeMerchant(network=base.caip2, asset=base.usdc, chain_id=base.chain_id)
+    service = _service(repo, merchant, account)
+    service._chain_override = None
+    assert _purchase(service, _request()).paid is True
+    assert asked == ["base"]
+
+
+def test_halted_wallet_refuses_before_contacting_the_merchant(repo, world, account):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = 'cursor hash changed'"))
+    merchant = FakeMerchant()
+    code = _refusal(lambda: _purchase(_service(repo, merchant, account), _request()))
+    assert code is Refusal.wallet_halted
+    assert merchant.requests == []
 
 
 def test_base_wallet_refuses_a_sepolia_requirement(repo, world, account):
@@ -860,7 +901,7 @@ def _unsent_signed(repo, account, merchant):
     return req, first, signer
 
 
-@pytest.mark.parametrize("halt", ["frozen", "retired", "switch_off", "user_frozen"])
+@pytest.mark.parametrize("halt", ["frozen", "retired", "switch_off", "user_frozen", "scan_halted"])
 def test_halted_wallet_never_resends_a_signed_authorization(repo, world, account, halt):
     merchant = FakeMerchant(paid_script=["timeout", "timeout", "timeout", "ok"])
     req, first, signer = _unsent_signed(repo, account, merchant)
@@ -870,6 +911,7 @@ def test_halted_wallet_never_resends_a_signed_authorization(repo, world, account
         "retired": Refusal.wallet_frozen,
         "switch_off": Refusal.wallet_disabled,
         "user_frozen": Refusal.user_frozen,
+        "scan_halted": Refusal.wallet_halted,
     }[halt]
     if halt == "frozen":
         repo.set_wallet_status(world["wallet"]["id"], "frozen")
@@ -877,6 +919,9 @@ def test_halted_wallet_never_resends_a_signed_authorization(repo, world, account
         repo.retire_live_wallet()
     elif halt == "user_frozen":
         repo.upsert_allowance("u1", 10 * USD, 100 * USD, True, "admin")
+    elif halt == "scan_halted":
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = 'cursor hash changed'"))
 
     again = _purchase(_service(repo, merchant, account, signer=signer, enabled=halt != "switch_off"), req)
 

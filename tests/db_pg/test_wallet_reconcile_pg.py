@@ -86,7 +86,7 @@ def _signed(env, amount=USD, valid_before=None):
 def _run(env, now=None):
     from src.wallet.reconcile import reconcile_once
 
-    return reconcile_once(now or datetime.now(UTC), env["chain"])
+    return reconcile_once(now or datetime.now(UTC), lambda network: env["chain"])
 
 
 def _rows(env, sql, **params):
@@ -191,7 +191,7 @@ def test_unresolved_purchase_alerts_after_threshold(env):
     assert len(notices) == 1
 
 
-def test_chain_id_or_cursor_hash_mismatch_halts_scan(env):
+def test_cursor_hash_mismatch_halts_scan_until_resumed(env):
     chain = env["chain"]
     _run(env)
     cursor = _wallet(env)["scan_cursor_block"]
@@ -211,14 +211,129 @@ def test_chain_id_or_cursor_hash_mismatch_halts_scan(env):
     assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 1
     assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
 
-    with env["engine"].begin() as conn:
-        conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = NULL"))
-    chain.blocks[cursor] = Block(cursor, "0x" + f"{cursor:064x}", "0x" + "00" * 32, 0)
-    chain.chain_id_value = 1
+    resumed = env["repo"].resume_scan(env["wallet"]["id"])
+    assert resumed is not None and resumed["scan_halted_reason"] is None
+    assert env["repo"].resume_scan(env["wallet"]["id"]) is None
     _run(env)
-    assert "chain id" in _wallet(env)["scan_halted_reason"]
-    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
-    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 2
+    assert "recorded hash" in _wallet(env)["scan_halted_reason"]
+    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 1
+
+    env["repo"].resume_scan(env["wallet"]["id"])
+    chain.blocks[cursor] = Block(cursor, "0x" + f"{cursor:064x}", "0x" + "00" * 32, 0)
+    _run(env)
+    assert _wallet(env)["scan_halted_reason"] is None
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "released"
+
+
+def test_rpc_on_the_wrong_chain_is_a_transient_failure_not_a_halt(env):
+    chain = env["chain"]
+    chain.chain_id_value = 1
+    report = _run(env)
+    assert report.halted_wallets == 0
+    assert _wallet(env)["scan_halted_reason"] is None
+    assert report.failures == [{"wallet_id": env["wallet"]["id"], "error": "RPC for base-sepolia points at chain 1"}]
+    _run(env)
+    assert len(_notices(env, "wallet.rpc_mismatch:base-sepolia:1:")) == 1
+    assert not _notices(env, "wallet.scan_halted:")
+
+    chain.chain_id_value = 84532
+    report = _run(env)
+    assert report.failures == []
+    assert _wallet(env)["scan_cursor_hash"] is not None
+
+
+def _retired_with_signed_purchase(env):
+    with env["engine"].begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                " idempotency_key, method, url, request_sha256, amount_atomic, state, nonce, valid_before)"
+                " VALUES (:id, :w, :m, 'u1', 'a1', :id, 'GET', 'https://merchant.example.com/d', 'x', 1,"
+                " 'signed', :nonce, :vb)"
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "w": env["wallet"]["id"],
+                "m": env["mandate"]["id"],
+                "nonce": "0x" + secrets.token_hex(32),
+                "vb": datetime.now(UTC) + timedelta(days=1),
+            },
+        )
+        return conn.execute(sa.text("SELECT id FROM wallet_purchases WHERE state = 'signed'")).scalar_one()
+
+
+def test_each_wallet_is_reconciled_on_its_own_networks_rpc(env):
+    from src.wallet.networks import network_for
+    from src.wallet.reconcile import reconcile_once
+
+    base = network_for("base")
+    env["repo"].create_wallet("0x4444444444444444444444444444444444444444", base.key, base.usdc)
+    sepolia_signed = _retired_with_signed_purchase(env)
+    chains = {"base-sepolia": env["chain"], "base": FakeChain(chain_id_value=base.chain_id)}
+    asked: list[str] = []
+
+    def chain_for(network):
+        asked.append(network)
+        return chains[network]
+
+    report = reconcile_once(datetime.now(UTC), chain_for)
+    assert report.failures == []
+    assert sorted(set(asked)) == ["base", "base-sepolia"]
+    assert all(w["scan_halted_reason"] is None for w in _rows(env, "SELECT * FROM wallets"))
+    assert env["repo"].get_purchase(sepolia_signed)["state"] == "signed"
+
+
+def test_a_network_without_rpc_fails_only_its_wallets(env):
+    from src.wallet.networks import network_for
+    from src.wallet.reconcile import reconcile_once
+    from src.wallet.refusals import Refusal, WalletRefused
+
+    base = network_for("base")
+    base_wallet = env["repo"].create_wallet("0x4444444444444444444444444444444444444444", base.key, base.usdc)
+    _retired_with_signed_purchase(env)
+
+    def chain_for(network):
+        if network == "base":
+            raise WalletRefused(Refusal.wallet_not_configured, "rpc url for base is not set")
+        return env["chain"]
+
+    report = reconcile_once(datetime.now(UTC), chain_for)
+    assert [f["wallet_id"] for f in report.failures] == [base_wallet["id"]]
+    assert _wallet(env)["scan_cursor_hash"] is not None
+
+
+def test_halted_wallet_refuses_new_reservations_and_signing(env):
+    from src.wallet.limits import ReservationSettings
+    from src.wallet.refusals import Refusal, WalletRefused
+
+    repo = env["repo"]
+    now = datetime.now(UTC)
+    settings = ReservationSettings(duplicate_window_s=0, max_purchase_atomic=100 * USD, reserved_lease_s=60)
+
+    def reserve():
+        return repo.reserve_purchase(
+            wallet_id=env["wallet"]["id"],
+            mandate_id=env["mandate"]["id"],
+            merchant_id=env["merchant"]["id"],
+            funding_user_id="u1",
+            idempotency_key=uuid.uuid4().hex,
+            amount=USD,
+            fields={"method": "GET", "url": "https://merchant.example.com/d", "request_sha256": uuid.uuid4().hex},
+            now=now,
+            settings=settings,
+        )[0]
+
+    pending = reserve()
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = 'checked by hand'"))
+    with pytest.raises(WalletRefused) as exc:
+        reserve()
+    assert exc.value.code is Refusal.wallet_halted
+    nonce = "0x" + secrets.token_hex(32)
+    assert not repo.mark_signed(pending["id"], ADDR, {"nonce": nonce}, nonce, now + timedelta(days=1), now=now)
+    released = repo.get_purchase(pending["id"])
+    assert released["state"] == "released"
+    assert released["refusal"] == "wallet_halted"
 
 
 def test_crash_after_ingest_cannot_skip_journal(env, monkeypatch):
@@ -334,7 +449,7 @@ def test_runs_with_switch_off(env, monkeypatch):
 
     monkeypatch.setattr("app.switches.switch_value", lambda name: False)
     chain = env["chain"]
-    monkeypatch.setattr("app.worker.kinds_wallet_reconcile.chain_client", lambda: chain)
+    monkeypatch.setattr("app.worker.kinds_wallet_reconcile.chain_client", lambda network: chain)
     run_wallet_reconcile({})
     chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
     result = run_wallet_reconcile({})
@@ -346,7 +461,8 @@ def test_reconcile_reports_not_configured(env, monkeypatch):
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
     result = run_wallet_reconcile({})
-    assert result["status"] == "not_configured"
+    assert result["status"] == "ok"
+    assert result["failures"] == [{"wallet_id": env["wallet"]["id"], "error": "rpc url for base-sepolia is not set"}]
 
 
 def test_notices_go_to_wallet_grant_holders(env):
@@ -744,9 +860,11 @@ def test_reconciler_checks_chain_id_8453_for_a_base_wallet(env):
     report = _run(env)
     row = _rows(env, "SELECT * FROM wallets WHERE id = :i", i=wallet["id"])[0]
     assert report.halted_wallets == 0
+    assert report.failures == []
     assert row["scan_halted_reason"] is None
 
     env["chain"].chain_id_value = 84532
-    _run(env)
+    report = _run(env)
     row = _rows(env, "SELECT * FROM wallets WHERE id = :i", i=wallet["id"])[0]
-    assert "chain id 84532" in row["scan_halted_reason"]
+    assert row["scan_halted_reason"] is None
+    assert {"wallet_id": wallet["id"], "error": "RPC for base points at chain 84532"} in report.failures

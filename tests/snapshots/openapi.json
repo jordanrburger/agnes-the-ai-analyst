@@ -26331,6 +26331,23 @@
         "title": "RestartSignal",
         "type": "object"
       },
+      "ResumeScanBody": {
+        "properties": {
+          "wallet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wallet Id"
+          }
+        },
+        "title": "ResumeScanBody",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -35467,6 +35484,17 @@
       },
       "WalletRpcBody": {
         "properties": {
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -35498,11 +35526,19 @@
           "rpc_url": {
             "title": "Rpc Url",
             "type": "boolean"
+          },
+          "rpc_urls": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Rpc Urls",
+            "type": "object"
           }
         },
         "required": [
           "key",
           "rpc_url",
+          "rpc_urls",
           "address"
         ],
         "title": "WalletSecretsStatus",
@@ -68942,7 +68978,7 @@
     },
     "/api/admin/wallet/rpc-url": {
       "put": {
-        "description": "Store the chain RPC URL (write-only; it usually embeds a provider API key).",
+        "description": "Store the chain RPC URL of one network (write-only; it usually embeds a provider API key).\n\n`network` defaults to the configured `wallet.network`. Each network keeps its own URL, so a wallet is always\nreconciled on its own network's RPC.",
         "operationId": "set_wallet_rpc_url_api_admin_wallet_rpc_url_put",
         "parameters": [
           {
@@ -69001,7 +69037,7 @@
     },
     "/api/admin/wallet/secrets": {
       "get": {
-        "description": "Presence of the operating key and RPC URL, plus the active wallet address. Never a value.",
+        "description": "Presence of the operating key and of each network's RPC URL, plus the active wallet address. Never a value.\n\n`rpc_url` is the configured network's; `rpc_urls` has one entry per supported network.",
         "operationId": "wallet_secrets_status_api_admin_wallet_secrets_get",
         "parameters": [
           {
@@ -102450,6 +102486,79 @@
         "summary": "Create Purchase",
         "tags": [
           "wallet-purchases"
+        ]
+      }
+    },
+    "/api/v1/wallet/resume-scan": {
+      "post": {
+        "description": "Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.\n\nThe next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.\nNew Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.",
+        "operationId": "resume_wallet_scan_api_v1_wallet_resume_scan_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResumeScanBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Wallet Scan",
+        "tags": [
+          "wallet-finance"
         ]
       }
     },

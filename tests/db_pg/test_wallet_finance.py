@@ -124,7 +124,13 @@ def _settled_purchase(env, amount=USD, **kw):
 @pytest.fixture
 def chain(monkeypatch):
     fake = FakeChain(balances={ADDR.lower(): 42 * USD})
-    monkeypatch.setattr("app.api.wallet_finance.chain_client", lambda: fake)
+    fake.asked = []
+
+    def chain_for(network):
+        fake.asked.append(network)
+        return fake
+
+    monkeypatch.setattr("app.api.wallet_finance.chain_client", chain_for)
     return fake
 
 
@@ -397,3 +403,71 @@ def test_merchant_update_takes_wallet_lock_first(env):
     row = env["repo"].update_merchant(mid, "blocked", "r", None, None)
     assert row["status"] == "blocked"
     assert env["repo"].update_merchant("missing", "blocked", "r", None, None) is None
+
+
+def _halt(env, wallet_id=None, reason="block 7 no longer has the recorded hash"):
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallets SET scan_halted_reason = :r WHERE id = :i"),
+            {"r": reason, "i": wallet_id or env["wallet"]["id"]},
+        )
+
+
+def test_overview_reads_the_balance_on_the_wallets_network(env, chain):
+    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["balance_usd"] == "42"
+    assert chain.asked == ["base-sepolia"]
+
+
+def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
+    _halt(env)
+    with pytest.raises(WalletRefused) as exc:
+        _reserve(env)
+    assert exc.value.code == Refusal.wallet_halted
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == env["wallet"]["id"]
+    assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
+    assert _reserve(env)["state"] == "reserved"
+    again = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "scan_not_halted"
+
+
+def test_resume_scan_of_a_retired_wallet_by_id(env):
+    env["repo"].create_wallet("0x" + "ef" * 20, "base-sepolia", ASSET)
+    _halt(env)
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "retired"
+    assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None
+
+
+def test_resume_scan_unknown_wallet_is_404(env):
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": "missing"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "wallet_not_found"
+    env["repo"].retire_live_wallet()
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "wallet_not_provisioned"
+
+
+def test_resume_scan_needs_the_grant_and_a_human_credential(env):
+    from src.repositories import agents_repo
+
+    _halt(env)
+    assert env["client"].post(f"{API}/resume-scan", headers=env["owner"]).status_code == 403
+    agent = agents_repo().get_or_create_default("fin1")
+    h = _agent_pat("fin1", "fin@test.com", agent["id"])
+    assert env["client"].post(f"{API}/resume-scan", headers=h).status_code in (401, 403)
+    assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is not None
+
+
+def test_resume_scan_is_audited(env):
+    from src.repositories import audit_repo
+
+    _halt(env)
+    env["client"].post(f"{API}/resume-scan", headers=env["fin"])
+    rows = audit_repo().query(action_prefix="wallet.scan.resume", limit=10)[0]
+    assert [r["action"] for r in rows] == ["wallet.scan.resume"]
+    assert env["wallet"]["id"] in str(rows[0]["params"])

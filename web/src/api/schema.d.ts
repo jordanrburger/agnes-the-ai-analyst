@@ -12077,7 +12077,10 @@ export interface paths {
         get?: never;
         /**
          * Set Wallet Rpc Url
-         * @description Store the chain RPC URL (write-only; it usually embeds a provider API key).
+         * @description Store the chain RPC URL of one network (write-only; it usually embeds a provider API key).
+         *
+         *     `network` defaults to the configured `wallet.network`. Each network keeps its own URL, so a wallet is always
+         *     reconciled on its own network's RPC.
          */
         put: operations["set_wallet_rpc_url_api_admin_wallet_rpc_url_put"];
         post?: never;
@@ -12096,7 +12099,9 @@ export interface paths {
         };
         /**
          * Wallet Secrets Status
-         * @description Presence of the operating key and RPC URL, plus the active wallet address. Never a value.
+         * @description Presence of the operating key and of each network's RPC URL, plus the active wallet address. Never a value.
+         *
+         *     `rpc_url` is the configured network's; `rpc_urls` has one entry per supported network.
          */
         get: operations["wallet_secrets_status_api_admin_wallet_secrets_get"];
         put?: never;
@@ -23445,6 +23450,29 @@ export interface paths {
          *     unpaid as usual.
          */
         post: operations["create_purchase_api_v1_wallet_purchases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/resume-scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Wallet Scan
+         * @description Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
+         *
+         *     The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
+         *     New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.
+         */
+        post: operations["resume_wallet_scan_api_v1_wallet_resume_scan_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -36149,6 +36177,11 @@ export interface components {
             latest_id: number;
             pending: components["schemas"]["RestartRequestOut"] | null;
         };
+        /** ResumeScanBody */
+        ResumeScanBody: {
+            /** Wallet Id */
+            wallet_id?: string | null;
+        };
         /** RotateSecretRequest */
         RotateSecretRequest: {
             /** Secret */
@@ -39133,6 +39166,8 @@ export interface components {
         };
         /** WalletRpcBody */
         WalletRpcBody: {
+            /** Network */
+            network?: string | null;
             /** Url */
             url: string;
         };
@@ -39144,6 +39179,10 @@ export interface components {
             key: boolean;
             /** Rpc Url */
             rpc_url: boolean;
+            /** Rpc Urls */
+            rpc_urls: {
+                [key: string]: boolean;
+            };
         };
         /** WalletState */
         WalletState: {
@@ -84230,6 +84269,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    resume_wallet_scan_api_v1_wallet_resume_scan_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeScanBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

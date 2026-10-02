@@ -60,6 +60,10 @@ class WalletState(BaseModel):
     status: str
 
 
+class ResumeScanBody(BaseModel):
+    wallet_id: str | None = None
+
+
 class FinancePurchaseView(BaseModel):
     id: str
     reserved_at: datetime
@@ -184,7 +188,7 @@ def _live_wallet(repo) -> dict[str, Any]:
 
 def _balance(wallet: dict[str, Any]) -> tuple[str | None, str | None]:
     try:
-        return atomic_to_usd(chain_client().balance_of(wallet["asset"], wallet["address"])), None
+        return atomic_to_usd(chain_client(wallet["network"]).balance_of(wallet["asset"], wallet["address"])), None
     except WalletRefused:
         return None, "not_configured"
     except ChainUnavailable:
@@ -318,3 +322,32 @@ def freeze_wallet(_human: dict = Depends(require_human_credential), actor: dict 
 def unfreeze_wallet(_human: dict = Depends(require_human_credential), actor: dict = Depends(_wallet_manager)):
     """Unfreeze the Agent Wallet so Wallet Purchases are accepted again."""
     return _transition("frozen", "active", "wallet.unfreeze", actor)
+
+
+@router.post("/resume-scan", response_model=WalletState)
+def resume_wallet_scan(
+    body: ResumeScanBody | None = None,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Resume halted reconciliation of a wallet (default: the live one) after someone checked the chain.
+
+    The next reconciliation run re-validates the scan cursor against the chain and halts again if it still disagrees.
+    New Wallet Purchases are refused (`wallet_halted`) while a wallet is halted.
+    """
+    repo = wallet_repo()
+    wallet_id = body.wallet_id if body is not None else None
+    if wallet_id is None:
+        wallet_id = _live_wallet(repo)["id"]
+    elif repo.get_wallet(wallet_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "wallet_not_found"})
+    wallet = repo.resume_scan(wallet_id)
+    if wallet is None:
+        raise HTTPException(status_code=409, detail={"code": "scan_not_halted"})
+    log_safe(
+        user_id=actor["id"],
+        action="wallet.scan.resume",
+        resource=f"wallet:{wallet_id}",
+        params={"wallet_id": wallet_id},
+    )
+    return wallet

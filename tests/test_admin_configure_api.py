@@ -1479,3 +1479,17 @@ class TestWalletNetworkSetting:
         resp = self._save(seeded_app, value)
         assert resp.status_code == 422, resp.text
         assert "wallet.network" in resp.json()["detail"]
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_blank_network_falls_back_to_the_default(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize(
+        "sections",
+        [{}, {"wallet": None}, {"wallet": {}}, {"wallet": {"network": None}}, {"wallet": {"network": ""}}],
+    )
+    def test_validator_ignores_absent_or_blank_network(self, sections):
+        from app.api.admin import _validate_wallet_section
+
+        assert _validate_wallet_section(sections) is None

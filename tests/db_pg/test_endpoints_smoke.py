@@ -3535,6 +3535,7 @@ class TestWalletFinance:
         "PATCH /api/v1/wallet/merchants/{merchant_id}",
         "POST /api/v1/wallet/freeze",
         "POST /api/v1/wallet/unfreeze",
+        "POST /api/v1/wallet/resume-scan",
     }
 
     def test_round_trip_or_typed_501(self, seeded_app_both):
@@ -3546,18 +3547,20 @@ class TestWalletFinance:
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
             c.post("/api/v1/wallet/freeze", headers=h),
             c.post("/api/v1/wallet/unfreeze", headers=h),
+            c.post("/api/v1/wallet/resume-scan", headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
             for r in responses:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        overview, purchases, merchants, patched, freeze, unfreeze = responses
+        overview, purchases, merchants, patched, freeze, unfreeze, resume = responses
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json() == []
         assert merchants.status_code == 200 and merchants.json() == []
         assert patched.status_code == 404
         assert freeze.status_code == 404 and unfreeze.status_code == 404
+        assert resume.status_code == 404
 
 
 KNOWN_UNTESTED = {
