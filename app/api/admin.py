@@ -77,6 +77,7 @@ from src.scheduler import (
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
+from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1260,6 +1261,20 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         raise HTTPException(
             status_code=422,
             detail=f"observability.otlp.endpoint {refusal}, e.g. https://collector.example.com",
+        )
+
+
+def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("wallet")
+    if not isinstance(patch, dict) or "network" not in patch:
+        return
+    value = patch["network"]
+    if value is None or value == "":
+        return
+    if value not in WALLET_NETWORK_KEYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"wallet.network must be one of {', '.join(WALLET_NETWORK_KEYS)}",
         )
 
 
@@ -3008,6 +3023,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": False,
             "hint": "Agent Wallet: let agents pay x402 services within a Spending Mandate. Gates new spending authority only. Experimental - off by default.",
+        },
+        "network": {
+            "kind": "select",
+            "options": list(WALLET_NETWORK_KEYS),
+            "default": "base-sepolia",
+            "hint": "Network of the next wallet: base-sepolia (test USDC) or base (mainnet, real USDC). Applies at the next key set; the live wallet keeps its network.",
         },
         "intent_check_enabled": {
             "kind": "bool",
@@ -6010,6 +6031,7 @@ async def update_server_config(
     _validate_jira_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
+    _validate_wallet_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
     from starlette.concurrency import run_in_threadpool
 
