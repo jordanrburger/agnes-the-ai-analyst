@@ -147,3 +147,18 @@ def test_a_served_archive_keeps_its_upload_record(monkeypatch):
 
     assert kai_mod._build_workspace_archive(_Session()) == GOOD
     assert cleared == []
+
+
+def test_a_pack_that_fails_before_recording_keeps_the_previous_record(monkeypatch):
+    """A failed rebuild must not erase the record of an earlier, delivered archive:
+    only an attempt that actually wrote a record may retract it (Devin review)."""
+    cleared = []
+    monkeypatch.setattr(kai_mod.sandbox_uploads, "clear_archive_uploads", lambda chat_id: cleared.append(chat_id))
+    _script(monkeypatch, [OSError("gone"), OSError("gone again")])
+
+    class _Session:
+        id = "chat-1"
+
+    with pytest.raises(HTTPException):
+        kai_mod._build_workspace_archive(_Session())
+    assert cleared == []

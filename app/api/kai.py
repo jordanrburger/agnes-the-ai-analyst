@@ -2080,19 +2080,25 @@ def _build_workspace_archive(
     """
     last: Exception | None = None
     for attempt in (1, 2):
+        packed = False
         try:
             archive, members = _build_workspace_archive_once(session, conn=conn, owner=owner)
             if archive is None:
                 return None
+            packed = True
             _verify_workspace_archive(archive, expected_members=members)
         except (OSError, tarfile.TarError, ValueError) as exc:
             last = exc
             logger.warning("kai workspace archive attempt %d failed: %s", attempt, exc)
-            # The builder records which uploads the archive carries as it packs,
-            # before this check. A discarded archive must not leave that claim
-            # behind: the turn path trusts it and would skip re-sending a file
-            # the sandbox never received. A successful retry records afresh.
-            sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
+            # The builder records which uploads the archive carries once it has
+            # packed, before this check. An archive that was packed and then
+            # discarded must not leave that claim behind: the turn path trusts it
+            # and would skip re-sending a file the sandbox never received. A
+            # pack that failed BEFORE recording wrote nothing, and the record
+            # still describes an earlier archive a live sandbox may hold, so it
+            # stays. A successful retry records afresh.
+            if packed:
+                sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
             continue
         logger.info(
             "kai workspace archive verified: attempt=%d bytes=%d sha256=%s",
