@@ -81,7 +81,7 @@ from src.repositories.store_submissions import (
     UNPUBLISHED_SUBMISSION_STATUS,
 )
 from src.store_categories import STORE_CATEGORIES, normalize_category
-from src.store_guardrails import InlineResult, run_inline_checks, run_llm_review
+from src.store_guardrails import InlineResult, review_marker, run_inline_checks, run_llm_review
 from src.store_guardrails._frontmatter import match_frontmatter
 from src.store_guardrails.runner import (
     default_api_key_loader,
@@ -538,6 +538,7 @@ def _schedule_llm_review(
     # Capture at schedule time (sync context) — ContextVar doesn't propagate
     # into background tasks, so we read it here and pass as a kwarg.
     precheck_verdict = _precheck_verdict_ctx.get()
+    review_token = review_marker.mark_scheduled_best_effort(submission_id)
     background_tasks.add_task(
         run_llm_review,
         submission_id,
@@ -546,6 +547,7 @@ def _schedule_llm_review(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         precheck_verdict=precheck_verdict,
+        review_token=review_token,
     )
 
 

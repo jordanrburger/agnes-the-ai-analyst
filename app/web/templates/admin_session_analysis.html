@@ -185,8 +185,8 @@
 
   <div id="sa-disabled" hidden>
     {% call ds.info_panel_accent(title="Session analysis is off", accent="info") %}
-      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> and restart to start
-      extracting facets. Any rows already stored are still shown below.
+      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> (or in Configure) to
+      start extracting facets; the schedule starts within about a minute. Any rows already stored are still shown below.
     {% endcall %}
   </div>
 
@@ -937,12 +937,11 @@
       ? st.max_conversations_per_run + ' max' : '—';
     $('m-last').textContent     = fmtAgo(st.last_analyst_run);
     $('m-run').disabled = !st.enabled;
-    // The scheduler reads its job list once at start-up, so a config save
-    // does not create a scheduled run until it restarts. Say so here rather
-    // than leaving an operator to conclude the feature is broken.
+    // The scheduler re-derives its job rows every minute, so a config save
+    // starts (or re-times) the schedule within about a minute.
     $('m-note').textContent = st.enabled
-      ? 'Schedule changes apply after a scheduler restart; "Run now" works immediately.'
-      : 'Turn it on in Configure, then use "Run now" — the schedule starts after a restart.';
+      ? 'Schedule changes apply within about a minute; "Run now" works immediately.'
+      : 'Turn it on in Configure; the schedule starts within about a minute, or use "Run now" at once.';
   }
 
   async function runNow() {
