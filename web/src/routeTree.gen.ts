@@ -15,6 +15,7 @@ import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowle
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
+import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
@@ -56,6 +57,11 @@ const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
 const AdminSemanticSourcesRoute = AdminSemanticSourcesRouteImport.update({
   id: '/admin/semantic-sources',
   path: '/admin/semantic-sources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminSyncRoute = AdminSyncRouteImport.update({
+  id: '/admin/sync',
+  path: '/admin/sync',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminTokensRoute = AdminTokensRouteImport.update({
@@ -130,6 +136,7 @@ export interface FileRoutesByFullPath {
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
+  '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -150,6 +157,7 @@ export interface FileRoutesByTo {
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
+  '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -171,6 +179,7 @@ export interface FileRoutesById {
   '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
+  '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -193,6 +202,7 @@ export interface FileRouteTypes {
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
     | '/admin/semantic-sources'
+    | '/admin/sync'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -213,6 +223,7 @@ export interface FileRouteTypes {
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
     | '/admin/semantic-sources'
+    | '/admin/sync'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -233,6 +244,7 @@ export interface FileRouteTypes {
     | '/admin/marketplaces'
     | '/admin/mcp-sources'
     | '/admin/semantic-sources'
+    | '/admin/sync'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -254,6 +266,7 @@ export interface RootRouteChildren {
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
   AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
+  AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -310,6 +323,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/semantic-sources'
       fullPath: '/admin/semantic-sources'
       preLoaderRoute: typeof AdminSemanticSourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/sync': {
+      id: '/admin/sync'
+      path: '/admin/sync'
+      fullPath: '/admin/sync'
+      preLoaderRoute: typeof AdminSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/tokens': {
@@ -406,6 +426,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminMarketplacesRoute: AdminMarketplacesRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
   AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
+  AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,

@@ -9170,6 +9170,11 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sync",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sync", response_class=HTMLResponse)
 async def admin_sync_page(
     request: Request,

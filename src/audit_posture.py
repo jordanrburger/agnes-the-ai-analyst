@@ -1848,6 +1848,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
     "GET /admin/sync": "exempt:ui_support",
+    "GET /_legacy/admin/sync": "exempt:ui_support",
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",

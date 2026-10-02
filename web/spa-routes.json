@@ -115,6 +115,14 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/admin/sync",
+      "spa": false,
+      "title": "Sync",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
       "path": "/admin/marketplaces",
       "spa": false,
       "title": "Marketplaces",
