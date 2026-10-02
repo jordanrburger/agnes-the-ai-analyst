@@ -426,7 +426,7 @@ def resolve_token_to_user(
         # never matches `_AGENT_PAT_ALLOWED_PREFIXES` — an agent PAT is
         # fail-closed rejected on those surfaces by design, not by accident.
         path = request.url.path if request is not None else ""
-        method = request.method if request is not None else ""
+        method = getattr(request, "method", "") if request is not None else ""
         if not path.startswith(_AGENT_PAT_ALLOWED_PREFIXES) and (method, path) not in _AGENT_PAT_ALLOWED_EXACT:
             return None, "agent_pat_wrong_surface"
 
