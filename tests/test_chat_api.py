@@ -844,7 +844,7 @@ def _attachable_world(monkeypatch, readable: bool):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "external_access": "allow"})
 
 
 def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
@@ -934,6 +934,7 @@ def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend
     closed the conversation. Answered instead as an `error` naming the
     submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
     the socket stays, a plain frame still goes through."""
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     app = fake_provider_client.app
     mgr = app.state.chat_manager
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
