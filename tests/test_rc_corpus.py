@@ -371,3 +371,38 @@ def test_agnes_entries_come_from_agnes_manifest_only() -> None:
     merged = yaml.safe_load(_corpus.MANIFEST_PATH.read_text(encoding="utf-8")) or {}
     assert "agnes" not in merged, "the agnes section lives in agnes_manifest.yaml, not manifest.yaml"
     assert _corpus.entries("agnes") == agnes
+
+
+def _planted_records(kind: str) -> list[tuple[dict, str]]:
+    found = []
+    for entry in DOCUMENTS:
+        if entry.get("kind") != kind:
+            continue
+        lines = _corpus.corpus_path(entry["path"]).read_text(encoding="utf-8").splitlines()
+        for fact in entry["planted"]:
+            found.extend((fact, line) for line in lines if fact["token"] in line)
+    return found
+
+
+def test_planted_audit_events_name_an_actor_that_fits_the_action() -> None:
+    records = [(fact, json.loads(line)) for fact, line in _planted_records("records") if line.startswith("{")]
+    assert records
+    for fact, record in records:
+        if record["action"] == "retention.purge":
+            assert record["actor"] == "retention-job", fact["token"]
+        if record["action"].startswith("role."):
+            assert "@" in record["actor"], f"{fact['token']}: a role change needs a person, not {record['actor']}"
+
+
+def test_planted_log_notes_state_no_clock_time_other_than_their_own() -> None:
+    notes = _planted_records("log")
+    assert notes
+    for fact, line in notes:
+        stamp = line.split(" ", 1)[0]
+        clock = stamp[11:16]
+        times = [
+            w
+            for w in fact["text"].replace(",", " ").split()
+            if len(w) == 5 and w[2] == ":" and w.replace(":", "").isdigit()
+        ]
+        assert all(t == clock for t in times), f"{fact['token']}: note says {times}, line is stamped {stamp}"
