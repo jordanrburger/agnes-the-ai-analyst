@@ -163,6 +163,12 @@ def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     return source_detail_payload(source_id, user) is not None
 
 
+def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import tool_registry_repo
+
+    return tool_registry_repo().get(tool_id) is not None
+
+
 def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import table_registry_repo
 
@@ -185,6 +191,7 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
+    "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
