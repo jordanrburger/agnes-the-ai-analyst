@@ -231,3 +231,11 @@ def test_reused_address_resumes_the_retired_scan_cursor(repo, wallet):
     assert (again["scan_cursor_block"], again["scan_cursor_hash"]) == (1234, "0xhash")
     other = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
     assert (other["scan_cursor_block"], other["scan_cursor_hash"]) == (0, None)
+
+
+def test_set_wallet_status_refuses_retirement(repo, wallet):
+    with pytest.raises(ValueError):
+        repo.set_wallet_status(wallet["id"], "retired")
+    assert _status(repo, wallet["id"]) == "active"
+    repo.set_wallet_status(wallet["id"], "frozen")
+    assert _status(repo, wallet["id"]) == "frozen"

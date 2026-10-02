@@ -157,10 +157,15 @@ def select_requirement(reqs: list[PaymentRequirement], network: Network) -> Paym
     raise _unsupported(f"no exact USDC requirement on {network.caip2}")
 
 
+def _signed_payee(req: PaymentRequirement) -> str:
+    raw = req.raw.get("payTo")
+    return raw if isinstance(raw, str) and raw.lower() == req.pay_to else req.pay_to
+
+
 def new_authorization(req: PaymentRequirement, from_addr: str, now: int, validity_s: int) -> TransferAuthorization:
     return TransferAuthorization(
         from_addr=from_addr,
-        to=req.pay_to,
+        to=_signed_payee(req),
         value=req.amount,
         valid_after=now - 5,
         valid_before=now + min(validity_s, req.max_timeout_s),

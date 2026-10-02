@@ -236,3 +236,14 @@ def test_payee_and_asset_are_lowercased_at_parse_time():
     assert r.pay_to == PAY_TO.lower()
     assert r.asset == USDC.lower()
     assert r.raw["payTo"] == PAY_TO
+
+
+def test_authorization_keeps_the_merchants_payto_casing():
+    acct = Account.create()
+    r = parse_payment_required({"Payment-Required": b64(V2)}, b"")[0]
+    assert r.pay_to == PAY_TO.lower()
+    auth = new_authorization(r, acct.address, now=1000, validity_s=60)
+    assert auth.to == PAY_TO
+    _name, value = payment_header(r, auth, "0xabc")
+    decoded = json.loads(base64.b64decode(value))
+    assert decoded["payload"]["authorization"]["to"] == PAY_TO

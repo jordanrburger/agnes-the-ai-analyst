@@ -328,6 +328,8 @@ class WalletPgRepository:
         return retired[0]
 
     def set_wallet_status(self, wallet_id: str, status: str) -> None:
+        if status not in ("active", "frozen"):
+            raise ValueError("set_wallet_status only sets active or frozen; retire through retire_live_wallet")
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE wallets SET status = :status, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),

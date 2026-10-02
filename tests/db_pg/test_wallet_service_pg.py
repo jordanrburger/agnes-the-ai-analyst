@@ -721,3 +721,16 @@ def test_purchase_released_by_a_lost_authority_replays_as_released(repo, world, 
     with repo._engine.begin() as conn:
         conn.execute(sa.text("UPDATE spending_mandates SET status = 'active'"))
     assert _refusal(lambda: _purchase(_service(repo, merchant, account), req)) == Refusal.purchase_released
+
+
+def test_signed_authorization_carries_the_raw_payto(repo, world, account):
+    import base64
+    import json
+
+    merchant = FakeMerchant()
+    outcome = _purchase(_service(repo, merchant, account), _request())
+    assert outcome.paid is True
+    assert [p.valid for p in merchant.paid] == [True]
+    decoded = json.loads(base64.b64decode(merchant.paid[0].header_value))
+    assert decoded["payload"]["authorization"]["to"] == MERCHANT_PAY_TO
+    assert _row(repo, outcome.purchase_id)["authorization"]["to"] == MERCHANT_PAY_TO

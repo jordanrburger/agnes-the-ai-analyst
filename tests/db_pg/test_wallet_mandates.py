@@ -164,7 +164,7 @@ def test_create_mandate_switch_off_is_404(env, monkeypatch):
 def test_create_mandate_without_active_wallet_is_409(env, enabled):
     from src.repositories import wallet_repo
 
-    wallet_repo().set_wallet_status(env["wallet"]["id"], "retired")
+    wallet_repo().retire_live_wallet()
     _allow(env)
     r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env))
     assert r.status_code == 409

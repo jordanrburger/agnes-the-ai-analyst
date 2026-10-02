@@ -165,7 +165,7 @@ def test_overview_without_rpc_reports_not_configured(env):
 
 
 def test_overview_without_wallet_is_404(env):
-    env["repo"].set_wallet_status(env["wallet"]["id"], "retired")
+    env["repo"].retire_live_wallet()
     r = env["client"].get(f"{API}/overview", headers=env["fin"])
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "wallet_not_provisioned"
@@ -311,7 +311,7 @@ def test_freeze_refuses_new_purchases_and_unfreeze_restores(env):
 
 
 def test_freeze_without_wallet_is_404(env):
-    env["repo"].set_wallet_status(env["wallet"]["id"], "retired")
+    env["repo"].retire_live_wallet()
     assert env["client"].post(f"{API}/freeze", headers=env["fin"]).status_code == 404
 
 
