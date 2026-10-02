@@ -966,7 +966,7 @@
                     <td class="num">${fmtNum(m.output)}</td>
                     <td class="num">${fmtNum(m.cache_read + m.cache_creation)}</td>
                     <td class="num"><strong>${fmtNum(m.total)}</strong></td>
-                    <td class="num">${fmtUsd(m.cost_usd)}</td>
+                    <td class="num">${m.cost_usd == null && m.cost_label ? escapeHtml(m.cost_label) : fmtUsd(m.cost_usd)}</td>
                 `;
                 modelTbody.appendChild(tr);
             }

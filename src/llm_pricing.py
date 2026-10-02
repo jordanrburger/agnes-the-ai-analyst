@@ -110,6 +110,13 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
     return None, DEFAULT_PRICE
 
 
+def known_model(model: str | None) -> bool:
+    """True when ``model`` matches a ``PRICES`` entry (exact or by prefix),
+    i.e. its cost is a measurement from the table, not the default-tier
+    guess."""
+    return _resolve(model)[0] is not None
+
+
 def resolve_price(model: str | None) -> ModelPrice:
     """Rates for ``model`` — exact match, else longest known prefix, else
     :data:`DEFAULT_PRICE`.
