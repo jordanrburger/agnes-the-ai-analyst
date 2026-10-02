@@ -943,9 +943,6 @@ issues:
 #                                    # Env fallback: JIRA_REFRESH_FIELDS.
 #   org_detail_fields: ""            # JSM organization details: detail_key or
 #                                    # detail_key:column. Env fallback: JIRA_ORG_DETAIL_FIELDS.
-#   project: ""                      # Project key the consistency check searches, e.g.
-#                                    # SUPPORT; empty = every readable project.
-#                                    # Env fallback: JIRA_PROJECT.
 
 # --- Corporate Memory AI (optional) ---
 # Extracts shared knowledge from team members' CLAUDE.local.md files.
