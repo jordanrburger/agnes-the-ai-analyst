@@ -181,6 +181,7 @@ class _FakeService:
 def api(monkeypatch, no_human_grants):
     from app.api import artifact_comments, artifact_watches, artifacts, design_systems
 
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     repo = _FakeRepo([_pub(), _pub(id="art-by-agent", share_id="s2", created_by_agent_id="agent-1")])
     svc = _FakeService(repo)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)

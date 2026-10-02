@@ -48,6 +48,6 @@ def test_legacy_alias_is_admin_only(seeded_app):
 def test_mcp_tool_entity_lookup_reads_the_tool_registry(seeded_app):
     tool_id = mk_mcp_tool()
     lookup = ENTITIES["mcp_tool"]
-    assert lookup.exists(tool_id) is True
-    assert lookup.exists("missing__tool") is False
+    assert lookup.exists(tool_id, {}) is True
+    assert lookup.exists("missing__tool", {}) is False
     assert lookup.not_found == "mcp_tool_not_found"

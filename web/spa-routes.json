@@ -115,11 +115,26 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/admin/sync",
+      "spa": false,
+      "title": "Sync",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
       "path": "/admin/marketplaces",
       "spa": false,
       "title": "Marketplaces",
       "chrome": "admin",
       "admin": true
+    },
+    {
+      "path": "/documentation",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false
     },
     {
       "path": "/me/memory-mining",
@@ -128,6 +143,14 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/connections/{source_id}",
+      "spa": false,
+      "title": "Connection",
+      "chrome": "app",
+      "admin": false,
+      "entity": "mcp_source"
     },
     {
       "path": "/admin/semantic-sources",
@@ -153,6 +176,13 @@
       "admin": false,
       "entity": "data_package_by_slug",
       "detail_back": "data_package"
+    },
+    {
+      "path": "/apps",
+      "spa": false,
+      "title": "Data apps",
+      "chrome": "app",
+      "admin": false
     }
   ]
 }

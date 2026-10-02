@@ -1,16 +1,23 @@
 """Metrics API endpoints — CRUD for metric definitions stored in DuckDB."""
 
-from typing import List, Optional
+from typing import Any, List, Literal, Optional
 
 import duckdb
-import yaml
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, model_validator
 
 from app.auth.access import require_admin
 from app.markdown_render import render_plain, stores_html
 from app.auth.dependencies import get_current_user, _get_db
 
+from src.audit_helpers import client_kind_from_user, log_safe
+from src.metric_yaml import (
+    DIRECTORY_IMPORT_SOURCE,
+    UPLOAD_SOURCE,
+    MetricDocument,
+    is_directory_import_location,
+    split_upload_name,
+)
 from src.rbac import get_accessible_tables, table_not_in_stack_message
 from src.repositories import (
     metric_repo,
@@ -75,7 +82,17 @@ def _first_inaccessible_table(metric: dict, allowed: Optional[set]) -> Optional[
     return None
 
 
+MANUAL_SOURCE = "manual"
+
+
 class MetricCreate(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_source(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "source" in data:
+            raise ValueError("'source' is set by the server from the route and cannot be supplied")
+        return data
+
     id: str
     name: str
     display_name: str
@@ -95,7 +112,6 @@ class MetricCreate(BaseModel):
     notes: Optional[List[str]] = None
     sql_variants: Optional[dict] = None
     validation: Optional[dict] = None
-    source: str = "manual"
 
 
 @router.get("/api/metrics")
@@ -172,7 +188,7 @@ async def create_or_update_metric(
         notes=body.notes,
         sql_variants=body.sql_variants,
         validation=body.validation,
-        source=body.source,
+        source=MANUAL_SOURCE,
     )
     return metric
 
@@ -192,71 +208,90 @@ async def delete_metric(
 
 @router.post("/api/admin/metrics/import", status_code=200)
 async def import_metrics(
-    file: UploadFile = File(...),
+    file: list[UploadFile] = File(...),
+    mode: Literal["upload", "directory"] = Form("upload"),
+    dry_run: bool = Form(False),
+    prune: bool = Form(False),
+    source_ref: str | None = Form(None),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Import metrics from uploaded YAML file."""
-    content = await file.read()
-    try:
-        data = yaml.safe_load(content)
-    except yaml.YAMLError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid YAML: {e}")
+    """Import metrics from uploaded YAML files (admin only).
 
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty YAML file")
+    Send one or more `file` parts. A part's filename may carry a directory
+    (`revenue/mrr.yml`); a metric with no `category` of its own takes that
+    directory name, exactly as `agnes admin metrics import` does.
 
-    metric_list = data if isinstance(data, list) else [data]
-    repo = metric_repo()
-    count = 0
+    `mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.
+    `mode=directory` is a directory sync: it stamps `yaml_import` like the CLI
+    and only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`
+    belong to that mode and are refused without it. `prune` treats the parts
+    sent as the WHOLE export directory: every `yaml_import` metric of the same
+    `source_ref` that the upload does not name is deleted, so send the complete
+    directory and run `dry_run` first. A file that cannot be read as metrics
+    refuses the prune. `dry_run` reports what would change and writes nothing.
+    Files the import did not read are returned under `skipped`; files that held
+    no readable metric, or an entry without a `name`, under `unreadable`.
+    """
+    if (prune or source_ref) and mode != "directory":
+        raise HTTPException(status_code=422, detail="'prune' and 'source_ref' require mode=directory")
 
-    for metric in metric_list:
-        if not isinstance(metric, dict):
+    documents: list[MetricDocument] = []
+    skipped: list[str] = []
+    for part in file:
+        parts = split_upload_name(part.filename or "")
+        label = "/".join(parts) or part.filename or "(unnamed)"
+        location_ok = is_directory_import_location(parts) if mode == "directory" else 0 < len(parts) <= 2
+        if not location_ok:
+            skipped.append(label)
             continue
-        name = metric.get("name")
-        category = metric.get("category")
-        if not name or not category:
-            raise HTTPException(
-                status_code=400,
-                detail="Each metric must have 'name' and 'category' fields",
-            )
+        raw = await part.read()
+        try:
+            text: str | None = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        documents.append(MetricDocument(label=label, directory=parts[-2] if len(parts) > 1 else "", text=text))
 
-        metric_id = f"{category}/{name}"
-        table_name = metric.pop("table", None) or metric.get("table_name")
-
-        # Collect sql_by_* variants
-        sql_variants = {}
-        for key in list(metric.keys()):
-            if key.startswith("sql_by_"):
-                sql_variants[key[4:]] = metric.pop(key)
-
-        repo.create(
-            id=metric_id,
-            name=name,
-            display_name=metric.get("display_name", name),
-            category=category,
-            description=metric.get("description"),
-            type=metric.get("type", "sum"),
-            unit=metric.get("unit"),
-            grain=metric.get("grain", "monthly"),
-            table_name=table_name,
-            tables=metric.get("tables"),
-            expression=metric.get("expression"),
-            time_column=metric.get("time_column"),
-            dimensions=metric.get("dimensions"),
-            filters=metric.get("filters"),
-            synonyms=metric.get("synonyms"),
-            notes=metric.get("notes"),
-            sql=metric.get("sql", ""),
-            sql_variants=sql_variants if sql_variants else None,
-            validation=metric.get("validation"),
-            # NOT "yaml_import": that value marks rows written by
-            # `agnes admin metrics import`, and `--prune` deletes the rows in
-            # that scope which its directory no longer lists. An upload made
-            # here is in no directory, so sharing the value made hand-uploaded
-            # metrics collateral of the next prune run.
-            source="web_upload",
+    def audit_prune(metric_id: str) -> None:
+        log_safe(
+            user_id=user.get("id"),
+            action="metrics.prune",
+            resource=f"metric:{metric_id}"[:256],
+            params={"source_ref": source_ref},
+            result="attempted",
+            client_kind=client_kind_from_user(user),
         )
-        count += 1
 
-    return {"status": "imported", "count": count}
+    try:
+        report = metric_repo().reconcile_documents(
+            documents,
+            origin="the upload",
+            source=DIRECTORY_IMPORT_SOURCE if mode == "directory" else UPLOAD_SOURCE,
+            source_ref=source_ref,
+            prune=prune,
+            dry_run=dry_run,
+            on_delete=audit_prune,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not report["written"]:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "No metrics could be read from the upload. Each metric needs a `name` and a `category`, "
+                "given in the file or as the directory in the part's filename (e.g. revenue/mrr.yml). "
+                f"Unreadable: {report['unreadable']}; skipped: {skipped}"
+            ),
+        )
+
+    return {
+        "status": "dry_run" if dry_run else "imported",
+        "count": len(report["written"]),
+        "added": report["added"],
+        "updated": report["updated"],
+        "adopted": report["adopted"],
+        "deleted": report["deleted"],
+        "unreadable": report["unreadable"],
+        "skipped": skipped,
+    }

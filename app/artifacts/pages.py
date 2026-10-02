@@ -252,6 +252,8 @@ html { background-image: none; }
 .vd-added { color: var(--live); font-weight: 700; }
 .vd-removed { color: var(--danger); font-weight: 700; }
 .vd-stat { font-family: var(--font-mono); font-size: .76rem; color: var(--muted); }
+.vd-sync { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem;
+  color: var(--muted); cursor: pointer; }
 .vd-body { flex: 1; display: flex; min-height: 0; }
 .vd-pane { flex: 1 1 50%; min-width: 0; display: flex; flex-direction: column;
   background: var(--panel); }
@@ -1341,9 +1343,6 @@ def visual_diff_page(
     Each side is the sandboxed ``/review/frame`` route rather than the Hub's
     ``srcdoc``: author HTML never enters this document's bytes, and the §8.1
     header set (which a ``srcdoc`` string cannot carry) governs both frames.
-    Scroll sync is therefore gone as well — the Hub injected a reporter into
-    the ``srcdoc`` string, and injecting into a server-streamed document is
-    the router's business, not a chrome page's.
     """
     safe_id = html.escape(share_id, quote=True)
     if added is None or removed is None:
@@ -1355,14 +1354,14 @@ def visual_diff_page(
             f'<span class="vd-removed">-{int(removed)}</span></span>'
         )
 
-    def pane(side: str, number: int, title: str) -> str:
+    def pane(side: str, number: int, other: int, title: str) -> str:
         return (
             '<section class="vd-pane">'
             f'<div class="vd-head">{_badge(f"v{number}", "version")}'
             f'<span class="vd-title">{html.escape(title or "untitled")}</span></div>'
             f'<iframe id="vd-{side}" name="{side}" sandbox="{REVIEW_FRAME_SANDBOX}" '
             f'title="{html.escape(f"v{number} — {title}", quote=True)}" '
-            f'src="/p/{safe_id}/review/frame?v={int(number)}"></iframe>'
+            f'src="/p/{safe_id}/review/frame?v={int(number)}&amp;vs={int(other)}"></iframe>'
             "</section>"
         )
 
@@ -1372,11 +1371,13 @@ def visual_diff_page(
 {_badge(f"v{older} → v{newer}")}
 {stats}
 <span class="spacer"></span>
+<label class="vd-sync"><input type="checkbox" id="vd-scroll-sync" checked> Scroll both versions together</label>
 <a class="btn btn-sm" href="/p/{safe_id}/versions?format=html">Versions</a>
 <a class="btn btn-sm" href="/p/{safe_id}/diff/{int(older)}..{int(newer)}?format=html">Text diff</a>
 </header>
-<div class="vd-body">{pane("older", older, older_title)}{pane("newer", newer, newer_title)}</div>
-</div>"""
+<div class="vd-body">{pane("older", older, newer, older_title)}{pane("newer", newer, older, newer_title)}</div>
+</div>
+<script src="/_static/visual-diff.js"></script>"""
     return _page(f"Visual diff — v{older} vs v{newer}", _CONTROLS_CSS + _VISUAL_DIFF_CSS, body)
 
 
