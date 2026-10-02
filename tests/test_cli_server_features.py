@@ -63,3 +63,27 @@ def test_a_list_stored_without_its_server_is_not_trusted(tmp_path, monkeypatch):
         "server: http://localhost:9\nserver_features:\n  - mcp-fast-start-windows\n", encoding="utf-8"
     )
     assert sf.cached_server_features() == set()
+
+
+def test_another_spelling_of_the_same_server_keeps_the_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yaml").write_text("server: https://agnes.example.com\n", encoding="utf-8")
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    monkeypatch.setattr(sf, "fetch_server_features", lambda: {"mcp-fast-start-windows"})
+    sf.refresh_server_features()
+    for same in ("https://AGNES.EXAMPLE.COM:443", "https://agnes.example.com/"):
+        monkeypatch.setenv("AGNES_SERVER", same)
+        assert sf.cached_server_features() == {"mcp-fast-start-windows"}
+    for other in ("https://agnes.example.com:8443", "http://agnes.example.com", "https://other.example.com"):
+        monkeypatch.setenv("AGNES_SERVER", other)
+        assert sf.cached_server_features() == set()
+
+
+def test_a_malformed_stored_server_is_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "server: http://localhost:9\nserver_features:\n  server: 7\n  accepts:\n    - mcp-fast-start-windows\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    assert sf.cached_server_features() == set()
