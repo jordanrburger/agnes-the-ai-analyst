@@ -48,7 +48,7 @@ def cfg(monkeypatch):
 def test_unchanged_config_reuses_the_processor(cfg):
     first = sp.get_processor("facets")
     again = sp.get_processor("facets")
-    assert first is again and cfg["built"] <= 2  # at most the initial build + one adoption
+    assert first is again and cfg["built"] == 1  # the registry's own build is not repeated on first lookup
 
 
 def test_changed_model_or_cap_rebuilds(cfg):

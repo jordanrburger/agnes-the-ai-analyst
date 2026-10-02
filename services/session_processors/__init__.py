@@ -20,6 +20,13 @@ from services.session_processors.usage import UsageProcessor
 from services.session_processors.verification import build_verification_processor
 
 
+#: What each config-dependent processor in the registry was built from (see
+#: ``facets_config_fingerprint``). A processor keeps the values it was built
+#: with, so it is rebuilt when the current fingerprint differs.
+_built_for: dict[str, object] = {}
+_rebuild_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)
 def _build_registry() -> dict[str, SessionProcessor]:
     """Construct the registry once per process. Verification needs an LLM
@@ -38,7 +45,11 @@ def _build_registry() -> dict[str, SessionProcessor]:
         # by build_verification_processor.
         pass
     try:
+        # Fingerprint first, so get_processor() does not rebuild (and discard)
+        # a processor this build just made.
+        fingerprint = facets_config_fingerprint()
         registry["facets"] = build_facets_processor()
+        _built_for["facets"] = fingerprint
     except Exception:  # noqa: BLE001 - see _CONFIG_DEPENDENT_PROCESSORS
         # Off by default, and needs an LLM. A missing processor surfaces as a
         # clean "unknown processor" 400 from the admin endpoint rather than a
@@ -64,12 +75,6 @@ _CONFIG_DEPENDENT_PROCESSORS = frozenset({"facets"})
 #: Name -> builder, for the retry above.
 _CONFIG_DEPENDENT_BUILDERS = {"facets": build_facets_processor}
 
-
-#: What each config-dependent processor in the registry was built from (see
-#: ``facets_config_fingerprint``). A processor keeps the values it was built
-#: with, so it is rebuilt when the current fingerprint differs.
-_built_for: dict[str, object] = {}
-_rebuild_lock = threading.Lock()
 
 _CONFIG_FINGERPRINTS = {"facets": lambda: facets_config_fingerprint()}
 
