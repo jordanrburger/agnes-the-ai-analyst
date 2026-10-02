@@ -1,13 +1,20 @@
-import { Button, ClipboardButton, Select, type SelectItem } from '@keboola/design'
-import { useMemo, useState, type ReactNode } from 'react'
+import {
+  Badge,
+  Button,
+  ClipboardButton,
+  Label,
+  Select,
+  TextInput,
+  type SelectItem,
+} from '@keboola/design'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { ConfirmAction, type DetailSection } from '../../patterns'
+import { ConfirmAction, FactList, Note, type DetailSection, type Fact } from '../../patterns'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { handoffPrompt } from './handoff'
-import './data-app-detail.css'
 import type { DataAppDetail, DataAppPatchResult } from './types'
 
 export const DETAIL_QUERY_KEY = (slug: string) => ['data-app', slug]
@@ -43,35 +50,33 @@ interface SectionsContext {
 }
 
 export function factsSection(app: DataAppDetail): DetailSection {
-  const rows: { label: string; value: ReactNode }[] = [
+  const facts: Fact[] = [
     { label: 'Slug', value: <code>{app.slug}</code> },
     {
       label: 'State',
-      value: (
-        <span
-          className={
-            'dda-badge' +
-            (app.kind !== 'linked' && app.state === 'running' ? ' dda-badge--running' : '')
-          }
-        >
-          {app.kind === 'linked' ? 'linked' : app.state}
-        </span>
-      ),
+      value:
+        app.kind === 'linked' ? (
+          <Badge color="gray-inverse">linked</Badge>
+        ) : (
+          <Badge color={app.state === 'running' ? 'green-inverse' : 'gray-inverse'}>
+            {app.state}
+          </Badge>
+        ),
     },
   ]
-  if (app.state_detail) rows.push({ label: 'Error', value: app.state_detail })
-  rows.push({
+  if (app.state_detail) facts.push({ label: 'Error', value: app.state_detail, tone: 'warn' })
+  facts.push({
     label: app.kind === 'linked' ? 'Source' : 'Owner',
     value: app.kind === 'linked' ? 'Keboola' : app.owner_email,
   })
-  rows.push({ label: 'Description', value: app.effective_description || '—' })
+  facts.push({ label: 'Description', value: app.effective_description || '—' })
   if (app.kind !== 'linked') {
-    rows.push({
+    facts.push({
       label: 'Deployed SHA',
       value: <code>{(app.deployed_sha || '—').slice(0, 12)}</code>,
     })
   }
-  rows.push({
+  facts.push({
     label: 'URL',
     value: app.reachable ? (
       <a href={app.url} target="_blank" rel="noopener noreferrer">
@@ -81,16 +86,16 @@ export function factsSection(app: DataAppDetail): DetailSection {
       <code>{app.url}</code>
     ),
   })
-  rows.push({
+  facts.push({
     label: 'Sharing',
     value: (
-      <span className={'dda-vis dda-vis--' + app.visibility}>
+      <Badge color={app.visibility === 'private' ? 'gray-inverse' : 'blue-inverse'}>
         {VISIBILITY_LABEL[app.visibility]}
-      </span>
+      </Badge>
     ),
   })
   if (app.data_package_ids.length > 0) {
-    rows.push({
+    facts.push({
       label: 'Data packages',
       value: app.data_package_ids.map((id, i) => (
         <span key={id}>
@@ -100,30 +105,17 @@ export function factsSection(app: DataAppDetail): DetailSection {
       )),
     })
   }
-  return {
-    id: 'facts',
-    title: 'Details',
-    body: (
-      <div className="dda-facts">
-        {rows.map((row) => (
-          <div className="dda-fact" key={row.label}>
-            <span className="label">{row.label}</span>
-            <span className="value">{row.value}</span>
-          </div>
-        ))}
-      </div>
-    ),
-  }
+  return { id: 'facts', title: 'Details', body: <FactList facts={facts} /> }
 }
 
 function HandoffSection({ app }: { app: DataAppDetail }) {
   const prompt = handoffPrompt(app.slug, app.data_package_ids)
   return (
-    <div className="dda-handoff">
+    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
       <ClipboardButton text={prompt} tooltip="Copied — paste into Claude Code" variant="secondary">
         Open in your local AI
       </ClipboardButton>
-      <span className="dda-handoff-note">
+      <span className="tw:text-sm tw:text-muted-foreground">
         Copies a prompt to your clipboard — paste it into your own Claude Code session.
       </span>
     </div>
@@ -140,10 +132,10 @@ function IdentitySection({
   canEdit: boolean
 }) {
   return (
-    <div>
-      <p className="dda-identity-note">
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <Note tone="neutral">
         {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
-      </p>
+      </Note>
       {canEdit && <IdentityForm api={api} app={app} />}
     </div>
   )
@@ -201,29 +193,27 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   return (
     <>
       <form
-        className="dda-identity-form"
+        className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
         onSubmit={(e) => {
           e.preventDefault()
           setResult(null)
           patch.mutate(false)
         }}
       >
-        <label htmlFor="dda-identity">Data identity</label>
-        <Select
-          id="dda-identity"
-          items={IDENTITY_OPTIONS}
-          value={value}
-          onValueChange={(next) => setValue(next as 'owner' | 'viewer')}
-        />
+        <div className="tw:flex tw:min-w-72 tw:flex-col tw:gap-1">
+          <Label htmlFor="dda-identity">Data identity</Label>
+          <Select
+            id="dda-identity"
+            items={IDENTITY_OPTIONS}
+            value={value}
+            onValueChange={(next) => setValue(next as 'owner' | 'viewer')}
+          />
+        </div>
         <Button type="submit" variant="primary" disabled={patch.isPending}>
           Save
         </Button>
       </form>
-      {result && (
-        <p className={'dda-identity-result' + (result.error ? ' is-error' : '')}>
-          {result.message}
-        </p>
-      )}
+      {result && <Note tone={result.error ? 'warn' : 'neutral'}>{result.message}</Note>}
       <ConfirmAction
         open={confirmHint !== null}
         title="This change needs confirmation"
@@ -267,7 +257,7 @@ function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
 
   return (
     <div>
-      <div className="dda-actions">
+      <div className="tw:flex tw:flex-wrap tw:gap-2">
         <Button
           type="button"
           variant="primary"
@@ -300,7 +290,11 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
   if (logs.isPending) text = 'Loading…'
   else if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
   else text = logs.data.logs || '(no logs yet)'
-  return <pre className="dda-logs">{text}</pre>
+  return (
+    <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
+      {text}
+    </pre>
+  )
 }
 
 function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
@@ -319,23 +313,24 @@ function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataApp
   })
 
   return (
-    <div>
-      <p className="dda-grant-note">
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         The ingest sync refreshes this app&apos;s description; a value here pins your own and
         won&apos;t be clobbered.
       </p>
       <form
-        className="dda-desc-form"
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-3"
         onSubmit={(e) => {
           e.preventDefault()
           patch.mutate()
         }}
       >
-        <input
-          type="text"
+        <TextInput
+          aria-label="Description override"
           value={value}
           placeholder="Custom description…"
-          onChange={(e) => setValue(e.target.value)}
+          onValueChange={setValue}
+          className="tw:min-w-72 tw:flex-1"
         />
         <Button type="submit" variant="primary" disabled={patch.isPending}>
           Save
