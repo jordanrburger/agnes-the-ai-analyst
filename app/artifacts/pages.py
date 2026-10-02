@@ -1215,7 +1215,7 @@ def review_page(
     frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
 
-    body = f"""<div class="rv">
+    body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
@@ -1230,11 +1230,17 @@ def review_page(
 <iframe id="rv-frame" title="{html.escape(title, quote=True)}"
   sandbox="{REVIEW_FRAME_SANDBOX}" src="{frame_src}"></iframe>
 </div>
-<aside class="rv-side" id="rv-side">
+<aside class="rv-side" id="rv-side" aria-label="Comments">
+<div class="rv-mhead">
+<strong id="rv-mtitle">Comments</strong>
+<button type="button" class="btn btn-sm" id="rv-mclose">Close</button>
+</div>
+<div class="rv-info">
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>
 <h2>comment</h2>
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
+</div>
 <div id="rv-composer" hidden>
 <div class="rv-quote" id="rv-quote"></div>
 <label for="rv-comment">Your comment</label>
@@ -1259,12 +1265,45 @@ older version may no longer match this text.</p>
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
+<div class="rv-threadsec">
 <h2>threads</h2>
-<div class="rv-thread-top"><span class="rv-when" id="rv-count"></span></div>
+<div class="rv-filterbar">
+<span class="rv-when" id="rv-count"></span>
+<div class="rv-filters" id="rv-filters" hidden>
+<label class="rv-sr" for="rv-status-filter">Filter by status</label>
+<select class="rv-field rv-select" id="rv-status-filter">
+<option value="all">All statuses</option>
+<option value="open">Open</option>
+<option value="addressed">Addressed</option>
+<option value="dismissed">Dismissed</option>
+</select>
+<div class="rv-people" id="rv-people">
+<button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
+  aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>
+<div class="rv-people-pop" id="rv-people-pop" role="group" aria-label="Filter by person" hidden>
+<label class="rv-sr" for="rv-people-search">Search people</label>
+<input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
+  placeholder="Search people">
+<ul class="rv-people-list" id="rv-people-list"></ul>
+</div>
+</div>
+<button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
+</div>
+</div>
+<ul class="rv-chips" id="rv-chips" aria-label="Active people filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
+<p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>
 <ul class="rv-threads" id="rv-threads"></ul>
+</div>
 </aside>
+</div>
+<div class="rv-backdrop" id="rv-backdrop"></div>
+<div class="rv-mbar" id="rv-mbar">
+<button type="button" class="btn btn-sm" id="rv-mcount">No comments yet</button>
+<span class="spacer"></span>
+<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to thread</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Add comment</button>
 </div>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been

@@ -3524,15 +3524,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "source_url_runtime_enforce": {
             "kind": "bool",
-            "default": _flag_default("mcp", "source_url_runtime_enforce", False),
+            "default": _flag_default("mcp", "source_url_runtime_enforce", True),
             "hint": (
-                "Enforce the scheme/literal-IP half of the url policy at the two "
-                "runtime forward seams too, not only when a source is configured "
-                "(#1216). Off by default: an already-enabled legacy source keeps "
-                "forwarding exactly as it does today. Before turning this on, check "
-                "the url_policy_verdict column on the MCP source list for any "
-                "would_refuse row and fix its url first — this switch turns each one "
-                "into a refused call with no other warning."
+                "Enforce the scheme/literal-IP half of the url policy every time an "
+                "http/sse MCP source is dialed with a credential, not only when it is "
+                "configured (#1216). On by default. A source listed as would_refuse in "
+                "the url_policy_verdict column of the MCP source list fails at call "
+                "time; fix its url. Private, loopback and hostname urls are not "
+                "affected. Turning this off restores the unenforced behaviour."
             ),
         },
     },

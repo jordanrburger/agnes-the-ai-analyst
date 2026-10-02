@@ -492,16 +492,11 @@ def _url_policy_report(row: dict[str, Any]) -> dict[str, Any] | None:
     policy applies: the secret rides the subprocess environment and ``url``
     is inert documentation nothing ever dials.
     """
-    if (row.get("transport") or "") not in ("http", "sse"):
-        return None
-    from app.instance_config import get_mcp_source_url_strict, get_ssrf_allowed_hosts
-    from src.net.mcp_source_url import check_source_url_dns_free
+    from app.api.mcp_policy import source_url_policy_verdict
 
-    verdict = check_source_url_dns_free(
-        row.get("url") or "",
-        strict=get_mcp_source_url_strict(),
-        allowed_hosts=get_ssrf_allowed_hosts(),
-    )
+    verdict = source_url_policy_verdict(row)
+    if verdict is None:
+        return None
     return {
         "verdict": "ok" if verdict.ok else "would_refuse",
         "reasons": [verdict.reason] if verdict.reason else [],

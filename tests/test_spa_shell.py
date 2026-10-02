@@ -76,6 +76,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
+        ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
     ],
@@ -779,3 +780,23 @@ def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: py
     missing = client.get("/admin/mcp-tools/gone/grants")
     assert missing.status_code == 404
     assert missing.json()["detail"] == "mcp_tool_not_found"
+
+
+@pytest.mark.parametrize(
+    ("named", "expected"),
+    [
+        (False, {"href": "/library?section=data_package", "label": "All data packages"}),
+        (True, {"href": "/data-packages", "label": "All data packages"}),
+    ],
+)
+def test_route_entry_carries_the_resolved_detail_back(
+    monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
+) -> None:
+    import app.web.router as web_router
+
+    monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: named)
+    detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
+    plain = spa.SpaRoute(path="/me", spa=True)
+    by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
+    assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
+    assert "detail_back" not in by_path["/me"]

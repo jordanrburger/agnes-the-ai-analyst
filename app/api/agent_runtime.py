@@ -55,9 +55,20 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.chat_session_files import (
+    SessionFilesResponse,
+    _attachment_headers,
+    _chat_config,
+    _chat_upload_file,
+    _download_media_type,
+    _validate_rel_path,
+    download_file_for_chat,
+    list_files_for_chat,
+)
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
@@ -290,6 +301,77 @@ def _job_payload_owner_id(job: dict) -> str | None:
 
 def _job_payload_agent_id(job: dict) -> str | None:
     return (job.get("payload_json") or {}).get("agent_id")
+
+
+def _owned_job_or_404(job_id: str, request: Request, user: dict) -> dict:
+    """Resolve ``job_id`` to its row, applying the SAME owner + agent-PAT-
+    scope check ``GET /api/v1/jobs/{job_id}`` uses — shared by
+    :func:`get_agent_job` and the job-files routes below, so a caller who
+    may read a job's status/result may read its files under exactly the
+    same rule. 404 (never 403) for every refusal: an unknown job, a job
+    belonging to a different owner, and (agent-PAT caller) a job created
+    against a different agent than the PAT's own scope all collapse to the
+    same response — existence is never leaked to a non-owner.
+    """
+    job = jobs_repo().get(job_id)
+    if job is None or _job_payload_owner_id(job) != user.get("id"):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+
+    pat_agent_id = agent_id_from_request(request)
+    if pat_agent_id is not None and pat_agent_id != _job_payload_agent_id(job):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+
+    return job
+
+
+def _job_session_id(job: dict) -> str | None:
+    """The chat/session id an ``agent_response`` job's run wrote its outputs
+    to, or ``None`` when the run has not reached one yet.
+
+    Checked in the order a job can actually carry it:
+
+    - ``payload_json["result"]["session_id"]`` — set by ``jobs_repo().
+      complete()`` once the job is ``done`` (every success/degrade shape in
+      ``app/worker/kinds.py::_run_agent_response`` includes it).
+    - ``payload_json["chat_id"]`` — set at ENQUEUE time for a `"continue"`
+      mode job (the sync-timeout degrade resumes waiting on a session that
+      already exists), so it is available even before that job completes.
+    - the structured error body ``_serialize_error`` parses out of
+      ``jobs.error`` for a ``turn_failed``/``schema_validation_failed``/
+      ``evaluator_unavailable`` failure — the turn still reached a session
+      (and may have written files to it) before it failed.
+
+    A job still ``queued``/``running`` in `"fresh"` mode (background from the
+    start, not yet completed) has none of these — ``None`` is the honest
+    answer, not a 404: the job is real, it just has not produced a session
+    yet.
+    """
+    payload = job.get("payload_json") or {}
+    result = payload.get("result")
+    if isinstance(result, dict) and result.get("session_id"):
+        return str(result["session_id"])
+    chat_id = payload.get("chat_id")
+    if chat_id:
+        return str(chat_id)
+    error = _serialize_error(job.get("error"))
+    if isinstance(error, dict) and error.get("session_id"):
+        return str(error["session_id"])
+    return None
+
+
+def _job_chat_sandbox_id(request: Request, chat_id: str) -> str | None:
+    """``sandbox_id`` of the chat session a job's run wrote to, or ``None``
+    when there is no session row yet (a race with session creation) or it
+    has not minted a sandbox yet. Ownership of the session is already
+    established by resolving ``chat_id`` off an owned job (see
+    ``_owned_job_or_404`` / ``_job_session_id``) — this is a plain lookup,
+    the same one ``_owned_session_and_row_or_404`` does for the web route.
+    """
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        return None
+    session = repo.get_session(chat_id)
+    return getattr(session, "sandbox_id", None) if session is not None else None
 
 
 def _serialize_error(raw_error: str | None) -> Any:
@@ -1635,13 +1717,7 @@ async def get_agent_job(
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
-    job = jobs_repo().get(job_id)
-    if job is None or _job_payload_owner_id(job) != user.get("id"):
-        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
-
-    pat_agent_id = agent_id_from_request(request)
-    if pat_agent_id is not None and pat_agent_id != _job_payload_agent_id(job):
-        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+    job = _owned_job_or_404(job_id, request, user)
 
     # Self-audited rather than left to AuditFallbackMiddleware: PAT
     # resolution can independently write its own `token.first_use_new_ip`
@@ -1658,3 +1734,99 @@ async def get_agent_job(
         resource=f"/api/v1/jobs/{{job_id}} job_id={job_id}",
     )
     return _serialize_job(job)
+
+
+@router.get("/jobs/{job_id}/files", response_model=SessionFilesResponse)
+async def list_agent_job_files(
+    job_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SessionFilesResponse:
+    """List the files an `agent_ask` / `POST /responses` job's run produced.
+
+    Same two sources `GET /api/chat/sessions/{chat_id}/files` merges: files
+    the turn-end harvest already copied into `agent_artifacts` (survives the
+    sandbox), overlaid with whatever the live host sandbox still holds for a
+    `docker`-provider session. Scoped to the job's owner via
+    `_owned_job_or_404` — the exact same rule `GET /api/v1/jobs/{job_id}`
+    uses, including the agent-PAT cross-agent check.
+
+    A job that has not reached a session yet (still `queued`/`running` in
+    `"fresh"` mode) returns an EMPTY list rather than 404: the job is real,
+    it simply has not written anything yet. Exempt from audit (`exempt:
+    self`, see `src/audit_posture.py`) — like its sibling `GET /api/v1/
+    sessions/{session_id}/artifacts`, this lists filenames and sizes only,
+    never file content.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+
+    job = _owned_job_or_404(job_id, request, user)
+    chat_id = _job_session_id(job)
+    if chat_id is None:
+        return SessionFilesResponse(files=[], truncated=False)
+
+    cfg = _chat_config(request)
+    sandbox_id = _job_chat_sandbox_id(request, chat_id)
+    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=sandbox_id)
+
+
+@router.get(
+    "/jobs/{job_id}/files/download",
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+async def download_agent_job_file(
+    job_id: str,
+    request: Request,
+    path: str = Query(..., description="Session-relative file path, as returned by GET /api/v1/jobs/{job_id}/files."),
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Download one file produced by an `agent_ask` / `POST /responses` job's run.
+
+    Same owner scoping as `list_agent_job_files` (`_owned_job_or_404`), and
+    the same serving posture as `GET /api/chat/sessions/{chat_id}/files/
+    download`: served from the live engine sandbox or host sandbox
+    (whichever this instance's `chat.provider` uses) when it still has the
+    file, from the harvested copy otherwise. 404 uniformly for an unknown
+    job, a job belonging to someone else (or a different agent than an
+    agent-PAT's own scope), a job with no session yet, and a path that does
+    not resolve inside that session — these cases are never distinguished
+    in the response.
+
+    The declared `application/octet-stream` response content type is for
+    OpenAPI/generated-client purposes only — FastAPI otherwise advertises
+    every response-model-less route as `application/json` regardless of what
+    it actually returns, which would tell a generated client to expect JSON
+    from a binary download (Devin Review on #3082).
+
+    Self-audited (`agent.job_file_download`) for the same reason `GET
+    /api/v1/jobs/{job_id}` is: this route is self-called by the
+    `agent_job_file_download` MCP tool over a PAT/agent-PAT, and relying on
+    `AuditFallbackMiddleware` alone risks the same same-request `token.
+    first_use_new_ip` counter race that route's own comment documents.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found"})
+
+    job = _owned_job_or_404(job_id, request, user)
+    rel = _validate_rel_path(path)
+    chat_id = _job_session_id(job)
+    if chat_id is None:
+        raise HTTPException(status_code=404, detail={"code": "file_not_found"})
+
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.job_file_download",
+        resource=f"/api/v1/jobs/{{job_id}}/files/download job_id={job_id}",
+        params={"path": rel},
+    )
+
+    upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
+    if upload is not None:
+        return FileResponse(
+            path=str(upload),
+            media_type=_download_media_type(upload.name),
+            headers=_attachment_headers(upload.name),
+        )
+    cfg = _chat_config(request)
+    return await download_file_for_chat(user, chat_id, rel, cfg)

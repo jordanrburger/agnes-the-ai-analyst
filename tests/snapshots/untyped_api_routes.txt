@@ -220,6 +220,7 @@ GET /api/v1/agents/{slug}/schedules
 GET /api/v1/agents/{slug}/usage
 GET /api/v1/agents/{slug}/webhooks
 GET /api/v1/jobs/{job_id}
+GET /api/v1/jobs/{job_id}/files/download
 GET /api/v1/sessions/{session_id}
 GET /api/v1/sessions/{session_id}/artifacts
 GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}
