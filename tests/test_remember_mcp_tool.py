@@ -51,30 +51,37 @@ def test_the_tool_hands_the_callers_bearer_to_the_entry_point(monkeypatch):
     assert seen["kw"] == {"content": "Answer in Czech.", "origin": "stated", "reason": "", "replaces": ""}
 
 
-@pytest.mark.parametrize(
-    ("available", "session_id", "hidden"),
-    [
-        (True, "s1", False),
-        (True, None, True),
-        (False, "s1", True),
-    ],
-)
-def test_the_listing_hides_remember_unless_a_chat_session_can_use_it(monkeypatch, available, session_id, hidden):
+@pytest.mark.parametrize(("may", "hidden"), [(True, False), (False, True)])
+def test_the_listing_hides_remember_unless_the_caller_may_remember(may, hidden):
     import app.api.mcp.tools_generator as gen
-    import app.chat.user_memory as um
 
-    monkeypatch.setattr(um, "chat_user_memory_available", lambda: available)
-    assert ("remember" in gen._chat_session_hidden_tool_names(lambda: session_id)) is hidden
+    assert ("remember" in gen._chat_session_hidden_tool_names(lambda: may)) is hidden
 
 
-def test_a_listing_that_cannot_resolve_the_session_hides_the_tool(monkeypatch):
+def test_a_listing_that_cannot_resolve_the_caller_hides_the_tool():
     import app.api.mcp.tools_generator as gen
-    import app.chat.user_memory as um
-
-    monkeypatch.setattr(um, "chat_user_memory_available", lambda: True)
 
     def boom():
         raise RuntimeError("no token")
 
     assert "remember" in gen._chat_session_hidden_tool_names(boom)
     assert "remember" in gen._chat_session_hidden_tool_names(None)
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_remember_is_hidden_from_the_shared_set_while_the_feature_is_unavailable(monkeypatch, available):
+    import app.chat.user_memory as um
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    monkeypatch.setattr(um, "chat_user_memory_available", lambda: available)
+    assert ("remember" in feature_hidden_tool_names()) is (not available)
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_remember_is_not_offered_as_an_approvable_tool_while_the_feature_is_unavailable(monkeypatch, available):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    import app.chat.user_memory as um
+    from app.api.agent_tool_approvals import _approvable_foundation_names
+
+    monkeypatch.setattr(um, "chat_user_memory_available", lambda: available)
+    assert ("remember" in _approvable_foundation_names(True)) is available

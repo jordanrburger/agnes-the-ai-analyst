@@ -19,6 +19,7 @@ def _session(**kw):
         "is_co_session": False,
         "agent_id": "a1",
         "memory_off": False,
+        "profile": None,
     }
     base.update(kw)
     return SimpleNamespace(**base)
@@ -53,6 +54,7 @@ def test_a_default_agents_own_solo_session_is_in_scope(world):
         (None, OWNER),
         (_session(is_co_session=True), OWNER),
         (_session(agent_id=None), OWNER),
+        (_session(profile="agent-builder"), OWNER),
         (_session(agent_id="gone"), OWNER),
         (_session(), None),
         (_session(), {"id": "someone-else", "email": "x@example.com"}),
@@ -140,3 +142,30 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
 
     without = _archive_members(dataclasses.replace(session, memory_off=True), owner)
     assert ARCNAME not in without and ".claude/agent-memory.md" not in without
+
+
+def test_a_templates_own_rule_file_survives_only_while_the_feature_is_unavailable(seeded_app, monkeypatch, tmp_path):
+    import dataclasses
+    import shutil
+    import uuid
+
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_session_repo, users_repo
+
+    template = tmp_path / "template"
+    shutil.copytree(kai_mod._workspace_source()[0], template)
+    (template / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+    (template / ARCNAME).write_text("the template's own rule\n", encoding="utf-8")
+    monkeypatch.setattr(kai_mod, "_workspace_source", lambda: (template, False))
+
+    owner = users_repo().get_by_email("analyst@test.com")
+    agent = agents_repo().get_or_create_default(owner["id"])
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]
+    )
+
+    assert _archive_members(session, owner)[ARCNAME] == b"the template's own rule\n"
+
+    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
+    configured = dataclasses.replace(session, is_co_session=True)
+    assert ARCNAME not in _archive_members(configured, owner)

@@ -61,6 +61,22 @@ def test_create_pending_then_approve(repo):
     assert len(active) == 1 and active[0]["activated_at"] is not None
 
 
+def test_notes_created_in_the_same_instant_list_in_id_descending_order(repo):
+    for memory_id in ("m1", "m3", "m2"):
+        repo.create(
+            id=memory_id, agent_id="a1", owner_user_id="u1", content=memory_id, source_session_id="c1", status="active"
+        )
+    instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    if hasattr(repo, "conn"):
+        repo.conn.execute("UPDATE agent_memories SET created_at = ?", [instant])
+    else:
+        import sqlalchemy as sa
+
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE agent_memories SET created_at = :t"), {"t": instant})
+    assert [r["id"] for r in repo.list_active("a1")] == ["m3", "m2", "m1"]
+
+
 def test_auto_write_is_active_immediately(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
     assert len(repo.list_active("a1")) == 1

@@ -69,7 +69,7 @@ class AgentMemoriesRepository:
         rows = self.conn.execute(
             """SELECT * FROM agent_memories
             WHERE agent_id = ? AND status = 'active' AND archived_at IS NULL
-            ORDER BY created_at DESC""",
+            ORDER BY created_at DESC, id DESC""",
             [agent_id],
         ).fetchall()
         return self._rows_to_dicts(rows)

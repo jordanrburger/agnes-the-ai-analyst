@@ -1243,6 +1243,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
     for names, section, key, env_var, default in _FEATURE_GATED_TOOL_GROUPS:
         if not feature_enabled_with_legacy(section, key, env_var=env_var, default=default):
             hidden |= names
+    try:
+        from app.chat.user_memory import chat_user_memory_available
+
+        memory_available = chat_user_memory_available()
+    except Exception:
+        memory_available = False
+    if not memory_available:
+        hidden |= CHAT_SESSION_TOOL_NAMES
     return frozenset(hidden)
 
 
@@ -4920,8 +4928,8 @@ def register_foundation_tools(
         the user themselves wrote in this conversation.
 
         Args:
-            content: The note, one or two plain sentences, at most 2000
-                characters.
+            content: The note, one or two plain sentences, kept short; an
+                over-long note is refused.
             origin: ``stated`` when the user said it outright; ``observed``
                 when they asked for the same thing repeatedly in this
                 conversation.
@@ -4934,9 +4942,12 @@ def register_foundation_tools(
         Returns ``{"ok": true, "id", "status", "replaces", "agent_id"}`` or
         ``{"ok": false, "code"}``. It works only inside a chat conversation
         on an instance where user memory is turned on: ``memory_unavailable``,
-        ``not_a_chat_session`` and ``chat_not_granted`` mean it cannot be used
-        here, and ``memory_off_for_session`` means the user started this
-        conversation without memory — do not retry any of the four.
+        ``not_a_chat_session``, ``not_your_notebook``, ``chat_not_granted``,
+        ``memory_off_for_session`` (the user started this conversation without
+        memory) and ``memory_writes_disabled`` (the user turned their notebook
+        off) mean the tool cannot be used in this conversation — do not retry.
+        ``memory_rate_limited`` means stop proposing for now. Any other code
+        describes what is wrong with this one note.
 
         The conversation is taken from the caller's own session token, never
         from an argument. Mirrors ``POST /api/v1/sessions/{id}/memories``.

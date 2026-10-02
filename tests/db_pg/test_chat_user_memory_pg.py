@@ -122,6 +122,15 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
         proposed["id"],
     )
 
+    from app.api.agents_admin import _serialize_memory
+
+    serialized = _serialize_memory(agent_memories_repo().get(replacing["id"]), set())
+    assert (serialized["origin"], serialized["reason"], serialized["replaces_id"]) == (
+        "observed",
+        "asked for litres three times",
+        proposed["id"],
+    )
+
     agent_memories_repo().approve(replacing["id"])
     text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
     assert "litres." in text and "hectolitres" not in text

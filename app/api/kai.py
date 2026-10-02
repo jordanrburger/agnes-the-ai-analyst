@@ -1507,21 +1507,19 @@ def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, 
     an agent the session user does not own, a deleted one — has no user
     memory here and keeps the agent overlay it had.
     """
+    from app.chat.user_memory import session_agent_in_scope
+
     if not _chat_user_memory_available():
         return None
-    if session is None or getattr(session, "is_co_session", False) or owner is None:
-        return None
     agent_id = getattr(session, "agent_id", None)
-    if not agent_id:
+    if session is None or not agent_id:
         return None
     try:
         agent = _agent_row(agent_id)
     except Exception:
         logger.exception("kai workspace: user memory agent lookup failed")
         return None
-    if not agent or agent.get("deleted_at") is not None or not agent.get("is_default"):
-        return None
-    if str(agent.get("owner_user_id")) != str(owner.get("id")):
+    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
         return None
     return agent
 
@@ -1533,7 +1531,9 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     is ``off``) or started this conversation without it. Best-effort: a
     failure ships nothing and is logged.
     """
-    if getattr(session, "memory_off", False) or (agent.get("memory_write_mode") or "propose") == "off":
+    from app.chat.user_memory import memory_on_for
+
+    if not memory_on_for(session, agent):
         return {}
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
@@ -2005,7 +2005,8 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
-    paths.pop(_user_memory_arcname(), None)
+    if _chat_user_memory_available():
+        paths.pop(_user_memory_arcname(), None)
     if memory_agent is not None:
         synthesized.update(_user_memory_members(session, memory_agent))
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:

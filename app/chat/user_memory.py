@@ -78,6 +78,59 @@ def _write(**kwargs: Any) -> dict[str, Any]:
     return write_memory(cfg=load_chat_config(_state_dir() / "instance.yaml"), **kwargs)
 
 
+def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_user_id: Any) -> bool:
+    """A plain solo session of the user's own default agent."""
+    return bool(
+        session is not None
+        and not getattr(session, "is_co_session", False)
+        and not getattr(session, "profile", None)
+        and agent
+        and agent.get("deleted_at") is None
+        and agent.get("is_default")
+        and owner_user_id is not None
+        and str(agent.get("owner_user_id")) == str(owner_user_id)
+    )
+
+
+def memory_on_for(session: Any, agent: dict[str, Any]) -> bool:
+    """Neither the conversation nor the user turned memory off."""
+    return not getattr(session, "memory_off", False) and (agent.get("memory_write_mode") or "propose") != "off"
+
+
+def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None]:
+    """({"user_id", "session_id", "session", "agent"}, None) when this token may
+    propose a note right now, otherwise (None, refusal code)."""
+    if not chat_user_memory_available():
+        return None, "memory_unavailable"
+    claims = _token_claims(authorization)
+    session_id, subject = claims.get("chat_session_id"), claims.get("sub")
+    if not session_id or not subject or claims.get("typ") not in (None, "session"):
+        return None, "not_a_chat_session"
+    session = _session(str(session_id))
+    if session is None or getattr(session, "is_co_session", False):
+        return None, "not_a_chat_session"
+    agent_id = getattr(session, "agent_id", None)
+    agent = _agent(agent_id) if agent_id else None
+    if not session_agent_in_scope(session, agent, subject):
+        return None, "not_your_notebook"
+    if not _may_chat(str(subject)):
+        return None, "chat_not_granted"
+    if getattr(session, "memory_off", False):
+        return None, "memory_off_for_session"
+    return {"user_id": str(subject), "session_id": str(session_id), "session": session, "agent": agent}, None
+
+
+def caller_may_remember(authorization: str) -> bool:
+    """Whether `remember` should be listed to this caller: the call would get
+    past every check before the write, and memory is on for the conversation."""
+    try:
+        caller, _code = _resolve_caller(authorization)
+        return caller is not None and memory_on_for(caller["session"], caller["agent"])
+    except Exception:
+        logger.exception("chat user memory: could not decide whether to list the tool; hiding it")
+        return False
+
+
 def remember_from_chat(
     authorization: str,
     *,
@@ -96,42 +149,21 @@ def remember_from_chat(
     """
     from app.api.agent_memory import MemoryWriteRefused
 
-    def refused(code: str) -> dict[str, Any]:
+    caller, code = _resolve_caller(authorization)
+    if caller is None:
         return {"ok": False, "code": code}
-
-    if not chat_user_memory_available():
-        return refused("memory_unavailable")
-    claims = _token_claims(authorization)
-    session_id, subject = claims.get("chat_session_id"), claims.get("sub")
-    if not session_id or not subject or claims.get("typ") not in (None, "session"):
-        return refused("not_a_chat_session")
-    session = _session(str(session_id))
-    if session is None or getattr(session, "is_co_session", False):
-        return refused("not_a_chat_session")
-    agent_id = getattr(session, "agent_id", None)
-    agent = _agent(agent_id) if agent_id else None
-    if (
-        not agent
-        or agent.get("deleted_at") is not None
-        or not agent.get("is_default")
-        or str(agent.get("owner_user_id")) != str(subject)
-    ):
-        return refused("not_your_notebook")
-    if not _may_chat(str(subject)):
-        return refused("chat_not_granted")
-    if getattr(session, "memory_off", False):
-        return refused("memory_off_for_session")
+    agent = caller["agent"]
     try:
         written = _write(
-            user_id=str(subject),
+            user_id=caller["user_id"],
             agent=agent,
-            session=session,
-            session_id=str(session_id),
+            session=caller["session"],
+            session_id=caller["session_id"],
             content=content,
-            origin=(origin or "").strip() or None,
+            origin=(origin or "").strip() or "stated",
             reason=(reason or "").strip() or None,
             replaces=(replaces or "").strip() or None,
         )
     except MemoryWriteRefused as exc:
-        return refused(exc.code)
+        return {"ok": False, "code": exc.code}
     return {"ok": True, **written, "agent_id": agent["id"]}

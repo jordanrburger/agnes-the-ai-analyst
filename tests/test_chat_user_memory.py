@@ -45,7 +45,7 @@ def chat(monkeypatch):
     state = SimpleNamespace(
         available=True,
         claims={"sub": "u1", "chat_session_id": "s1", "scope": "mcp-oauth", "typ": "session"},
-        session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False),
+        session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False, profile=None),
         agent={
             "id": "a1",
             "owner_user_id": "u1",
@@ -98,6 +98,7 @@ def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
         (lambda s: s.agent.update(is_default=False), "not_your_notebook"),
         (lambda s: s.agent.update(deleted_at="2026-01-01"), "not_your_notebook"),
         (lambda s: s.claims.update(typ="co_session"), "not_a_chat_session"),
+        (lambda s: setattr(s.session, "profile", "agent-builder"), "not_your_notebook"),
         (lambda s: setattr(s, "may_chat", False), "chat_not_granted"),
         (lambda s: setattr(s.session, "memory_off", True), "memory_off_for_session"),
     ],
@@ -106,6 +107,29 @@ def test_remember_refuses_and_writes_nothing(chat, mutate, code):
     mutate(chat)
     assert um.remember_from_chat("Bearer t", content="x") == {"ok": False, "code": code}
     assert chat.written == []
+    assert um.caller_may_remember("Bearer t") is False
+
+
+def test_caller_may_remember_in_the_default_state(chat):
+    assert um.caller_may_remember("Bearer t") is True
+
+
+def test_caller_may_remember_is_false_when_the_agent_notebook_is_off(chat):
+    chat.agent["memory_write_mode"] = "off"
+    assert um.caller_may_remember("Bearer t") is False
+
+
+def test_caller_may_remember_is_false_when_the_claims_cannot_be_read(chat, monkeypatch):
+    def boom(authorization):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(um, "_token_claims", boom)
+    assert um.caller_may_remember("Bearer t") is False
+
+
+def test_an_empty_origin_means_stated(chat):
+    um.remember_from_chat("Bearer t", content="x", origin="  ")
+    assert chat.written[0]["origin"] == "stated"
 
 
 def test_a_refusal_from_the_write_function_passes_its_code_through(chat, monkeypatch):

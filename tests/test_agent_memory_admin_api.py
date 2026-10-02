@@ -124,6 +124,15 @@ def test_list_memories_returns_owner_rows(owner_client, env):
     assert body["next_cursor"] is None
 
 
+def test_list_memories_carry_the_provenance_keys(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], content="a note", status="pending")
+
+    resp = owner_client.get(f"/api/v1/agents/{env['agent_id']}/memories")
+
+    row = next(r for r in resp.json()["data"] if r["id"] == memory_id)
+    assert (row["origin"], row["reason"], row["replaces_id"]) == (None, None, None)
+
+
 def test_list_memories_status_filter(owner_client, env):
     _create_memory(env["agent_id"], content="pending note", status="pending")
     active_id = _create_memory(env["agent_id"], content="active note", status="active")

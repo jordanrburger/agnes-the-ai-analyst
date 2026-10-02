@@ -78,7 +78,7 @@ class AgentMemoriesPgRepository:
                         """
                         SELECT * FROM agent_memories
                         WHERE agent_id = :agent_id AND status = 'active' AND archived_at IS NULL
-                        ORDER BY created_at DESC
+                        ORDER BY created_at DESC, id DESC
                         """
                     ),
                     {"agent_id": agent_id},
