@@ -3183,7 +3183,7 @@ def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
     assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1
 
 
-def _seed_query_audit(repo, conn, backend, *, user_id, resource, ts, result="success", action="query.local"):
+def _seed_ranking_audit(repo, conn, backend, *, user_id, resource, ts, result="success", action="query.local"):
     import uuid as _uuid
 
     row_id = str(_uuid.uuid4())
@@ -3209,7 +3209,7 @@ def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_
     since, until = start - timedelta(days=90), start
 
     def seed(**kw):
-        _seed_query_audit(repo, conn, backend, **kw)
+        _seed_ranking_audit(repo, conn, backend, **kw)
 
     # alice: orders x3 (one failed), sessions x1
     for hours, result in ((1, "success"), (2, "success"), (3, "error.sql")):
