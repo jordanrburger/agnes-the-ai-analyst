@@ -1370,7 +1370,8 @@ _BLOCKING_VERDICT = {
 def _run_review(repos, conn, backend, sub_id, plugin_dir, verdict):
     from src.store_guardrails.runner import run_llm_review
 
-    with patch("src.store_guardrails.runner.llm_review.review_bundle", return_value=verdict):
+    reviewer = verdict if callable(verdict) else (lambda *a, **kw: verdict)
+    with patch("src.store_guardrails.runner.llm_review.review_bundle", side_effect=reviewer):
         return run_llm_review(
             sub_id,
             plugin_dir=plugin_dir,
@@ -1451,3 +1452,71 @@ def test_a_review_still_lands_on_a_row_that_is_pending(store_repos, tmp_path):
     _run_review(repos, conn, backend, sub_id, plugin_dir, _SAFE_VERDICT)
 
     assert repos["submissions"].get(sub_id)["status"] == "approved"
+
+
+def test_update_status_expected_updated_at_is_a_real_compare_and_set(store_repos):
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-cas2", email="cas2@x.com", name="Cas")
+    _make_entity(repos["entities"])
+    sub_id = repos["submissions"].create(
+        submitter_id="user-cas2",
+        submitter_email="cas2@x.com",
+        type="skill",
+        name="cas-skill-2",
+        version="v1",
+        status="pending_llm",
+        entity_id="entity-1",
+    )
+    claimed_at = repos["submissions"].get(sub_id)["updated_at"]
+
+    assert repos["submissions"].update_status(sub_id, status="pending_llm") is True
+    assert repos["submissions"].get(sub_id)["updated_at"] != claimed_at
+
+    assert (
+        repos["submissions"].update_status(
+            sub_id, status="approved", expected_status="pending_llm", expected_updated_at=claimed_at
+        )
+        is False
+    )
+    assert repos["submissions"].get(sub_id)["status"] == "pending_llm"
+
+    fresh = repos["submissions"].get(sub_id)["updated_at"]
+    assert (
+        repos["submissions"].update_status(
+            sub_id, status="approved", expected_status="pending_llm", expected_updated_at=fresh
+        )
+        is True
+    )
+    assert repos["submissions"].get(sub_id)["status"] == "approved"
+
+
+def test_a_review_re_queued_mid_flight_drops_the_stale_verdict_without_coordination(store_repos, tmp_path, monkeypatch):
+    from app.coordination import CoordinationUnavailable
+    from src.store_guardrails import review_marker
+
+    repos, conn, backend = store_repos
+    sub_id, plugin_dir = _pending_submission(repos, tmp_path)
+
+    class _Down:
+        def lease_owner(self, *a, **kw):
+            raise CoordinationUnavailable("down")
+
+        def lease_release(self, *a, **kw):
+            raise CoordinationUnavailable("down")
+
+    monkeypatch.setattr(review_marker, "coordination", lambda: _Down())
+
+    def _retry_lands_while_reviewing(*args, **kwargs):
+        assert repos["submissions"].update_status(sub_id, status="pending_llm") is True
+        return _SAFE_VERDICT
+
+    _run_review(repos, conn, backend, sub_id, plugin_dir, _retry_lands_while_reviewing)
+
+    assert repos["submissions"].get(sub_id)["status"] == "pending_llm"
+    assert repos["entities"].get("entity-1")["visibility_status"] != "approved"
+    audit = _audit_for_backend(repos, conn, backend)
+    timeline = audit.query_for_resources([f"store_submission:{sub_id}"])
+    assert "store.submission.approved" not in [row["action"] for row in timeline]
+    skipped = next(r for r in timeline if r["action"] == "store.submission.bg_verdict_skipped")
+    assert skipped["params"]["attempted_verdict"] == "approved"
+    assert skipped["params"]["reason"].startswith("a newer review attempt re-queued")

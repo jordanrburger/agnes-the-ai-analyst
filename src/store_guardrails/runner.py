@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -51,6 +52,8 @@ def _skip_reason(subs_repo: Any, submission_id: str, review_token: str | None = 
     current = (subs_repo.get(submission_id) or {}).get("status")
     if current in TERMINAL_STATUSES:
         return "submission already at terminal status (CAS no-op)"
+    if current == _AWAITING_VERDICT:
+        return "a newer review attempt re-queued this submission; stale verdict dropped (CAS no-op)"
     return f"submission moved to {current} before this verdict landed (CAS no-op)"
 
 
@@ -226,6 +229,7 @@ def run_llm_review(
         params: Dict[str, Any],
         llm_findings: Optional[Dict[str, Any]] = None,
         reviewed_by_model: Optional[str] = None,
+        expected_updated_at: datetime | None = None,
     ) -> None:
         """Persist a ``review_error`` verdict, honouring the CAS.
 
@@ -243,6 +247,7 @@ def run_llm_review(
             llm_findings=llm_findings,
             reviewed_by_model=reviewed_by_model,
             expected_status=_AWAITING_VERDICT,
+            expected_updated_at=expected_updated_at,
         )
         if written:
             audit.log(
@@ -279,6 +284,7 @@ def run_llm_review(
         name = sub["name"]
         version = sub.get("version") or ""
         submitter_id = sub.get("submitter_id")
+        claimed_at = sub.get("updated_at")
 
         if precheck_verdict is not None and not precheck_verdict.get("error"):
             # Reuse the synchronous pre-check verdict — skip the Anthropic call.
@@ -296,6 +302,7 @@ def run_llm_review(
                     submission_id,
                     submitter_id=submitter_id,
                     params={"reason": "plugin_dir_missing"},
+                    expected_updated_at=claimed_at,
                 )
                 return LlmResult(error="plugin_dir_missing")
 
@@ -308,6 +315,7 @@ def run_llm_review(
                     submission_id,
                     submitter_id=submitter_id,
                     params={"reason": "llm_config_unavailable", "error": str(e)},
+                    expected_updated_at=claimed_at,
                 )
                 return LlmResult(error=f"config:{e}")
 
@@ -328,6 +336,7 @@ def run_llm_review(
                 params={"verdict": verdict},
                 llm_findings=verdict,
                 reviewed_by_model=model,
+                expected_updated_at=claimed_at,
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
@@ -339,6 +348,7 @@ def run_llm_review(
                 llm_findings=verdict,
                 reviewed_by_model=model,
                 expected_status=_AWAITING_VERDICT,
+                expected_updated_at=claimed_at,
             )
             if not written:
                 # The row hit a terminal status (approved / overridden /
@@ -476,6 +486,7 @@ def run_llm_review(
                 llm_findings=verdict,
                 reviewed_by_model=model,
                 expected_status=_AWAITING_VERDICT,
+                expected_updated_at=claimed_at,
             )
             if not written:
                 # CAS no-op: row hit a terminal status before this

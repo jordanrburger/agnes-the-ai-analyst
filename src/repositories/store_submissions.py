@@ -271,6 +271,7 @@ class StoreSubmissionsRepository:
         reviewed_by_model: Optional[str] = None,
         allow_terminal_overwrite: bool = False,
         expected_status: Optional[str] = None,
+        expected_updated_at: datetime | None = None,
     ) -> bool:
         """Update a submission's status. Returns ``True`` when the row
         was actually updated, ``False`` when a compare-and-swap skipped
@@ -306,6 +307,9 @@ class StoreSubmissionsRepository:
         if expected_status is not None:
             where_clauses.append("status = ?")
             params.append(expected_status)
+        if expected_updated_at is not None:
+            where_clauses.append("updated_at = ?")
+            params.append(expected_updated_at)
         if not allow_terminal_overwrite:
             placeholders = ",".join("?" for _ in self._TERMINAL_STATUSES)
             where_clauses.append(f"status NOT IN ({placeholders})")

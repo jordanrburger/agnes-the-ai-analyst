@@ -141,6 +141,7 @@ class StoreSubmissionsPgRepository:
         reviewed_by_model: Optional[str] = None,
         allow_terminal_overwrite: bool = False,
         expected_status: Optional[str] = None,
+        expected_updated_at: datetime | None = None,
     ) -> bool:
         if status not in VALID_STATUSES:
             raise ValueError(f"invalid submission status: {status!r}")
@@ -163,6 +164,9 @@ class StoreSubmissionsPgRepository:
         if expected_status is not None:
             where_clauses.append("status = :expected_status")
             params["expected_status"] = expected_status
+        if expected_updated_at is not None:
+            where_clauses.append("updated_at = :expected_updated_at")
+            params["expected_updated_at"] = expected_updated_at
         if not allow_terminal_overwrite:
             terminal_keys: List[str] = []
             for i, st in enumerate(self._TERMINAL_STATUSES):
