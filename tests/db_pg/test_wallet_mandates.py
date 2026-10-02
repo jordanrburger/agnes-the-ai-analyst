@@ -422,3 +422,45 @@ def test_duckdb_backend_answers_typed_501(tmp_path, monkeypatch, pg_engine):
     )
     assert r.status_code == 501
     assert r.json()["error"] == "requires_postgres_backend"
+
+
+@pytest.fixture
+def vault(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    yield
+    _reset_ephemeral_key_for_tests()
+
+
+def test_key_rotation_expires_mandates_and_regrant_binds_new_wallet(env, enabled, vault):
+    from src.repositories import wallet_repo
+
+    _allow(env)
+    c = env["client"]
+    old = c.post(f"{API}/mandates", headers=env["owner"], json=_body(env))
+    assert old.status_code == 201, old.text
+    assert c.delete("/api/admin/wallet/key", headers=env["admin"]).status_code == 204
+    put = c.put("/api/admin/wallet/key", headers=env["admin"], json={"private_key": "0x" + "22" * 32})
+    assert put.status_code == 200, put.text
+    assert wallet_repo().get_mandate(old.json()["id"])["status"] == "expired"
+    fresh = c.post(f"{API}/mandates", headers=env["owner"], json=_body(env))
+    assert fresh.status_code == 201, fresh.text
+    live = wallet_repo().get_active_wallet()
+    assert wallet_repo().get_mandate(fresh.json()["id"])["wallet_id"] == live["id"] != env["wallet"]["id"]
+    found = wallet_repo().find_active_mandate(env["agent_id"], None, "owner1", datetime.now(UTC))
+    assert found["id"] == fresh.json()["id"]
+
+
+def test_key_delete_and_set_keeps_a_frozen_wallet_frozen(env, vault):
+    from src.repositories import wallet_repo
+
+    c = env["client"]
+    assert c.post(f"{API}/freeze", headers=env["admin"]).status_code == 200
+    assert c.delete("/api/admin/wallet/key", headers=env["admin"]).status_code == 204
+    put = c.put("/api/admin/wallet/key", headers=env["admin"], json={"private_key": "0x" + "22" * 32})
+    assert put.status_code == 200, put.text
+    assert wallet_repo().get_active_wallet()["status"] == "frozen"

@@ -151,3 +151,83 @@ def test_allowance_upsert_roundtrip(repo):
     assert repo.get_allowance("u1")["daily_atomic"] == 200
     assert repo.get_allowance("u1")["frozen"] is True
     assert repo.get_allowance("nobody") is None
+
+
+def _exclusive(repo, wallet_id, **over):
+    fields = {
+        "wallet_id": wallet_id,
+        "funding_user_id": "u1",
+        "agent_id": "a1",
+        "task": "research",
+        "amount_atomic": 5_000_000,
+        "expires_at": NOW + timedelta(days=1),
+    }
+    fields.update(over)
+    return repo.create_mandate_exclusive(NOW, **fields)
+
+
+def _status(repo, wallet_id):
+    with repo._engine.connect() as conn:
+        return conn.execute(sa.text("SELECT status FROM wallets WHERE id = :i"), {"i": wallet_id}).scalar_one()
+
+
+def test_key_rotation_expires_old_mandates_and_lets_users_regrant(repo, wallet):
+    repo.upsert_allowance("u1", 10_000_000, 100_000_000, False, "admin")
+    old = _exclusive(repo, wallet["id"])
+    retired = repo.retire_live_wallet()
+    assert retired["id"] == wallet["id"]
+    assert _status(repo, wallet["id"]) == "retired"
+    assert repo.get_mandate(old["id"])["status"] == "expired"
+    successor = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
+    fresh = _exclusive(repo, successor["id"])
+    assert repo.find_active_mandate("a1", None, "u1", NOW)["id"] == fresh["id"]
+
+
+def test_create_wallet_expires_mandates_of_the_wallet_it_retires(repo, wallet):
+    repo.upsert_allowance("u1", 10_000_000, 100_000_000, False, "admin")
+    old = _exclusive(repo, wallet["id"])
+    session_bound = _exclusive(repo, wallet["id"], session_id="s1")
+    successor = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
+    assert repo.get_mandate(old["id"])["status"] == "expired"
+    assert repo.get_mandate(session_bound["id"])["status"] == "expired"
+    assert repo.find_active_mandate("a1", "s1", "u1", NOW) is None
+    assert _exclusive(repo, successor["id"])["wallet_id"] == successor["id"]
+
+
+def test_mandate_lookup_and_standing_check_ignore_retired_wallets(repo, wallet):
+    from src.repositories.wallet_pg import StandingMandateExists
+
+    repo.upsert_allowance("u1", 10_000_000, 100_000_000, False, "admin")
+    stray = _mandate(repo, wallet)
+    successor = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET status = 'active' WHERE id = :i"), {"i": stray["id"]})
+    assert repo.find_active_mandate("a1", None, "u1", NOW) is None
+    fresh = _exclusive(repo, successor["id"])
+    assert repo.get_mandate(stray["id"])["status"] == "expired"
+    assert repo.find_active_mandate("a1", None, "u1", NOW)["id"] == fresh["id"]
+    with pytest.raises(StandingMandateExists):
+        _exclusive(repo, successor["id"])
+
+
+def test_freeze_survives_key_delete_and_set(repo, wallet):
+    assert repo.transition_live_wallet("active", "frozen")[1] is True
+    repo.retire_live_wallet()
+    successor = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
+    assert successor["status"] == "frozen"
+    assert repo.transition_live_wallet("frozen", "active")[1] is True
+    repo.retire_live_wallet()
+    assert repo.create_wallet("0x" + "ff" * 20, "base-sepolia", ASSET)["status"] == "active"
+
+
+def test_retire_live_wallet_without_a_live_wallet_is_a_no_op(repo):
+    assert repo.retire_live_wallet() is None
+
+
+def test_reused_address_resumes_the_retired_scan_cursor(repo, wallet):
+    assert repo.init_scan_cursor(wallet["id"], 1234, "0xhash") is True
+    repo.retire_live_wallet()
+    again = repo.create_wallet(ADDR.upper().replace("0X", "0x"), "base-sepolia", ASSET)
+    assert (again["scan_cursor_block"], again["scan_cursor_hash"]) == (1234, "0xhash")
+    other = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)
+    assert (other["scan_cursor_block"], other["scan_cursor_hash"]) == (0, None)

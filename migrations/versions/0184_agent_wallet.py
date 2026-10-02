@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("scan_cursor_block", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
         sa.Column("scan_cursor_hash", sa.String(), nullable=True),
         sa.Column("scan_halted_reason", sa.Text(), nullable=True),
+        sa.Column("retired_frozen", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         _ts("created_at"),
         _ts("updated_at"),
         sa.PrimaryKeyConstraint("id"),

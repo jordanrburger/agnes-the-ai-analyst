@@ -39,6 +39,7 @@ class Wallet(Base):
     scan_cursor_block: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
     scan_cursor_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     scan_halted_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retired_frozen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 

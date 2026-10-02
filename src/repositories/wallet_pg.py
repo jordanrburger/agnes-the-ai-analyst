@@ -210,6 +210,26 @@ def _authority_refusal(
     return None
 
 
+def _retire(conn: Connection, wallet_ids: list[str]) -> list[dict[str, Any]]:
+    if not wallet_ids:
+        return []
+    rows = conn.execute(
+        sa.text(
+            "UPDATE wallets SET retired_frozen = (status = 'frozen'), status = 'retired',"
+            " updated_at = CURRENT_TIMESTAMP WHERE id = ANY(:ids) RETURNING *"
+        ),
+        {"ids": wallet_ids},
+    ).all()
+    conn.execute(
+        sa.text(
+            "UPDATE spending_mandates SET status = 'expired', updated_at = CURRENT_TIMESTAMP"
+            " WHERE wallet_id = ANY(:ids) AND status = 'active'"
+        ),
+        {"ids": wallet_ids},
+    )
+    return [dict(r._mapping) for r in rows]
+
+
 class StandingMandateExists(Exception):
     pass
 
@@ -252,20 +272,29 @@ class WalletPgRepository:
         chain_id = _CHAIN_IDS[network]
         wallet_id = _new_id()
         with self._engine.begin() as conn:
-            live = conn.execute(
-                sa.text("SELECT status FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")
-            ).all()
-            status = "frozen" if any(r.status == "frozen" for r in live) else "active"
-            conn.execute(
-                sa.text(
-                    "UPDATE wallets SET status = 'retired', updated_at = CURRENT_TIMESTAMP"
-                    " WHERE status IN ('active', 'frozen')"
+            live = conn.execute(sa.text("SELECT * FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")).all()
+            if live:
+                frozen = any(r.status == "frozen" for r in live)
+            else:
+                frozen = bool(
+                    conn.execute(
+                        sa.text("SELECT retired_frozen FROM wallets ORDER BY created_at DESC LIMIT 1")
+                    ).scalar()
                 )
-            )
+            _retire(conn, [r.id for r in live])
+            cursor = conn.execute(
+                sa.text(
+                    "SELECT scan_cursor_block, scan_cursor_hash FROM wallets"
+                    " WHERE lower(address) = lower(:address) AND network = :network"
+                    " ORDER BY scan_cursor_block DESC LIMIT 1"
+                ),
+                {"address": address, "network": network},
+            ).first()
             row = conn.execute(
                 sa.text(
-                    "INSERT INTO wallets (id, address, network, chain_id, asset, status)"
-                    " VALUES (:id, :address, :network, :chain_id, :asset, :status) RETURNING *"
+                    "INSERT INTO wallets (id, address, network, chain_id, asset, status,"
+                    " scan_cursor_block, scan_cursor_hash)"
+                    " VALUES (:id, :address, :network, :chain_id, :asset, :status, :block, :hash) RETURNING *"
                 ),
                 {
                     "id": wallet_id,
@@ -273,10 +302,20 @@ class WalletPgRepository:
                     "network": network,
                     "chain_id": chain_id,
                     "asset": asset,
-                    "status": status,
+                    "status": "frozen" if frozen else "active",
+                    "block": cursor.scan_cursor_block if cursor is not None else 0,
+                    "hash": cursor.scan_cursor_hash if cursor is not None else None,
                 },
             ).first()
         return dict(row._mapping)
+
+    def retire_live_wallet(self) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            live = conn.execute(sa.text("SELECT id FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")).all()
+            if not live:
+                return None
+            retired = _retire(conn, [r.id for r in live])
+        return retired[0]
 
     def set_wallet_status(self, wallet_id: str, status: str) -> None:
         with self._engine.begin() as conn:
@@ -357,19 +396,24 @@ class WalletPgRepository:
             if allowance["frozen"]:
                 raise AllowanceFrozen(values["funding_user_id"])
             if values["session_id"] is None:
-                scope = {"agent": values["agent_id"], "user": values["funding_user_id"], "now": now}
+                scope = {
+                    "agent": values["agent_id"],
+                    "user": values["funding_user_id"],
+                    "now": now,
+                    "wallet": values["wallet_id"],
+                }
                 conn.execute(
                     sa.text(
                         "UPDATE spending_mandates SET status = 'expired', updated_at = CURRENT_TIMESTAMP"
                         " WHERE agent_id = :agent AND funding_user_id = :user AND session_id IS NULL"
-                        " AND status = 'active' AND expires_at <= :now"
+                        " AND status = 'active' AND (expires_at <= :now OR wallet_id <> :wallet)"
                     ),
                     scope,
                 )
                 live = conn.execute(
                     sa.text(
                         "SELECT 1 FROM spending_mandates WHERE agent_id = :agent AND funding_user_id = :user"
-                        " AND session_id IS NULL AND status = 'active' FOR UPDATE"
+                        " AND wallet_id = :wallet AND session_id IS NULL AND status = 'active' FOR UPDATE"
                     ),
                     scope,
                 ).first()
@@ -399,6 +443,7 @@ class WalletPgRepository:
                     "SELECT * FROM spending_mandates WHERE agent_id = :agent AND funding_user_id = :user"
                     " AND status = 'active' AND expires_at > :now"
                     " AND (session_id IS NULL OR session_id = :session)"
+                    " AND wallet_id IN (SELECT id FROM wallets WHERE status IN ('active', 'frozen'))"
                     " ORDER BY (session_id IS NULL), created_at DESC LIMIT 1"
                 ),
                 {"agent": agent_id, "user": funding_user_id, "now": now, "session": session_id},

@@ -80,10 +80,7 @@ def delete_wallet_key(
     _admin: dict = Depends(require_admin),
 ):
     """Retire the active Agent Wallet and delete the operating key from the vault."""
-    repo = wallet_repo()
-    active = repo.get_active_wallet()
-    if active is not None:
-        repo.set_wallet_status(active["id"], "retired")
+    wallet_repo().retire_live_wallet()
     system_secrets_repo().delete(KEY_SECRET)
 
 
