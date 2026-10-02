@@ -13,7 +13,7 @@ ask their admin and name the page.
 ### People
 
 - `/admin/users` — accounts: who has signed in, their groups, per-user
-  detail pages.
+  detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
 
 ### Data

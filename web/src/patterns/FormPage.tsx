@@ -5,6 +5,7 @@ import { ApiError } from '../api/errors'
 import { ConfirmAction } from './ConfirmAction'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { SectionCard } from './SectionCard'
 import './patterns.css'
 
 interface FieldBase {
@@ -152,30 +153,22 @@ function Section({
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
   return (
-    <div className="dsec" id={section.id}>
-      <div className="dsec-head">
-        <div className="dsec-grow">
-          <h3>{section.title}</h3>
-          {section.description && <div className="dsec-sub">{section.description}</div>}
-        </div>
-      </div>
-      <div className="dsec-body">
-        <form.Subscribe selector={(state) => !state.isDefaultValue}>
-          {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
-        </form.Subscribe>
-        <form.AppForm>
-          <form.FormBody id={formId} aria-label={section.title}>
-            {section.fields.map((spec) => (
-              <FieldControl key={spec.name} spec={spec} form={form} />
-            ))}
-            <form.SubmitErrorAlert />
-            <div className="form-page__actions">
-              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
-            </div>
-          </form.FormBody>
-        </form.AppForm>
-      </div>
-    </div>
+    <SectionCard id={section.id} title={section.title} meta={section.description}>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>
+        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+      </form.Subscribe>
+      <form.AppForm>
+        <form.FormBody id={formId} aria-label={section.title}>
+          {section.fields.map((spec) => (
+            <FieldControl key={spec.name} spec={spec} form={form} />
+          ))}
+          <form.SubmitErrorAlert />
+          <div className="form-page__actions">
+            <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+          </div>
+        </form.FormBody>
+      </form.AppForm>
+    </SectionCard>
   )
 }
 
@@ -202,13 +195,8 @@ function DangerZone({ actions }: { actions: DangerAction[] }) {
     }
   }
   return (
-    <div className="dsec form-page__danger" id="danger-zone">
-      <div className="dsec-head">
-        <div className="dsec-grow">
-          <h3>Danger zone</h3>
-        </div>
-      </div>
-      <div className="dsec-body">
+    <>
+      <SectionCard id="danger-zone" title="Danger zone" tone="danger">
         {actions.map((action) => (
           <div className="form-page__danger-row" key={action.id}>
             <div className="form-page__danger-text">
@@ -220,7 +208,7 @@ function DangerZone({ actions }: { actions: DangerAction[] }) {
             </Button>
           </div>
         ))}
-      </div>
+      </SectionCard>
       <ConfirmAction
         open={pending !== null}
         title={pending?.confirmTitle ?? ''}
@@ -231,7 +219,7 @@ function DangerZone({ actions }: { actions: DangerAction[] }) {
         onCancel={cancel}
         onConfirm={() => void confirm()}
       />
-    </div>
+    </>
   )
 }
 

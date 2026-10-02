@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pytest
+
+from tests.remote._admin import (
+    ConfigPath,
+    dotted,
+    feature_flags,
+    known_field,
+    nested,
+    overlay_leaf,
+    post_sections,
+    preserved,
+)
+from tests.remote._client import brief, error_code, json_or_none
+
+pytestmark = pytest.mark.remote
+
+REDIRECTS = (301, 302, 303, 307, 308)
+REFUSED = (400, 403, 404, 409, 422)
+INT_SWITCHES = (
+    "access_policy_auto_snapshot_max_bytes",
+    "acl_max_stale_hours",
+    "acl_sync_interval_hours",
+    "acl_sweep_interval_days",
+)
+LOCKED_SWITCHES = {
+    "data_apps": ("data_apps", "enabled"),
+    "data_apps_allow_same_origin": ("data_apps", "allow_same_origin"),
+    "agent_inbound_triggers": ("agents", "inbound_triggers", "enabled"),
+    "agent_profiles": ("agent_profiles", "enabled"),
+    "kai_broker_mcp_enabled": ("kai", "broker_mcp_enabled"),
+}
+RETIRED_KEY: ConfigPath = ("data_source", "keboola", "skip_unchanged")
+UNSET_PROBE_KEY: ConfigPath = ("features", "news_enabled")
+ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
+CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
+SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
+EXCLUDED_FROM_SWEEP = {
+    "access_policies": "changes table visibility that the RBAC tests assert",
+    "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
+    "stack_auto_membership": "the RBAC decision table depends on it",
+    "keboola_token_header": "an auth surface, not toggled on a shared instance",
+    "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
+}
+
+
+@dataclass(frozen=True)
+class StatusProbe:
+    persona: str
+    path: str
+    off: tuple[int, ...]
+    on: tuple[int, ...]
+    off_code: str | None = None
+
+
+@dataclass(frozen=True)
+class MarkerProbe:
+    persona: str
+    path: str
+    marker: str
+
+
+@dataclass(frozen=True)
+class ReasonProbe:
+    persona: str
+    path: str
+    off_reason: str
+
+
+Probe = StatusProbe | MarkerProbe | ReasonProbe
+
+
+@dataclass(frozen=True)
+class SweptFlag:
+    path: ConfigPath
+    probes: tuple[Probe, ...] = ()
+
+
+SWEEP: dict[str, SweptFlag] = {
+    "issue_reports": SweptFlag(
+        ("features", "issue_reports_enabled"),
+        (
+            StatusProbe("analyst_a", "/me/issues", REDIRECTS, (200,)),
+            MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"'),
+        ),
+    ),
+    "studio": SweptFlag(
+        ("studio", "enabled"),
+        (
+            StatusProbe("admin", "/admin/studio", REDIRECTS, (200,)),
+            StatusProbe("analyst_a", "/api/studio/suggestions/mine", (403,), (200,)),
+        ),
+    ),
+    "news": SweptFlag(
+        ("features", "news_enabled"),
+        (
+            StatusProbe("analyst_a", "/news", REDIRECTS, (200,)),
+            StatusProbe("admin", "/admin/news", REDIRECTS, (200,)),
+        ),
+    ),
+    "knowledge_digests": SweptFlag(
+        ("features", "knowledge_digests_enabled"),
+        (StatusProbe("admin", "/admin/knowledge-digests", REDIRECTS, (200,)),),
+    ),
+    "contribute_skill": SweptFlag(
+        ("features", "contribute_skill_enabled"),
+        (StatusProbe("admin", "/admin/contribute-skill", REDIRECTS, (200,)),),
+    ),
+    "store_moderation": SweptFlag(
+        ("features", "store_moderation_enabled"),
+        (StatusProbe("admin", "/admin/store", REDIRECTS, (200,)),),
+    ),
+    "rail_library_bands": SweptFlag(
+        ("library", "rail_bands"),
+        (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"'),),
+    ),
+    "named_browse_destinations": SweptFlag(
+        ("instance", "named_browse_destinations"),
+        (
+            StatusProbe("analyst_a", "/data-packages", REDIRECTS, (200,)),
+            StatusProbe("analyst_a", "/memory", REDIRECTS, (200,)),
+            StatusProbe("analyst_a", "/marketplace", REDIRECTS, (200,)),
+        ),
+    ),
+    "activity_leaderboard": SweptFlag(
+        ("instance", "activity_leaderboard"),
+        (MarkerProbe("analyst_a", "/me/activity", 'id="act-lb-h"'),),
+    ),
+    "graph": SweptFlag(
+        ("graph", "enabled"),
+        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="facts_disabled"),),
+    ),
+    "sharepoint": SweptFlag(
+        ("sharepoint", "enabled"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/sharepoint/connections/{slug_prefix}none/scopes",
+                (409,),
+                (400, 404, 422),
+                off_code="feature_disabled",
+            ),
+        ),
+    ),
+    "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
+    "mcp_query_param_token": SweptFlag(
+        ("mcp", "allow_query_param_token"),
+        (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
+    ),
+    "mcp_source_url_strict": SweptFlag(("mcp", "source_url_strict")),
+    "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
+}
+
+
+@pytest.fixture(scope="module")
+def probe_clients(persona_clients, anonymous):
+    return {**persona_clients, "anonymous": anonymous}
+
+
+def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, on: bool) -> list[str]:
+    state = "on" if on else "off"
+    mismatches: list[str] = []
+    for probe in probes:
+        path = probe.path.format(slug_prefix=slug_prefix)
+        response = clients[probe.persona].get(path)
+        where = f"{probe.persona} GET {probe.path} ({state})"
+        if isinstance(probe, StatusProbe):
+            allowed = probe.on if on else probe.off
+            code = error_code(response)
+            if response.status_code not in allowed:
+                mismatches.append(f"{where}: status {response.status_code}, expected one of {allowed}")
+            elif probe.off_code and (code == probe.off_code) is on:
+                mismatches.append(f"{where}: detail {code!r}, off-state code is {probe.off_code!r}")
+        elif isinstance(probe, MarkerProbe):
+            if response.status_code != 200:
+                mismatches.append(f"{where}: page must render; {brief(response)}")
+            elif (probe.marker in response.text) is not on:
+                mismatches.append(f"{where}: marker {probe.marker} must be {'present' if on else 'absent'}")
+        else:
+            reason = (json_or_none(response) or {}).get("reason")
+            if (reason == probe.off_reason) is on:
+                mismatches.append(f"{where}: reason {reason!r}, off-state reason is {probe.off_reason!r}")
+    return mismatches
+
+
+def test_sweep_lists_every_off_by_default_live_flag(admin):
+    flags = feature_flags(admin)
+    candidates = sorted(
+        name
+        for name, row in flags.items()
+        if row.get("editable") is True
+        and row.get("effect") == "live"
+        and row.get("default") is False
+        and "value_label" not in row
+        and name not in EXCLUDED_FROM_SWEEP
+    )
+    missing = [name for name in candidates if name not in SWEEP]
+    assert not missing, f"editable off-by-default live flags without a sweep entry in test_admin_config.py: {missing}"
+
+
+@pytest.mark.parametrize("flag", sorted(SWEEP))
+def test_flag_sweep(admin, probe_clients, remote_config, flag):
+    swept = SWEEP[flag]
+    before = feature_flags(admin).get(flag)
+    if before is None:
+        pytest.skip(f"server-config lists no {flag!r} feature flag")
+    if before.get("editable") is not True or before.get("effect") != "live":
+        pytest.skip(f"{flag} is not an editable live flag here (editable={before.get('editable')})")
+    if before.get("effective") is not False:
+        pytest.skip(f"{flag} is already on here; its off-state surface cannot be checked")
+    slug_prefix = remote_config.slug_prefix
+    off_before = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
+    assert not off_before, f"{flag}: surface is visible while the flag is off: {off_before}"
+    section = swept.path[0]
+    with preserved(admin, swept.path):
+        response = post_sections(admin, nested(swept.path, True))
+        assert response.status_code == 200, f"{flag}: turning it on must save; {brief(response)}"
+        saved = json_or_none(response) or {}
+        assert saved.get("restart_required") is False, f"{flag}: a live flag must not ask for a restart"
+        effect = (saved.get("sections_effect") or {}).get(section)
+        assert effect == "live", f"{flag}: section {section} must apply live, got {effect!r}"
+        on_row = feature_flags(admin).get(flag) or {}
+        assert on_row.get("effective") is True, f"{flag}: inventory must report it on, got {on_row.get('effective')}"
+        on_state = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=True)
+        assert not on_state, f"{flag}: surface did not appear while the flag is on: {on_state}"
+    after = feature_flags(admin).get(flag) or {}
+    restored = {k: after.get(k) for k in ("effective", "source")}
+    expected = {k: before.get(k) for k in ("effective", "source")}
+    assert restored == expected, f"{flag}: inventory after restore {restored} differs from before {expected}"
+    off_after = _probe_mismatches(swept.probes, probe_clients, slug_prefix, on=False)
+    assert not off_after, f"{flag}: surface still visible after the flag was restored: {off_after}"
+
+
+@pytest.mark.parametrize("flag", INT_SWITCHES)
+def test_int_switch_at_default_reports_not_effective(admin, flag):
+    row = feature_flags(admin).get(flag)
+    if row is None:
+        pytest.skip(f"server-config lists no {flag!r} switch")
+    if row.get("source") != "default":
+        pytest.skip(f"{flag} resolves from {row.get('source')!r}, not its default")
+    assert row.get("effective") is False, (
+        f"C7-001: {flag} is at its default (value_label={row.get('value_label')!r}, default={row.get('default')!r}) "
+        "and must report effective:false like the select switches"
+    )
+
+
+@pytest.mark.parametrize("flag", sorted(LOCKED_SWITCHES))
+def test_locked_switch_refusal_names_the_lock(admin, flag):
+    path = LOCKED_SWITCHES[flag]
+    row = feature_flags(admin).get(flag)
+    if row is None:
+        pytest.skip(f"server-config lists no {flag!r} switch")
+    if row.get("editable") is not False:
+        pytest.skip(f"{flag} is not locked on this instance")
+    response = post_sections(admin, nested(path, bool(row.get("effective"))))
+    if response.status_code < 300:
+        undo = post_sections(admin, nested(path, None), confirm_danger=True)
+        pytest.fail(
+            f"locked switch {flag} accepted a save of its current value; undo answered {undo.status_code}, "
+            f"check {dotted(path)} in the overlay by hand",
+            pytrace=False,
+        )
+    detail = error_code(response) or ""
+    assert response.status_code in REFUSED, f"locked switch {flag} must refuse a save; {brief(response)}"
+    assert "unknown section" not in detail.lower(), (
+        f"C7-002: the refusal for locked {flag} must name the lock and its reason, "
+        f"not read like a typo; status={response.status_code} detail={detail[:80]!r}"
+    )
+
+
+def test_retired_skip_unchanged_is_not_accepted_silently(admin):
+    with preserved(admin, RETIRED_KEY):
+        response = post_sections(admin, nested(RETIRED_KEY, True))
+    body = json_or_none(response) or {}
+    refused = response.status_code in (400, 422)
+    no_op = response.status_code == 200 and body.get("restart_required") is False and body.get("diff_count") == 0
+    assert refused or no_op, (
+        f"C7-003: the retired {dotted(RETIRED_KEY)} must be refused or ignored, not persisted with a restart "
+        f"request; status={response.status_code} restart_required={body.get('restart_required')} "
+        f"restart_targets={body.get('restart_targets')}"
+    )
+
+
+def test_null_write_unsets_overlay_key(admin):
+    with preserved(admin, UNSET_PROBE_KEY):
+        response = post_sections(admin, nested(UNSET_PROBE_KEY, None))
+        assert response.status_code == 200, f"writing null must save; {brief(response)}"
+        present, _ = overlay_leaf(admin, UNSET_PROBE_KEY)
+    assert not present, (
+        f"C7-005: writing null must remove {dotted(UNSET_PROBE_KEY)} from the overlay; it stays as a null leaf "
+        "that the editor later re-saves as an explicit value"
+    )
+
+
+def test_artifacts_chat_enabled_can_be_unset(admin):
+    present, value = overlay_leaf(admin, ARTIFACTS_CHAT)
+    if not present or value is None:
+        pytest.skip(f"{dotted(ARTIFACTS_CHAT)} holds no explicit value; the probe would leave one behind (C7-005)")
+    with preserved(admin, ARTIFACTS_CHAT):
+        response = post_sections(admin, nested(ARTIFACTS_CHAT, None))
+    assert response.status_code == 200, (
+        f"C7-005: {dotted(ARTIFACTS_CHAT)} must accept null to return to its default; {brief(response)}"
+    )
+
+
+def test_custom_scripts_hint_matches_save_effect(admin):
+    hint = str(known_field(admin, "instance", "custom_scripts").get("hint") or "")
+    if not hint:
+        pytest.skip("server-config has no hint for instance.custom_scripts")
+    present, value = overlay_leaf(admin, CUSTOM_SCRIPTS)
+    with preserved(admin, CUSTOM_SCRIPTS):
+        response = post_sections(admin, nested(CUSTOM_SCRIPTS, value if present else None), confirm_danger=True)
+    assert response.status_code == 200, f"re-saving the current custom_scripts must succeed; {brief(response)}"
+    effect = ((json_or_none(response) or {}).get("sections_effect") or {}).get("instance")
+    hint_says_restart = "restart required" in hint.lower()
+    assert hint_says_restart is (effect == "restart"), (
+        f"C7-006: the custom_scripts hint (restart required: {hint_says_restart}) must match the save effect "
+        f"of the instance section ({effect!r})"
+    )
+
+
+def test_sharepoint_fleet_runs_are_gated(admin):
+    row = feature_flags(admin).get("sharepoint")
+    if row is None:
+        pytest.skip("server-config lists no 'sharepoint' feature flag")
+    if row.get("effective") is not False:
+        pytest.skip("sharepoint is on here; the off-state gate cannot be checked")
+    response = admin.get(SHAREPOINT_FLEET_RUNS)
+    assert response.status_code in (403, 404, 409), (
+        f"C7-007: with sharepoint off, {SHAREPOINT_FLEET_RUNS} must be refused like the rest of "
+        f"/api/admin/sharepoint (409 feature_disabled); {brief(response)}"
+    )

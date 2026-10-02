@@ -7,7 +7,7 @@ field ids.
 This is the "run it, don't guess" check for the single-token SLA setup.
 SLA fields are ordinary issue custom fields, readable via the regular issue
 REST API by an account holding a JSM Agent licence — the same primary
-credentials used everywhere else (JIRA_EMAIL / JIRA_API_TOKEN). Field ids are
+credentials used everywhere else (jira.email / the api_token secret). Field ids are
 instance-specific and have NO defaults; discover them with --list-fields, set
 the two you want, then verify against a real ticket.
 
@@ -18,12 +18,13 @@ Usage:
     # Verify the configured fields are readable on a real ticket:
     python -m connectors.jira.scripts.verify_sla_access --issue SUPPORT-123
 
-Environment variables (loaded from .env):
-    JIRA_DOMAIN - Atlassian site host (e.g. your-org.atlassian.net)
-    JIRA_EMAIL - Email for API authentication
-    JIRA_API_TOKEN - Primary API token (account needs a JSM Agent licence)
-    JIRA_CLOUD_ID - Optional; set only for a scoped token (gateway base URL)
-    JIRA_REFRESH_FIELDS - field ids to refresh (field_id or field_id:column, comma-separated)
+Configuration (read per call from instance.yaml and the vault; the legacy
+JIRA_* environment variables, loaded from .env, are a fallback while a value
+is missing there):
+    jira.domain, jira.email - Atlassian site host and the API token's account
+    vault jira/api_token - API token (`agnes admin jira-secret set api_token`)
+    jira.cloud_id - Optional; set only for a scoped token (gateway base URL)
+    jira.refresh_fields - field ids to refresh (field_id or field_id:column, comma-separated)
 
 Secret hygiene: token/email values are never printed — only field ids,
 classifications, URLs and HTTP status appear in the output.
@@ -44,6 +45,7 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from connectors.jira import config as jira_config
 from connectors.jira.service import refresh_fields
 
 
@@ -107,15 +109,13 @@ def check_issue(base_url: str, auth: tuple[str, str], issue_key: str, field_ids:
 
 
 def run(issue_key: str | None = None, list_fields: bool = False) -> dict:
-    """Run the preflight. Reads env at call time, prints a human report, and
+    """Run the preflight. Reads the configuration at call time, prints a human report, and
     returns a structured result dict. Never prints token/email values."""
-    domain = os.environ.get("JIRA_DOMAIN", "")
-    email = os.environ.get("JIRA_EMAIL", "")
-    token = os.environ.get("JIRA_API_TOKEN", "")
-    cloud_id = os.environ.get("JIRA_CLOUD_ID", "")
+    settings = jira_config.load_settings()
+    domain, email, token, cloud_id = settings.domain, settings.email, settings.api_token, settings.cloud_id
 
-    if not all([domain, email, token]):
-        print("✗ Jira not configured — set JIRA_DOMAIN, JIRA_EMAIL, JIRA_API_TOKEN.")
+    if not settings.is_configured():
+        print(f"✗ {jira_config.not_configured_message(settings)}")
         return {"ok": False, "reason": "jira_not_configured"}
 
     auth = (email, token)
@@ -138,7 +138,7 @@ def run(issue_key: str | None = None, list_fields: bool = False) -> dict:
         if not discovered:
             print("  No custom fields found (token may lack access, or none are defined).")
         else:
-            print("\nSet the ones you want in JIRA_REFRESH_FIELDS (field_id or field_id:column).")
+            print("\nSet the ones you want in jira.refresh_fields (field_id or field_id:column).")
         return {"ok": bool(discovered), "mode": "list", "fields": discovered}
 
     field_ids = [fid for fid, _ in refresh_fields()]
@@ -167,7 +167,7 @@ def run(issue_key: str | None = None, list_fields: bool = False) -> dict:
         print(
             "\n✗ FAIL — no field value returned. Check the account's read permission "
             "(e.g. a JSM Agent license for SLA fields), the field ids (--list-fields), "
-            "or set JIRA_CLOUD_ID for a scoped token."
+            "or set jira.cloud_id for a scoped token."
         )
     return {"ok": any_present, "mode": "verify", "results": results}
 
