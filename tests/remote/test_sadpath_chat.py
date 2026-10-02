@@ -5,8 +5,8 @@ import pytest
 from tests.remote import _corpus_broken as broken
 from tests.remote._chat import WsChat, assistant_rows_for, content_of, mentions_rate_limit, pace, transcript, user_rows
 from tests.remote._client import brief, json_or_none
-from tests.remote._content_chat import new_chat, restore_chat, sha256, upload
-from tests.remote._corpus import corpus_path, entries
+from tests.remote._content_chat import new_chat, restore_chat, upload
+from tests.remote._corpus import corpus_path, entries, sha256
 
 pytestmark = pytest.mark.remote
 

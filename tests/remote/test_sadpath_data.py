@@ -6,10 +6,13 @@ import time
 import pytest
 import yaml
 
+from src.sql_ident import quote_ident
 from tests.remote import _content_collections as cc
 from tests.remote import _corpus_agnes_data as data
 from tests.remote import _sadpath as sadpath
 from tests.remote._client import brief, error_code, json_or_none
+from tests.remote._config import get_config
+from tests.remote._corpus import sha256
 from tests.remote._seed import GROUP_A, SeedError
 
 pytestmark = pytest.mark.remote
@@ -97,7 +100,7 @@ def _source_rows(admin, slug: str) -> list[dict]:
 
 
 def _sync(admin, source_id: str):
-    return admin.post(f"/api/admin/semantic-sources/{source_id}/sync", timeout=data.SYNC_TIMEOUT_S)
+    return admin.post(f"/api/admin/semantic-sources/{source_id}/sync", timeout=get_config().semantic_sync_timeout_s)
 
 
 def _remove_model(admin, model_id: str) -> None:
@@ -178,7 +181,7 @@ def _package_table_ids(admin, package_id: str) -> set[str]:
 
 
 def _wait_registered(admin, table_id: str) -> bool:
-    deadline = time.monotonic() + cc.ingest_timeout_s()
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         if table_id in cc.registry_ids(admin):
             return True
@@ -218,7 +221,7 @@ def test_sp_tab_013_reingest_keeps_package_membership(route, admin, seeder, remo
         assert replaced["file_id"] == file_id, (
             f"SP-TAB-013: changed content at the same path must update the row in place; got {replaced['file_id']}"
         )
-        assert replaced.get("sha256") == cc.sha256(expected) != row.get("sha256"), (
+        assert replaced.get("sha256") == sha256(expected) != row.get("sha256"), (
             f"SP-TAB-013: the re-upload must store the changed bytes; sha256 {replaced.get('sha256')}"
         )
         assert replaced.get("processing_status") == PENDING, (
@@ -234,7 +237,7 @@ def test_sp_tab_013_reingest_keeps_package_membership(route, admin, seeder, remo
     )
     assert _wait_registered(admin, table_id), f"SP-TAB-013: the table must be registered again after {route}"
     rows = str(expected.count(b"\n") - 1)
-    counted = cc.wait_query(admin, f"SELECT COUNT(*) FROM {table_id}")
+    counted = cc.wait_query(admin, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert cc.scalar(counted) == rows, (
         f"SP-TAB-013: after {route} the table must hold the {rows} rows of the last uploaded bytes; {brief(counted)}"
     )
@@ -367,7 +370,7 @@ def test_sp_sem_004_slash_named_model_can_be_linked_to_a_package(admin, seeder, 
 
 @pytest.fixture
 def memory_scope(admin, seeder, remote_config):
-    tag = data.slug_tag(remote_config)
+    tag = remote_config.slug_prefix
     created: list[str] = []
 
     def revoke() -> None:

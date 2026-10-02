@@ -5,10 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from src.sql_ident import quote_ident
 from tests.remote import _content_collections as cc
 from tests.remote import _corpus_broken as broken
 from tests.remote import _sadpath as sadpath
 from tests.remote._client import brief, json_or_none
+from tests.remote._config import get_config
 from tests.remote._seed import GROUP_A, GROUP_B
 
 pytestmark = pytest.mark.remote
@@ -75,7 +77,7 @@ def _orders_csv(token: str, rows: int = 40) -> bytes:
 
 def _wait_processing(client, collection_id: str, file_ids: list[str], sp: str) -> dict:
     interval = cc.client_interval()
-    deadline = time.monotonic() + cc.ingest_timeout_s()
+    deadline = time.monotonic() + get_config().ingest_timeout_s
     while True:
         rows = {r.get("file_id"): r for r in cc.list_files(client, collection_id) if r.get("file_id") in file_ids}
         seen = {i: str((rows.get(i) or {}).get("processing_status") or "missing") for i in file_ids}
@@ -85,7 +87,7 @@ def _wait_processing(client, collection_id: str, file_ids: list[str], sp: str) -
         if all(i not in rows or cc.is_settled(rows[i]) for i in file_ids):
             pytest.skip(f"{sp}: no file was ever seen {PROCESSING!r} before it settled or vanished ({seen})")
         if time.monotonic() > deadline:
-            pytest.skip(f"{sp}: no file reached {PROCESSING!r} within {cc.ingest_timeout_s()}s ({seen})")
+            pytest.skip(f"{sp}: no file reached {PROCESSING!r} within {get_config().ingest_timeout_s}s ({seen})")
         time.sleep(interval)
 
 
@@ -298,7 +300,7 @@ def test_sp_coll_090_moved_csv_takes_its_table_along(admin, move_pair, persona_c
     row, table_id = _csv_with_table(admin, source, "SPCOLL-090")
     _settled_file(admin, source, "stays.md", cc.text_doc("Stays", "SPCOLL-090-STAY", "Keeps the source alive."))
     grantee = persona_clients["analyst_a"]
-    before = cc.wait_query(grantee, f"SELECT COUNT(*) FROM {table_id}")
+    before = cc.wait_query(grantee, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert before.status_code == 200, (
         f"setup: a grantee of the source collection must query its table before the move; {brief(before)}"
     )
@@ -307,7 +309,7 @@ def test_sp_coll_090_moved_csv_takes_its_table_along(admin, move_pair, persona_c
     assert buckets and all(b == target for b in buckets.values()), (
         f"SP-COLL-090: the derived table must follow the moved file into the target collection; registry {buckets}"
     )
-    after = cc.query(grantee, f"SELECT COUNT(*) FROM {table_id}")
+    after = cc.query(grantee, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert after.status_code in DENIED_STATUSES, (
         f"SP-COLL-090: a grantee of only the source collection, who could query the table before the move, must "
         f"be refused ({DENIED_STATUSES}) after it; {brief(after)}"
@@ -325,7 +327,7 @@ def test_sp_coll_091_delete_after_move_removes_the_table(admin, move_pair):
     assert cc.wait_table_gone(admin, table_id), (
         f"SP-COLL-091: deleting a moved csv must remove its table {table_id} from the registry, not orphan it"
     )
-    after = cc.query(admin, f"SELECT COUNT(*) FROM {table_id}")
+    after = cc.query(admin, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert after.status_code != 200, f"SP-COLL-091: the orphan table must not answer queries; {brief(after)}"
 
 
@@ -360,7 +362,7 @@ def test_sp_coll_093_moving_the_last_file_keeps_its_table_live(admin, move_pair)
     assert buckets and all(b == target for b in buckets.values()), (
         f"SP-COLL-093: the table must not stay filed under the soft-deleted source; registry {buckets}"
     )
-    counted = cc.wait_query(admin, f"SELECT COUNT(*) FROM {table_id}")
+    counted = cc.wait_query(admin, f"SELECT COUNT(*) FROM {quote_ident(table_id)}")
     assert counted.status_code == 200, f"SP-COLL-093: the moved table must stay queryable; {brief(counted)}"
 
 
