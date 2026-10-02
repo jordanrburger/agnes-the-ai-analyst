@@ -143,15 +143,15 @@ describe('AdminTokensPage', () => {
   it('shows the count strip over ALL tokens, unaffected by the status filter', async () => {
     mount()
     await screen.findByText('CI token')
-    expect(screen.getByRole('radio', { name: '4Total' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('radio', { name: '1Active' }))
-    expect(screen.getByRole('radio', { name: '4Total' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '4 Total' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: '1 Active' }))
+    expect(screen.getByRole('radio', { name: '4 Total' })).toBeInTheDocument()
   })
 
   it('filters to a status on click and clears it on a second click', async () => {
     mount()
     await screen.findByText('CI token')
-    const activeChip = screen.getByRole('radio', { name: '1Active' })
+    const activeChip = screen.getByRole('radio', { name: '1 Active' })
     await userEvent.click(activeChip)
     expect(activeChip).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText('Pulled token')).toBeNull()
@@ -165,9 +165,9 @@ describe('AdminTokensPage', () => {
   it('never disables the currently active status chip', async () => {
     mount({ 'GET /auth/admin/tokens': () => json([REVOKED]) })
     await screen.findByText('Pulled token')
-    const activeChip = screen.getByRole('radio', { name: '0Active' })
+    const activeChip = screen.getByRole('radio', { name: '0 Active' })
     expect(activeChip).toBeDisabled()
-    const revokedChip = screen.getByRole('radio', { name: '1Revoked' })
+    const revokedChip = screen.getByRole('radio', { name: '1 Revoked' })
     expect(revokedChip).toBeEnabled()
     await userEvent.click(revokedChip)
     expect(revokedChip).toBeEnabled()
@@ -176,7 +176,7 @@ describe('AdminTokensPage', () => {
   it('searches by owner email', async () => {
     mount()
     await screen.findByText('CI token')
-    await userEvent.type(screen.getByLabelText('Filter by owner email'), 'bob@')
+    await userEvent.type(screen.getByLabelText('Filter by user email'), 'bob@')
     expect(screen.queryByText('CI token')).toBeNull()
     expect(screen.getByText('Almost-gone token')).toBeInTheDocument()
   })
@@ -184,14 +184,14 @@ describe('AdminTokensPage', () => {
   it('prefills the owner filter from the ?user= deep link, like the legacy page', async () => {
     mount({}, `${PILOT}?user=bob%40example.com`)
     await screen.findByText('Almost-gone token')
-    expect(screen.getByLabelText('Filter by owner email')).toHaveValue('bob@example.com')
+    expect(screen.getByLabelText('Filter by user email')).toHaveValue('bob@example.com')
     expect(screen.queryByText('CI token')).toBeNull()
   })
 
   it('shows the no-match message when the filters exclude everything', async () => {
     mount()
     await screen.findByText('CI token')
-    await userEvent.type(screen.getByLabelText('Filter by owner email'), 'zzz-nobody')
+    await userEvent.type(screen.getByLabelText('Filter by user email'), 'zzz-nobody')
     expect(screen.getByText('No tokens match these filters.')).toBeInTheDocument()
   })
 
@@ -200,7 +200,7 @@ describe('AdminTokensPage', () => {
     await screen.findByText('CI token')
     await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
     expect(screen.getAllByRole('row')).toHaveLength(5)
-    await userEvent.click(screen.getByRole('combobox', { name: 'Sort tokens' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Sort tokens Newest first' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Owner A–Z' }))
     const rows = screen.getAllByRole('row').slice(1)
     const owners = rows.map((r) => within(r).getByText(/@example\.com/).textContent)

@@ -1523,6 +1523,7 @@ const _artifactDock = window.ArtifactDock && window.ArtifactSelectionPanel && $(
         text: $("chat-artifact-selection-text"),
         more: $("chat-artifact-selection-more"),
         full: $("chat-artifact-selection-full"),
+        images: $("chat-artifact-selection-images"),
         clear: $("chat-artifact-selection-clear"),
       },
       readerOrigin: _artifactReaderOrigin,
@@ -7973,7 +7974,7 @@ function _persistPendingSubmits(chatId) {
       unsent: !!p.unsent,
       ...(p.refused ? { refused: true } : {}),
       ...(Array.isArray(p.artifacts) && p.artifacts.length ? { artifacts: p.artifacts } : {}),
-      ...(p.selection && p.selection.wire ? { selection: p.selection } : {}),
+      ...(p.selection && p.selection.wire ? { selection: _persistableSelection(p.selection) } : {}),
       ...(_persistableAttachments(p.attachments).length ? { attachments: _persistableAttachments(p.attachments) } : {}),
     }));
     if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
@@ -7981,6 +7982,25 @@ function _persistPendingSubmits(chatId) {
   } catch (_) {
     /* storage unavailable (private browsing, quota) — the tracker still works for this page's life */
   }
+}
+
+function _withoutImageData(sel) {
+  if (!sel || typeof sel !== "object") return sel;
+  const out = { ...sel };
+  const lost = (out.image ? 1 : 0) + (Array.isArray(out.images) ? out.images.length : 0);
+  delete out.image;
+  delete out.images;
+  if (!lost) return out;
+  if (out.kind === "pick") {
+    out.image_error = "failed";
+  } else {
+    out.image_errors = [...(Array.isArray(out.image_errors) ? out.image_errors : []), ...Array(lost).fill("failed")].slice(0, 3);
+  }
+  return out;
+}
+
+function _persistableSelection(selection) {
+  return { ...selection, staged: _withoutImageData(selection.staged), wire: _withoutImageData(selection.wire) };
 }
 
 /** The files a row can carry across a refresh: the ones that finished

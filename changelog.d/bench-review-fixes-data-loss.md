@@ -1,3 +1,0 @@
-### Internal
-
-- Fixed five defects in `scripts/bench_extraction/` found in review, two of them data loss: a verbatim-gate refusal during `gold verify` deleted the candidate instead of keeping it unreviewed for a later editing pass, and gold bootstrap dropped an attribute that only one proposing model supplied. Also: the hybrid arm's span catalogue exposed only each node's first evidence quote, the document loader ingested the bench's own gold/output files when they sat inside the corpus directory, and the no-gold report showed per-document detail in `bench.json` but aggregates only in `bench.md`, hiding crashed documents from human readers.

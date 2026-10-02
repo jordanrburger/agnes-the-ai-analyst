@@ -59,6 +59,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -363,6 +365,36 @@ def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
     return frozenset(names)
 
 
+_REFERENCED_UPLOAD_RE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+
+
+def referenced_upload_names(texts: Iterable[str]) -> list[str]:
+    seen: list[str] = []
+    for text in texts:
+        for match in _REFERENCED_UPLOAD_RE.finditer(text or ""):
+            if match.group(1) not in seen:
+                seen.append(match.group(1))
+    return seen
+
+
+def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str, *, source_chat_id: str) -> int:
+    names = referenced_upload_names(texts)
+    if not names:
+        return 0
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    visible = set(repo.visible_filenames(owner_email, source_chat_id) or ())
+    attached = 0
+    for name in names:
+        if name not in visible:
+            continue
+        row = repo.get_by_filename(owner_email, name)
+        if row is not None and repo.attach(owner_email=owner_email, upload_id=str(row["id"]), chat_id=chat_id):
+            attached += 1
+    return attached
+
+
 def turn_upload_budget(text: str) -> int:
     """Raw attachment bytes this turn may carry, given the message it carries.
 
@@ -386,6 +418,7 @@ def pending_turn_uploads(
     *,
     budget_bytes: int = MAX_TURN_UPLOAD_BYTES,
     visible_names: frozenset[str] | None = None,
+    priority_names: frozenset[str] = frozenset(),
 ) -> tuple[list[UploadEntry], list[UploadEntry]]:
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
@@ -404,6 +437,7 @@ def pending_turn_uploads(
     ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
     fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
+    fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
     ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
     return ship, too_big
