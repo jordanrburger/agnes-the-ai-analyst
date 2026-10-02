@@ -63,15 +63,15 @@ function StatusPill({ row }: { row: AdminAgentRow }) {
     if (row.name.toLowerCase() === 'default') return null
     return (
       <Badge
-        color="gray"
+        color="gray-inverse"
         title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted"
       >
         Default
       </Badge>
     )
   }
-  if (row.status === 'ready') return <Badge color="green">Ready</Badge>
-  return <Badge color="gray">Draft</Badge>
+  if (row.status === 'ready') return <Badge color="green-inverse">Ready</Badge>
+  return <Badge color="gray-inverse">Draft</Badge>
 }
 
 function RoleLine({ row }: { row: AdminAgentRow }) {
@@ -96,7 +96,7 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
     return (
       <>
         <Badge
-          color="gray"
+          color="gray-inverse"
           title="The users table could not be read, so nothing can be said about this owner right now — reload to try again"
         >
           Owner unknown
@@ -123,7 +123,7 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
       <a href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>{row.owner_name}</a>{' '}
       {row.owner_state === 'deactivated' && (
         <Badge
-          color="amber"
+          color="amber-inverse"
           title="Deactivated account — its agents, tokens and shares stay until an admin acts"
         >
           Left
@@ -131,7 +131,7 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
       )}
       {row.owner_state === 'system' && (
         <Badge
-          color="gray"
+          color="gray-inverse"
           title="A built-in service account, not a person — this agent is part of the platform"
         >
           System
