@@ -25,6 +25,7 @@ MAX_PAGE_BYTES = 20 * 1024 * 1024
 MAX_RAW_BYTES = 16 * 1024
 MAX_DESCRIPTION_CHARS = 4000
 MAX_RESOURCE_CHARS = 2048
+MAX_AMOUNT_CHARS = 78
 
 
 class CatalogError(Exception):
@@ -50,22 +51,26 @@ def catalog_url() -> str:
     return configured.strip() if isinstance(configured, str) and configured.strip() else DEFAULT_DISCOVERY_URL
 
 
-def _read_capped(response: httpx.Response) -> bytes:
+def _read_capped(response: httpx.Response, deadline: float | None = None) -> bytes:
     body = bytearray()
     for chunk in response.iter_bytes():
+        if deadline is not None and time.monotonic() >= deadline:
+            raise CatalogError("catalog sync passed its run deadline")
         body.extend(chunk)
         if len(body) > MAX_PAGE_BYTES:
             raise CatalogError("catalog page too large")
     return bytes(body)
 
 
-def fetch_page(client: httpx.Client, url: str, offset: int) -> tuple[list[dict], int | None]:
+def fetch_page(
+    client: httpx.Client, url: str, offset: int, deadline: float | None = None
+) -> tuple[list[Any], int | None]:
     params = {"type": "http", "limit": str(PAGE_SIZE), "offset": str(offset)}
     try:
         with client.stream("GET", url, params=params, headers={"Accept": "application/json"}) as response:
             if response.status_code != 200:
                 raise CatalogError(f"catalog answered {response.status_code}")
-            body = _read_capped(response)
+            body = _read_capped(response, deadline)
     except httpx.HTTPError as exc:
         raise CatalogError(type(exc).__name__) from None
     try:
@@ -78,14 +83,14 @@ def fetch_page(client: httpx.Client, url: str, offset: int) -> tuple[list[dict],
     pagination = data.get("pagination")
     total = pagination.get("total") if isinstance(pagination, dict) else None
     total = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else None
-    return [item for item in items if isinstance(item, dict)], total
+    return items, total
 
 
 def _atomic(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, str | int):
         return None
     text = str(value).strip()
-    if not text.isdigit():
+    if len(text) > MAX_AMOUNT_CHARS or not (text.isascii() and text.isdigit()):
         return None
     amount = int(text)
     return amount if 0 < amount < 2**63 else None
@@ -178,6 +183,13 @@ def catalog_rows(item: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _safe_rows(item: Any) -> list[dict[str, Any]]:
+    try:
+        return catalog_rows(item)
+    except (ValueError, TypeError, OverflowError):
+        return []
+
+
 def _fail(repo: Any, at: datetime, error: str, pages: int, items: int) -> SyncReport:
     logger.warning("wallet-catalog-sync: %s", error)
     try:
@@ -198,9 +210,9 @@ def sync_catalog(repo: Any, now: datetime) -> SyncReport:
             while pages < MAX_PAGES:
                 if time.monotonic() >= deadline:
                     return _fail(repo, now, "catalog sync passed its run deadline", pages, items_seen)
-                items, total = fetch_page(client, url, offset)
+                items, total = fetch_page(client, url, offset, deadline)
                 pages += 1
-                rows = [row for item in items for row in catalog_rows(item)]
+                rows = [row for item in items for row in _safe_rows(item)]
                 repo.upsert_x402_services(rows, now)
                 items_seen += len(items)
                 offset += len(items)

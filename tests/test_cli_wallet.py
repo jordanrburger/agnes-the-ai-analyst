@@ -374,6 +374,26 @@ def test_discover_passes_query_price_and_limit():
     assert "not an endorsement" in result.output
 
 
+def test_discover_labels_the_server_snapshot_and_its_refresh_time():
+    body = {**DISCOVERED, "catalog_synced_at": "2026-10-02T10:00:00+00:00"}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["wallet", "discover", "weather"])
+    assert "2026-10-02T10:00:00+00:00" in result.output
+    assert "snapshot" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_discover_says_never_when_the_catalog_was_not_synced():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**DISCOVERED, "catalog_synced_at": None})):
+        result = runner.invoke(app, ["wallet", "discover", "weather"])
+    assert "refreshed never" in result.output
+
+
+def test_discover_help_says_server_only():
+    result = runner.invoke(app, ["wallet", "discover", "--help"])
+    assert "server" in re.sub(r"\s+", " ", result.output).lower()
+
+
 def test_discover_without_query():
     with patch(
         "cli.commands.wallet.api_get", return_value=_resp(200, {"network": "eip155:84532", "services": []})

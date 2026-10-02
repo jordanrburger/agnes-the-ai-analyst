@@ -160,7 +160,7 @@ def test_fetch_page_reads_items_and_total():
     items, total = _page(
         httpx.Response(200, json={"items": [_item(), "junk"], "pagination": {"limit": 1000, "offset": 0, "total": 9}})
     )
-    assert len(items) == 1
+    assert len(items) == 2
     assert total == 9
 
 
@@ -229,3 +229,89 @@ def test_client_is_https_only_without_redirects(monkeypatch):
     monkeypatch.setattr(catalog, "build_client", fake_build_client)
     assert catalog._client() == "client"
     assert seen == {"timeout": catalog.PAGE_TIMEOUT_S, "follow_redirects": False, "https_only": True}
+
+
+def test_amount_rejects_non_ascii_digits_and_huge_strings():
+    assert catalog._atomic("\u00b2") is None
+    assert catalog._atomic("\u0663") is None
+    assert catalog._atomic("9" * 5000) is None
+    assert catalog._atomic("1000") == 1000
+
+
+def test_a_bad_amount_skips_only_its_listing():
+    good = _item("https://good.example/x")
+    bad = _item("https://bad.example/x", accepts=[_accept(amount="\u00b2")])
+    assert catalog.catalog_rows(bad) == []
+    assert len(catalog.catalog_rows(good)) == 1
+
+
+class _Repo:
+    def __init__(self):
+        self.rows = []
+        self.failed = None
+        self.finished = False
+
+    def upsert_x402_services(self, rows, at):
+        self.rows.extend(rows)
+
+    def fail_x402_sync(self, at, error):
+        self.failed = error
+
+    def finish_x402_sync(self, at, now):
+        self.finished = True
+        return 0, len(self.rows)
+
+
+def _serve(monkeypatch, pages):
+    seen = []
+
+    def handler(request):
+        offset = int(request.url.params["offset"])
+        seen.append(offset)
+        index = len(seen) - 1
+        if index >= len(pages):
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(200, json={"items": pages[index]})
+
+    monkeypatch.setattr(catalog, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    return seen
+
+
+def test_a_full_page_with_a_malformed_entry_is_still_a_full_page(monkeypatch):
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(catalog, "PAGE_SIZE", 3)
+    seen = _serve(
+        monkeypatch,
+        [[_item("https://a.example/1"), "junk", _item("https://a.example/2")], [_item("https://a.example/3")]],
+    )
+    repo = _Repo()
+    report = catalog.sync_catalog(repo, datetime.now(UTC))
+    assert seen == [0, 3]
+    assert report.status == "ok"
+    assert report.items == 4
+    assert len(repo.rows) == 3
+
+
+def test_a_body_that_trickles_past_the_deadline_aborts_the_run(monkeypatch):
+    from datetime import UTC, datetime
+
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(catalog.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(catalog, "RUN_DEADLINE_S", 250)
+
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(50):
+                yield b" "
+
+    def handler(request):
+        return httpx.Response(200, stream=Slow())
+
+    monkeypatch.setattr(catalog, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    repo = _Repo()
+    report = catalog.sync_catalog(repo, datetime.now(UTC))
+    assert report.status == "failed"
+    assert "deadline" in report.error
+    assert repo.failed is not None
+    assert not repo.finished

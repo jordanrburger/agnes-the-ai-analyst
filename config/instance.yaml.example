@@ -2739,8 +2739,6 @@ studio:
 #     enabled: false
 
 # ---------------------------------------------------------------------------
-# Agent Wallet (experimental, Postgres app-state only)
-# ---------------------------------------------------------------------------
 # Agents pay x402 services from one company wallet within a Spending Mandate a
 # user gives them. The operating key and the chain RPC URL are never set here:
 # an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key

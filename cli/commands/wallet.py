@@ -273,7 +273,10 @@ def wallet_discover(
     limit: int = typer.Option(20, "--limit", min=1, max=100, help="Maximum services"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Find x402 services the Agent Wallet can pay, cheapest first (public x402 discovery catalog).
+    """Find x402 services the Agent Wallet can pay, cheapest first.
+
+    Server-only: searches the server's copy of the public x402 discovery catalog (refreshed on a schedule, never pulled
+    locally), so results can lag the live catalog; the output states when the copy was last refreshed.
 
     A listing is not an endorsement: quote a service with `agnes wallet buy --quote` before buying it."""
     params: dict = {"query": query}
@@ -288,9 +291,12 @@ def wallet_discover(
         typer.echo(json.dumps(found, indent=2))
         return
     services = found.get("services") or []
+    synced = found.get("catalog_synced_at") or "never"
     if not services:
-        typer.echo(f"No services found on {found.get('network')}.")
+        typer.echo(f"No services found on {found.get('network')} (server catalog snapshot, refreshed {synced}).")
         return
+    typer.echo(f"Server catalog snapshot on {found.get('network')}, last refreshed {synced}.")
     for s in services:
         typer.echo(f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  {s.get('description') or ''}")
     typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
+    typer.echo("source: server")
