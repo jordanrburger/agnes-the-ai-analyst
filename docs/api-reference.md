@@ -5606,6 +5606,16 @@ covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, 
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
 no evaluation.
 
+The `upstream call failed: …` detail above is what an admin sees. Any other caller gets the same
+failure as `upstream call to <source name> failed: …`, on the passthrough route's 502 and in the
+tool error on the SSE and Streamable-HTTP transports. That includes an agent session, except an
+admin's own default chat agent. The source's configured url, its origin and its host (also in
+IDNA form) are replaced by the source's name (its id when it has none), and the error type and
+message are kept. A single-label host such as `mcp` is replaced only together with its scheme or
+port, so a tool or argument of the same name stays readable. Only those forms are recognised: an address the upstream's text gives in another
+form, such as an address a hostname resolved to or a redirect target, is not replaced. The server
+log keeps the full detail.
+
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
 read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
 description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
@@ -5740,6 +5750,12 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 
 - /api/recipes
 - /api/recipes/{slug}
+- /api/recipes/{slug}/detail — typed JSON sibling of the `/catalog/r/{slug}`
+  Jinja/SPA page (#3132); same RBAC as `GET /api/recipes/{slug}` (admin sees
+  every recipe incl. drafts, non-admin needs a `resource_grants` row on a
+  `prod` recipe), 404 on no access or an unknown slug. Adds the recipe's
+  related tables resolved to id + name. `exempt:ui_support` audit posture —
+  web-page-only, no CLI/MCP surface.
 
 ### `/api/scripts` — Scheduled scripts
 
@@ -6161,6 +6177,17 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 - /api/v1/agents/{slug}/responses
 - /api/v1/jobs/{job_id}
+
+### `/api/v1/jobs/{job_id}/files` — an agent run's generated output files (TEAG-234)
+
+A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-end harvest (see `/api/v1/sessions/{id}/artifacts` below) already copies them into the `agent_artifacts` registry regardless of which surface created the session. These two routes are the Desktop/MCP-reachable way to list and download them, keyed by `job_id` (the handle a `background: true` or sync-timeout-degraded `/responses` call hands back) rather than by `session_id` — a Desktop/MCP caller working through jobs never has to learn the session id first. Auth is the exact same `_owned_job_or_404` check `GET /api/v1/jobs/{job_id}` uses, including the agent-PAT cross-agent-scope refusal; 404 is never distinguished between "no such job", "not your job" and "no such file".
+
+`GET /api/v1/jobs/{job_id}/files` — `200 {files: [{path, name, size_bytes, modified_at}], truncated, source, supported}` (same `SessionFilesResponse` shape as `GET /api/chat/sessions/{chat_id}/files`, and the SAME engine/host branch — a `kai-agent`-backed run is listed from the live engine sandbox, a `docker`-provider one from the host session dir) — merged with whatever the turn-end harvest already copied out. A job that has not reached a session yet (still queued/running) answers `{files: [], truncated: false}` rather than 404 — the job is real, it just has not written anything. Mirrors the `agent_job_files` MCP tool.
+
+`GET /api/v1/jobs/{job_id}/files/download?path=...` — downloads one file (`path` from the listing above), streamed from the live sandbox (engine or host, whichever backs this instance's `chat.provider`) when it still has it, from the harvested copy otherwise — same `Content-Disposition: attachment` + `nosniff` posture as every other file-serving route in this API. Mirrors the `agent_job_file_download` MCP tool, which additionally inlines small files as base64 directly in its JSON response (see that tool's own docs) rather than requiring a second call.
+
+- /api/v1/jobs/{job_id}/files
+- /api/v1/jobs/{job_id}/files/download
 
 ### `/api/v1/agents/{slug}/usage` — Agent-as-API monthly token usage (V1b Task 8)
 

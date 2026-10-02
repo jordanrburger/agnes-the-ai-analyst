@@ -71,7 +71,7 @@ def test_metric_registry_tools_are_declared_read_only():
     without `readOnlyHint` raises an approval card, and a card in front of
     "look up the definition before you write the SQL" is what makes an agent
     skip the lookup."""
-    import app.api.mcp_http as mcp_http
+    from app.api import mcp_http
 
     for name in ("metrics_list", "metric_get"):
         assert _tools_by_name(mcp_http.mcp)[name].annotations.readOnlyHint is True
@@ -182,6 +182,15 @@ def test_the_irreversible_semantic_admin_tools_are_declared_destructive():
         ann = tools[name].annotations
         assert ann.readOnlyHint is False, f"{name} writes state"
         assert ann.destructiveHint is True, f"{name} must be flagged destructive"
+
+
+def test_agent_job_files_tools_are_foundation_tools():
+    """An agent run's generated output files (TEAG-234) — the job_id-scoped
+    counterpart to `agent_job_get`, on the same two foundation transports."""
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    for name in ("agent_job_files", "agent_job_file_download"):
+        assert name in FOUNDATION_TOOL_NAMES
 
 
 def test_activity_tool_is_a_foundation_tool():
@@ -512,6 +521,8 @@ _TITLE_VERBS = {
     "append",
     # External outcomes (autonomous-coding-agents §G) — `agent_run_report_outcome`.
     "report",
+    # An agent run's generated output files (TEAG-234) — `agent_job_file_download`.
+    "download",
 }
 
 

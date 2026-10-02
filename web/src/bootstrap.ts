@@ -29,6 +29,7 @@ export const BootstrapSchema = z.object({
       // Only on an entry that opted in (`"section_tabs": true` in
       // web/spa-routes.json) — resolved server-side for that entry's own path.
       section_tabs: z.array(SectionTabSchema).optional(),
+      detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
     }),
   ),
 })
@@ -43,12 +44,23 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
     it, skipping the literal siblings the server answers first — the same
     precedence as `servedAsSpa`. */
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  const entry =
+  return routeEntryFor(bootstrap, path)?.section_tabs ?? []
+}
+
+export function detailBackFor(
+  bootstrap: Bootstrap,
+  path: string,
+): { href: string; label: string } | undefined {
+  return routeEntryFor(bootstrap, path)?.detail_back
+}
+
+function routeEntryFor(bootstrap: Bootstrap, path: string) {
+  return (
     bootstrap.routes.find((r) => r.path === path) ??
     bootstrap.routes.find(
       (r) => matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
     )
-  return entry?.section_tabs ?? []
+  )
 }
 
 export class BootstrapMissingError extends Error {

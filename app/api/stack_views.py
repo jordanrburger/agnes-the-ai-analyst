@@ -25,7 +25,7 @@ from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_a
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
-from app.services.stack_resolver import StackResolver
+from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
 from src.repositories import (
     data_packages_repo,
@@ -228,6 +228,7 @@ class DataPackageDetail(BaseModel):
     effective_requirement: str
     in_stack: bool
     materialized: bool
+    deliverable: bool = True
     total_size_bytes: int
     badges: list[str]
 
@@ -289,6 +290,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "effective_requirement": "required" if effective_required else "available",
         "in_stack": in_stack,
         "materialized": materialized,
+        "deliverable": (pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         "total_size_bytes": total_size,
         "badges": badges,
     }

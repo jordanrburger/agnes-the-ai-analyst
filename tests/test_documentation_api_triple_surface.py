@@ -813,6 +813,19 @@ _AGENT_JOBS_REASON = (
     "this stays _EXEMPT rather than _COHORT only for the missing standalone "
     "CLI verb, not for a missing MCP surface."
 )
+_AGENT_JOB_FILES_REASON = (
+    "agent-runtime job output files (TEAG-234) — extends the job-read family "
+    "above (_AGENT_JOBS_REASON) to the files a one-shot `agent_ask` run wrote "
+    "under `outputs/`. Same posture: reachable via the same 'ask, then poll "
+    "the job' loop, no standalone CLI subcommand, but a real MCP tool exists "
+    "for both the list (`agent_job_files`) and the download "
+    "(`agent_job_file_download`) leg. The download leg is NOT "
+    "_AGENT_ARTIFACTS_REASON's binary-byte-stream exemption: its MCP tool "
+    "self-calls the REST download route and returns a JSON body (bytes "
+    "inlined base64 under a small size cap, else a `download_url` + "
+    "metadata pointing back at it) — a JSON-shaped tool result, never the "
+    "raw byte-stream the REST route itself serves."
+)
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
     "create/history/cancel/delete around a Server-Sent Events turn stream. "
@@ -1765,6 +1778,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/credentials": _AGENT_CREDENTIALS_REASON,
     "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": _AGENT_CREDENTIALS_REASON,
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
+    "/api/v1/jobs/{job_id}/files": _AGENT_JOB_FILES_REASON,
+    "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
@@ -3075,6 +3090,14 @@ _EXEMPT: dict[str, str] = {
         "GET /api/data-packages/{slug}; CLI/MCP already reach package "
         "membership via `agnes stack` and the store/library tools, so this "
         "one page's own hydrated projection needs no separate CLI/MCP path"
+    ),
+    "/api/recipes/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/r/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/recipes/{slug}; recipe discovery is already reachable via "
+        "the MCP library/catalog search tool, so this one page's own "
+        "hydrated projection (related tables resolved to id+name) needs no "
+        "separate CLI/MCP path"
     ),
 }
 

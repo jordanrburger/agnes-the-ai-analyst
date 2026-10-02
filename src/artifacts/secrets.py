@@ -25,6 +25,7 @@ so every cookie in the wild dies without anything having to be revoked.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets as _secrets
 import time
 from dataclasses import dataclass
@@ -34,12 +35,24 @@ from typing import Any
 from argon2 import PasswordHasher
 from argon2.exceptions import Argon2Error
 
-from app.auth.jwt import create_access_token, verify_token
+from app.auth.jwt import create_access_token, get_signing_secret, verify_token
 
 #: Viewer/unlock cookie lifetime (spec §8.2/§8.3: 12 h ceiling). Access is
 #: still re-checked against grants on every request, so the cookie proves
 #: identity only — this is the ceiling, not the authorization.
 DEFAULT_COOKIE_TTL_SECONDS = 12 * 60 * 60
+
+
+_AUTHOR_KEY_DOMAIN = b"agnes-artifacts:comment-author:v1"
+_AUTHOR_KEY_HEX_CHARS = 16
+
+
+def comment_author_key(artifact_id: str, user_id: str | None) -> str | None:
+    if not user_id:
+        return None
+    message = b"\x00".join([_AUTHOR_KEY_DOMAIN, str(artifact_id).encode(), str(user_id).encode()])
+    digest = hmac.new(get_signing_secret().encode(), message, hashlib.sha256).hexdigest()
+    return digest[:_AUTHOR_KEY_HEX_CHARS]
 
 
 def password_active(artifact: dict) -> bool:

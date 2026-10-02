@@ -23,7 +23,7 @@ flip is what turns them on for a page.
 
 | Path | What lives there |
 |---|---|
-| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
@@ -340,10 +340,13 @@ vocabulary itself:
   ~10 kB gzip in the shared `patterns-*.js` chunk (see budget below) for a
   single, conditionally-rendered banner — not worth the bundle cost for the
   lowest-traffic archetype part.
-- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it is
-  tightly coupled to `filter_toolbar.css`'s dense pill chrome and bespoke
-  submenu-positioning math; DS `Button` has no equivalent density token, so
-  swapping would fight the library rather than use it.
+- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it
+  keeps the dense pill chrome and bespoke submenu-positioning math of the
+  Jinja filter toolbar; DS `Button` has no equivalent density token, so
+  swapping would fight the library rather than use it. The pattern ships
+  those `.fbar-*` rules itself in `patterns.css`, so a flipped page renders
+  the toolbar, menu, category popovers and chips without a `stylesheets`
+  entry for `css/filter_toolbar.css`.
 - **`PageHeader`** is untouched — its breadcrumb/action-cap/overflow contract
   has no matching DS component.
 - **`Modal`** (the DS component, not `ConfirmAction`'s bespoke markup) was

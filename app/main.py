@@ -1262,6 +1262,13 @@ async def lifespan(app):
     except Exception:
         pass  # never block startup on a logging convenience
 
+    try:
+        from app.api.mcp_policy import report_refused_mcp_source_urls
+
+        report_refused_mcp_source_urls()
+    except Exception:
+        logger.exception("mcp source url policy startup report failed")
+
     # Validate auth.providers at boot so an all-unknown value (a typo in
     # instance.yaml / AGNES_AUTH_PROVIDERS) surfaces its error in the startup
     # log, not only lazily on the first /auth request. configured_allowlist()
