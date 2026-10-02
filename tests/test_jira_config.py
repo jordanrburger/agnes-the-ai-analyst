@@ -237,3 +237,18 @@ def test_parquet_dir_follows_the_orchestrators_data_dir_and_is_absolute(monkeypa
     assert resolved == (get_data_dir() / "extracts" / "jira" / "data").resolve()
     monkeypatch.setenv("JIRA_PARQUET_DIR", "relative/parquet")
     assert jira_config.parquet_dir() == tmp_path / "relative" / "parquet"
+
+
+def test_webhook_writer_and_poll_share_the_data_dir_default(monkeypatch):
+    import importlib
+
+    from connectors.jira import incremental_transform
+
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    reloaded = importlib.reload(incremental_transform)
+    try:
+        assert reloaded.DEFAULT_OUTPUT_DIR.resolve() == jira_config.parquet_dir()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(incremental_transform)
