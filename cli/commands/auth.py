@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import api_post
+from cli.client import api_patch, api_post, error_detail
 from cli.config import (
     clear_token,
     get_server_url,
@@ -697,6 +697,29 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
     typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")
+
+
+@auth_app.command("set-name")
+def set_name(
+    name: str = typer.Argument(..., help="New display name (up to 120 characters)."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Change your own display name.
+
+    The display name is what other people see next to your work. Your email
+    address does not change. Signing in again does not undo it.
+    """
+    resp = api_patch("/api/me/display-name", json={"name": name})
+    if resp.status_code != 200:
+        _emit_typed_error("request_failed", f"Failed: {error_detail(resp)}", as_json=as_json)
+        raise typer.Exit(1)
+    saved = resp.json().get("name") or name.strip()
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps({"name": saved}))
+    else:
+        typer.echo(f'Display name set to "{saved}"')
 
 
 @auth_app.command("import-token")
