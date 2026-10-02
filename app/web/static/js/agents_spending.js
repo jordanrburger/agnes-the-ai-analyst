@@ -157,7 +157,7 @@
       '<label class="ag-field"><span>Per-purchase cap <em>— optional, USD</em></span>' +
         '<input type="text" inputmode="decimal" data-sp-field="cap" value="' + esc(f.cap) + '" placeholder="No cap" autocomplete="off"></label>' +
       '<label class="ag-field"><span>What it is for</span>' +
-        '<input type="text" data-sp-field="task" value="' + esc(f.task) + '" maxlength="500" placeholder="e.g. Buy market-data lookups for the weekly report" autocomplete="off"></label>' +
+        '<input type="text" data-sp-field="task" value="' + esc(f.task) + '" maxlength="2000" placeholder="e.g. Buy market-data lookups for the weekly report" autocomplete="off"></label>' +
       '<div class="ag-sch-foot">' +
         '<button type="button" class="cc-btn cc-btn--primary" data-sp-save' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? 'Saving…' : 'Set budget') + '</button>' +
       '</div>';

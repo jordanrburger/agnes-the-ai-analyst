@@ -20308,6 +20308,7 @@
             "title": "Session Id"
           },
           "task": {
+            "maxLength": 2000,
             "title": "Task",
             "type": "string"
           }
@@ -20339,6 +20340,7 @@
             "title": "Per Purchase Cap Usd"
           },
           "task": {
+            "maxLength": 2000,
             "title": "Task",
             "type": "string"
           }

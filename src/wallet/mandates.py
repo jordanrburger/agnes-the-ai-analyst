@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 PERIODS = frozenset({"none", "monthly"})
 MAX_USD = Decimal(1_000_000)
+MAX_TASK_LENGTH = 2000
 
 
 class MandateRefused(Exception):
@@ -21,7 +22,7 @@ class MandateRefused(Exception):
 
 class MandateSpec(BaseModel):
     amount_usd: str
-    task: str
+    task: str = Field(max_length=MAX_TASK_LENGTH)
     per_purchase_cap_usd: str | None = None
 
 

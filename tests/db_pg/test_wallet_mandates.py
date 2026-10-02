@@ -195,6 +195,7 @@ def test_create_mandate_unknown_agent_is_403(env, enabled):
         {"period": "weekly"},
         {"expires_at": "2020-01-01T00:00:00+00:00"},
         {"task": ""},
+        {"task": "x" * 2001},
     ],
 )
 def test_create_mandate_validation_is_422(env, enabled, over):
@@ -464,3 +465,9 @@ def test_key_delete_and_set_keeps_a_frozen_wallet_frozen(env, vault):
     put = c.put("/api/admin/wallet/key", headers=env["admin"], json={"private_key": "0x" + "22" * 32})
     assert put.status_code == 200, put.text
     assert wallet_repo().get_active_wallet()["status"] == "frozen"
+
+
+def test_mandate_task_of_2000_characters_is_accepted(env, enabled):
+    _allow(env)
+    r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, task="x" * 2000))
+    assert r.status_code == 201, r.text
