@@ -137,12 +137,24 @@ agnes admin metrics import path/to/metrics/ --dry-run
 agnes admin metrics import path/to/metrics/
 ```
 
+The importer reads `<directory>/<category>/<name>.yml`, one level deep. A
+metric with no `category:` of its own takes its directory name. Files in any
+other place, such as a top-level `metrics.yml` or a deeper folder, are not
+read, and the command lists each one as skipped.
+
 Adding definitions never removes any on its own. If the directory is your
 source of truth, `--prune` removes metrics this importer wrote before that
 the directory no longer contains. Metrics authored elsewhere are never
-touched. Always run `--dry-run` first. This command writes directly to the
-instance's database rather than going through the API, so run it where that
-database is reachable, typically on the server.
+touched. Always run `--dry-run` first. `--source-ref <label>` keeps two
+directories from pruning each other's metrics.
+
+By default the command goes through the API of the instance you are logged
+in to (`agnes auth login`), so it works from your own machine. On the
+server host, `--scope local` writes straight into the instance's database
+instead. `--scope server` forces the API, and the default `--scope auto`
+uses the API whenever a server and token are configured. The same import is
+available to the API as `POST /api/admin/metrics/import` with
+`mode=directory`.
 
 ## 7. Skills, plugins and tools
 

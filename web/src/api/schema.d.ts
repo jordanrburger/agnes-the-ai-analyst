@@ -4991,7 +4991,18 @@ export interface paths {
         put?: never;
         /**
          * Import Metrics
-         * @description Import metrics from uploaded YAML file.
+         * @description Import metrics from uploaded YAML files (admin only).
+         *
+         *     Send one or more `file` parts. A part's filename may carry a directory
+         *     (`revenue/mrr.yml`); a metric with no `category` of its own takes that
+         *     directory name, exactly as `agnes admin metrics import` does.
+         *
+         *     `mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.
+         *     `mode=directory` is a directory sync: it stamps `yaml_import` like the CLI
+         *     and only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`
+         *     belong to that mode and are refused without it. `dry_run` reports what would
+         *     change and writes nothing. Files the import did not read are returned under
+         *     `skipped`; files that held no readable metric under `unreadable`.
          */
         post: operations["import_metrics_api_admin_metrics_import_post"];
         delete?: never;
@@ -28816,8 +28827,26 @@ export interface components {
         };
         /** Body_import_metrics_api_admin_metrics_import_post */
         Body_import_metrics_api_admin_metrics_import_post: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
             /** File */
-            file: string;
+            file: string[];
+            /**
+             * Mode
+             * @default upload
+             * @enum {string}
+             */
+            mode: "upload" | "directory";
+            /**
+             * Prune
+             * @default false
+             */
+            prune: boolean;
+            /** Source Ref */
+            source_ref?: string | null;
         };
         /** Body_logout_submit_auth_logout_post */
         Body_logout_submit_auth_logout_post: {
@@ -33754,11 +33783,6 @@ export interface components {
             name: string;
             /** Notes */
             notes?: string[] | null;
-            /**
-             * Source
-             * @default manual
-             */
-            source: string;
             /** Sql */
             sql: string;
             /** Sql Variants */

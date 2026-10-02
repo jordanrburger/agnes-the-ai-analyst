@@ -7852,10 +7852,43 @@
       },
       "Body_import_metrics_api_admin_metrics_import_post": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "file": {
-            "contentMediaType": "application/octet-stream",
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
             "title": "File",
+            "type": "array"
+          },
+          "mode": {
+            "default": "upload",
+            "enum": [
+              "upload",
+              "directory"
+            ],
+            "title": "Mode",
             "type": "string"
+          },
+          "prune": {
+            "default": false,
+            "title": "Prune",
+            "type": "boolean"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
           }
         },
         "required": [
@@ -21045,11 +21078,6 @@
               }
             ],
             "title": "Notes"
-          },
-          "source": {
-            "default": "manual",
-            "title": "Source",
-            "type": "string"
           },
           "sql": {
             "title": "Sql",
@@ -49416,7 +49444,7 @@
     },
     "/api/admin/metrics/import": {
       "post": {
-        "description": "Import metrics from uploaded YAML file.",
+        "description": "Import metrics from uploaded YAML files (admin only).\n\nSend one or more `file` parts. A part's filename may carry a directory\n(`revenue/mrr.yml`); a metric with no `category` of its own takes that\ndirectory name, exactly as `agnes admin metrics import` does.\n\n`mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.\n`mode=directory` is a directory sync: it stamps `yaml_import` like the CLI\nand only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`\nbelong to that mode and are refused without it. `dry_run` reports what would\nchange and writes nothing. Files the import did not read are returned under\n`skipped`; files that held no readable metric under `unreadable`.",
         "operationId": "import_metrics_api_admin_metrics_import_post",
         "parameters": [
           {
