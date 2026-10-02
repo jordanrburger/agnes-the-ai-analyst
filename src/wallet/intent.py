@@ -80,7 +80,7 @@ def check_intent(
         reason = answer["reason"]
         if not isinstance(consistent, bool) or not isinstance(reason, str):
             raise TypeError("malformed intent answer")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise WalletRefused(Refusal.intent_check_unavailable, "the purchase intent check could not run") from exc
     if not consistent:
         raise WalletRefused(Refusal.intent_rejected, reason)
