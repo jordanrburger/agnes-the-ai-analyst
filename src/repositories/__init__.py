@@ -210,6 +210,7 @@ __all__ = [
     "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
+    "memory_signals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -829,6 +830,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # never fails detection itself over a missing observability table.
     "memory_detection_runs": {
         PG: ("src.repositories.memory_detection_runs_pg", "MemoryDetectionRunsPgRepository"),
+    },
+    "memory_signals": {
+        PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
     },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
@@ -1491,6 +1495,10 @@ def chat_uploads_repo() -> Any:
 # than letting a missing observability table fail detection itself.
 def memory_detection_runs_repo() -> Any:
     return _build("memory_detection_runs")
+
+
+def memory_signals_repo() -> Any:
+    return _build("memory_signals")
 
 
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go

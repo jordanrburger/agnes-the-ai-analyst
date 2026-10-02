@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+pytestmark = pytest.mark.pg
+
+T0 = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
+
+
+def _make_repo(pg_engine, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    from src.models.memory_signals import MemorySignal
+
+    from src import db_pg
+
+    db_pg.dispose()
+    engine = db_pg.get_engine()
+    MemorySignal.__table__.create(engine, checkfirst=True)
+    from src.repositories.memory_signals_pg import MemorySignalsPgRepository
+
+    return MemorySignalsPgRepository(engine)
+
+
+def _row(ordinal: int, subject: str, kind: str = "user_taught") -> dict:
+    return {
+        "signal_ordinal": ordinal,
+        "user_id": "u1",
+        "signal_kind": kind,
+        "subject": subject,
+        "statement": f"{subject} is defined somewhere.",
+        "evidence_quote": "it is defined",
+        "evidence_turn_ids": [1, 2],
+        "audience_hint": "org-wide",
+        "entities": ["orders"],
+        "pii_findings": [],
+        "model": "m",
+    }
+
+
+def _replace(repo, rows, end=T0, version=2, thread="c1"):
+    return repo.replace_for_conversation(
+        source="chat", thread_id=thread, conversation_end=end, prompt_version=version, rows=rows
+    )
+
+
+def test_a_conversation_signal_set_is_stored_and_listed(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert _replace(repo, [_row(0, "active customer"), _row(1, "fiscal year")]) is True
+    listed = repo.list_signals(limit=10)
+    assert {r["subject"] for r in listed} == {"active customer", "fiscal year"}
+    first = next(r for r in listed if r["subject"] == "active customer")
+    assert first["id"].startswith("msig_")
+    assert first["source"] == "chat" and first["thread_id"] == "c1"
+    assert first["evidence_turn_ids"] == [1, 2]
+    assert first["entities"] == ["orders"]
+    assert first["prompt_version"] == 2
+
+
+def test_a_newer_state_replaces_the_set_and_drops_a_vanished_lesson(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "active customer"), _row(1, "fiscal year")])
+    assert _replace(repo, [_row(0, "active customer v2")], end=T0 + timedelta(minutes=5)) is True
+    assert [r["subject"] for r in repo.list_signals(limit=10)] == ["active customer v2"]
+
+
+def test_an_older_state_arriving_late_never_overwrites(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "newer")], end=T0 + timedelta(minutes=5))
+    assert _replace(repo, [_row(0, "older")], end=T0) is False
+    assert [r["subject"] for r in repo.list_signals(limit=10)] == ["newer"]
+
+
+def test_an_empty_set_for_a_newer_state_clears_the_conversation(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "gone soon")])
+    assert _replace(repo, [], end=T0 + timedelta(minutes=1)) is True
+    assert repo.list_signals(limit=10) == []
+
+
+def test_other_conversations_are_untouched(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "keep me")], thread="other")
+    _replace(repo, [_row(0, "mine")], thread="c1")
+    _replace(repo, [], end=T0 + timedelta(minutes=1), thread="c1")
+    assert [r["subject"] for r in repo.list_signals(limit=10)] == ["keep me"]
+
+
+def test_list_filters_by_kind_and_counts_by_kind(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "a"), _row(1, "b", kind="user_corrected"), _row(2, "c", kind="knowledge_missing")])
+    assert [r["subject"] for r in repo.list_signals(limit=10, kind="user_corrected")] == ["b"]
+    assert repo.counts_by_kind() == {"user_taught": 1, "user_corrected": 1, "knowledge_missing": 1}
+
+
+def test_list_respects_the_limit(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(i, f"s{i}") for i in range(5)])
+    assert len(repo.list_signals(limit=2)) == 2
+
+
+def test_the_factory_resolves_the_postgres_repository(pg_engine, monkeypatch):
+    _make_repo(pg_engine, monkeypatch)
+    from src.repositories.memory_signals_pg import MemorySignalsPgRepository
+
+    from src.repositories import memory_signals_repo
+
+    assert isinstance(memory_signals_repo(), MemorySignalsPgRepository)
