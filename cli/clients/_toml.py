@@ -127,18 +127,25 @@ def remove_table(path: Path, header: str) -> bool:
     original = _read_text(path)
     _parse(original, path)
     lines = original.splitlines(keepends=True)
-    span = _span(lines, header)
-    if span is None:
+    hdrs = _headers(lines)
+    prefix = header + "."
+    spans = [
+        (idx, hdrs[n + 1][0] if n + 1 < len(hdrs) else len(lines))
+        for n, (idx, name, _is_array) in enumerate(hdrs)
+        if name == header or name.startswith(prefix)
+    ]
+    if not spans:
         return False
-    start, end = span
-    if end == len(lines):
-        kept = lines[:start]
-        while kept and not kept[-1].strip():
-            kept.pop()
-    else:
-        kept = lines[:start] + lines[_tail(lines, start, end) :]
-    new = "".join(kept)
-    _parse(new, path)
+    for start, end in reversed(spans):
+        if end == len(lines):
+            lines = lines[:start]
+            while lines and not lines[-1].strip():
+                lines.pop()
+        else:
+            lines = lines[:start] + lines[_tail(lines, start, end) :]
+    new = "".join(lines)
+    if _dig(_parse(new, path), header) is not None:
+        raise TomlEditError(f"{path}: [{header}] is still defined after removal")
     _atomic_write(path, new)
     return True
 

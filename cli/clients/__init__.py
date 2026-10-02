@@ -68,6 +68,8 @@ def enabled_clients() -> list[str]:
 
 
 def set_enabled_clients(ids: list[str]) -> None:
+    if not ids:
+        raise ValueError("at least one client must stay enabled")
     unknown = [i for i in ids if i not in client_ids()]
     if unknown:
         raise ValueError(f"unknown client id(s): {', '.join(unknown)}")

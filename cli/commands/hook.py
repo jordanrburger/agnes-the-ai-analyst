@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from src.clients import client_ids
+from src.clients import CLAUDE_CODE, client_ids
 
 hook_app = typer.Typer(help="Client hook entry points (internal)", no_args_is_help=True)
 
@@ -89,8 +89,10 @@ def session_start(client: str = typer.Option(..., "--client", callback=_client_o
 def session_end(client: str = typer.Option(..., "--client", callback=_client_option)) -> None:
     """Start `agnes push --quiet` detached, passing the transcript when the payload names one."""
     payload = _read_payload()
-    argv = ["agnes", "push", "--quiet", "--client", client]
-    transcript = payload.get("transcript_path")
-    if isinstance(transcript, str) and transcript:
-        argv += ["--transcript", transcript]
+    argv = ["agnes", "push", "--quiet"]
+    if client != CLAUDE_CODE.id:
+        argv += ["--client", client]
+        transcript = payload.get("transcript_path")
+        if isinstance(transcript, str) and transcript:
+            argv += ["--transcript", transcript]
     _spawn_detached(argv)

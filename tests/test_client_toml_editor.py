@@ -109,6 +109,29 @@ def test_remove_table(tmp_path):
     assert T.remove_table(p, "mcp_servers.agnes") is False
 
 
+def test_remove_table_takes_its_subtables_with_it(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text(
+        BASE
+        + '\n[mcp_servers.agnes]\ncommand = "/a"\n\n[mcp_servers.agnes.env]\nLOG = "1"\n'
+        + '\n[mcp_servers.third]\ncommand = "/o"\n\n[mcp_servers.agnes.tools.query]\nenabled = true\n'
+        + '\n[mcp_servers.agnes_server]\nurl = "https://a.example"\n'
+    )
+    assert T.remove_table(p, "mcp_servers.agnes") is True
+    data = tomllib.loads(p.read_text())
+    assert set(data["mcp_servers"]) == {"other", "third", "agnes_server"}
+    assert data["mcp_servers"]["third"] == {"command": "/o"}
+    assert data["marketplaces"]["keep"]["source"] == "/nowhere"
+    assert T.remove_table(p, "mcp_servers.agnes") is False
+
+
+def test_remove_table_finds_a_table_that_exists_only_through_a_subtable(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text(BASE + '\n[mcp_servers.agnes.env]\nLOG = "1"\n')
+    assert T.remove_table(p, "mcp_servers.agnes") is True
+    assert "agnes" not in tomllib.loads(p.read_text()).get("mcp_servers", {})
+
+
 def test_table_and_read_toml(tmp_path):
     p = tmp_path / "config.toml"
     assert T.read_toml(p) == {}

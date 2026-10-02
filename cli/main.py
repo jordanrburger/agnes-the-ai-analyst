@@ -158,7 +158,7 @@ _MAINTENANCE_COMMANDS = frozenset(
 # 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
 # the session start. The detached SessionStart `agnes update` already covers
 # version drift.
-_NO_PROBE_COMMANDS = frozenset({"statusline"})
+_NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
 def _first_command() -> str | None:

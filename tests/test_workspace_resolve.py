@@ -231,3 +231,24 @@ def test_mcp_query_local_uses_anchor(tmp_path, monkeypatch):
     fn = getattr(mcp_server.query_local, "fn", mcp_server.query_local)
     out = fn("SELECT n FROM t")
     assert out["rows"] == [[7]]
+
+
+def test_a_manifest_in_the_home_directory_does_not_make_home_a_workspace(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    work = _make_shaped(home / "work")
+    (home / ".agnes").mkdir(parents=True)
+    (home / ".agnes" / "workspace.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: str(work))
+    monkeypatch.chdir(home)
+    assert is_workspace_shaped(home) is False
+    assert resolve_data_workspace() == work.resolve()
+
+
+def test_a_manifest_marks_any_other_directory_as_a_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    ws = tmp_path / "ws"
+    (ws / ".agnes").mkdir(parents=True)
+    (ws / ".agnes" / "workspace.json").write_text("{}", encoding="utf-8")
+    assert is_workspace_shaped(ws) is True
