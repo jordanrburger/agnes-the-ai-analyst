@@ -15,6 +15,7 @@ Both backend paths reuse ``_session_data_dir`` + the filename regex from
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,7 +25,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
-from services.session_processors.usage_lib import iter_message_usage
+from services.session_processors.usage_lib import PROCESSOR_SURFACE, iter_message_usage
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
@@ -36,6 +37,7 @@ from src.repositories import (
     session_facets_repo,
     session_saved_views_repo,
     usage_repo,
+    usage_turns_repo,
     users_repo,
 )
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
@@ -2005,7 +2007,23 @@ def download(
     )
 
 
-def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
+def _turns_recorded_under_another_session(turns: list[dict], session_key: str, owner_id: str | None) -> set[str]:
+    if not owner_id:
+        return set()
+    recorded = [usage for usage in iter_message_usage(turns) if usage.turn_uuid]
+    try:
+        return usage_turns_repo().turns_recorded_elsewhere(
+            session_key,
+            [usage.turn_uuid for usage in recorded],
+            user_id=owner_id,
+            surface=PROCESSOR_SURFACE,
+            occurred_at=[usage.occurred_at for usage in recorded],
+        )
+    except RequiresPostgresBackend:
+        return set()
+
+
+def _sum_usage_from_turns(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> dict | None:
     """Sum ``message.usage`` across assistant turns (TCRD-222).
 
     Same field mapping the UsageProcessor uses (``usage_lib``), computed
@@ -2022,6 +2040,8 @@ def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
     saw_usage = False
     for message_usage in iter_message_usage(turns):
         saw_usage = True
+        if message_usage.turn_uuid in recorded_elsewhere:
+            continue
         for column, out_key in (
             ("input_tokens", "input"),
             ("output_tokens", "output"),
@@ -2279,7 +2299,6 @@ def transcript(
     freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
 
     events = _render_transcript(turns)
-    tokens = _sum_usage_from_turns(turns)
     counts = _count_tools_from_events(events)
     session_meta = _session_meta(turns)
     turn_costs = _turn_costs(turns)
@@ -2287,7 +2306,8 @@ def transcript(
     # Summary rows are keyed on `<on-disk dir>/<file>`, so look them up with
     # the RESOLVED directory — a caller who passed the display e-mail would
     # otherwise get a transcript with a silently empty header.
-    summary_data = usage_repo().get_session_summary(f"{session_dir}/{session_file}")
+    session_key = f"{session_dir}/{session_file}"
+    summary_data = usage_repo().get_session_summary(session_key)
     summary: dict[str, Any] = {}
     if summary_data:
         summary = summary_data
@@ -2295,6 +2315,9 @@ def transcript(
             v = summary.get(k)
             if isinstance(v, datetime):
                 summary[k] = v.isoformat()
+    tokens = _sum_usage_from_turns(
+        turns, _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
+    )
 
     # Audit: looking at someone else's transcript is a privacy-sensitive
     # operation; record actor + target + bytes scanned for traceability.

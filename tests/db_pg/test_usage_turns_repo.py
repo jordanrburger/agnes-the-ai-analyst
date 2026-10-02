@@ -99,7 +99,7 @@ def test_replace_for_session_file_drops_turns_the_session_no_longer_has(repo):
         "u1/s1.jsonl", [_turn(turn_uuid="t1"), _turn(turn_uuid="t2")], surface="claude_code"
     )
 
-    assert result == {"inserted": 1, "removed": 2}
+    assert result == {"inserted": 1, "removed": 2, "elsewhere": []}
     assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "t2"}
 
 
@@ -109,7 +109,7 @@ def test_replace_for_session_file_keeps_the_rows_it_already_has(repo):
 
     result = repo.replace_for_session_file("u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code")
 
-    assert result == {"inserted": 0, "removed": 0}
+    assert result == {"inserted": 0, "removed": 0, "elsewhere": []}
     (after,) = repo.list_for_session_file("u1/s1.jsonl")
     assert (after["id"], after["extracted_at"]) == (before["id"], before["extracted_at"])
 
@@ -125,7 +125,7 @@ def test_replace_for_session_file_is_scoped_to_one_session_and_one_surface(repo)
 
     result = repo.replace_for_session_file("u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code")
 
-    assert result == {"inserted": 1, "removed": 1}
+    assert result == {"inserted": 1, "removed": 1, "elsewhere": []}
     assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "live"}
     assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s2.jsonl")] == ["elsewhere"]
 
@@ -133,7 +133,11 @@ def test_replace_for_session_file_is_scoped_to_one_session_and_one_surface(repo)
 def test_replace_for_session_file_with_no_turns_empties_the_session(repo):
     repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t2")])
 
-    assert repo.replace_for_session_file("u1/s1.jsonl", [], surface="claude_code") == {"inserted": 0, "removed": 2}
+    assert repo.replace_for_session_file("u1/s1.jsonl", [], surface="claude_code") == {
+        "inserted": 0,
+        "removed": 2,
+        "elsewhere": [],
+    }
     assert repo.list_for_session_file("u1/s1.jsonl") == []
 
 
@@ -142,6 +146,109 @@ def test_replace_for_session_file_refuses_rows_of_another_session(repo):
         repo.replace_for_session_file(
             "u1/s1.jsonl", [_turn(session_file="u1/s2.jsonl", turn_uuid="t1")], surface="claude_code"
         )
+
+
+def _fork_turn(**over):
+    return _turn(session_file="u1/fork.jsonl", session_id="fork", **over)
+
+
+def test_a_turn_another_session_of_the_user_already_holds_is_not_recorded_again(repo):
+    repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t2")])
+
+    result = repo.replace_for_session_file(
+        "u1/fork.jsonl",
+        [_fork_turn(turn_uuid="t1"), _fork_turn(turn_uuid="t2"), _fork_turn(turn_uuid="t3")],
+        surface="claude_code",
+        user_id="u1",
+    )
+
+    assert result == {"inserted": 1, "removed": 0, "elsewhere": ["t1", "t2"]}
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/fork.jsonl")] == ["t3"]
+    assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "t2"}
+
+
+def test_the_session_that_holds_a_turn_keeps_it_when_reprocessed(repo):
+    repo.insert_batch([_turn(turn_uuid="t1")])
+    repo.replace_for_session_file("u1/fork.jsonl", [_fork_turn(turn_uuid="t1")], surface="claude_code", user_id="u1")
+
+    result = repo.replace_for_session_file("u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code", user_id="u1")
+
+    assert result == {"inserted": 0, "removed": 0, "elsewhere": []}
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")] == ["t1"]
+    assert repo.list_for_session_file("u1/fork.jsonl") == []
+
+
+def test_a_holder_keeps_its_turn_even_when_its_name_sorts_last(repo):
+    repo.insert_batch([_turn(session_file="u1/zzz.jsonl", turn_uuid="t1")])
+
+    result = repo.replace_for_session_file(
+        "u1/aaa.jsonl", [_turn(session_file="u1/aaa.jsonl", turn_uuid="t1")], surface="claude_code", user_id="u1"
+    )
+
+    assert result["elsewhere"] == ["t1"]
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/zzz.jsonl")] == ["t1"]
+
+
+@pytest.mark.parametrize("order", [("u1/fork.jsonl", "u1/s1.jsonl"), ("u1/s1.jsonl", "u1/fork.jsonl")])
+def test_a_turn_two_sessions_both_hold_goes_to_the_one_that_sorts_first(repo, order):
+    rows = {"u1/s1.jsonl": [_turn(turn_uuid="t1")], "u1/fork.jsonl": [_fork_turn(turn_uuid="t1")]}
+    repo.insert_batch([*rows["u1/s1.jsonl"], *rows["u1/fork.jsonl"]])
+
+    for session_file in order:
+        repo.replace_for_session_file(session_file, rows[session_file], surface="claude_code", user_id="u1")
+
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/fork.jsonl")] == ["t1"]
+    assert repo.list_for_session_file("u1/s1.jsonl") == []
+    assert repo.totals_for_user("u1", None)["turns"] == 1
+
+
+def test_a_turn_held_by_another_user_or_surface_does_not_count_as_held(repo):
+    repo.insert_batch(
+        [
+            _turn(session_file="u2/s1.jsonl", user_id="u2", turn_uuid="t1"),
+            _turn(session_file="chat-1.jsonl", surface="web", turn_uuid="t1"),
+            _turn(session_file="orphan/s1.jsonl", user_id=None, turn_uuid="t1"),
+        ]
+    )
+
+    result = repo.replace_for_session_file("u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code", user_id="u1")
+
+    assert result == {"inserted": 1, "removed": 0, "elsewhere": []}
+
+
+def test_without_a_user_every_turn_of_the_session_is_recorded(repo):
+    repo.insert_batch([_turn(session_file="orphan/a.jsonl", user_id=None, turn_uuid="t1")])
+
+    result = repo.replace_for_session_file(
+        "orphan/b.jsonl",
+        [_turn(session_file="orphan/b.jsonl", user_id=None, turn_uuid="t1")],
+        surface="claude_code",
+        user_id=None,
+    )
+
+    assert result == {"inserted": 1, "removed": 0, "elsewhere": []}
+
+
+def test_a_turn_with_no_timestamp_held_elsewhere_is_still_found(repo):
+    repo.insert_batch([_turn(turn_uuid="untimed", occurred_at=None), _turn(turn_uuid="timed")])
+
+    result = repo.replace_for_session_file(
+        "u1/fork.jsonl",
+        [_fork_turn(turn_uuid="untimed", occurred_at=None), _fork_turn(turn_uuid="timed")],
+        surface="claude_code",
+        user_id="u1",
+    )
+
+    assert result["elsewhere"] == ["timed", "untimed"]
+
+
+def test_turns_recorded_elsewhere_answers_without_writing(repo):
+    repo.insert_batch([_turn(turn_uuid="t1")])
+
+    held = repo.turns_recorded_elsewhere("u1/fork.jsonl", ["t1", "t3"], user_id="u1", surface="claude_code")
+
+    assert held == {"t1"}
+    assert repo.list_for_session_file("u1/fork.jsonl") == []
 
 
 def test_omitted_columns_fall_back_to_their_defaults(repo):

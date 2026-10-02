@@ -85,7 +85,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 12
+USAGE_PROCESSOR_VERSION = 13
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -414,6 +414,11 @@ _USAGE_TOKEN_COLUMNS = (
     ("cache_read_input_tokens", "cache_read_tokens"),
     ("cache_creation_input_tokens", "cache_creation_tokens"),
 )
+
+
+TOKEN_COLUMNS = tuple(column for _key, column in _USAGE_TOKEN_COLUMNS)
+
+PROCESSOR_SURFACE = "claude_code"
 
 
 def _token_counts(msg: Any) -> dict[str, int] | None:

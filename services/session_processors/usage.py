@@ -12,6 +12,8 @@ import duckdb
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from services.session_processors.usage_lib import (
+    PROCESSOR_SURFACE,
+    TOKEN_COLUMNS,
     USAGE_PROCESSOR_VERSION,
     MarketplaceItemLookup,
     compute_summary,
@@ -36,8 +38,6 @@ _logged_turns_unavailable = False
 #: persist (with cache tokens the export itself does not carry), so emitting
 #: here would mint a second, differently-keyed copy of every one of them.
 _CHAT_SESSION_PREFIX = "chat-"
-
-_PROCESSOR_SURFACE = "claude_code"
 
 
 class UsageProcessor:
@@ -211,12 +211,23 @@ class UsageProcessor:
                     "session_file": session_key,
                     "session_id": session_id,
                     "user_id": user_id,
-                    "surface": _PROCESSOR_SURFACE,
+                    "surface": PROCESSOR_SURFACE,
                     "processor_version": USAGE_PROCESSOR_VERSION,
                 }
                 for turn in iter_turn_usage(turns)
             ]
-            written = repo.replace_for_session_file(session_key, rows, surface=_PROCESSOR_SURFACE)
+            written = repo.replace_for_session_file(session_key, rows, surface=PROCESSOR_SURFACE, user_id=user_id)
+            elsewhere = set(written["elsewhere"])
+            if elsewhere:
+                for row in rows:
+                    if row["turn_uuid"] in elsewhere:
+                        for column in TOKEN_COLUMNS:
+                            summary[column] -= row[column]
+                logger.info(
+                    "usage processor: %d turns of session %s are recorded under another session of the user",
+                    len(elsewhere),
+                    session_key,
+                )
             if written["removed"]:
                 logger.info(
                     "usage processor: removed %d turn rows session %s no longer yields",

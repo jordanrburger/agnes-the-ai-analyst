@@ -128,8 +128,8 @@ class UsageTurnsPgRepository:
             return self._insert(conn, materialized)
 
     def replace_for_session_file(
-        self, session_file: str, rows: Iterable[dict[str, Any]], *, surface: str
-    ) -> dict[str, int]:
+        self, session_file: str, rows: Iterable[dict[str, Any]], *, surface: str, user_id: str | None = None
+    ) -> dict[str, Any]:
         materialized = [dict(r) for r in rows]
         for row in materialized:
             if row.get("session_file") != session_file or not row.get("turn_uuid"):
@@ -137,6 +137,21 @@ class UsageTurnsPgRepository:
             if row.get("surface", _INSERT_DEFAULTS["surface"]) != surface:
                 raise ValueError(f"every row must be on surface {surface!r}")
         with self._engine.begin() as conn:
+            elsewhere: set[str] = set()
+            if user_id is not None:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                    {"key": f"usage_turns:{user_id}"},
+                )
+                elsewhere = self._recorded_elsewhere(
+                    conn,
+                    session_file,
+                    [row["turn_uuid"] for row in materialized],
+                    user_id=user_id,
+                    surface=surface,
+                    occurred_at=[_coerce_dt(row.get("occurred_at")) for row in materialized],
+                )
+            kept = [row for row in materialized if row["turn_uuid"] not in elsewhere]
             removed = conn.execute(
                 sa.text(
                     "DELETE FROM usage_turns WHERE session_file = :session_file AND surface = :surface "
@@ -145,11 +160,64 @@ class UsageTurnsPgRepository:
                 {
                     "session_file": session_file,
                     "surface": surface,
-                    "keep": [row["turn_uuid"] for row in materialized],
+                    "keep": [row["turn_uuid"] for row in kept],
                 },
             ).fetchall()
-            inserted = self._insert(conn, materialized)
-        return {"inserted": inserted, "removed": len(removed)}
+            inserted = self._insert(conn, kept)
+        return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
+
+    def turns_recorded_elsewhere(
+        self,
+        session_file: str,
+        turn_uuids: Iterable[str],
+        *,
+        user_id: str,
+        surface: str,
+        occurred_at: Sequence[datetime | None] = (),
+    ) -> set[str]:
+        with self._engine.connect() as conn:
+            return self._recorded_elsewhere(
+                conn, session_file, list(turn_uuids), user_id=user_id, surface=surface, occurred_at=occurred_at
+            )
+
+    def _recorded_elsewhere(
+        self,
+        conn: sa.Connection,
+        session_file: str,
+        turn_uuids: list[str],
+        *,
+        user_id: str,
+        surface: str,
+        occurred_at: Sequence[datetime | None] = (),
+    ) -> set[str]:
+        if not turn_uuids:
+            return set()
+        params: dict[str, Any] = {
+            "session_file": session_file,
+            "user_id": user_id,
+            "surface": surface,
+            "turn_uuids": turn_uuids,
+        }
+        window = ""
+        timed = [stamp for stamp in occurred_at if stamp is not None]
+        if timed:
+            window = " AND (occurred_at IS NULL OR occurred_at BETWEEN :earliest AND :latest)"
+            params["earliest"] = min(timed)
+            params["latest"] = max(timed)
+        holders = conn.execute(
+            sa.text(
+                'SELECT turn_uuid, MIN(session_file COLLATE "C") FILTER (WHERE session_file <> :session_file) AS other, '
+                "       BOOL_OR(session_file = :session_file) AS held_here "
+                "FROM usage_turns WHERE user_id = :user_id AND surface = :surface "
+                f"AND turn_uuid = ANY(CAST(:turn_uuids AS text[])){window} GROUP BY turn_uuid"
+            ),
+            params,
+        ).all()
+        return {
+            turn_uuid
+            for turn_uuid, other, held_here in holders
+            if other is not None and (not held_here or other < session_file)
+        }
 
     def _insert(self, conn: sa.Connection, materialized: list[dict[str, Any]]) -> int:
         inserted = 0
