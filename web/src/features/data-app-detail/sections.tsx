@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { ConfirmAction, FactList, Note, type DetailSection, type Fact } from '../../patterns'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { useAppToast } from '../../components/Toaster'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { handoffPrompt } from './handoff'
 import type { DataAppDetail, DataAppPatchResult } from './types'
@@ -231,7 +231,7 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
 function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
   const invalidate = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
@@ -275,7 +275,6 @@ function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
           {stop.isPending ? 'Working…' : 'Stop'}
         </Button>
       </div>
-      <ToastStack toasts={toasts} />
     </div>
   )
 }
@@ -300,7 +299,7 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
 function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
   const [value, setValue] = useState(app.description_override ?? '')
 
   const patch = useMutation({
@@ -336,7 +335,6 @@ function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataApp
           Save
         </Button>
       </form>
-      <ToastStack toasts={toasts} />
     </div>
   )
 }

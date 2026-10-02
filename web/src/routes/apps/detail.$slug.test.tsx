@@ -197,6 +197,26 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('Saved — redeploy triggered.')
   })
 
+  it('reports a failed deploy through the instance toast', async () => {
+    const user = userEvent.setup()
+    const toasts: { msg: string; kind?: string }[] = []
+    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
+      toasts.push(opts)
+    })
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, () =>
+      json({ detail: 'runner_unavailable' }, 503),
+    )
+    mount()
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'Deploy' }))
+    await waitFor(() =>
+      expect(toasts).toEqual([{ msg: 'Failed: runner_unavailable', kind: 'error' }]),
+    )
+    expect(screen.queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
+  })
+
   it('resyncs the identity selector when the server value changes', async () => {
     const user = userEvent.setup()
     let identity = 'owner'
