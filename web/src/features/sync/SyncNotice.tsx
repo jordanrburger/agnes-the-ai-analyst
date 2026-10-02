@@ -8,28 +8,14 @@ import type { JobRecord, TableRegistryRow } from './types'
 
 export interface SyncNoticeProps {
   rows: TableRegistryRow[]
-  filteredCount: number
-  filterActive: boolean
   badge: SyncBadgeState
   lastRefresh: Date | null
   runSummaryJob: JobRecord | null
   jobError: string | null
 }
 
-export function SyncNotice({
-  rows,
-  filteredCount,
-  filterActive,
-  badge,
-  lastRefresh,
-  runSummaryJob,
-  jobError,
-}: SyncNoticeProps) {
+export function SyncNotice({ rows, badge, lastRefresh, runSummaryJob, jobError }: SyncNoticeProps) {
   const summary = computeSummary(rows)
-  const noun = ' table' + (rows.length === 1 ? '' : 's')
-  const countText = filterActive
-    ? `${filteredCount} of ${rows.length}${noun}`
-    : `${rows.length}${noun}`
   const running = badge === 'running'
   const summaryContent = runSummaryJob ? runSummaryContent(runSummaryJob) : null
   return (
@@ -45,10 +31,6 @@ export function SyncNotice({
         </div>
       )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm tw:text-muted-foreground">
-        <span role="status" aria-live="polite">
-          {countText}
-        </span>
-        <span aria-hidden="true">·</span>
         <span>Updated {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}</span>
         <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
           <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}

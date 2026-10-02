@@ -177,9 +177,11 @@ describe('AdminSyncPage', () => {
   it('filters client-side on id, source type and bucket', async () => {
     mount()
     await screen.findByText('orders')
+    expect(screen.getByText('2 tables')).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Filter tables'), 'bigquery')
     expect(screen.queryByText('orders')).toBeNull()
     expect(screen.getByText('kpis_remote')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 tables')).toBeInTheDocument()
   })
 
   it('triggers a full sweep and reports the started job', async () => {

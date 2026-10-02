@@ -59,8 +59,11 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
     id: 'table',
     header: 'Table',
     cell: (row) => (
-      <a href="/admin/tables">
-        <strong>{row.id}</strong>
+      <a
+        href="/admin/tables"
+        className="tw:font-semibold tw:text-foreground tw:no-underline tw:hover:underline"
+      >
+        {row.id}
       </a>
     ),
   },
@@ -122,7 +125,14 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
     id: 'error',
     header: 'Error',
     cell: (row) =>
-      row.last_sync_error ? <span title={row.last_sync_error}>{row.last_sync_error}</span> : null,
+      row.last_sync_error ? (
+        <span
+          className="tw:block tw:max-w-80 tw:truncate tw:text-xs tw:text-destructive"
+          title={row.last_sync_error}
+        >
+          {row.last_sync_error}
+        </span>
+      ) : null,
   },
 ]
 
