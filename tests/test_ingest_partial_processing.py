@@ -449,3 +449,11 @@ def test_rtf_hex_escapes_follow_the_declared_code_page():
     assert _rtf_to_text("{\\rtf1\\ansi\\ansicpg1251 \\'ef\\'f0\\'e8\\'e2\\'e5\\'f2}") == "привет"
     assert _rtf_to_text("{\\rtf1\\ansi\\ansicpg99999 caf\\'e9}") == "café"
     assert _rtf_to_text("{\\rtf1\\ansi\\ansicpg932 \\'82\\'a0}") == "あ"
+
+
+def test_rtf_surrogate_halves_separated_by_text_do_not_pair():
+    from src.ingest.text_extract import _rtf_to_text
+
+    assert _rtf_to_text("{\\rtf1\\uc0 \\u55357\\'41\\u56832}") == "A"
+    assert _rtf_to_text("{\\rtf1\\uc0 \\u55357 B\\u56832}") == "B"
+    assert _rtf_to_text("{\\rtf1 \\u-10179?\\u-8704?}") == "\U0001f600"

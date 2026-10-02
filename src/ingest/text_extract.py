@@ -276,9 +276,11 @@ def _rtf_to_text(raw: str) -> str:
     uc_stack = [1]
 
     def flush_bytes() -> None:
+        nonlocal pending_high
         if pending_bytes:
             out.append(pending_bytes.decode(codepage, errors="replace"))
             pending_bytes.clear()
+            pending_high = None
 
     def emit(text: str) -> None:
         nonlocal pending_high
