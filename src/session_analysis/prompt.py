@@ -21,6 +21,7 @@ from src.session_analysis.record import (
     ConversationRecord,
     Message,
 )
+from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, SIGNAL_KINDS
 
 #: Hard cap on transcript characters. Drivers truncate too; this is the
 #: backstop, because a driver that forgets is a cost incident rather than a
@@ -86,6 +87,23 @@ assistant sounded confident, and do not assume failure because the task was
 hard. When the evidence is genuinely ambiguous, say so through a low
 task_success_confidence rather than guessing.
 
+Every transcript line starts with a turn marker such as [t3]. Also record
+knowledge_signals: the moments where knowledge about the user's organisation
+or data moved. Use these kinds:
+- user_taught: the user supplied a fact, definition, rule or source of truth
+  about their organisation or data that the assistant did not have.
+- user_corrected: the user said the assistant's answer or assumption was wrong
+  and said what is right.
+- agent_discovered: the assistant found an authoritative answer only after a
+  long search, so the next person would benefit from being told.
+- knowledge_missing: the conversation failed because organisational knowledge
+  the assistant needed was missing.
+For each, give a short PII-free subject naming what the knowledge is about, for
+example "definition of active customer", and the turn numbers where it occurs.
+Record each distinct piece of knowledge once, at most five. Most conversations
+carry none: leave the list empty. Preferences about how the assistant should
+write or format are not organisational knowledge.
+
 Respond with valid JSON matching the provided schema and nothing else."""
 
 FACET_SCHEMA: dict = {
@@ -131,6 +149,20 @@ FACET_SCHEMA: dict = {
             "description": "Confidence in the success verdict, 0.0 (none) to 1.0 (certain).",
         },
         "explicit_feedback": {"type": "string"},
+        "knowledge_signals": {
+            "type": "array",
+            "description": f"At most {MAX_KNOWLEDGE_SIGNALS} entries. Empty when the conversation carries none.",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "kind": {"type": "string", "enum": list(SIGNAL_KINDS)},
+                    "subject": {"type": "string"},
+                    "turn_ids": {"type": "array", "items": {"type": "integer"}},
+                },
+                "required": ["kind", "subject", "turn_ids"],
+            },
+        },
     },
 }
 FACET_SCHEMA["required"] = list(FACET_SCHEMA["properties"])

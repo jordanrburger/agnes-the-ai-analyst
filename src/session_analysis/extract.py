@@ -31,10 +31,9 @@ from src.session_analysis.record import (
     TASK_CATEGORIES,
     ConversationRecord,
 )
+from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
 
-#: Response budget. The schema has 16 short fields; 800 is comfortable and
-#: caps the cost of a model that decides to be verbose.
-MAX_RESPONSE_TOKENS = 800
+MAX_RESPONSE_TOKENS = 1200
 
 
 class FacetExtractionError(RuntimeError):
@@ -110,6 +109,7 @@ class Facets:
     model: str
     extracted_at: datetime
     prompt_version: int = PROMPT_VERSION
+    knowledge_signals: tuple[KnowledgeSignalRef, ...] = ()
 
     def to_row(self) -> dict[str, Any]:
         """The flat storage shape. The single definition of the columns.
@@ -127,6 +127,7 @@ class Facets:
             "extracted_at": self.extracted_at,
             "model": self.model,
             "prompt_version": self.prompt_version,
+            "knowledge_signals": [signal.to_dict() for signal in self.knowledge_signals],
             # deterministic
             "conversation_language": det.conversation_language,
             "contains_code": det.contains_code,
@@ -231,4 +232,5 @@ def extract_facets(
         reconciled=reconcile(record, deterministic, llm),
         model=model,
         extracted_at=datetime.now(UTC),
+        knowledge_signals=parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages)),
     )

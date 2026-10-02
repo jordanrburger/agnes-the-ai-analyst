@@ -72,7 +72,7 @@ def test_happy_path_produces_a_full_row():
     assert row["task_succeeded"] is True
     assert row["success_signal_source"] == "llm_verdict"
     assert row["model"] == "m1"
-    assert row["prompt_version"] == 1
+    assert row["prompt_version"] == PROMPT_VERSION
     assert row["contains_code"] is False
     assert row["tools_used"] == ["query"]
 
@@ -166,6 +166,7 @@ def test_to_row_keys_are_stable():
         "extracted_at",
         "model",
         "prompt_version",
+        "knowledge_signals",
         "conversation_language",
         "contains_code",
         "tools_used",
@@ -205,6 +206,31 @@ def test_to_row_keys_are_stable():
         "total_cost",
     }
     assert set(row) == expected
+
+
+from src.session_analysis.record import PROMPT_VERSION
+from src.session_analysis.signals import KnowledgeSignalRef
+
+
+def test_knowledge_signals_are_parsed_into_facets_and_the_row():
+    payload = dict(_GOOD)
+    payload["knowledge_signals"] = [{"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}]
+    facets = extract_facets(_record(), FakeExtractor(payload), model="m1")
+    assert facets.knowledge_signals == (KnowledgeSignalRef("user_taught", "order count source", (0,)),)
+    assert facets.to_row()["knowledge_signals"] == [
+        {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}
+    ]
+
+
+def test_a_reply_without_knowledge_signals_stores_an_empty_list():
+    facets = extract_facets(_record(), FakeExtractor(), model="m1")
+    assert facets.knowledge_signals == ()
+    assert facets.to_row()["knowledge_signals"] == []
+
+
+def test_rows_carry_the_current_prompt_version():
+    assert PROMPT_VERSION == 2
+    assert extract_facets(_record(), FakeExtractor(), model="m1").to_row()["prompt_version"] == 2
 
 
 def test_extractor_model_reads_the_resolved_model():

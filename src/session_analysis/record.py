@@ -67,7 +67,7 @@ SUCCESS_SIGNAL_SOURCES = (
 
 #: Bump ONLY for a deliberate prompt change — it invalidates every cached
 #: facet row and reprocesses the whole backlog at real LLM cost.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 
 
 def already_extracted(cached: tuple | None, conversation_end) -> bool:
@@ -93,6 +93,7 @@ def already_extracted(cached: tuple | None, conversation_end) -> bool:
     if stored_end != conversation_end:
         return False
     return stored_version is not None and stored_version >= PROMPT_VERSION
+
 
 #: Error categories that mean the run could not continue, as opposed to a
 #: recoverable hiccup. Kept narrow on purpose.

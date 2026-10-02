@@ -208,3 +208,28 @@ def test_render_transcript_keeps_markers_when_clipped():
     assert len(rendered) <= MAX_TRANSCRIPT_CHARS
     assert rendered.startswith("[t0] user: ")
     assert "[t39] user: " in rendered
+
+
+from src.session_analysis.signals import SIGNAL_KINDS
+
+
+def test_schema_requires_knowledge_signals_with_the_kind_vocabulary():
+    prop = FACET_SCHEMA["properties"]["knowledge_signals"]
+    assert "knowledge_signals" in FACET_SCHEMA["required"]
+    assert prop["type"] == "array"
+    assert prop["items"]["properties"]["kind"]["enum"] == list(SIGNAL_KINDS)
+    assert set(prop["items"]["required"]) == {"kind", "subject", "turn_ids"}
+
+
+def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
+    import json
+
+    text = json.dumps(FACET_SCHEMA)
+    for keyword in ('"minimum"', '"maximum"', '"maxItems"', '"minItems"'):
+        assert keyword not in text
+
+
+def test_system_prompt_explains_turn_markers_and_signal_kinds():
+    assert "[t" in SYSTEM_PROMPT
+    for kind in SIGNAL_KINDS:
+        assert kind in SYSTEM_PROMPT
