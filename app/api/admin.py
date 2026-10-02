@@ -3447,6 +3447,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "share stays decidable by API."
             ),
         },
+        "claude_http_mcp": {
+            "kind": "bool",
+            "default": _flag_default("features", "claude_http_mcp", False),
+            "hint": (
+                "Register the hosted HTTP MCP server (agnes_server) in Claude Code "
+                "next to the local stdio server when the CLI converges the "
+                "user-scope layer. OFF by default: Claude Code keeps the local "
+                "stdio server only. Codex is unaffected by this switch. The CLI "
+                "learns the value from the X-Agnes-Accepts header on its next "
+                "agnes update."
+            ),
+        },
+        "mcp_fast_start_windows": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_fast_start_windows", False),
+            "hint": (
+                "Let agnes mcp on Windows start the stdio MCP server before the "
+                "rest of the CLI loads, as it always does on macOS and Linux. OFF "
+                "by default until verified on Windows: the fast path skips the "
+                "console UTF-8 setup the full CLI performs."
+            ),
+        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),

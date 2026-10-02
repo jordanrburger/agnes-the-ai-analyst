@@ -62,7 +62,8 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
         return (
             f"`{table}` might be a `query_mode='remote'` or `server_only` table — "
             "neither has a local view. Use the `query` tool instead: it runs "
-            "server-side and routes local/remote tables automatically."
+            "server-side and routes local/remote tables automatically — or call "
+            "`snapshot_create` (filtered `select`/`where`) to keep a local copy."
         )
     return (
         f"Note: `{table}` might be a `query_mode='remote'` or "
@@ -97,7 +98,7 @@ def policied_table_snapshot_hint(table: str, *, surface: str = "cli", policied: 
     if surface == "mcp":
         return (
             f"`{table}` is now server_only -- it will not auto-sync via pull. "
-            f"Use the snapshot tool to fetch {filtered_copy}."
+            f"Call `snapshot_create` to fetch {filtered_copy}."
         )
     return (
         f"`{table}` is now server_only -- agnes pull will not download its raw "

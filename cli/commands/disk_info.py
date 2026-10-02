@@ -2,7 +2,6 @@
 
 import json as json_lib
 import os
-import shutil
 from pathlib import Path
 import typer
 
@@ -32,26 +31,20 @@ def disk_info(
     """Show snapshots disk usage."""
     if ctx.invoked_subcommand is not None:
         return
-    snap_dir = _local_dir() / "user" / "snapshots"
-    used = sum(p.stat().st_size for p in snap_dir.rglob("*") if p.is_file()) if snap_dir.exists() else 0
-    count = len(list(snap_dir.glob("*.parquet"))) if snap_dir.exists() else 0
-    # Fall back to the user's local dir for free-space stats when the
-    # snapshot dir doesn't exist yet (first run, before any `agnes snapshot create`).
-    # `0` would misleadingly suggest the disk is full.
-    free = shutil.disk_usage(snap_dir if snap_dir.exists() else _local_dir()).free
-    quota_gb = int(os.environ.get("AGNES_SNAPSHOT_QUOTA_GB", "10"))
+    from cli.lib.snapshot import disk_info as _disk_info
+
+    info = _disk_info(_local_dir(), quota_gb=int(os.environ.get("AGNES_SNAPSHOT_QUOTA_GB", "10")))
+    snap_dir, used, count, free, quota_gb = (
+        info["snapshots_dir"],
+        info["used_bytes"],
+        info["snapshot_count"],
+        info["free_bytes"],
+        info["quota_gb"],
+    )
 
     if json:
         typer.echo(
-            json_lib.dumps(
-                {
-                    "snapshots_dir": str(snap_dir),
-                    "used_bytes": used,
-                    "snapshot_count": count,
-                    "free_bytes": free,
-                    "quota_gb": quota_gb,
-                }
-            )
+            json_lib.dumps(info)
         )
         return
 
