@@ -576,8 +576,6 @@ def _backdate_minutes(run_id: str, minutes: int) -> None:
 
 
 def _latest_by_key_fixture(repo):
-    """col_a: an older and a newer run; col_b: one old run; col_c: none.
-    The instance's newest run touches only col_z."""
     old_a = _create(repo, corpus_ids=["col_a"])
     new_a = _create(repo, corpus_ids=["col_a", "col_b"])
     only_b = _create(repo, corpus_ids=["col_b"])
@@ -601,22 +599,19 @@ def test_latest_for_corpus_ids_by_key_resolves_each_key_to_its_own_newest_run(pg
 
     out = _latest_by_key(repo)
     assert out["conn_a"]["id"] == new_a
-    assert out["conn_b"]["id"] == new_a  # newer than col_b's own-only run
+    assert out["conn_b"]["id"] == new_a
     assert out["conn_c"] is None
     assert out["conn_none"] is None
-    # Full, decoded rows — the same shape `list_recent` returns.
     assert out["conn_a"]["claims_rejected"][0]["reason"] == "verbatim_gate_failed"
 
 
 def test_latest_for_corpus_ids_by_key_falls_back_past_the_recent_window(pg_engine, monkeypatch):
-    """A key whose newest run is older than the `created_at` window is still
-    found — through the GIN-probed fallback — with the same answer."""
     repo = _make_repo(pg_engine, monkeypatch)
     _, new_a, _, _ = _latest_by_key_fixture(repo)
 
     import src.repositories.graph_ingest_runs_pg as mod
 
-    monkeypatch.setattr(mod, "_LATEST_RUN_WINDOW", 1)  # only the col_z run
+    monkeypatch.setattr(mod, "_LATEST_RUN_WINDOW", 1)
     out = _latest_by_key(repo)
     assert out["conn_a"]["id"] == new_a
     assert out["conn_b"]["id"] == new_a
@@ -624,8 +619,6 @@ def test_latest_for_corpus_ids_by_key_falls_back_past_the_recent_window(pg_engin
 
 
 def test_latest_for_corpus_ids_by_key_skips_the_fallback_when_the_window_covers_the_table(pg_engine, monkeypatch):
-    """Fewer runs than the window means every run was already read — a key
-    still unresolved has no run at all, so no further query is issued."""
     import sqlalchemy as sa
 
     repo = _make_repo(pg_engine, monkeypatch)

@@ -1931,16 +1931,6 @@ def _facts_throughput_and_eta(connection: Dict[str, Any], *, pending: int) -> Di
 
 
 def _indexed_documents(connection: Dict[str, Any]) -> Optional[int]:
-    """``indexed`` files across this connection's own scope collections
-    (``config.scopes[].collection_id``) — the connection-wide total the source
-    card's ``Indexed`` tile shows, and the SAME count the page's server fold
-    (``app/web/router.py::_sharepoint_pipeline_cell``'s ``extract.indexed``)
-    renders at first paint. Carried on the poll so the tile stays true while
-    runs come and go; a run's own counters say what THAT run did, which after
-    a targeted retry is a single file. ``0`` for a connection with no scopes,
-    ``None`` when the count could not be read — including a malformed
-    ``config.scopes`` — so the tile keeps its value and the rest of this
-    polled response still answers."""
     try:
         raw_scopes = (connection.get("config") or {}).get("scopes") or []
         if not isinstance(raw_scopes, list):
@@ -1951,19 +1941,13 @@ def _indexed_documents(connection: Dict[str, Any]) -> Optional[int]:
         from src.repositories import corpus_files_repo
 
         counts = corpus_files_repo().status_counts_for_corpora(scope_ids)
-    except Exception as e:  # noqa: BLE001 — a status field degrades, never a 500
+    except Exception as e:  # noqa: BLE001
         logger.debug("extraction status: indexed count unavailable for %s: %s", connection.get("id"), e)
         return None
     return sum(by_status.get("indexed", 0) for by_status in counts.values())
 
 
 def _run_trigger(job: Optional[Dict[str, Any]]) -> Optional[str]:
-    """What kind of run a crawl job asked for, from its payload's option
-    flags (``app/api/admin_sharepoint.py::trigger_extraction``): ``resync``,
-    ``force_reprocess``, ``retry_failed``, ``retry_empty``, ``retry`` (both
-    retry flags), else ``crawl`` — an ordinary incremental crawl, manual or
-    scheduled. ``None`` when the job row is unknown: the run row records no
-    kind of its own, and guessing ``crawl`` would mislabel a retry."""
     if not job:
         return None
     payload = job.get("payload_json")
@@ -1983,8 +1967,6 @@ def _run_trigger(job: Optional[Dict[str, Any]]) -> Optional[str]:
 
 
 def _run_triggers_by_job_id(job_ids: List[str]) -> Dict[str, Optional[str]]:
-    """``{job_id: trigger}`` for the (at most three) runs the status poll
-    shows. A lookup failure leaves every trigger ``None``."""
     out: Dict[str, Optional[str]] = {}
     try:
         from src.repositories import jobs_repo
@@ -1992,7 +1974,7 @@ def _run_triggers_by_job_id(job_ids: List[str]) -> Dict[str, Optional[str]]:
         repo = jobs_repo()
         for job_id in job_ids:
             out[job_id] = _run_trigger(repo.get(job_id))
-    except Exception as e:  # noqa: BLE001 — a label degrades, never a 500
+    except Exception as e:  # noqa: BLE001
         logger.debug("extraction status: run trigger lookup unavailable: %s", e)
     return out
 

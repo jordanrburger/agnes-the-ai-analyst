@@ -206,11 +206,6 @@ function _extNotIndexedCounts(status) {
 }
 
 function _extRenderHeadTiles(connId, status) {
-  // `Indexed` — server-rendered from `file_source.extract.indexed` at first
-  // paint and, before 2026-09-30, never touched again: a crawl finishing (or
-  // a retry after it) left the tile at whatever the page load saw. The poll
-  // now carries the connection-wide count; `null` (unreadable) keeps the
-  // current value rather than blanking a true number.
   const indexedEl = document.getElementById(`sp-tile-indexed-${connId}`);
   if (indexedEl && typeof status.indexed_documents === "number") {
     indexedEl.textContent = _extNum(status.indexed_documents);
@@ -612,11 +607,6 @@ function _extShardsHtml(shards) {
   return `<div class="ext-sub">shards:</div><ul class="ext-shards">${rows}</ul>`;
 }
 
-/* What kind of run this was, from the job that ran it (`trigger`, read off
-   the job payload's option flags by `app/api/admin_extraction.py::
-   _run_trigger`). `null` (a run with no known job) says nothing rather than
-   guessing "crawl" — a mislabelled retry is the confusion this exists to
-   end. */
 function _extTriggerText(trigger) {
   const text = {
     crawl: "crawl",
@@ -629,13 +619,6 @@ function _extTriggerText(trigger) {
   return (trigger && text[trigger]) || "";
 }
 
-/* The `Latest run` fact row. Counters are absolute; the caption names the
-   moment they were last true (the RUN's own checkpoint), which is not the
-   same moment this page last asked. They describe THIS run only — after a
-   one-file retry that is "1 file · 0 new" on a connection with thousands
-   indexed — so the row is named the latest run, says what kind of run it
-   was, and carries the connection's own indexed total beside it
-   (2026-09-30 finding). */
 function _extRunRowHtml(connId, st) {
   const status = st.data;
   const run = status.running;

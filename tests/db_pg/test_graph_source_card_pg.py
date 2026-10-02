@@ -1368,8 +1368,6 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, mon
 
 
 def _ingest_run(corpus_ids: list[str], *, rejected: list[dict], age_minutes: int) -> str:
-    """One persisted facts-ingest run report touching ``corpus_ids``, backdated
-    ``age_minutes`` so the test controls which run is "newest"."""
     from src.db_pg import get_engine
     from src.repositories import graph_ingest_runs_repo
 
@@ -1393,10 +1391,6 @@ def _ingest_run(corpus_ids: list[str], *, rejected: list[dict], age_minutes: int
 
 
 def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, monkeypatch, pg_engine):
-    """The "Rejected facts (last pass)" badges used to read the newest facts-ingest run on
-    the WHOLE instance (`list_recent(limit=1)`), so a second connection's pass
-    replaced this card's badges with its own. Each card now reads the newest
-    run whose `corpus_ids` overlap its OWN scope collections."""
     pg_env_setup(tmp_path, monkeypatch, pg_engine)
     conn_a = _create_sharepoint_connection_named(
         "sp-a", scopes=[{"source_scope_id": "s-a", "display_path": "A", "collection_id": CORPUS_A}]
@@ -1410,8 +1404,8 @@ def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, m
     run_a = _ingest_run(
         [CORPUS_A], rejected=[{"row": 0, "reason": "verbatim_gate_failed", "doc_id": "d1"}], age_minutes=30
     )
-    _ingest_run([CORPUS_A], rejected=[], age_minutes=60)  # older run on A — never the "last pass"
-    run_b = _ingest_run([CORPUS_B], rejected=[], age_minutes=1)  # the instance's newest run
+    _ingest_run([CORPUS_A], rejected=[], age_minutes=60)
+    run_b = _ingest_run([CORPUS_B], rejected=[], age_minutes=1)
 
     from app.web.router import _source_pipelines
 
@@ -1420,15 +1414,11 @@ def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, m
     assert last_a is not None and last_a["id"] == run_a
     assert len(last_a["rejected_quotes"]) == 1
     assert cells[conn_b]["file_source"]["last_run"]["id"] == run_b
-    # A connection no facts pass ever touched says so, rather than borrowing
-    # another connection's pass.
     assert cells[conn_none]["file_source"]["last_run"] is None
     assert cells[conn_none]["file_source"]["queue"]["items"] == 0
 
 
 def test_rejected_facts_last_pass_fallback_is_scoped_too(tmp_path, monkeypatch, pg_engine):
-    """A direct `_sharepoint_pipeline_cell` call (no precomputed map) scopes
-    the same way as the batched page read."""
     pg_env_setup(tmp_path, monkeypatch, pg_engine)
     conn_id = _create_sharepoint_connection_named(
         "sp-a", scopes=[{"source_scope_id": "s-a", "display_path": "A", "collection_id": CORPUS_A}]

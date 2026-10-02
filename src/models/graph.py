@@ -195,8 +195,6 @@ class IngestRun(Base):
     __tablename__ = "graph_ingest_runs"
     __table_args__ = (
         sa.Index("idx_graph_ingest_runs_created_at", "created_at"),
-        # The source card's per-connection "last run report" fallback probe
-        # (`GraphIngestRunsPgRepository.latest_for_corpus_ids_by_key`, `@>`).
         sa.Index(
             "idx_graph_ingest_runs_corpus_ids_gin",
             "corpus_ids",

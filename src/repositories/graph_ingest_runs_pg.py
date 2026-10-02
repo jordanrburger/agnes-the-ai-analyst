@@ -28,9 +28,6 @@ from sqlalchemy.engine import Engine
 
 _LIST_JSON_FIELDS = ("corpus_ids", "claims_rejected", "source_urls_rejected", "deferred", "review_items")
 
-#: How many of the newest runs `latest_for_corpus_ids_by_key` reads by
-#: `created_at` before falling back to the GIN-probed join for the keys it did
-#: not resolve — see that method.
 _LATEST_RUN_WINDOW = 500
 
 # Approximate per-million-token USD rates (input, output) for a handful of
@@ -255,32 +252,6 @@ class GraphIngestRunsPgRepository:
     def latest_for_corpus_ids_by_key(
         self, corpus_ids_by_key: Dict[str, Sequence[str]]
     ) -> Dict[str, Optional[Dict[str, Any]]]:
-        """For each key, the newest run whose ``corpus_ids`` overlap that
-        key's own collections, or ``None`` when no run touched any of them.
-
-        The per-connection "last run report" the SharePoint source card's
-        error badges are drawn from — ``corpus_ids_by_key`` is
-        ``{connection_id: [collection_id, ...]}``. :meth:`list_recent`'s
-        ``[0]`` is the newest run on the whole INSTANCE, which on an instance
-        with two connections is the other connection's pass half the time.
-
-        Read on the page render, so its cost must not grow with run history,
-        and no single query shape is cheap for every key. Walking back by
-        ``created_at`` finds a busy connection's newest run in a handful of
-        rows but reads the whole table for a connection no run ever touched.
-        Probing ``idx_graph_ingest_runs_corpus_ids_gin`` (migration ``0184``)
-        is the reverse — instant for an untouched connection, every row of
-        its history for one that owns most of the table. So, at most three
-        statements regardless of key count:
-
-        1. the newest :data:`_LATEST_RUN_WINDOW` runs (id + ``corpus_ids``
-           only, off the ``created_at`` index) — every key whose newest run
-           is in there is resolved exactly, since anything newer would be
-           in the window too;
-        2. only the keys still unresolved, and only when the window did not
-           already cover the whole table, go to the GIN-probed pair join;
-        3. the chosen runs' full rows, by primary key.
-        """
         out: Dict[str, Optional[Dict[str, Any]]] = {key: None for key in corpus_ids_by_key}
         id_sets = {key: {str(c) for c in (ids or [])} for key, ids in corpus_ids_by_key.items()}
         pending = {key for key, ids in id_sets.items() if ids}

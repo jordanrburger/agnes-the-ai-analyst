@@ -1,20 +1,3 @@
-"""The SharePoint source card must not read one run as the connection's state.
-
-2026-09-30 finding: a first crawl indexed 6 documents, a later one-file retry
-finished, and the card then read "INDEXED 0" (the head tile was server-rendered
-once and never refreshed by the poll) and "Runs: done · 1 files · 0 new ·
-0 changed" (the latest run's own counters, unlabeled). Rules this file holds:
-
-- The head's `Indexed` tile follows the poll's connection-wide
-  `indexed_documents`; a poll that could not read it (`null`) leaves the tile
-  alone rather than blanking it.
-- The Run row says it is the LATEST run, names its kind when the server knows
-  it (`trigger`), and carries the connection's own indexed total beside it.
-
-Harness: the same execute-the-real-functions-under-`node` approach as
-`tests/test_admin_data_sources_stop_live_ui.py`, whose helpers this reuses.
-"""
-
 from __future__ import annotations
 
 import json

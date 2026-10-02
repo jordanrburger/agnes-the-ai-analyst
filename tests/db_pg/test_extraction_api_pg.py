@@ -2296,13 +2296,6 @@ def test_cancelling_a_closed_parent_still_sweeps_its_leftover_shard_jobs(tmp_pat
     assert again.status_code == 409  # nothing left to sweep: the old contract holds
 
 
-# ---------------------------------------------------------------------------
-# Connection-level totals + run kind (2026-09-30 source-card finding: after a
-# one-file retry the head's `Indexed` tile read 0 and the Run row read "0 new"
-# on a connection with 6 indexed documents).
-# ---------------------------------------------------------------------------
-
-
 def _sharepoint_connection_with_scopes(conn_id: str, collection_ids: list[str]) -> str:
     import sqlalchemy as sa
 
@@ -2349,9 +2342,6 @@ def _corpus_file(corpus_id: str, file_id: str, status: str) -> None:
 
 
 def test_status_carries_the_connections_indexed_document_count(tmp_path, monkeypatch, pg_engine):
-    """The head's `Indexed` tile is refreshed from the poll, so the poll must
-    carry the connection-wide count — `indexed` files across THIS
-    connection's scope collections, never another connection's."""
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _sharepoint_connection_with_scopes("sp-mine", ["col_a", "col_b"])
     _sharepoint_connection_with_scopes("sp-other", ["col_c"])
@@ -2374,9 +2364,6 @@ def test_status_indexed_document_count_is_zero_without_scopes(tmp_path, monkeypa
 
 
 def test_status_names_each_runs_trigger_from_its_job_payload(tmp_path, monkeypatch, pg_engine):
-    """The Run row labels the latest run by what kind of run it was, so a
-    one-file retry is not read as the connection's state. The run row does
-    not record that; the job that ran it does (its payload's option flags)."""
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token)
 
@@ -2401,8 +2388,6 @@ def test_status_names_each_runs_trigger_from_its_job_payload(tmp_path, monkeypat
 
 
 def test_status_run_trigger_is_null_when_the_job_is_unknown(tmp_path, monkeypatch, pg_engine):
-    """A run with no job (a manual/test run) or whose job row is gone says
-    nothing about its kind rather than guessing "crawl"."""
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token)
 
@@ -2414,14 +2399,14 @@ def test_status_run_trigger_is_null_when_the_job_is_unknown(tmp_path, monkeypatc
 
 
 def test_status_survives_a_malformed_scopes_value(tmp_path, monkeypatch, pg_engine):
-    """A corrupted `config.scopes` must not take the whole polled status down —
-    the indexed count reads `null` (the tile keeps its value) and every other
-    field still answers."""
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     from src.repositories import source_connections_repo
 
     source_connections_repo().create(
-        id="sp-bad", name="sp bad", source_type="sharepoint", config={"tenant_id": "t1", "client_id": "c1", "scopes": 42}
+        id="sp-bad",
+        name="sp bad",
+        source_type="sharepoint",
+        config={"tenant_id": "t1", "client_id": "c1", "scopes": 42},
     )
 
     r = client.get(f"{BASE}/sp-bad/extraction/status", headers=_auth(token))

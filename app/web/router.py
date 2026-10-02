@@ -9784,11 +9784,6 @@ def _source_inventory(user: dict | None = None) -> dict:
         except Exception as e:
             logger.debug("data-sources pipelines: latest extraction runs unavailable: %s", e)
         try:
-            # Each card's "Rejected facts (last pass)" badges — the newest
-            # facts-ingest run touching THAT connection's own scope
-            # collections, all connections in one statement. PG-only (A3):
-            # left `None` on failure, so each cell falls back to its own
-            # read and degrades there.
             from src.repositories import graph_ingest_runs_repo
 
             latest_facts_run_by_connection = graph_ingest_runs_repo().latest_for_corpus_ids_by_key(
@@ -10085,8 +10080,7 @@ def _sharepoint_pipeline_cell(
     table entirely).
 
     `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id`/
-    `latest_crawl_by_connection`/`latest_facts_run_by_connection` are
-    optional PRECOMPUTED batched reads:
+    `latest_crawl_by_connection` are optional PRECOMPUTED batched reads:
     `_source_inventory` builds each ONCE across every SharePoint connection
     on the page (rather than once per connection, per scope) and passes them
     down. Omitting any (any direct/isolated call, e.g. a unit test) falls
@@ -10235,11 +10229,7 @@ def _sharepoint_pipeline_cell(
 
     # ── the last persisted run report (see graph_ingest_runs_pg.py) — the
     # error badges' source, and this cell's only input for the cost
-    # placeholder above. THIS connection's newest run: one whose
-    # `corpus_ids` overlap its own scope collections. This used to be
-    # `list_recent(limit=1)` — the newest run on the whole instance — so a
-    # second connection's facts pass replaced this card's badges with its
-    # own, and a connection no pass had ever touched showed another's.
+    # placeholder above.
     last_run = None
     try:
         by_connection_facts = latest_facts_run_by_connection
