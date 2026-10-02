@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+from dataclasses import dataclass
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ _EXT_MEDIA = {
     "gif": "image/gif",
     "webp": "image/webp",
 }
+_ERROR_MAX_CHARS = 300
 _PROMPT = (
     "Transcribe all text in this image verbatim. If it contains tables, render "
     "them as Markdown. Output only the transcription — no commentary."
@@ -65,30 +67,37 @@ def media_type_for(ext: str) -> Optional[str]:
     return _EXT_MEDIA.get(ext.lower().lstrip("."))
 
 
-def extract_image_text(path: str, *, ext: str) -> Optional[str]:
-    """OCR/transcribe an image via a multimodal model. None when unavailable.
+@dataclass(frozen=True)
+class VisionResult:
+    text: str | None
+    outcome: str
+    error: str | None = None
 
-    Returning None (never raising) keeps the ingest path resilient: no key, no
-    SDK, an unsupported media type, or an API error all degrade to "leave it
-    pending" rather than failing the file.
-    """
+
+def _describe_error(exc: Exception) -> str:
+    message = " ".join(str(exc).split())
+    label = type(exc).__name__
+    detail = f"{label}: {message}" if message else label
+    return detail[:_ERROR_MAX_CHARS]
+
+
+def transcribe_image(path: str, *, ext: str) -> VisionResult:
     media_type = media_type_for(ext)
     if media_type is None:
-        return None
+        return VisionResult(None, "unsupported", f"no vision media type for '.{ext}'")
     key = _api_key()
     vertex = _vertex() if key is None else None
     if key is None and vertex is None:
-        return None
+        return VisionResult(None, "unconfigured")
     try:
         import anthropic
     except Exception:
-        return None
+        return VisionResult(None, "unconfigured")
     try:
         with open(path, "rb") as f:
             data = base64.standard_b64encode(f.read()).decode("ascii")
         model = _MODEL
         if vertex is not None:
-            # Static-key path preferred; Vertex is the keyless fallback.
             from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id
 
             client = create_vertex_client(project_id=vertex[0], region=vertex[1])
@@ -130,7 +139,18 @@ def extract_image_text(path: str, *, ext: str) -> Optional[str]:
             cap.set_output_from_anthropic(resp)
         parts = [b.text for b in resp.content if getattr(b, "type", None) == "text"]
         text = "\n".join(parts).strip()
-        return text or None
-    except Exception as exc:  # pragma: no cover - network/SDK runtime
+        if not text:
+            return VisionResult(None, "empty")
+        return VisionResult(text, "ok")
+    except Exception as exc:
         logger.warning("vision extract failed for %s: %s", path, exc)
-        return None
+        return VisionResult(None, "failed", _describe_error(exc))
+
+
+def extract_image_text(path: str, *, ext: str) -> Optional[str]:
+    """OCR/transcribe an image via a multimodal model. None when unavailable.
+
+    Never raises: callers that need to tell "not configured" from "the call
+    failed" use :func:`transcribe_image`.
+    """
+    return transcribe_image(path, ext=ext).text

@@ -163,7 +163,7 @@ def test_ingest_image_stays_pending_for_vision_slice(e2e_env, tmp_path, monkeypa
 
     # Force vision off for determinism (a dev with ANTHROPIC_API_KEY set would
     # otherwise make a real API call here).
-    monkeypatch.setattr(vision, "extract_image_text", lambda path, *, ext: None)
+    monkeypatch.setattr(vision, "transcribe_image", lambda path, *, ext: vision.VisionResult(None, "unconfigured"))
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
 

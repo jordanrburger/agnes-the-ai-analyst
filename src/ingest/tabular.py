@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import logging
 import re
+import zipfile
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from xml.sax.saxutils import unescape
 
 from src.duckdb_conn import _open_duckdb
 from src.parquet_publish import atomic_publish
@@ -34,10 +37,21 @@ _NATIVE_READERS = {
     "jsonl": "read_json_auto",
 }
 _XLSX_EXTS = {"xlsx", "xls"}
+_XLSX_MAX_WORKBOOK_BYTES = 1024 * 1024
+_XLSX_MAX_SHEETS = 64
+_SHEET_TAG = re.compile(r"<(?:[\w.-]+:)?sheet\b[^>]*>", re.IGNORECASE)
+_SHEET_NAME_ATTR = re.compile(r"""(?:^|\s)name\s*=\s*(["'])([^"']*)\1""")
+_SHEET_NAME_CHARS = 24
 
 
 class UnsupportedTabular(Exception):
     """Raised when a file's extension has no tabular reader."""
+
+
+@dataclass
+class TabularIngest:
+    table_ids: list[str]
+    skipped: list[str] = field(default_factory=list)
 
 
 class EmptyExtraction(Exception):
@@ -58,12 +72,30 @@ def _extracts_dir() -> Path:
     return _get_data_dir() / "extracts"
 
 
+def _sanitize_identifier(text: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9_]+", "_", text).strip("_").lower()
+    return s or "table"
+
+
 def _sanitize(filename: str) -> str:
     base = filename.rsplit("/", 1)[-1]
     if "." in base:
         base = base.rsplit(".", 1)[0]
-    s = re.sub(r"[^a-zA-Z0-9_]+", "_", base).strip("_").lower()
-    return s or "table"
+    return _sanitize_identifier(base)
+
+
+def _xlsx_sheet_names(storage_path: str) -> list[str]:
+    try:
+        with zipfile.ZipFile(storage_path) as zf, zf.open("xl/workbook.xml") as fh:
+            workbook = fh.read(_XLSX_MAX_WORKBOOK_BYTES).decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return []
+    names: list[str] = []
+    for tag in _SHEET_TAG.finditer(workbook):
+        attr = _SHEET_NAME_ATTR.search(tag.group(0))
+        if attr:
+            names.append(unescape(attr.group(2), {"&quot;": '"', "&apos;": "'"}))
+    return names
 
 
 def _reader_expr(ext: str, storage_path: str) -> Optional[str]:
@@ -86,8 +118,16 @@ def ingest_tabular(
     *,
     filename: str = "",
     registered_by: str = "ingest",
+    sheet: str | None = None,
+    table_suffix: str = "",
+    rebuild: bool = True,
 ) -> str:
-    """Convert a tabular file to a registered DuckDB table. Returns its table id."""
+    """Convert a tabular file to a registered DuckDB table. Returns its table id.
+
+    ``sheet`` selects one worksheet of an xlsx (default: the first);
+    ``table_suffix`` is put between the file's name and its id suffix so
+    several sheets of one file land in distinct tables.
+    """
     ext = (file_type or "").lower().lstrip(".")
     if not ext and "." in storage_path:
         ext = storage_path.rsplit(".", 1)[-1].lower()
@@ -98,6 +138,8 @@ def ingest_tabular(
     data_dir.mkdir(parents=True, exist_ok=True)
 
     base = _sanitize(filename or storage_path)[:24]
+    if table_suffix:
+        base = f"{base}_{table_suffix}"
     # Append a slice of the unique file_id so two files whose names sanitize to
     # the same base (e.g. sales.csv + sales.xlsx, or two data.csv) don't collide
     # on the derived table — parquet path, _meta row, view, and table_registry id
@@ -121,7 +163,11 @@ def ingest_tabular(
                 try:
                     con.execute("INSTALL excel; LOAD excel;")
                     safe = str(storage_path).replace("'", "''")
-                    reader = f"read_xlsx('{safe}')"
+                    if sheet is None:
+                        reader = f"read_xlsx('{safe}')"
+                    else:
+                        safe_sheet = sheet.replace("'", "''")
+                        reader = f"read_xlsx('{safe}', sheet='{safe_sheet}')"
                 except Exception as exc:  # pragma: no cover - env-dependent
                     raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
             safe_tmp_pq = str(tmp_pq).replace("'", "''")
@@ -169,6 +215,13 @@ def ingest_tabular(
     # Refresh the master views so the table is immediately queryable. Best-effort:
     # the durable contract (parquet + extract.duckdb + registry row) is already
     # written; a rebuild hiccup must not fail ingestion.
+    if rebuild:
+        _rebuild_source(source_name)
+
+    return table_id
+
+
+def _rebuild_source(source_name: str) -> None:
     try:
         from src.orchestrator import SyncOrchestrator
 
@@ -176,4 +229,72 @@ def ingest_tabular(
     except Exception as exc:  # pragma: no cover - rebuild env-dependent
         logger.warning("rebuild_source(%s) after tabular ingest failed: %s", source_name, exc)
 
-    return table_id
+
+def _sheet_suffixes(sheets: list[str]) -> list[str]:
+    seen: dict[str, int] = {}
+    suffixes: list[str] = []
+    for name in sheets:
+        stem = _sanitize_identifier(name)[:_SHEET_NAME_CHARS]
+        seen[stem] = seen.get(stem, 0) + 1
+        suffixes.append(stem if seen[stem] == 1 else f"{stem}_{seen[stem]}")
+    return suffixes
+
+
+def ingest_tabular_detailed(
+    corpus_id: str,
+    file_id: str,
+    storage_path: str,
+    file_type: str | None,
+    *,
+    filename: str = "",
+    registered_by: str = "ingest",
+) -> TabularIngest:
+    """Like :func:`ingest_tabular`, but an xlsx workbook with several sheets
+    becomes one table per sheet and a sheet that could not be loaded is
+    reported in ``skipped`` instead of being dropped silently."""
+    ext = (file_type or "").lower().lstrip(".")
+    if not ext and "." in storage_path:
+        ext = storage_path.rsplit(".", 1)[-1].lower()
+
+    sheets = _xlsx_sheet_names(storage_path) if ext in _XLSX_EXTS else []
+    if len(sheets) < 2:
+        table_id = ingest_tabular(
+            corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=registered_by
+        )
+        return TabularIngest(table_ids=[table_id])
+
+    table_ids: list[str] = []
+    skipped: list[str] = []
+    if len(sheets) > _XLSX_MAX_SHEETS:
+        skipped.append(
+            f"Skipped {len(sheets) - _XLSX_MAX_SHEETS} sheets: only the first {_XLSX_MAX_SHEETS} are loaded."
+        )
+        sheets = sheets[:_XLSX_MAX_SHEETS]
+    first_error: Exception | None = None
+    for sheet, suffix in zip(sheets, _sheet_suffixes(sheets)):
+        try:
+            table_ids.append(
+                ingest_tabular(
+                    corpus_id,
+                    file_id,
+                    storage_path,
+                    file_type,
+                    filename=filename,
+                    registered_by=registered_by,
+                    sheet=sheet,
+                    table_suffix=suffix,
+                    rebuild=False,
+                )
+            )
+        except UnsupportedTabular:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            first_error = first_error or exc
+            reason = "it has no rows" if isinstance(exc, EmptyExtraction) else f"it could not be read ({exc})"
+            skipped.append(f"Skipped sheet {sheet!r}: {reason}.")
+    if not table_ids:
+        if isinstance(first_error, EmptyExtraction):
+            raise EmptyExtraction(f"every sheet of {filename!r} is empty")
+        raise first_error
+    _rebuild_source(f"collection_{corpus_id}")
+    return TabularIngest(table_ids=table_ids, skipped=skipped)
