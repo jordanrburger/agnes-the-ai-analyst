@@ -1098,8 +1098,9 @@ cannot work for them. Templates are in
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
-| Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`), called from the API and worker | Self-hosted node, or leave the wallet off (`wallet` switch, off by default). |
+| Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | The URL must be a public https host (private and internal addresses are refused, so a node inside your network cannot be used). Block the host, or leave the wallet off (`wallet` switch, off by default). |
 | x402 merchants | Agent Wallet only: HTTPS services an agent chooses, contacted from the API server | Leave the wallet off. Not restrictable per merchant beyond blocking one. |
+| x402 discovery catalog | Agent Wallet only: `GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` (public, no credentials), from the worker, once an hour while the `wallet` switch is on (about 25 requests of up to 1000 entries each per run, at most 200 requests or 15 minutes). Searches (`agnes wallet discover`, `wallet_discover`) read the stored copy and send nothing | `wallet.discovery_url` must be a public https host (private and internal addresses are refused, so an internal mirror cannot be used). Block the host, or leave the wallet off: with the host blocked the sync fails, searches answer from the last copy (or `503 discovery_unavailable` if there never was one) and nothing else is affected. |
 | Model provider (intent check) | Agent Wallet only, once per purchase | Set `wallet.intent_check_enabled: false`, or point the `ai:` block at an internal provider. |
 
 **No telemetry, no phone-home, no licence check.** The application ships no

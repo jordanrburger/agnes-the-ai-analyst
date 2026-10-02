@@ -355,10 +355,10 @@ class SystemSecretsRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def upsert(self, name: str, value: str) -> None:
+    def upsert(self, name: str, value: str, conn: duckdb.DuckDBPyConnection | None = None) -> None:
         """Store the encrypted secret for ``name``. Replaces any prior row."""
         token = encrypt_secret(value)
-        self.conn.execute(
+        (conn or self.conn).execute(
             """INSERT INTO system_secrets (name, secret_value_enc, updated_at)
                VALUES (?, ?, current_timestamp)
                ON CONFLICT (name) DO UPDATE SET

@@ -50,7 +50,21 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     if kind == "wallet.scan_halted":
         return (
             "Agent Wallet reconciliation halted",
-            f"Reconciliation stopped: {payload.get('reason', 'unknown reason')}. Nothing is released until it resumes.",
+            (
+                f"Reconciliation stopped: {payload.get('reason', 'unknown reason')}. Nothing is released and new"
+                " Wallet Purchases are refused until it resumes. Check the chain, then run"
+                " `agnes admin wallet resume-scan`."
+            ),
+        )
+    if kind == "wallet.rpc_mismatch":
+        network = payload.get("network", "unknown")
+        return (
+            "Agent Wallet RPC points at the wrong chain",
+            (
+                f"The RPC for {network} points at chain {payload.get('chain_id', '?')},"
+                f" not {payload.get('expected_chain_id', '?')}. Wallets on {network} are not reconciled and"
+                f" cannot sign until it is fixed with `agnes admin wallet rpc set --network {network}`."
+            ),
         )
     if kind in ("allowance.80", "allowance.100"):
         share = "80%" if kind == "allowance.80" else "all"

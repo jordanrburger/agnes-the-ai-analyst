@@ -346,3 +346,73 @@ def test_buy_reports_a_halted_resend():
         result = runner.invoke(app, _buy())
     assert result.exit_code == 1
     assert "not re-sent: wallet_frozen" in result.stderr
+
+
+DISCOVERED = {
+    "network": "eip155:84532",
+    "services": [
+        {
+            "resource": "https://weather.example/now",
+            "description": "Weather now",
+            "method": "GET",
+            "price_usd": "0.002",
+            "pay_to": "0xabc",
+            "network": "eip155:84532",
+            "scheme": "exact",
+        }
+    ],
+}
+
+
+def test_discover_passes_query_price_and_limit():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, DISCOVERED)) as get:
+        result = runner.invoke(app, ["wallet", "discover", "weather now", "--max-usd", "0.05", "--limit", "5"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_API}/services"
+    assert get.call_args.kwargs["params"] == {"query": "weather now", "max_price_usd": "0.05", "limit": 5}
+    assert "https://weather.example/now" in result.output and "$0.002" in result.output
+    assert "not an endorsement" in result.output
+    assert "pay to 0xabc" in result.output
+
+
+def test_discover_labels_the_server_snapshot_and_its_refresh_time():
+    body = {**DISCOVERED, "catalog_synced_at": "2026-10-02T10:00:00+00:00"}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["wallet", "discover", "weather"])
+    assert "2026-10-02T10:00:00+00:00" in result.output
+    assert "snapshot" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_discover_says_never_when_the_catalog_was_not_synced():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**DISCOVERED, "catalog_synced_at": None})):
+        result = runner.invoke(app, ["wallet", "discover", "weather"])
+    assert "refreshed never" in result.output
+
+
+def test_discover_help_says_server_only():
+    result = runner.invoke(app, ["wallet", "discover", "--help"])
+    assert "server" in re.sub(r"\s+", " ", result.output).lower()
+
+
+def test_discover_without_query():
+    with patch(
+        "cli.commands.wallet.api_get", return_value=_resp(200, {"network": "eip155:84532", "services": []})
+    ) as get:
+        result = runner.invoke(app, ["wallet", "discover"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.kwargs["params"] == {"query": "", "limit": 20}
+    assert "No services found" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_discover_json():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, DISCOVERED)):
+        result = runner.invoke(app, ["wallet", "discover", "weather", "--json"])
+    assert json.loads(result.output)["services"][0]["price_usd"] == "0.002"
+
+
+def test_discover_error_exits_1():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(503, {"error": "discovery_unavailable"})):
+        result = runner.invoke(app, ["wallet", "discover", "x"])
+    assert result.exit_code == 1

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import logging
+from datetime import UTC
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -13,11 +15,14 @@ from app.api.agent_delegation import require_delegating_session
 from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import AgentPrincipal
+from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, chat_session_repo, wallet_repo
 from src.wallet.chain import ChainUnavailable
+from src.wallet.discovery import MAX_QUERY_WORDS, catalog_synced_at, discover
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
-from src.wallet.refusals import WalletRefused
+from src.wallet.networks import Network, network_for
+from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import (
     InvalidPurchaseRequest,
     MerchantUnreachable,
@@ -29,6 +34,7 @@ from src.wallet.service import (
     validate_purchase_request,
 )
 from src.wallet.signer import SignerMismatch
+from src.wallet.units import usd_to_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +94,22 @@ class WalletStatusView(BaseModel):
     remaining_usd: str
     outstanding_usd: str
     recent: list[WalletPurchaseSummary]
+
+
+class DiscoveredService(BaseModel):
+    resource: str
+    description: str
+    method: str
+    price_usd: str
+    pay_to: str
+    network: str
+    scheme: str
+
+
+class DiscoveryView(BaseModel):
+    network: str
+    services: list[DiscoveredService]
+    catalog_synced_at: str | None
 
 
 class WalletError(BaseModel):
@@ -305,3 +327,55 @@ async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_s
     Purchases. Read by the in-sandbox `wallet_status` tool or with an agent PAT (`agnes wallet status`)."""
     spender, _caller = resolved
     return await wallet_service().status(spender)
+
+
+def _discovery_network() -> Network:
+    wallet = wallet_repo().get_active_wallet()
+    if wallet is not None:
+        return network_for(wallet["network"])
+    return network_for(get_value("wallet", "network", default="base-sepolia"))
+
+
+@router.get(
+    "/services",
+    response_model=DiscoveryView,
+    responses={
+        422: {"model": WalletError, "description": "A parameter is malformed."},
+        503: {"model": WalletError, "description": "The discovery catalog has not been synced yet."},
+    },
+)
+async def discover_services(
+    query: str = Query("", max_length=200, description="Words that must all appear in the description or URL"),
+    max_price_usd: str | None = Query(None, description="Highest price per call in USD, e.g. 0.05"),
+    limit: int = Query(20, ge=1, le=100, description="Maximum services returned"),
+    user=Depends(get_current_user),
+):
+    """Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
+    discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
+    and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
+
+    The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
+    buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
+    the in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`)."""
+    if len(query.split()) > MAX_QUERY_WORDS:
+        return _error(422, "invalid_request", f"query: at most {MAX_QUERY_WORDS} search words")
+    max_price_atomic: int | None = None
+    if max_price_usd is not None and max_price_usd.strip():
+        try:
+            max_price_atomic = usd_to_atomic(max_price_usd)
+        except ValueError as exc:
+            return _error(422, "invalid_request", f"max_price_usd: {exc}")
+    try:
+        network = await asyncio.to_thread(_discovery_network)
+    except ValueError as exc:
+        return _error(503, Refusal.discovery_unavailable.value, str(exc))
+    try:
+        services = await asyncio.to_thread(discover, query, network, max_price_atomic, limit)
+    except WalletRefused as exc:
+        return _error(503, exc.code.value, exc.detail or None)
+    synced_at = await asyncio.to_thread(catalog_synced_at)
+    return {
+        "network": network.caip2,
+        "services": [service.__dict__ for service in services],
+        "catalog_synced_at": synced_at.astimezone(UTC).isoformat() if synced_at else None,
+    }

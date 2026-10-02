@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
@@ -13,6 +14,7 @@ from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.chain import Block, ChainClient, ChainEvent, ChainUnavailable
 from src.wallet.limits import day_bounds, month_bounds
 from src.wallet.notices import GRANT_RECIPIENTS, deliver_pending
+from src.wallet.refusals import WalletRefused
 from src.wallet.units import usd_to_atomic
 
 logger = logging.getLogger(__name__)
@@ -40,19 +42,22 @@ class _Halted(Exception):
     pass
 
 
-def reconcile_once(now: datetime, chain: ChainClient) -> ReconcileReport:
+def reconcile_once(now: datetime, chain_for: Callable[[str], ChainClient]) -> ReconcileReport:
     repo = wallet_repo()
     report = ReconcileReport()
     lease_s = int(get_value("wallet", "reserved_lease_seconds", default=60))
     report.released += repo.release_stale_reserved(now, lease_s)
+    chains: dict[str, ChainClient] = {}
     for wallet in repo.wallets_to_scan():
         try:
-            _reconcile_wallet(repo, chain, wallet, now, report)
+            if wallet["network"] not in chains:
+                chains[wallet["network"]] = chain_for(wallet["network"])
+            _reconcile_wallet(repo, chains[wallet["network"]], wallet, now, report)
         except _Halted:
             report.halted_wallets += 1
-        except ChainUnavailable as exc:
+        except (ChainUnavailable, WalletRefused) as exc:
             logger.warning("wallet-reconcile: chain unavailable for wallet %s: %s", wallet["id"], exc)
-            report.failures.append({"wallet_id": wallet["id"], "error": str(exc)})
+            report.failures.append({"wallet_id": wallet["id"], "error": _failure_text(exc)})
         except Exception as exc:
             logger.exception("wallet-reconcile: wallet %s failed", wallet["id"])
             report.failures.append({"wallet_id": wallet["id"], "error": type(exc).__name__})
@@ -71,17 +76,33 @@ def reconcile_once(now: datetime, chain: ChainClient) -> ReconcileReport:
     return report
 
 
+def _failure_text(exc: Exception) -> str:
+    return exc.detail if isinstance(exc, WalletRefused) and exc.detail else str(exc)
+
+
 def _reconcile_wallet(repo: Any, chain: ChainClient, wallet: dict[str, Any], now: datetime, report: ReconcileReport):
     if wallet["scan_halted_reason"]:
         raise _Halted()
     chain_id = chain.chain_id()
     if chain_id != wallet["chain_id"]:
-        _halt(repo, wallet, f"chain id {chain_id} does not match the wallet's chain id {wallet['chain_id']}", report)
+        _wrong_chain(repo, wallet, chain_id, now, report)
     cursor = _cursor(repo, chain, wallet, report)
     cursor = _scan(repo, chain, wallet, cursor, report)
     _resolve_signed(repo, chain, wallet, cursor, now, report)
     if wallet["status"] != "retired":
         _low_balance(repo, chain, wallet, now, report)
+
+
+def _wrong_chain(repo: Any, wallet: dict[str, Any], chain_id: int, now: datetime, report: ReconcileReport) -> None:
+    network = wallet["network"]
+    if repo.enqueue_notice(
+        f"wallet.rpc_mismatch:{network}:{chain_id}:{now:%Y-%m-%d}",
+        "wallet.rpc_mismatch",
+        GRANT_RECIPIENTS,
+        {"network": network, "chain_id": chain_id, "expected_chain_id": wallet["chain_id"]},
+    ):
+        report.notices_enqueued += 1
+    raise ChainUnavailable(f"RPC for {network} points at chain {chain_id}")
 
 
 def _halt(repo: Any, wallet: dict[str, Any], reason: str, report: ReconcileReport) -> None:

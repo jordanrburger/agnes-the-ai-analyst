@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.wallet.networks import BASE_SEPOLIA, Network
+from src.wallet.networks import Network, network_for_caip2, network_for_v1_name
 from src.wallet.refusals import Refusal, WalletRefused
 
 SCHEME_EXACT = "exact"
@@ -97,9 +97,8 @@ def _timeout(raw: Any) -> int:
 def _normalize_network(name: Any) -> str:
     if not isinstance(name, str):
         raise _unsupported("network missing")
-    if name == BASE_SEPOLIA.v1_name:
-        return BASE_SEPOLIA.caip2
-    return name
+    known = network_for_v1_name(name)
+    return known.caip2 if known is not None else name
 
 
 def _requirement(version: int, item: Any, resource: str, raw_resource: Any = None) -> PaymentRequirement:
@@ -232,7 +231,8 @@ def payment_header(req: PaymentRequirement, auth: TransferAuthorization, signatu
         doc["accepted"] = dict(req.raw)
         doc["payload"] = inner
         return "PAYMENT-SIGNATURE", _b64(doc)
-    network = BASE_SEPOLIA.v1_name if req.network == BASE_SEPOLIA.caip2 else req.network
+    known = network_for_caip2(req.network)
+    network = known.v1_name if known is not None else req.network
     doc = {"x402Version": 1, "scheme": req.scheme, "network": network, "payload": inner}
     return "X-PAYMENT", _b64(doc)
 

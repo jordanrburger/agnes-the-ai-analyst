@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,9 +19,9 @@ from src.wallet.limits import (
     month_bounds,
 )
 from src.wallet.merchants import ManifestFacts, canonical_origin
+from src.wallet.networks import network_for
 from src.wallet.refusals import Refusal, WalletRefused
-
-_CHAIN_IDS = {"base-sepolia": 84532}
+from src.wallet.storable import storable_json, storable_text
 
 _MANDATE_FIELDS = frozenset(
     {
@@ -234,6 +234,8 @@ def _authority_refusal(
 ) -> Refusal | None:
     if wallet is None or wallet["status"] != "active":
         return Refusal.wallet_frozen
+    if wallet["scan_halted_reason"]:
+        return Refusal.wallet_halted
     if allowance is None:
         return Refusal.allowance_missing
     if allowance["frozen"]:
@@ -287,6 +289,15 @@ class WalletNotActive(Exception):
     pass
 
 
+class PurchasesInFlight(Exception):
+    pass
+
+
+_OPEN_PURCHASES_SQL = (
+    "SELECT 1 FROM wallet_purchases WHERE wallet_id = ANY(:ids) AND state IN ('reserved', 'signed') LIMIT 1"
+)
+
+
 class WalletPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -314,11 +325,16 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
-    def create_wallet(self, address: str, network: str, asset: str) -> dict[str, Any]:
-        chain_id = _CHAIN_IDS[network]
+    def create_wallet(
+        self, address: str, network: str, asset: str, before_commit: Callable[[Connection], None] | None = None
+    ) -> dict[str, Any]:
+        chain_id = network_for(network).chain_id
         wallet_id = _new_id()
         with self._engine.begin() as conn:
             live = conn.execute(sa.text("SELECT * FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")).all()
+            moving = [r.id for r in live if r.network != network]
+            if moving and conn.execute(sa.text(_OPEN_PURCHASES_SQL), {"ids": moving}).first() is not None:
+                raise PurchasesInFlight()
             if live:
                 frozen = any(r.status == "frozen" for r in live)
             else:
@@ -353,6 +369,8 @@ class WalletPgRepository:
                     "hash": cursor.scan_cursor_hash if cursor is not None else None,
                 },
             ).first()
+            if before_commit is not None:
+                before_commit(conn)
         return dict(row._mapping)
 
     def retire_live_wallet(self) -> dict[str, Any] | None:
@@ -1107,6 +1125,17 @@ class WalletPgRepository:
             _insert_notice(conn, notice)
         return True
 
+    def resume_scan(self, wallet_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_halted_reason = NULL, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND scan_halted_reason IS NOT NULL RETURNING *"
+                ),
+                {"id": wallet_id},
+            ).first()
+        return _row(row)
+
     def ingest_scan(
         self,
         *,
@@ -1262,3 +1291,160 @@ class WalletPgRepository:
                 {"id": notice_id},
             ).first()
         return int(row[0]) if row is not None else 0
+
+    def upsert_x402_services(self, rows: Sequence[dict[str, Any]], synced_at: datetime) -> int:
+        if not rows:
+            return 0
+        params = _cheapest_per_listing(
+            {**row, "synced_at": synced_at} for row in (_storable_service(r) for r in rows) if row is not None
+        )
+        if not params:
+            return 0
+        with self._engine.begin() as conn:
+            conn.execute(_UPSERT_X402_SERVICE, params)
+        return len(params)
+
+    def finish_x402_sync(self, started_at: datetime, finished_at: datetime) -> tuple[int, int]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("INSERT INTO x402_catalog_sync (id) VALUES (:id) ON CONFLICT (id) DO NOTHING"),
+                {"id": _X402_SYNC_ID},
+            )
+            published = conn.execute(
+                sa.text("SELECT published_synced_at FROM x402_catalog_sync WHERE id = :id FOR UPDATE"),
+                {"id": _X402_SYNC_ID},
+            ).scalar_one()
+            if published is not None and published > started_at:
+                conn.execute(sa.text("DELETE FROM x402_services WHERE synced_at = :run"), {"run": started_at})
+                count = int(
+                    conn.execute(
+                        sa.text("SELECT count(*) FROM x402_services WHERE synced_at = :run"), {"run": published}
+                    ).scalar_one()
+                )
+                return 0, count
+            removed = conn.execute(
+                sa.text("DELETE FROM x402_services WHERE synced_at <> :run"), {"run": started_at}
+            ).rowcount
+            count = int(conn.execute(sa.text("SELECT count(*) FROM x402_services")).scalar_one())
+            conn.execute(
+                sa.text(
+                    "UPDATE x402_catalog_sync SET last_success_at = :at, published_synced_at = :run,"
+                    " item_count = :count, last_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {"id": _X402_SYNC_ID, "at": finished_at, "run": started_at, "count": count},
+            )
+        return int(removed or 0), count
+
+    def fail_x402_sync(self, failed_at: datetime, error: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "DELETE FROM x402_services WHERE synced_at = :run AND synced_at IS DISTINCT FROM"
+                    " (SELECT published_synced_at FROM x402_catalog_sync WHERE id = :id)"
+                ),
+                {"run": failed_at, "id": _X402_SYNC_ID},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO x402_catalog_sync (id, last_failure_at, last_error, updated_at)"
+                    " VALUES (:id, :at, :error, CURRENT_TIMESTAMP)"
+                    " ON CONFLICT (id) DO UPDATE SET last_failure_at = EXCLUDED.last_failure_at,"
+                    " last_error = EXCLUDED.last_error, updated_at = CURRENT_TIMESTAMP"
+                ),
+                {"id": _X402_SYNC_ID, "at": failed_at, "error": error[:500]},
+            )
+
+    def x402_catalog_status(self) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT last_success_at, last_failure_at, last_error, item_count"
+                    " FROM x402_catalog_sync WHERE id = :id"
+                ),
+                {"id": _X402_SYNC_ID},
+            ).first()
+        return _row(row)
+
+    def search_x402_services(
+        self, network: str, asset: str, words: Sequence[str], max_amount_atomic: int | None, limit: int
+    ) -> list[dict[str, Any]]:
+        clauses = [
+            "synced_at = (SELECT published_synced_at FROM x402_catalog_sync WHERE id = :sync_id)",
+            "network = :network",
+            "lower(asset) = lower(:asset)",
+            "scheme = 'exact'",
+        ]
+        params: dict[str, Any] = {
+            "sync_id": _X402_SYNC_ID,
+            "network": network,
+            "asset": asset,
+            "limit": max(limit, 0),
+        }
+        if max_amount_atomic is not None:
+            clauses.append("amount_atomic <= :max_amount")
+            params["max_amount"] = max_amount_atomic
+        for index, word in enumerate(words):
+            key = f"w{index}"
+            clauses.append(f"(description ILIKE :{key} ESCAPE '\\' OR resource ILIKE :{key} ESCAPE '\\')")
+            params[key] = f"%{_like_escape(word)}%"
+        sql = (
+            "SELECT resource, method, network, description, asset, pay_to, scheme, amount_atomic, last_updated"
+            f" FROM x402_services WHERE {' AND '.join(clauses)}"
+            " ORDER BY amount_atomic, last_updated DESC NULLS LAST, resource LIMIT :limit"
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(sa.text(sql), params).all()]
+
+
+_X402_SYNC_ID = "catalog"
+
+_UPSERT_X402_SERVICE = sa.text(
+    "INSERT INTO x402_services (resource, method, network, description, asset, pay_to, scheme, amount_atomic,"
+    " max_timeout_s, last_updated, raw, synced_at) VALUES (:resource, :method, :network, :description, :asset,"
+    " :pay_to, :scheme, :amount_atomic, :max_timeout_s, :last_updated, CAST(:raw AS jsonb), :synced_at)"
+    " ON CONFLICT (synced_at, resource, method, network) DO UPDATE SET description = EXCLUDED.description,"
+    " asset = EXCLUDED.asset, pay_to = EXCLUDED.pay_to, scheme = EXCLUDED.scheme,"
+    " amount_atomic = EXCLUDED.amount_atomic, max_timeout_s = EXCLUDED.max_timeout_s,"
+    " last_updated = EXCLUDED.last_updated, raw = EXCLUDED.raw"
+    " WHERE EXCLUDED.amount_atomic < x402_services.amount_atomic"
+    " OR (EXCLUDED.amount_atomic = x402_services.amount_atomic"
+    " AND EXCLUDED.last_updated > COALESCE(x402_services.last_updated, '-infinity'::timestamptz))"
+)
+
+
+def _preferred(candidate: dict[str, Any], current: dict[str, Any]) -> bool:
+    if candidate["amount_atomic"] != current["amount_atomic"]:
+        return bool(candidate["amount_atomic"] < current["amount_atomic"])
+    new, old = candidate.get("last_updated"), current.get("last_updated")
+    return new is not None and (old is None or new > old)
+
+
+def _cheapest_per_listing(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    best: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
+    for row in rows:
+        key = (row["resource"], row["method"], row["network"])
+        current = best.get(key)
+        if current is None or _preferred(row, current):
+            best[key] = row
+    return list(best.values())
+
+
+def _storable_service(row: dict[str, Any]) -> dict[str, Any] | None:
+    out: dict[str, Any] = {}
+    for key, value in row.items():
+        if key == "raw":
+            try:
+                parsed = json.loads(value) if isinstance(value, str) else value
+            except ValueError:
+                parsed = {}
+            value = json.dumps(storable_json(parsed) or {})
+        elif isinstance(value, str):
+            value = storable_text(value)
+            if value is None:
+                return None
+        out[key] = value
+    return out
+
+
+def _like_escape(word: str) -> str:
+    return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
