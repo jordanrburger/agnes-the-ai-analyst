@@ -76,3 +76,42 @@ def test_chat_data_file_stays_workspace_only(seeded_app):
     assert r.status_code == 200, r.text
     # Data files are for querying, not searchable prose — no artifact created.
     assert r.json().get("artefact_slug") is None
+
+
+def test_chat_svg_image_says_it_was_not_saved_to_the_library(seeded_app):
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"></svg>'
+    r = _chat_upload(seeded_app, "logo.svg", svg, "image/svg+xml", "image")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["artefact_slug"] is None
+    assert "Saved to your Artifacts" not in body["hint"]
+    warning = body["delivery_warning"]
+    assert warning and "svg" in warning.lower() and "Library" in warning
+
+
+def test_chat_legacy_doc_says_it_was_not_saved_to_the_library(seeded_app):
+    r = _chat_upload(seeded_app, "old.doc", b"\xd0\xcf\x11\xe0 legacy word", "application/msword", "document")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["artefact_slug"] is None
+    assert body["delivery_warning"] and "docx" in body["delivery_warning"]
+
+
+def test_chat_stored_document_carries_no_library_warning(seeded_app):
+    r = _chat_upload(seeded_app, "plain.txt", b"hello", "text/plain", "document")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["artefact_slug"]
+    assert "Library" not in (body["delivery_warning"] or "")
+
+
+def test_chat_data_upload_is_not_warned_about_the_library(seeded_app):
+    r = _chat_upload(seeded_app, "legacy.xls", b"\xd0\xcf\x11\xe0 sheet", "application/vnd.ms-excel", "data")
+    assert r.status_code == 200, r.text
+    assert "Library" not in (r.json()["delivery_warning"] or "")
+
+
+def test_collections_upload_docstring_does_not_promise_tiff():
+    from app.api.collections import upload_files
+
+    assert "tiff" not in (upload_files.__doc__ or "").lower()

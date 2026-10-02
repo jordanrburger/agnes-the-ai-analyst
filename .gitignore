@@ -11,6 +11,7 @@
 # secrets in them are literal dev placeholders.
 !.claude/launch.json
 CLAUDE.local.md
+!tests/remote/corpus/agnes/sessions/CLAUDE.local.md
 
 # Per-session working notes and throwaway mocks (conflict plans, HTML sketches).
 .scratch/

@@ -7852,10 +7852,43 @@
       },
       "Body_import_metrics_api_admin_metrics_import_post": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "file": {
-            "contentMediaType": "application/octet-stream",
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
             "title": "File",
+            "type": "array"
+          },
+          "mode": {
+            "default": "upload",
+            "enum": [
+              "upload",
+              "directory"
+            ],
+            "title": "Mode",
             "type": "string"
+          },
+          "prune": {
+            "default": false,
+            "title": "Prune",
+            "type": "boolean"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
           }
         },
         "required": [
@@ -9156,6 +9189,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "registration_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Error"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
@@ -10155,6 +10199,20 @@
       },
       "CreateAgentRequest": {
         "properties": {
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connections"
+          },
           "description": {
             "anyOf": [
               {
@@ -21300,11 +21358,6 @@
             ],
             "title": "Notes"
           },
-          "source": {
-            "default": "manual",
-            "title": "Source",
-            "type": "string"
-          },
           "sql": {
             "title": "Sql",
             "type": "string"
@@ -29810,6 +29863,21 @@
             "title": "Override Email",
             "type": "string"
           },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "held",
+                  "in_flight"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
           "sibling_submissions": {
             "items": {
               "$ref": "#/components/schemas/StoreSubmissionSiblingItem"
@@ -32206,6 +32274,20 @@
       },
       "UpdateAgentRequest": {
         "properties": {
+          "connections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connections"
+          },
           "connections_mode": {
             "anyOf": [
               {
@@ -35682,7 +35764,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "0.71.55"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -49704,7 +49786,7 @@
     },
     "/api/admin/metrics/import": {
       "post": {
-        "description": "Import metrics from uploaded YAML file.",
+        "description": "Import metrics from uploaded YAML files (admin only).\n\nSend one or more `file` parts. A part's filename may carry a directory\n(`revenue/mrr.yml`); a metric with no `category` of its own takes that\ndirectory name, exactly as `agnes admin metrics import` does.\n\n`mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.\n`mode=directory` is a directory sync: it stamps `yaml_import` like the CLI\nand only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`\nbelong to that mode and are refused without it. `prune` treats the parts\nsent as the WHOLE export directory: every `yaml_import` metric of the same\n`source_ref` that the upload does not name is deleted, so send the complete\ndirectory and run `dry_run` first. A file that cannot be read as metrics\nrefuses the prune. `dry_run` reports what would change and writes nothing.\nFiles the import did not read are returned under `skipped`; files that held\nno readable metric, or an entry without a `name`, under `unreadable`.",
         "operationId": "import_metrics_api_admin_metrics_import_post",
         "parameters": [
           {
@@ -53090,7 +53172,7 @@
     },
     "/api/admin/registry/{table_id}": {
       "delete": {
-        "description": "Unregister a table from the system.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01). That parquet drop used to be limited to an\nallowlist of `source_type in (\"bigquery\", \"keboola\")`; it is not any\nmore (#2587) \u2014 a materialized Snowflake or Databricks row left its\nparquet behind on every unregistration, for no reason the allowlist\never expressed.\n\nThe source's extract directory is NOT touched, even when this was its\nlast registered row. `src.remote_attach_gate` makes a leftover\n`_remote_attach` inert \u2014 nothing replays it without a registry row\nbehind it \u2014 and each connector's `rebuild_from_registry` disarms the\nfile itself. Deleting the directory from here was tried and pulled\nback out: it races a concurrent registration of another table under\nthe same source, and a wrong delete costs an operator their parquets\nwhile a wrong keep costs nothing but disk.\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
+        "description": "Unregister a table from the system.\n\nA row ingested from a collection file (`source_type='collection'`) is\nrefused with 409 `collection_owned_table`: the file owns the table, so it\nis removed by deleting the file from its collection.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01). That parquet drop used to be limited to an\nallowlist of `source_type in (\"bigquery\", \"keboola\")`; it is not any\nmore (#2587) \u2014 a materialized Snowflake or Databricks row left its\nparquet behind on every unregistration, for no reason the allowlist\never expressed.\n\nThe source's extract directory is NOT touched, even when this was its\nlast registered row. `src.remote_attach_gate` makes a leftover\n`_remote_attach` inert \u2014 nothing replays it without a registry row\nbehind it \u2014 and each connector's `rebuild_from_registry` disarms the\nfile itself. Deleting the directory from here was tried and pulled\nback out: it races a concurrent registration of another table under\nthe same source, and a wrong delete costs an operator their parquets\nwhile a wrong keep costs nothing but disk.\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
         "operationId": "unregister_table_api_admin_registry__table_id__delete",
         "parameters": [
           {
@@ -64848,7 +64930,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/retry": {
       "post": {
-        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
+        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here. A row whose\n    review is already running (``review_state=\"in_flight\"`` on the\n    detail payload) is refused with 409 ``review_in_flight`` rather\n    than reviewed a second time.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
         "operationId": "admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post",
         "parameters": [
           {
@@ -75270,7 +75352,7 @@
         ]
       },
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). The directory itself is still one\nflat per-user tree; ``chat_id`` records which conversation owns this\nupload, and delivery to any OTHER chat is filtered out unless the user\nexplicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). ``chat_id`` records which\nconversation owns this upload, and delivery to any OTHER chat is filtered\nout unless the user explicitly attaches it there\n(``POST /api/chat/uploads/{id}/attach``). A file of the same name already\nuploaded into this chat is replaced; a same-named file in another chat is\nleft alone.\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Path of the file inside the chat's sandbox\n        (``uploads/<filename>``).\n    filename: Sanitized filename, also the name inside the sandbox.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    artefact_slug: Slug of the Library copy saved for a document or image\n        (null when none was saved).\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation (TEAG-95),\n        when it could not be scoped to this chat, or when a document or\n        image was accepted for the chat but is a type the Library cannot\n        store, so no Library copy was saved; null otherwise.",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {
@@ -75336,7 +75418,7 @@
     },
     "/api/chat/uploads/{upload_id}/attach": {
       "post": {
-        "description": "Make an existing upload of the caller's ALSO visible in ``body.chat_id``.\n\nNo file is copied \u2014 this only widens the ``visible_chat_ids`` set on the\nexisting row. RBAC is two independent checks, both must pass:\n  - the upload must be owned by the caller (enforced by the repository);\n  - ``chat_id`` must be one of the caller's OWN chats (enforced here).\nEither mismatch is a 404, not a 403 \u2014 see ``_require_own_chat_or_404``.",
+        "description": "Make an existing upload of the caller's ALSO visible in ``body.chat_id``.\n\nNo file is copied \u2014 this only widens the ``visible_chat_ids`` set on the\nexisting row. RBAC is two independent checks, both must pass:\n  - the upload must be owned by the caller (enforced by the repository);\n  - ``chat_id`` must be one of the caller's OWN chats (enforced here).\nEither mismatch is a 404, not a 403 \u2014 see ``_require_own_chat_or_404``.\nA chat that already has a different file of the same name answers 409.",
         "operationId": "attach_chat_upload_api_chat_uploads__upload_id__attach_post",
         "parameters": [
           {
@@ -76270,7 +76352,7 @@
         ]
       },
       "post": {
-        "description": "Upload one or more files into a collection.\n\nEach file passes through the extension allowlist:\n\n* **tier1** (txt, pdf, docx, \u2026) \u2192 content-addressed write +\n  ``processing_status='pending'``.\n* **tier2** (png, jpg, tiff, \u2026) \u2192 same write + ``'pending'``\n  (vision/OCR ingestion deferred to Slice 5).\n* **bundle** (zip) \u2192 same write + ``'pending'``; the background task\n  unpacks it and ingests every supported member as its own child row\n  (``parent_file_id`` \u2192 the archive row).\n* **unsupported** (.dwg, .exe, \u2026) \u2192 stored raw +\n  ``processing_status='rejected'`` with ``processing_detail`` describing\n  the reason. The *whole response* returns **422** when any file is\n  rejected (all results are still returned so the caller sees which\n  files succeeded and which were rejected).\n\n**Upsert:** an optional ``paths`` form field (repeated, paired positionally\nwith ``files``) gives each file a caller-supplied logical identity. When a\nfile with the same ``(collection_id, path)`` already exists, its row is\nupdated IN PLACE (id preserved) \u2014 chunks/derived tables purged and\n``processing_status`` reset only when the content actually changed;\nunchanged content against an ``indexed`` row just refreshes filename/path\n(a rename/move) and skips re-chunking entirely. Unchanged content against\na row whose ingest never completed (``rejected``, ``needs_review``, or\n``pending``) is treated as a **retry**: the row resets to ``pending`` and\ningestion is re-scheduled, so re-uploading the same bytes after fixing\nthe cause works without a separate ``\u2026/reingest`` call. Files without a\n``path`` keep the legacy plain-insert behavior. The update runs only\nafter the replacement blob is safely stored, so a failed re-upload never\ndestroys the existing file. When ``paths`` is supplied it MUST have\nexactly one entry per file (positional pairing), else the request is\nrejected with **400** \u2014 a short/misaligned list would silently assign\npaths to the wrong files; two files sharing a non-blank ``path`` in one\nbatch are likewise rejected (**400** ``duplicate_path_in_batch``). The\n``(corpus_id, path)`` invariant is also enforced by a unique index.\n\n**Source-anchored upsert (crawler sync):** ``source_stable_ids`` (+\noptional ``source_doc_ids``, ``source_sha256s``, ``document_dates``,\neach paired positionally with ``files`` exactly like ``paths``) lets a\ndoc-sync client supply the producer's own delta key (e.g.\n``graph:<driveItem-id>``). A match on ``(collection_id, source_stable_id)``\nis tried FIRST, before the ``path`` match \u2014 and, like a path match, ANY\nmatch preserves the row's id, including a manual (no-``source_stable_ids``)\npath re-upload of a file a crawler previously anchored, so a hand upload\ncan no longer cascade a document's derived data away. Two files sharing a\nnon-blank ``source_stable_id`` in one batch are rejected with **400**\n``duplicate_source_stable_id_in_batch`` \u2014 the second would otherwise\noverwrite the first's row in place and silently drop its bytes \u2014 and a\nread-only pre-flight resolves every file's target row before anything is\nstored to catch the two collisions that cross the two key spaces: two\nfiles landing on the SAME existing row through different anchors (**400**\n``duplicate_target_row_in_batch``) and a stable-id match whose ``path`` is\nalready held by another row, which would otherwise violate the\n``(corpus_id, path)`` unique index and 500 mid-batch (**409**\n``path_owned_by_another_file``). The mapping table\nis Postgres-only: supplying ``source_stable_ids`` on a DuckDB-backed\ninstance answers **501** before any file is touched; omitting the field\nkeeps this endpoint byte-identical to the plain ``paths`` behavior above.\n``document_dates`` is accepted and pairing-validated for forward\ncompatibility with the doc-sync wire format but is not yet persisted\nhere \u2014 it belongs to a claim, written by the (future) fact-ingest API.\n\nReturns a list of ``{file_id, filename, path, processing_status, \u2026,\nclaims_purged}`` for every uploaded file (in upload order).\n``claims_purged`` (spec \u00a78 coupled bug) is the count of fact-graph claims\ndropped for THIS file because its content changed in place (\u00a76) \u2014 0 for\na brand-new file, an unchanged-content resync/rename, or when the\n``facts`` feature flag is off. A producer that ingested claims for this\nfile should treat a non-zero count as \"re-ingest is needed\", not\n\"already shipped\" \u2014 the purge and the producer's own idempotence\notherwise disagree silently (live-verified: a rename recomputing a\nprovenance header purged claims that were never re-sent).",
+        "description": "Upload one or more files into a collection.\n\nEach file passes through the extension allowlist:\n\n* **tier1** (txt, pdf, docx, \u2026) \u2192 content-addressed write +\n  ``processing_status='pending'``.\n* **tier2** (png, jpg, gif, webp) \u2192 same write + ``'pending'``\n  (vision/OCR ingestion deferred to Slice 5).\n* **bundle** (zip) \u2192 same write + ``'pending'``; the background task\n  unpacks it and ingests every supported member as its own child row\n  (``parent_file_id`` \u2192 the archive row).\n* **unsupported** (.dwg, .exe, \u2026) \u2192 stored raw +\n  ``processing_status='rejected'`` with ``processing_detail`` describing\n  the reason. The *whole response* returns **422** when any file is\n  rejected (all results are still returned so the caller sees which\n  files succeeded and which were rejected).\n\n**Upsert:** an optional ``paths`` form field (repeated, paired positionally\nwith ``files``) gives each file a caller-supplied logical identity. When a\nfile with the same ``(collection_id, path)`` already exists, its row is\nupdated IN PLACE (id preserved) \u2014 chunks/derived tables purged and\n``processing_status`` reset only when the content actually changed;\nunchanged content against an ``indexed`` row just refreshes filename/path\n(a rename/move) and skips re-chunking entirely. Unchanged content against\na row whose ingest never completed (``rejected``, ``needs_review``, or\n``pending``) is treated as a **retry**: the row resets to ``pending`` and\ningestion is re-scheduled, so re-uploading the same bytes after fixing\nthe cause works without a separate ``\u2026/reingest`` call. Files without a\n``path`` keep the legacy plain-insert behavior. The update runs only\nafter the replacement blob is safely stored, so a failed re-upload never\ndestroys the existing file. When ``paths`` is supplied it MUST have\nexactly one entry per file (positional pairing), else the request is\nrejected with **400** \u2014 a short/misaligned list would silently assign\npaths to the wrong files; two files sharing a non-blank ``path`` in one\nbatch are likewise rejected (**400** ``duplicate_path_in_batch``). The\n``(corpus_id, path)`` invariant is also enforced by a unique index.\n\n**Source-anchored upsert (crawler sync):** ``source_stable_ids`` (+\noptional ``source_doc_ids``, ``source_sha256s``, ``document_dates``,\neach paired positionally with ``files`` exactly like ``paths``) lets a\ndoc-sync client supply the producer's own delta key (e.g.\n``graph:<driveItem-id>``). A match on ``(collection_id, source_stable_id)``\nis tried FIRST, before the ``path`` match \u2014 and, like a path match, ANY\nmatch preserves the row's id, including a manual (no-``source_stable_ids``)\npath re-upload of a file a crawler previously anchored, so a hand upload\ncan no longer cascade a document's derived data away. Two files sharing a\nnon-blank ``source_stable_id`` in one batch are rejected with **400**\n``duplicate_source_stable_id_in_batch`` \u2014 the second would otherwise\noverwrite the first's row in place and silently drop its bytes \u2014 and a\nread-only pre-flight resolves every file's target row before anything is\nstored to catch the two collisions that cross the two key spaces: two\nfiles landing on the SAME existing row through different anchors (**400**\n``duplicate_target_row_in_batch``) and a stable-id match whose ``path`` is\nalready held by another row, which would otherwise violate the\n``(corpus_id, path)`` unique index and 500 mid-batch (**409**\n``path_owned_by_another_file``). The mapping table\nis Postgres-only: supplying ``source_stable_ids`` on a DuckDB-backed\ninstance answers **501** before any file is touched; omitting the field\nkeeps this endpoint byte-identical to the plain ``paths`` behavior above.\n``document_dates`` is accepted and pairing-validated for forward\ncompatibility with the doc-sync wire format but is not yet persisted\nhere \u2014 it belongs to a claim, written by the (future) fact-ingest API.\n\nReturns a list of ``{file_id, filename, path, processing_status, \u2026,\nclaims_purged}`` for every uploaded file (in upload order).\n``claims_purged`` (spec \u00a78 coupled bug) is the count of fact-graph claims\ndropped for THIS file because its content changed in place (\u00a76) \u2014 0 for\na brand-new file, an unchanged-content resync/rename, or when the\n``facts`` feature flag is off. A producer that ingested claims for this\nfile should treat a non-zero count as \"re-ingest is needed\", not\n\"already shipped\" \u2014 the purge and the producer's own idempotence\notherwise disagree silently (live-verified: a rename recomputing a\nprovenance header purged claims that were never re-sent).",
         "operationId": "upload_files_api_collections__collection_id__files_post",
         "parameters": [
           {
@@ -76668,7 +76750,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/raw": {
       "get": {
-        "description": "Stream a browser-renderable file inline (images + PDF only).\n\nServes ONLY the closed ``_PREVIEW_INLINE_MEDIA`` set, with the media type\ntaken from that map rather than from anything the uploader controls, plus\n``nosniff`` so a mislabelled body can't be re-interpreted as HTML. Any\nother extension is 415 with a pointer at the text preview \u2014 this endpoint\nis a viewer, not a download route.",
+        "description": "Serve a file's original stored bytes.\n\nImages and PDF are returned inline so the preview modal can draw them;\nevery other format, and any file requested with ``download=true``, is\nreturned as an attachment. Both carry ``nosniff``, and the media type\ncomes from the extension with active content (HTML, SVG, XML) pinned to\n``application/octet-stream``, never from anything the uploader controls.\nSame access check as the preview: an unreadable file, or a tiered\ncollection's text for a caller below its top class, is a 404.",
         "operationId": "raw_file_api_collections__collection_id__files__file_id__raw_get",
         "parameters": [
           {
@@ -76687,6 +76769,16 @@
             "schema": {
               "title": "File Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
             }
           },
           {
@@ -81848,7 +81940,7 @@
     },
     "/api/knowledge/artifacts/{corpus_id}/download": {
       "get": {
-        "description": "Stream a per-collection knowledge.duckdb artifact (K3, #798).\n\nConsumed by ``agnes pull``; the PAT is the only credential. RBAC =\ncollection grants via ``require_resource_access``. ETag mirrors\n``/api/data/{table_id}/download``.",
+        "description": "Stream a per-collection knowledge.duckdb artifact (K3, #798).\n\nConsumed by ``agnes pull``; the PAT is the only credential. RBAC =\ncollection grants or ownership via ``require_collection_access``. ETag mirrors\n``/api/data/{table_id}/download``.",
         "operationId": "download_knowledge_artifact_api_knowledge_artifacts__corpus_id__download_get",
         "parameters": [
           {

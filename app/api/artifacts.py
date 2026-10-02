@@ -79,7 +79,9 @@ from src.artifacts.service import public_webhook
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(
+    prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(pub_access.require_artifacts_enabled)]
+)
 
 # Built once at import time (ruff B008: a `Depends(...)` default must not be
 # a function CALL) — same pattern as `require_chat_access` in
@@ -104,6 +106,7 @@ def _service() -> Any:
     from src.artifacts.service import service
     from src.artifacts.store import ArtifactsStoreUnavailable
 
+    pub_access.ensure_artifacts_enabled()
     try:
         return service()
     except ArtifactsStoreUnavailable as exc:

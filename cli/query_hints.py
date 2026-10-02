@@ -22,6 +22,7 @@ from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 
 __all__ = [
     "chat_session_not_found_hint",
+    "collection_file_not_found_hint",
     "collection_name_conflict_hint",
     "column_not_found_hint",
     "graph_not_found_hint",
@@ -138,6 +139,10 @@ def library_not_found_hint() -> str:
     something this caller cannot reach — so the hint can never be used to
     probe for an id's existence."""
     return "Not found. List what you can reach: agnes library list"
+
+
+def collection_file_not_found_hint(collection_id: str) -> str:
+    return f"Not found, or not readable by you. List the files you can reach: agnes collections show {collection_id}"
 
 
 def collection_name_conflict_hint(name: str, slug: str) -> str:
