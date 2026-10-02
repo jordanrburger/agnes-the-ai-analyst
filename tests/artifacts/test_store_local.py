@@ -318,6 +318,7 @@ def test_the_main_host_answers_a_typed_503_for_a_root_it_cannot_create(tmp_path,
 
     blocker = tmp_path / "file"
     blocker.write_text("x")
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setattr(
         "app.instance_config.artifacts_object_store_config",
         lambda: {"backend": "local", "root": str(blocker / "blobs"), "prefix": "p"},
