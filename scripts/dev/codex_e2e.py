@@ -475,6 +475,7 @@ def main() -> int:
                 mcp_call("agnes", "disk_info", {}),
                 mcp_call("agnes", "query", {"sql": f"SELECT COUNT(*) AS n FROM {ab.LOCAL_TABLE_ID}", "scope": "auto"}),
                 shell_call("agnes catalog --json"),
+                shell_call("agnes mark-private"),
             ],
             WS,
             "tools",
@@ -496,6 +497,22 @@ def main() -> int:
             "cli: `agnes catalog --json` run by the model's shell inside the sandbox reaches the server",
             len(outputs) > 3 and ab.LOCAL_TABLE_ID in outputs[3],
             output=outputs[3] if len(outputs) > 3 else joined[-400:],
+        )
+
+        private_list = WS / ".claude" / "agnes-sessions-private.txt"
+        private_ids = private_list.read_text().split() if private_list.exists() else []
+        rollout_ids = set()
+        for rollout in (HOME / ".codex" / "sessions").glob("**/rollout-*.jsonl"):
+            try:
+                rollout_ids.add(json.loads(rollout.read_text().splitlines()[0])["payload"]["id"])
+            except (ValueError, KeyError, IndexError):
+                continue
+        record(
+            "private: `agnes mark-private` run by Codex marks the session it runs in",
+            len(private_ids) == 1 and private_ids[0] in rollout_ids,
+            marked=private_ids,
+            rollouts=sorted(rollout_ids),
+            output=outputs[4] if len(outputs) > 4 else "",
         )
 
         sessions_dir = DATA / "user_sessions" / seeded["analyst_user_id"]
@@ -534,6 +551,19 @@ def main() -> int:
                 kinds=sorted({r.get("type") for r in records}),
                 usage=usage[:2],
             )
+
+        pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
+        on_server = sorted(p.name for p in sessions_dir.glob("codex-*.jsonl")) if sessions_dir.exists() else []
+        record(
+            "private: a full push uploads the other Codex sessions and never the private one",
+            pushed.returncode == 0
+            and bool(private_ids)
+            and bool(on_server)
+            and not any(f"codex-{pid}.jsonl" in on_server for pid in private_ids),
+            rc=pushed.returncode,
+            on_server=on_server,
+            private=private_ids,
+        )
 
         remove = agnes("init", "--workspace", str(WS), "--remove-client", "codex")
         for _attempt in range(24):
