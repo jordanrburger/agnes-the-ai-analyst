@@ -28,21 +28,21 @@ def test_link_skills_creates_relative_links_and_prunes(tmp_path):
     assert not (tmp_path / ".agents/skills/gone").is_symlink()
 
 
-def test_cli_access_merge_and_remove(tmp_path):
+def test_cli_access_grant_merges_and_revoke_takes_back_only_its_own(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text(
         '[sandbox_workspace_write]\nwritable_roots = ["~/x"]\n\n'
         '[features.network_proxy]\nenabled = true\ndomains = { "a.example" = "allow" }\n'
     )
-    W.write_cli_access(p, "agnes.example.com")
+    grant = W.grant_cli_access(p, "agnes.example.com")
     d = tomllib.loads(p.read_text())
     assert d["sandbox_workspace_write"]["writable_roots"] == ["~/x", "~/.config/agnes", "~/.agnes"]
     assert d["sandbox_workspace_write"]["network_access"] is True
     assert d["features"]["network_proxy"]["domains"] == {"a.example": "allow", "agnes.example.com": "allow"}
-    W.remove_cli_access(p, "agnes.example.com")
+    W.revoke_cli_access(p, grant)
     d = tomllib.loads(p.read_text())
-    assert d["sandbox_workspace_write"]["writable_roots"] == ["~/x"]
-    assert d["features"]["network_proxy"]["domains"] == {"a.example": "allow"}
+    assert d["sandbox_workspace_write"] == {"writable_roots": ["~/x"]}
+    assert d["features"]["network_proxy"] == {"enabled": True, "domains": {"a.example": "allow"}}
 
 
 def test_network_access_true_is_never_written_without_the_proxy_table(tmp_path):
@@ -54,15 +54,13 @@ def test_network_access_true_is_never_written_without_the_proxy_table(tmp_path):
     assert d["sandbox_workspace_write"]["network_access"] is True
 
 
-def test_remove_cli_access_drops_what_ends_up_empty(tmp_path):
+def test_revoking_drops_what_ends_up_empty(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text('model = "x"\n')
+    grant = W.grant_cli_access(p, "h.example")
     W.write_cli_access(p, "h.example")
-    W.write_cli_access(p, "h.example")
-    W.remove_cli_access(p, "h.example")
-    d = tomllib.loads(p.read_text())
-    assert "features" not in d and "writable_roots" not in d.get("sandbox_workspace_write", {})
-    assert d["model"] == "x"
+    W.revoke_cli_access(p, grant)
+    assert tomllib.loads(p.read_text()) == {"model": "x"}
 
 
 def test_host_keeps_port_and_drops_credentials():
@@ -338,3 +336,49 @@ def test_update_refreshes_claude_md_the_usual_way_when_agents_md_is_not_agnes_ma
     upd._refresh_default_claude_md(tmp_path, server_url="https://a.example", token="t", report=report)
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
     assert (tmp_path / "CLAUDE.md").read_text() == "# NEW\n"
+
+
+def _converge(ws, home, server="https://agnes.example.com"):
+    return W.converge_files(ws, server_url=server, user_config=home / ".codex" / "config.toml")
+
+
+def test_removing_the_workspace_grant_restores_a_config_the_user_already_had(tmp_path, monkeypatch):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (home / ".codex").mkdir(parents=True)
+    (ws / ".codex").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    original = (
+        'model = "x"\n\n[sandbox_workspace_write]\nwritable_roots = ["/mine"]\nnetwork_access = true\n'
+        '\n[features.network_proxy]\nenabled = true\ndomains = { "mine.example" = "allow" }\n'
+    )
+    (ws / ".codex" / "config.toml").write_text(original)
+    (ws / "CLAUDE.md").write_text("# T\n")
+    _converge(ws, home)
+    granted = tomllib.loads((ws / ".codex" / "config.toml").read_text())
+    assert granted["features"]["network_proxy"]["domains"]["agnes.example.com"] == "allow"
+    W.remove_files(ws)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text()) == tomllib.loads(original)
+
+
+def test_a_server_change_replaces_the_host_in_the_workspace_grant(tmp_path, monkeypatch):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (home / ".codex").mkdir(parents=True)
+    ws.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (ws / "CLAUDE.md").write_text("# T\n")
+    _converge(ws, home)
+    _converge(ws, home, server="https://new.example.com")
+    cfg = tomllib.loads((ws / ".codex" / "config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"new.example.com": "allow"}
+    W.remove_files(ws)
+    assert not (ws / ".codex").exists() and not (ws / ".agnes").exists()
+
+
+def test_a_config_agnes_never_granted_is_left_alone_on_removal(tmp_path, monkeypatch):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (ws / ".codex").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    mine = '[sandbox_workspace_write]\nwritable_roots = ["~/.config/agnes", "~/.agnes"]\nnetwork_access = true\n'
+    (ws / ".codex" / "config.toml").write_text(mine)
+    W.remove_files(ws)
+    assert (ws / ".codex" / "config.toml").read_text() == mine

@@ -215,18 +215,6 @@ def write_cli_access(config_path: Path, host: str) -> None:
     _toml.set_value(config_path, SANDBOX_TABLE, "network_access", True)
 
 
-def remove_cli_access(config_path: Path, host: str) -> None:
-    if not config_path.exists():
-        return
-    _toml.remove_list_values(config_path, SANDBOX_TABLE, "writable_roots", WRITABLE_ROOTS)
-    proxy = _toml.table(config_path, PROXY_TABLE) or {}
-    if not proxy:
-        return
-    _toml.remove_map_keys(config_path, PROXY_TABLE, "domains", [host])
-    if "domains" not in (_toml.table(config_path, PROXY_TABLE) or {}):
-        _toml.remove_key(config_path, PROXY_TABLE, "enabled")
-
-
 def grant_cli_access(config_path: Path, host: str) -> dict:
     sandbox = _toml.table(config_path, SANDBOX_TABLE) or {}
     proxy = _toml.table(config_path, PROXY_TABLE) or {}
@@ -268,14 +256,49 @@ def cli_access_state(config_path: Path, host: str) -> ArtifactState:
     return ArtifactState("codex", "cli_access", "missing", f"CLI access block incomplete in {config_path}")
 
 
-def converge_cli_access(config_path: Path, server_url: str) -> ArtifactState:
+WORKSPACE_GRANT = ".agnes/cli-access-grant.json"
+
+
+def _workspace_grant(workspace: Path) -> dict | None:
+    text = _read(workspace / WORKSPACE_GRANT)
+    if text is None:
+        return None
+    try:
+        grant = json.loads(text)
+    except ValueError:
+        return None
+    return grant if isinstance(grant, dict) else None
+
+
+def _store_workspace_grant(workspace: Path, grant: dict | None) -> None:
+    path = workspace / WORKSPACE_GRANT
+    if grant is None:
+        path.unlink(missing_ok=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, json.dumps(grant))
+
+
+def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
+    config_path = workspace / ".codex" / "config.toml"
     host = host_of(server_url)
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", f"no host in server URL {server_url!r}")
+    previous = _workspace_grant(workspace)
     try:
-        write_cli_access(config_path, host)
+        if previous is not None and previous.get("host") == host and cli_access_state(config_path, host).state == "ok":
+            return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
+        if previous is not None:
+            revoke_cli_access(config_path, previous)
+            _store_workspace_grant(workspace, None)
+        grant = grant_cli_access(config_path, host)
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc} — left untouched")
+    _store_workspace_grant(workspace, grant)
     return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
 
 
@@ -343,7 +366,7 @@ def converge_files(workspace: Path, *, server_url: str, user_config: Path) -> Re
 
     step("instructions", lambda: _converge_instructions(workspace))
     step("skills", lambda: ArtifactState("codex", "skills", "ok", f"{len(link_skills(workspace))} linked"))
-    step("cli_access", lambda: converge_cli_access(workspace / ".codex" / "config.toml", server_url))
+    step("cli_access", lambda: converge_cli_access(workspace, server_url))
 
     def marker():
         ensure_root_marker(user_config)
@@ -360,21 +383,22 @@ def remove_files(workspace: Path) -> Report:
     removed = unlink_skills(workspace)
     rows.append(ArtifactState("codex", "skills", "removed" if removed else "ok", f"{len(removed)} links removed"))
     config = workspace / ".codex" / "config.toml"
-    try:
-        remove_cli_access(config, _workspace_host(workspace))
-        if (_toml.table(config, SANDBOX_TABLE) or {}) == {"network_access": True} and not _toml.table(
-            config, PROXY_TABLE
-        ):
-            _toml.remove_table(config, SANDBOX_TABLE)
-        if config.exists() and not config.read_text(encoding="utf-8").strip():
-            config.unlink()
-            try:
-                config.parent.rmdir()
-            except OSError:
-                pass
-        rows.append(ArtifactState("codex", "cli_access", "removed", str(config)))
-    except _toml.TomlEditError as exc:
-        rows.append(ArtifactState("codex", "cli_access", "error", f"{exc} — left untouched"))
+    grant = _workspace_grant(workspace)
+    if grant is None:
+        rows.append(ArtifactState("codex", "cli_access", "ok", "nothing granted"))
+    else:
+        try:
+            revoke_cli_access(config, grant)
+            if config.exists() and not config.read_text(encoding="utf-8").strip():
+                config.unlink()
+                try:
+                    config.parent.rmdir()
+                except OSError:
+                    pass
+            _store_workspace_grant(workspace, None)
+            rows.append(ArtifactState("codex", "cli_access", "removed", str(config)))
+        except _toml.TomlEditError as exc:
+            rows.append(ArtifactState("codex", "cli_access", "error", f"{exc} — left untouched"))
     return Report(rows=rows, errors=[r.detail for r in rows if r.state == "error"])
 
 
