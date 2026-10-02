@@ -36,6 +36,8 @@ def _token_claims(authorization: str) -> dict[str, Any]:
         return {}
     try:
         claims = verify_token(token) or {}
+        if not claims.get("chat_session_id"):
+            return {}
         user, _reason = resolve_token_to_user(None, token)
     except Exception:
         logger.exception("chat user memory: token could not be verified")

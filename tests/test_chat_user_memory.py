@@ -220,3 +220,9 @@ def test_real_claims_are_empty_when_the_resolver_raises(real_claims, monkeypatch
 
     monkeypatch.setattr(resolver_mod, "resolve_token_to_user", explode)
     assert um._token_claims("Bearer t") == {}
+
+
+def test_a_token_without_a_chat_session_claim_is_never_resolved(real_claims):
+    real_claims.claims = {"sub": "u1"}
+    assert um._token_claims("Bearer pat") == {}
+    assert real_claims.resolve_calls == []

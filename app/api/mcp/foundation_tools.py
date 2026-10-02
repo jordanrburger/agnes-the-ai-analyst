@@ -4946,8 +4946,9 @@ def register_foundation_tools(
         ``memory_off_for_session`` (the user started this conversation without
         memory) and ``memory_writes_disabled`` (the user turned their notebook
         off) mean the tool cannot be used in this conversation — do not retry.
-        ``memory_rate_limited`` means stop proposing for now. Any other code
-        describes what is wrong with this one note.
+        ``memory_rate_limited`` and ``memory_pending_full`` mean stop
+        proposing for now. Any other code describes what is wrong with this
+        one note.
 
         The conversation is taken from the caller's own session token, never
         from an argument. Mirrors ``POST /api/v1/sessions/{id}/memories``.
