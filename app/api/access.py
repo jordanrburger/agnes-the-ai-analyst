@@ -26,6 +26,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
     EVERYONE_TARGET_ID,
@@ -1068,6 +1069,10 @@ async def delete_group(
         f"group:{group_id}",
         {"name": g["name"]},
     )
+    try:
+        site_group_map.scrub_group_from_connections(group_id, actor_id=user["id"])
+    except Exception:
+        logger.exception("could not scrub deleted group %s from SharePoint site-group maps", group_id)
 
 
 # ---------------------------------------------------------------------------
