@@ -294,6 +294,7 @@ def wallet_discover(
     synced = found.get("catalog_synced_at") or "never"
     if not services:
         typer.echo(f"No services found on {found.get('network')} (server catalog snapshot, refreshed {synced}).")
+        typer.echo("source: server")
         return
     typer.echo(f"Server catalog snapshot on {found.get('network')}, last refreshed {synced}.")
     for s in services:

@@ -403,6 +403,7 @@ def test_discover_without_query():
     assert result.exit_code == 0, result.output
     assert get.call_args.kwargs["params"] == {"query": "", "limit": 20}
     assert "No services found" in result.output
+    assert result.output.rstrip().endswith("source: server")
 
 
 def test_discover_json():
