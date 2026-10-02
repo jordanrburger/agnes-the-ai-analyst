@@ -146,3 +146,19 @@ def test_refused_connection_on_update_changes_nothing(env):
 def test_card_counts_connections_as_tools(env):
     created = _create(env, connections=["asana", "jira"])
     assert created["card"]["counts"]["tools"] == 2
+
+
+def test_a_builder_attached_connection_reaches_the_agent_sandbox_filter(env):
+    from app.api.mcp_policy import agent_call_authority, connection_scope_ids
+
+    created = _create(env, connections=["asana"])
+    authority = agent_call_authority({"id": "owner1", "email": "owner@test.com"}, created["id"])
+    assert connection_scope_ids(authority) == frozenset({"asana"})
+
+
+def test_a_builder_agent_without_connections_reaches_none(env):
+    from app.api.mcp_policy import agent_call_authority, connection_scope_ids
+
+    created = _create(env)
+    authority = agent_call_authority({"id": "owner1", "email": "owner@test.com"}, created["id"])
+    assert connection_scope_ids(authority) == frozenset()
