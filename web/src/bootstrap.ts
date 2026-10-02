@@ -18,7 +18,7 @@ export const BootstrapSchema = z.object({
     can_chat: z.boolean().optional(),
   }),
   csrf_token: z.string(),
-  instance: z.object({ name: z.string(), brand: z.string() }),
+  instance: z.object({ name: z.string(), brand: z.string(), brand_short: z.string().optional() }),
   route: z.string(),
   routes: z.array(
     z.object({
