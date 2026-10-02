@@ -1098,13 +1098,13 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
-    def mark_notice_delivered(self, notice_id: str) -> bool:
+    def claim_notice(self, notice_id: str) -> bool:
         with self._engine.begin() as conn:
-            result = conn.execute(
+            row = conn.execute(
                 sa.text(
                     "UPDATE wallet_notices SET delivered_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP"
-                    " WHERE id = :id AND delivered_at IS NULL"
+                    " WHERE id = :id AND delivered_at IS NULL RETURNING id"
                 ),
                 {"id": notice_id},
-            )
-        return result.rowcount == 1
+            ).first()
+        return row is not None

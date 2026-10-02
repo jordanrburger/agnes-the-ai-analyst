@@ -435,3 +435,42 @@ def test_transfer_between_two_scanned_wallets_is_journaled_on_both_sides(env):
             (f"wallet:{new['id']}", 4 * USD, "topup"),
         ]
     )
+
+
+def test_notice_delivery_failure_does_not_fail_the_job(env, monkeypatch):
+    chain = env["chain"]
+    _run(env)
+    purchase = _signed(env)
+    tx = _tx()
+    chain.emit("authorization_used", 5, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", 5, tx, 1, counterparty=PAY_TO, amount=USD)
+    env["repo"].enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+
+    def broken(user, payload):
+        raise RuntimeError("notification bus down")
+
+    monkeypatch.setattr("app.notifications.publish_notification", broken)
+    report = _run(env)
+
+    assert _rows(env, "SELECT state FROM wallet_purchases WHERE id = :i", i=purchase["id"])[0]["state"] == "settled"
+    assert any(f["error"] == "notice_delivery_failed" for f in report.failures)
+
+
+def test_overlapping_runs_never_send_a_notice_twice(env):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+    stale = repo.undelivered_notices(100)
+
+    class Overlapping:
+        def __getattr__(self, name):
+            return getattr(repo, name)
+
+        def undelivered_notices(self, limit):
+            return stale
+
+    assert deliver_pending(Overlapping()) == 1
+    assert deliver_pending(Overlapping()) == 0
+    assert len([1 for user, payload in env["sent"] if payload["kind"] == "allowance.100"]) == 1
+    assert len(env["emails"]) == 1

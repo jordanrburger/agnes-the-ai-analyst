@@ -108,6 +108,8 @@ def deliver_pending(repo: Any) -> int:
     holders = _grant_holders()
     delivered = 0
     for notice in pending:
+        if not repo.claim_notice(notice["id"]):
+            continue
         title, message = render(notice["kind"], notice["payload"] or {})
         for user in _recipients(notice["recipients"], holders).values():
             publish_notification(
@@ -115,6 +117,5 @@ def deliver_pending(repo: Any) -> int:
                 {"kind": notice["kind"], "title": title, "message": message},
             )
             send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
-        if repo.mark_notice_delivered(notice["id"]):
-            delivered += 1
+        delivered += 1
     return delivered
