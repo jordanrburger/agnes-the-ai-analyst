@@ -1114,14 +1114,21 @@ function renderName(saved) {
 }
 
 async function saveName() {
+  if (nameSaveBtn.disabled) return;
   const name = nameInput.value;
   nameSaveBtn.disabled = true;
   try {
-    const r = await fetch(USER_API, {
-      method: "PATCH", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
+    let r;
+    try {
+      r = await fetch(USER_API, {
+        method: "PATCH", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+    } catch (_e) {
+      toast("Rename failed: network error. Please try again.", "error");
+      return;
+    }
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
       toast("Rename failed: " + (typeof err.detail === "string" ? err.detail : r.status), "error");

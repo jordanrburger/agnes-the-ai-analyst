@@ -262,7 +262,11 @@ async def post_setup_code(
 
 
 class DisplayNameRequest(BaseModel):
-    name: str = Field(..., max_length=DISPLAY_NAME_MAX_LEN, description="New display name (max 120 chars).")
+    name: str = Field(
+        ...,
+        description="New display name (max 120 chars).",
+        json_schema_extra={"maxLength": DISPLAY_NAME_MAX_LEN},
+    )
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK)

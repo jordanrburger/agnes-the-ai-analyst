@@ -1323,7 +1323,7 @@ def _resolve_user_id(ref: str) -> str:
     """Accept either a UUID or an email; look up email → id via list."""
     if "@" not in ref:
         return ref
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"search": ref})
     if resp.status_code != 200:
         typer.echo(f"Could not list users: {resp.text}", err=True)
         raise typer.Exit(1)
