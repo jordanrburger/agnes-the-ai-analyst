@@ -1,0 +1,568 @@
+# SharePoint delta feed vs. every action that can change access (test tenant, 2026-10-01/02)
+
+> **Status:** research reference, 2026-10-01/02. Empirical: every claim is tagged with
+> the experiment that showed it on a Microsoft 365 trial tenant (E-numbers, P-numbers).
+> Scope: what SharePoint / Microsoft Graph *do*, independent of how Agnes calls them.
+> It is the map for the future SharePoint change-detection and permission-mirroring
+> design; it proposes no design. Tenant ids, site names and accounts are placeholders.
+> The appendix lists which claims were independently re-checked against the raw logs.
+> Related: [`unstructured-data-permissions.md`](unstructured-data-permissions.md),
+> [`sharepoint-extraction.md`](sharepoint-extraction.md).
+
+This is a reference for a reader who will ONLY call delta: drive (library), folder, list items, and sites. For every action it answers three questions: (1) is the action visible in delta, and how; (2) the one read that reconciles it; (3) if delta does not show it, the cheapest signal that does. It describes SharePoint and Graph only.
+
+Raw evidence lives in the researcher's local, git-ignored `.scratch/sharepoint-delta-perms/` (not in the repo):
+- `scripts/` holds one script per experiment (E01-E33).
+- `logs/` holds every request and response with tokens removed: `perm-results.jsonl` (permission catalogue), `perm-summary.txt` (one line per action), `matrix.jsonl` and `poll.jsonl` (content matrix), `E*-results.jsonl`, `webhook.jsonl`.
+- `TENANT_CHANGES.md` lists every tenant change and how to undo it.
+
+## 0. What was tested
+
+| Area | Status |
+|---|---|
+| Content actions on drive / folder / list / site delta (E03, E07-E13) | tested, root site, apps sp-crawler (Sites.Read.All) and sp-loader (Sites.ReadWrite.All) |
+| Permission action catalogue, 58 actions P01-P58 (E20, E24, E27, E28, E31, E33) | tested on `/sites/research-delta-comm` (communication site) and `/sites/research-delta-m365` (M365-group site) |
+| The same permission actions done through Graph only (links, invite) on the root site (E06) | tested |
+| Library-level settings and permissions (E23, E24) | tested |
+| Sites.Selected app and permission gaps (E21 S1-S4, E22b) | tested with app `research-delta-lab-sel` |
+| Webhooks, plain vs `Prefer: includesecuritywebhooks` (E30) | tested, 5 subscriptions, 14 actions |
+| /groups/delta, /users/delta | tested inside every permission action |
+| SharePoint change log `site/getchanges` (all change types) | tested inside every permission action |
+| GetUserEffectivePermissions vs. Entra membership changes (E25, E26, E32) | tested; the result needs a human sign-in to explain (see Open questions) |
+| Guest users | tested on 2026-10-02 (E35, §2.8); the earlier day-1 status was: NOT tested: the tenant refuses B2B invitations ("Guest invitations not allowed for your company"). I have no guest mailbox to use, so this is on the "needs a human" list |
+| Restricted Access Control, sensitivity labels, information barriers, conditional access | NOT tested: no SharePoint Advanced Management licence (`EnableRestrictedAccessControl` False, `RestrictedSharePointLicense` False); no Purview labels (`EnableMipSiteLabel` False). Documented only |
+
+Apps used:
+- `sp-crawler`: Sites.Read.All.
+- `sp-loader`: Sites.ReadWrite.All.
+- `research-delta-lab`: Sites.FullControl.All, Group.Read.All, GroupMember.Read.All, User.Read.All, User.Invite.All.
+- `research-delta-lab-sel`: Sites.Selected, later also Lists/ListItems/Files.SelectedOperations.Selected.
+
+All are app-only, with certificates. The writes came from the delegated m365 CLI (Global Admin = site owner) through SharePoint REST, and from Graph.
+
+Tenant findings:
+- Device-code sign-in is blocked by security defaults (AADSTS530035); only browser sign-in works.
+- B2B invitations are refused tenant-wide.
+- The communication site was created with external sharing Disabled (SharingCapability 0), so anyone links there needed a site setting change.
+
+Evidence tags:
+- `[OBSERVED Exx/Pnn]`: seen on the tenant.
+- `[DOCUMENTED url]`: from the docs only, with the reason it was not tested.
+- `[CONTRADICTS DOCS]`: observed behaviour differs from the docs.
+- `[UNKNOWN]`: could not be established.
+
+Delta variants used in the tables:
+
+| Short name | Request |
+|---|---|
+| DRIVE | `GET /drives/{d}/root/delta` with no Prefer |
+| DRIVE+P | same, plus `Prefer: deltashowremovedasdeleted, deltatraversepermissiongaps, deltashowsharingchanges, hierarchicalsharing` |
+| DRIVE+P-H | the Prefer set without `hierarchicalsharing` |
+| FOLDER / FOLDER+P | `GET /drives/{d}/items/{folder}/delta` without / with the Prefer set |
+| LIST | `GET /sites/{s}/lists/{l}/items/delta` |
+| SITES | `GET /sites/delta` |
+
+App suffix: (R) = Sites.Read.All, (RW) = Sites.ReadWrite.All, (FC) = Sites.FullControl.All.
+
+"SC" means the item came back with `@microsoft.graph.sharedChanged: "True"`. "anc" means the item's ancestors (drive root, parent folders) came back too. The drive root row is included in every DRIVE response.
+
+Lag: for every action that showed up in delta, it showed up on the first read. E04 measured the true lag at 1-second polling: median 0.3 s on root delta, 0.6 s on folder delta, 0.9 s on list delta. Delta is effectively synchronous with the write. A "+10s" in the tables is just my first poll. The cursors also survived 10 hours idle overnight with no 410 (drained 2026-10-02 06:10), so every 410 in this report comes from the action, not from token age.
+
+## 1. Summary of surprises
+
+### 1.1 Invisible in delta, or only a 410
+1. **Plain delta shows no permission change at all.** DRIVE (no Prefer) and LIST never reported a grant, revoke, role change, break or reset of inheritance, link, group or site change. This held for 45 of 45 permission-only actions, for every app. `[OBSERVED P01-P58]`
+2. **Permission changes above the drive give a 410, not an item.** These actions answer every Prefer cursor (drive and folder, every app, FC included) with 410 `resyncRequired`, and plain delta shows nothing:
+   - a grant or revoke at web (site) level `[OBSERVED P25]`
+   - a grant, revoke or reset at library level `[OBSERVED E24 c-e]`
+   - a membership change of an SP group that holds a web-level role, e.g. the site Members group `[OBSERVED P23, P24]`
+   - site lock ReadOnly / Unlock `[OBSERVED P44, P45]`
+   - a change to site external sharing `[OBSERVED P50, P53]`
+   - visibility Public→Private on a group site `[OBSERVED E21 G6]`
+3. **The re-enumeration after such a 410 contains no "what changed" marker.** No sharedChanged and no deleted rows. The reader must re-read permissions of everything. `[OBSERVED E24]`
+4. **Entra group changes never reach delta.** Adding or removing members of a security, nested, dynamic or M365 group is invisible in every delta variant, in the SharePoint change log, and in webhooks. Only `/groups/delta` shows it, about 10-60 s later. `[OBSERVED P12, P13, P15, P17, P19, E30 F/N]`
+5. **Site collection admin add/remove is invisible in delta**, even though Graph `/permissions` then lists the admin as `owner` on every item. Only `site/getchanges` shows a `User` Update. `[OBSERVED P26, P27]`
+6. **Lifecycle events are invisible in delta and do not touch the ACL.** Disable or delete a user, rename a UPN, remove a licence, delete a group. The deleted user and the deleted group stay in the ACL. The SP user row keeps the OLD login name after a UPN rename. `[OBSERVED P32-P35, P54-P58]`
+7. **Folder-level ACL changes do not mark the descendants.** A grant on a folder marks only the folder with SC. Its inheriting descendants, whose effective ACL changed, are not re-sent. `[OBSERVED P08, P09, P10]`
+8. **`clearSubscopes=true` erases child scopes silently.** Breaking inheritance on a library with `clearSubscopes=true` wipes a child item's unique permissions. Delta returns only the root row, with no SC on the child. `[OBSERVED E24 i]`
+9. **Moves can change the ACL without SC.** Moving an inheriting file into a folder with unique permissions changes its ACL, but delta reports a plain move. Moving a folder never re-sends its children. `[OBSERVED P49, E03 C09]`
+10. **NoAccess lock does not give a 410.** Every delta call answers 423 `resourceLocked` while the site is NoAccess. After unlock the old deltaLinks keep working with no 410. `[OBSERVED P46, P47]` (`m365 spo site set --lockState Unlock` cannot undo NoAccess, because the CLI first reads the locked site and gets 403. The tenant-admin CSOM `SPOSiteProperties.LockState` works, `scripts/unlock_site.py`.)
+
+### 1.2 Depends on the app permission
+11. **Sites.Read.All and Sites.ReadWrite.All get a 410 for folder ACL changes.** With the sharing Prefer headers, any role-assignment change or reset ON A FOLDER returns 410. Sites.FullControl.All gets the folder with SC for the same change. This was reproduced with fresh cursors, so token age is not the cause. File-level changes and folder break-inheritance give SC for all three apps. `[OBSERVED E31 steps 2, 4, 6, 7; P08-P10]` This is the concrete form of the documented "you need Sites.FullControl.All to process permissions correctly". `[DOCUMENTED https://learn.microsoft.com/en-us/graph/api/driveitem-delta]`
+12. **Sites.Read.All is enough for SC on file-level changes and to READ every item's full `/permissions`.** The docs and many clients assume FullControl is needed for both. `[OBSERVED E05, P01-P58]`
+13. **A Sites.Selected app at read level gets a 410 for a file-level break-no-copy**, but it can still read and download that item: app access ignores item ACLs. Revoking the site grant turns even the old deltaLink into 403. `[OBSERVED E21 S2-S4]`
+
+### 1.3 Contradicts the docs
+14. A 410 `Location` header repeats the failing URL (the same dead token), so following it loops forever. `[CONTRADICTS DOCS][OBSERVED E03, E07, E13, E24]`
+15. The 410 error code is always `resyncRequired`. `resyncChangesApplyDifferences` / `resyncChangesUploadDifferences` only appear as two message texts. `[CONTRADICTS DOCS][OBSERVED E13]`
+16. `inheritedFrom` on SharePoint:
+    - The permission resource says it is not returned. The list-permissions page says it points to the ancestor.
+    - Reality: inherited entries have `"inheritedFrom": {}` (an empty object, no id, no path); direct entries have no `inheritedFrom` key at all. Key presence, not truthiness, tells inherited from direct.
+    - `[CONTRADICTS DOCS][OBSERVED E05, P01-P58]`
+17. `permissions` "cannot be expanded" on driveItem: `GET /items/{id}?$expand=permissions` works. On delta it returns 501. `[CONTRADICTS DOCS][OBSERVED E05, E08]`
+18. "Non-owner callers only see their own permissions": every app-only caller (R, RW, FC) saw the full list. `[CONTRADICTS DOCS][OBSERVED E05]`
+19. `parentReference.path` IS returned in drive and folder delta. It is missing only on deleted rows, and it goes stale for the descendants of a renamed or moved folder. `[CONTRADICTS DOCS][OBSERVED E03]`
+20. `deltaExcludeParent` works only as a `Prefer:` value (it drops the intermediate ancestors and keeps the root row). As the documented request header it does nothing. `[CONTRADICTS DOCS][OBSERVED E12]`
+21. `token=<timestamp>`:
+    - works on root delta;
+    - returns 410 on folder delta;
+    - returns 400 "Object must implement IConvertible" on list delta.
+
+    `[CONTRADICTS DOCS][OBSERVED E08]`
+22. With `Prefer: includesecuritywebhooks`, `Preference-Applied` is never returned and `notificationQueryOptions` is null, yet permission notifications DO arrive (part 9). `[OBSERVED E30]`
+23. The admin docs disagree about whether Global/SharePoint admins have automatic access. In Graph `/permissions`, the site collection admin appears as `owner` on every item, including items whose broken ACL excludes them. `[OBSERVED P06, P26]`
+
+### 1.4 What a naive delta consumer gets wrong
+24. **Graph listItem has no `hasUniqueRoleAssignments`.** The property does not exist in v1.0 or beta: `$expand=listItem($select=hasUniqueRoleAssignments)` returns 400 for every item, also inside `$batch`. The only Graph-side signals of a unique scope are:
+    - with `Prefer: hierarchicalsharing`, a full enumeration puts a `shared` facet only on the roots of permission hierarchies (the drive root has `shared:{}`, a unique item has `shared:{scope:users}`, an inheriting item has no facet);
+    - `/permissions` entries without an `inheritedFrom` key.
+
+    `[OBSERVED E05, E24, P48/P49]`
+25. **Folder-scoped delta 410s when content moves.** It gives 410 when any FOLDER leaves the scope (even an empty one) and when the scope folder itself is renamed or moved. The re-enumeration has no deleted rows for what left. Deleting the scope folder gives 404. `[OBSERVED E07]`
+26. **A folder rename or move re-sends only the folder.** Every descendant's path is stale. Folder delta re-sends the children only when the folder moves INTO the scope. `[OBSERVED E03 C06, C09; E07 f]`
+27. **A folder delete sends one deleted row per descendant.** List delta sends those children as `"id": "-1"`, so you cannot tell which ones. `[OBSERVED E03 C14, E12 b]`
+28. **Pages repeat ancestors.** `$top=2` gave 44 rows for 20 items; the default page (~200) produced 27 duplicates over 623 items; `$top=999` gave one page with no duplicates. Parents always came before children. `[OBSERVED E08, E11]`
+29. **`cTag` is not a content hash.** Re-uploading identical bytes bumps it. A version restore set it to `,0` (it went down). Metadata edits, renames and moves leave it unchanged while `eTag` changes. `[OBSERVED E03]`
+30. **A cross-site move changes every id.** driveItem id, listItemUniqueId, listItemId and eTag GUID are all new, and the old ids return 404. It looks exactly like delete + create. A same-drive move or rename keeps the ids. A recycle-bin restore keeps the ids. `[OBSERVED E09, E03 C15]`
+31. **List and web GUIDs repeat across site collections.** Sites created from the same template share the same Documents list GUID (`<guid>` on both the root site and research-delta-comm) and the same webId (`<guid>`). Only `siteId+webId+listId`, or the driveId, is unique. `[OBSERVED E16, E20 setup]`
+32. **Graph role names flatten SharePoint levels.**
+    - Owners = `owner`, Members (Edit) = `write`, Visitors = `read`, Contribute = `write`.
+    - A custom permission level shows as `read`.
+    - Limited Access is HIDDEN in Graph but present in SP REST (it piles up on parents and the web as "Limited Access").
+
+    `[OBSERVED P05, P28, P10]`
+33. Editing a permission level's definition re-sends, with SC, every scope root where that level is directly assigned. This was tested on two files and one folder; the folder's inheriting child was not re-sent. A Sites.Read.All cursor gets 410 instead when one of those roots is a folder. `[OBSERVED P29, E34]`
+34. **An SP group membership change re-sends, with SC, the items where that group is assigned directly** (custom group on a file). When the group holds a web-level role, it gives a 410 instead (part 2, item 2). `[OBSERVED P21, P22 vs P23]`
+35. **ensureuser of the M365 owners claim depends on the site.** On a site NOT connected to the group, `ensureuser("c:0o.c|federateddirectoryclaimprovider|<gid>_o")` returns the MEMBERS principal, so a grant meant for owners goes to members. On the group's own site it resolves to a separate "Owners" principal. `[OBSERVED P36 attempt, E33]`
+36. **SharePoint's own effective-permission answer did not follow Entra security-group membership changes.**
+    - Never-signed-in test users only.
+    - `GetUserEffectivePermissions` kept answering 0 for users added to an Entra security group or matched by a dynamic group after the grant: 84 min, 14 h, and also when the user was a member from the moment the group was created.
+    - Memberships that existed before the users were first seen by the site were honoured. M365 group membership was honoured within 20-60 s (E21, E33).
+    - `ensureuser` again did not refresh it.
+    - `[OBSERVED E25, E26, E32]` Cause `[UNKNOWN]`; needs a sign-in test (see Open questions).
+37. **Sharing links are visible but never redeemed here.**
+    - Org, anyone and specific-people links show up with SC like any grant, so they cannot be filtered out from delta alone. You must read `/permissions` and drop entries that have a `link` facet.
+    - In SP REST a link is an SP group `SharingLinks.<guid>.<Kind>.<id>`. An anyone link also adds a claim `c:0u.c|tenant|a.<id>` with "System.LimitedView", and "Limited Access System Group For List <guid>" entries.
+    - `[OBSERVED P39, P41, P51]`
+38. **Graph `invite` breaks inheritance as a side effect** (copying the parent's grants) and appears exactly like an SP REST grant. `[OBSERVED P38]`
+39. **`/sites/delta` is not a content feed.** It reports a site after site-level changes (sharing capability, unlock, break on a folder, sometimes nothing). It lists OneDrive sites. There is no `deleted` property on site. `[OBSERVED E08, P07, P53, P46]`
+40. **Library rename, add column, versioning, content approval: DRIVE returns only the root row; LIST returns nothing.** `[OBSERVED E23]` Deleting the library makes every cursor 404. `[OBSERVED E23 L13]`
+41. **Permission gaps (app sees only part of a library):**
+    - Without Prefer, root delta silently returns only `root`.
+    - `deltatraversepermissiongaps` alone is rejected (400 "Must also prefer deltashowremovedasdeleted").
+    - With the full set, root delta returns the granted subtrees.
+    - Folder delta on an inaccessible folder returns 404.
+    - LIST returns the granted items without any Prefer.
+    - Ungranted items return 404, not 403.
+
+    `[OBSERVED E22b]`
+42. **Plain FOLDER delta (no Prefer) re-sends only the scope folder row, with no SC, after a permission change inside it.** It is a weak "something changed" signal. `[OBSERVED E06 P02, P08]`
+
+## 2. Action catalogue
+
+Every delta row below appeared on the first read (< 1 s after the write) unless it says 410/403/423.
+
+**The reconcile read (R1)** is the same for every row: `GET /drives/{d}/items/{id}/permissions` (Graph, any app).
+- It returns the full ACL of the item.
+- Direct entries have no `inheritedFrom` key; inherited entries have `"inheritedFrom": {}`.
+- It hides Limited Access and maps custom levels to `read`.
+
+**The faithful alternative (R2)** is SP REST `.../items(n)/roleassignments?$expand=Member,RoleDefinitionBindings` plus `?$select=HasUniqueRoleAssignments`.
+- It shows real level names, Limited Access and SharingLinks groups.
+- It needs a delegated or SharePoint-resource token; Graph app tokens do not work for it.
+
+**The change-log signal (CL)** is `POST /_api/site/getchanges` with all ChangeQuery flags true. It needs SP REST access (in this tenant: delegated). It is not security-trimmed.
+
+### 2.1 Item and folder permissions (actor: site owner, or anyone with Manage Permissions; P38/P39/P41 also an end user sharing)
+
+| # | Action | DRIVE / LIST | DRIVE+P, FOLDER+P (R, RW) | DRIVE+P, FOLDER+P (FC) | CL (site/getchanges) | After reconcile R1 you see |
+|---|---|---|---|---|---|---|
+| P01 | break inheritance on a file, copy | nothing | file +SC, anc (root, parent) | same | ScopeAdd + AssignmentAdd (ItemId) | entries lose `inheritedFrom` (become direct); same principals |
+| P06 | break inheritance, no copy | nothing | file +SC | same | ScopeAdd, AssignmentAdd | only the actor (FullControl) + site admin(s) |
+| P02 | grant user on unique file | nothing | file +SC | same | AssignmentAdd (ItemId) | new `user`+`siteUser` entry, `read` |
+| P03 | change role Read→Edit (add+remove) | nothing | file +SC | same | AssignmentAdd + AssignmentDelete | role `write` |
+| P04 | revoke grant | nothing | file +SC | same | AssignmentDelete | entry gone. R2 shows "Limited Access" left on the parents/web for that user |
+| P05 | reset inheritance on file | nothing | file +SC | same | AssignmentDelete + ScopeDelete | `inheritedFrom:{}` on all entries |
+| P07 | break inheritance on a folder (with child) | nothing | folder +SC; child NOT re-sent | same | ScopeAdd (ItemId) | folder direct; child still inherits (unchanged set) |
+| P08, E31-4 | grant on a broken folder | nothing | **410** | folder +SC; descendants NOT re-sent | AssignmentAdd (folder) | descendants now include the new grantee as inherited; you must re-read the whole subtree |
+| P09, E31-7 | break+grant on a folder with 3 levels | nothing | **410** | folder +SC only | ScopeAdd, AssignmentAdd | same as P08 for every descendant |
+| P10, E31-6 | reset inheritance on a folder | nothing | **410** | folder +SC only | AssignmentDelete, ScopeDelete | descendants inherit from the new parent; re-read the subtree |
+| E31-1 | break inheritance on an empty folder | nothing | folder +SC | same | ScopeAdd | |
+| E31-2 | grant on an empty unique folder | nothing | **410** | folder +SC | AssignmentAdd | |
+| E31-5 | break+grant on a file inside a folder | nothing | file +SC, folder | same | ScopeAdd, AssignmentAdd | |
+| P38 | Graph `invite` on an inheriting file (end user / app) | nothing | file +SC | same | ScopeAdd + AssignmentAdd | inheritance broken with copy; new `user` entry |
+| P43 | Graph PATCH a permission's roles | nothing | file +SC | same | AssignmentDelete + AssignmentAdd | |
+| P28 | create custom permission level + assign | nothing | file +SC | same | RoleAdd, RoleUpdate, ScopeAdd, AssignmentAdd | R1 says `read` (WRONG for custom); R2 shows the level name |
+| P29, E34 | edit a custom level's definition | nothing | **410** when the level is assigned on a folder (R, RW); otherwise every scope root with that level +SC | every scope root where the level is DIRECTLY assigned gets +SC (n=3: two files and a folder); items that inherit it through a folder are NOT re-sent | RoleUpdate | R1 unchanged (still `read`); R2 or GetUserEffectivePermissions shows the new bits; walk the descendants of the SC folders |
+| P30 | grant "Everyone except external users" | nothing | file +SC | same | AssignmentAdd | entry with ONLY `siteUser` "Everyone except external users" (no user/group key); claim `c:0-.f|rolemanager|spo-grid-all-users/<tenantId>` |
+| P48 | move a unique file into another unique folder | normal move rows (file, both folders, root) | same, no SC | same | Rename (ItemId) | file keeps its own ACL |
+| P49 | move an inheriting file into a unique folder | normal move rows, no SC | same | same | Rename | ACL is now the new folder's ACL; re-read on every move |
+| E24 i | break library inheritance with `clearSubscopes=true` | nothing | root row only | same | Scope events on the list | child items silently lost their unique ACL; a full re-read is needed |
+
+**Webhook (`Prefer: includesecuritywebhooks`):** a notification about 33 s after break, grant, revoke, reset, link and folder grant. One revoke (D) of four produced none (part 9).
+
+**If the reader only has DRIVE / LIST (no Prefer):** every row is invisible. The cheapest signal is to add the Prefer set to the same delta call. The next cheapest is CL or a security webhook.
+
+**Where a 410 appears:** only for folder-level role changes, and only for R and RW apps. The reconcile is a full re-enumeration plus `/permissions` on everything. With FC the same change costs one SC item plus a subtree walk.
+
+### 2.2 Group membership (who: SP group owner / site owner; Entra admin or group owner; HR/dynamic rule)
+
+| # | Action | Any drive / folder / list delta (any app, any Prefer) | /groups/delta (Group.Read.All) | CL | GetUserEffectivePermissions |
+|---|---|---|---|---|---|
+| P20 | create a custom SP group + grant it on a file | file +SC (with Prefer) | — | Add(Group), AssignmentAdd | |
+| P21/P22 | add/remove a user in an SP group that holds an ITEM grant | that item +SC (with Prefer) | — | MemberAdd / MemberDelete (GroupId) | follows at once |
+| P23/P24 | add a user / an Entra group to the site Members group (web-level role) | **410** on every Prefer cursor; nothing in plain/LIST | — | MemberAdd (GroupId) | follows at once |
+| P12/P13 | add/remove a member of an Entra security group that holds a grant | **nothing** | `members@delta` on that group, 10-45 s | nothing | **did not change** (part 3, item 36) |
+| P15 | add a user to the INNER group of a nested pair (the outer group holds the grant) | nothing | change only on the INNER group; the outer group is NOT reported | nothing | nested expansion is real: members of the inner group via the outer got Read (P14) |
+| P17, E21 G1/G4 | add/remove an M365 group member | nothing | `members@delta`, 10-60 s | nothing (on the group site: MemberAdd/Update noise) | group site: granted within 60 s; removal took effect after 3-9 min |
+| E21 G2/G3, E33 | add/remove an M365 group OWNER | nothing | `owners@delta`, ~20 s | nothing | owner = site admin within 20 s (full control) |
+| P19 | change a user attribute that makes a dynamic group add them | nothing | `/users/delta` at 10 s, `members@delta` on the dynamic group at 60 s | nothing | **did not change** after 14 h |
+| E21 G5/G6 | M365 group visibility Private↔Public | Private→Public: nothing; Public→Private: **410** on drive+P (EEEU added to/removed from Members about 5 min later) | visibility change | MemberAdd/MemberDelete | |
+
+Reconcile:
+- For an SP group: `GET /_api/web/sitegroups(id)/users` (SP REST), then R1 of the SC items.
+- For an Entra/M365 group: `GET /groups/{id}/transitiveMembers` after `/groups/delta`. `/groups/delta` reports only DIRECT member changes per group; you must expand nesting yourself.
+- Graph `/permissions` shows the group as `grantedToV2.group` (`@odata.type: sharePointIdentity`, `id` = Entra object id) plus `siteUser` (loginName = claim). An M365 group grant appears as group "<name> Members" (claim `c:0o.c|…|<gid>`) or "<name> Owners" (`…_o`).
+
+### 2.3 Web / site / tenant level (who: site owner, site admin, SharePoint admin)
+
+| # | Action | DRIVE / LIST | Any +P cursor (R, RW, FC) | SITES | CL | Reconcile |
+|---|---|---|---|---|---|---|
+| P25 | grant/revoke a user directly at the web (site) level | nothing | **410** | — | AssignmentAdd (web) | full re-enumeration + R1 on everything; or R2 on the web: `/_api/web/roleassignments` |
+| E24 b | break inheritance on a library | nothing | root row (`shared:{}`) only | — | ScopeAdd (list) | R2 on the list `/_api/web/lists(guid)/roleassignments` |
+| E24 c-e | grant / revoke / reset at the library level | nothing | **410** | — | AssignmentAdd/Delete, ScopeDelete (list) | same as above |
+| P26/P27 | add/remove a site collection admin | **nothing** | **nothing** | — | Update (User) only | `/_api/web/siteusers?$filter=IsSiteAdmin eq true` (SP REST) or `m365 spo site admin list --asAdmin`. R1 lists admins as `owner` on every item |
+| P44/P45 | site lock ReadOnly / Unlock | nothing | **410** | — | Update (web) | while ReadOnly, R1 returns only the site admin entry (the group entries vanish); effective rights drop to read |
+| P46/P47 | site lock NoAccess / Unlock | **423** resourceLocked on every delta call | 423 | site row after unlock | — | admin API `GetSitePropertiesByUrl` → LockState. After unlock the old deltaLinks still work |
+| P50/P53 | site external sharing capability change | nothing | **410** | site row | Update (web) | `m365 spo site list` → SharingCapability |
+| — | Restricted Access Control, sensitivity labels, information barriers, conditional access, block download | not tested (licence) | — | — | — | admin `Get-SPOSite` properties (RestrictedAccessControl, Groups, SensitivityLabel, InformationBarriersMode); never visible in Graph `/permissions` `[DOCUMENTED https://learn.microsoft.com/en-us/sharepoint/restricted-access-control]` |
+| E21 S2/S4 | grant / revoke a Sites.Selected app on a site | not a user ACL; the app's own delta becomes 200 / 403 | — | — | — | `GET /sites/{id}/permissions` (FC only; R/RW → 403) |
+
+### 2.4 Principal lifecycle (who: Entra admin, licence admin)
+
+| # | Action | Any delta | /users/delta | /groups/delta | ACL afterwards (R1 and R2) |
+|---|---|---|---|---|---|
+| P32/P33 | disable / enable a user | nothing | the user, 10 s | — | unchanged; a disabled user stays in the ACL |
+| P34/P35 | delete / restore a user | nothing | `@removed` at 60 s / back at 60 s | — | unchanged; the deleted user stays (orphan) and R1 still shows it |
+| P54/P55 | rename a UPN | nothing | new UPN, 10 s | — | SP user row keeps the OLD loginName; R1 shows `user.id` (stable). Map by Entra object id, never by UPN or claim |
+| P56/P57 | remove / add a licence | nothing | nothing | — | unchanged; effective permissions unchanged |
+| P58 | delete a security group that holds a grant | nothing | — | `@removed` at 10 s | the group stays in the ACL as an orphan (`c:0t.c|tenant|<deleted id>`), R1 still lists it by name |
+| — | guest invite / expiry / removal | not tested (tenant refuses B2B) | — | — | `[DOCUMENTED]` the guest UPN is `…#EXT#@tenant`; tenant ExternalUserExpireInDays = 60, expiry not required here |
+
+### 2.5 Sharing links (out of scope for mirroring; listed here so the reader can recognise them)
+
+| # | Action | DRIVE / LIST | DRIVE+P / FOLDER+P (all apps) | R1 shows | R2 shows |
+|---|---|---|---|---|---|
+| P39 | organization view link | nothing | file +SC (inheritance broken with copy) | entry with a `link` facet {scope: organization, type: view}, no grantee | group `SharingLinks.<guid>.OrganizationView.<permId>`=Read |
+| P41 | specific-people edit link (u3) | nothing | file +SC | `link` {scope: users, type: edit} + `grantedToIdentitiesV2` [{user, siteUser}] | `SharingLinks.<guid>.Flexible.<id>`=Contribute + "Limited Access System Group For List <guid>" |
+| P51 | anyone view link (site sharing had to be enabled first, P50) | nothing | file +SC | `link` {scope: anonymous} | `SharingLinks.…AnonymousView…`=Read + claim `c:0u.c|tenant|a.<id>`=System.LimitedView |
+| P40 | anyone link while site sharing is Disabled | — | — | 403 `sharingDisabled` | |
+| P42/P52 | delete links | nothing | file +SC | link entry gone; inheritance stays broken | SharingLinks group deleted (CL DeleteObject Group) |
+
+Recognising links: any R1 entry with a `link` facet, and any R2 member whose LoginName starts with `SharingLinks.` or is `c:0u.c|tenant|a.`. Delta alone cannot tell a link change from a grant. Note that an org link gives no access until someone redeems it. `[DOCUMENTED https://learn.microsoft.com/en-us/graph/api/driveitem-createlink]`
+
+### 2.6 Content actions (who: member / editor; root site, E03 and E07-E13)
+
+| # | Action | DRIVE | DRIVE+P | FOLDER | LIST | Fields that change | Reconcile |
+|---|---|---|---|---|---|---|---|
+| C01/C02 | create file / folder | item + anc | same (`shared` facet only on root) | item + scope folder | item + parent | new id | GET item |
+| C03 | new version (new bytes) | item + anc | same | same | same | cTag, eTag, quickXorHash, size | download |
+| C03b | re-upload identical bytes | item | same | same | same | cTag and eTag bump, hash the same | compare quickXorHash |
+| C04 | metadata column only | item | same | same | same (`fields`) | eTag only | LIST gives the fields |
+| C05 | rename file | item | same | same | same | name, eTag; cTag the same | — |
+| C06 | rename folder | **folder only** | same | same | same | children's paths stale | walk the folder's children |
+| C07 | move file out of a folder scope | item (new parent) | same | **`deleted` row** | item, new path | | — |
+| C09 | move folder into the scope | folder only | same | folder + children | folder only | | walk |
+| C10, E07 | move folder out of the scope | folder only | same | **410** | folder only | | full re-enumeration, diff by id |
+| E09 | cross-site move (needs `Prefer: respond-async`) | source: `deleted` rows for item + each descendant; target: new ids | same | `deleted` rows (no 410) | `deleted` (real ids) | all ids new | treat as delete + create |
+| C11 | copy | new item, new id | same | same | same | | — |
+| C13/C16 | delete / permanentDelete | `deleted` row | same | same | `deleted` | no name, no path, cTag `,-1` | — |
+| C14 | delete a folder tree | `deleted` row per descendant | same | same | children `id:"-1"` | | — |
+| C15, E12 | recycle-bin restore (beta `sites/{id}/recycleBin/items/restore`; v1 `driveItem/restore` is notSupported) | item (+ each child), same ids | same | same | same ids | | — |
+| E12 c3 | purge from the recycle bin | nothing | nothing | — | nothing | | — |
+| C17/C18 | check-out / check-in | item + anc; no checkout field | same | same | same | eTag only on check-in | GET `?$select=publication` or LIST fields `CheckoutUser` |
+| C19 | restore an older version | item | same | same | same | cTag can DROP (`,0`) | |
+| E23 L4-L9 | minor version, publish, unpublish, approval pending / approve | item each time | same | — | item | | draft/pending visibility is NOT in the ACL `[DOCUMENTED]` (DraftVersionVisibility); only approvers/authors see drafts |
+
+### 2.7 Library-level settings (who: site owner; E23)
+
+| Action | DRIVE / DRIVE+P | LIST | SITES | CL | Reconcile |
+|---|---|---|---|---|---|
+| rename library, add column, versioning settings, enable content approval | root row only | nothing | nothing | Update (list) | `GET /drives/{d}` (name) or `/sites/{s}/lists/{l}` |
+| create library | nothing on other drives | — | nothing | Add (list) | `GET /sites/{s}/drives` |
+| delete (recycle) library | every cursor **404** itemNotFound | 404 | nothing | DeleteObject (list) | drop the drive |
+| library permission break / grant | see part 5 (§2.3): root row / **410** | nothing | — | Scope/Assignment (list) | R2 on the list |
+
+Needed rights: these settings need Sites.Manage.All / FullControl (Sites.ReadWrite.All gets 403). `[OBSERVED E12 d]`
+
+### 2.8 Guest (B2B) actions (addendum, E35, 2026-10-02 07:36-07:48 UTC)
+
+Who: Entra admin or user inviting; site owner granting; the guest redeeming.
+
+Setup:
+- One invitation went to guest@example.org. The guest UPN became `guest_example.org#EXT#@<tenant>.onmicrosoft.com` (userType Guest, creationType Invitation).
+- The site needed SharingCapability ≥ ExistingExternalUserSharingOnly; it was 0 (Disabled), changed for the test and restored to 0.
+- Tenant B2B settings were already open; no tenant setting was changed.
+
+| Action | DRIVE / LIST | DRIVE+P, FOLDER+P (R and FC) | CL (site/getchanges) | /users/delta | After reconcile R1 / R2 you see |
+|---|---|---|---|---|---|
+| Invite (Entra) | nothing | nothing | nothing | `[UNKNOWN]` (cursor started after the invite) | Entra: externalUserState PendingAcceptance |
+| ensureuser + grant the guest Read on a file, BEFORE redemption | nothing | file +SC | Add(User), ScopeAdd, AssignmentAdd | nothing | R1: guest ONLY as `siteUser` {loginName `i:0#.f|membership|<mail with _ for @>#ext#@<tenant>`, email}; **no `user` key, no Entra id**. R2: same claim, PrincipalType 1; SP row IsShareByEmailGuestUser true. Effective: Read (138612833), even though the invite is still pending |
+| Guest redeems (user clicked through `inviteRedeemUrl`) | nothing | nothing | Update of SP user row 30 + many Add/Update without ItemId (the guest's first visit / profile) | the guest, externalUserState Accepted (~1 min) | R1 now has `user` {id = Entra object id, email} + `siteUser`. SP row unchanged (same Id 30, same login name, no duplicate SP user). Entra identities gained {signInType federated, issuer "mail"} (email one-time passcode) |
+| Revoke the guest's grant | nothing | file +SC | AssignmentDelete | nothing | entry gone from R1 and R2; effective 0 |
+| Delete the guest in Entra | nothing | nothing | nothing | `@removed {reason: "changed"}` (soft delete, restorable 30 days) | the SP site-user row stays in the site's user list (not in any ACL here, because the revoke came first). For a deleted principal still in an ACL, see P34/P58: it stays as an orphan |
+
+Findings:
+1. **Invitation refused on day 1, accepted on day 2.** On 2026-10-01 16:07 the tenant refused a guest invitation to research-delta-guest@example.com ("Guest invitations not allowed for your company"). On 2026-10-02 07:36 it accepted one to a Gmail address, with no tenant setting changed in between. `[OBSERVED E10, E35]` The cause is `[UNKNOWN]`: a new-trial restriction that lifted after about a day, or a block on the example.com domain.
+2. **The invitation email did not arrive** (spam or delay). The user redeemed through the `inviteRedeemUrl` returned by the invitation API. `[OBSERVED E35]`
+3. **A not-yet-redeemed guest is an ACL entry with no Entra id in Graph.** Its only Graph identity in `grantedToV2` is `siteUser.loginName`/`email`. **Trap:** the legacy `grantedTo.user.id` for the same entry is `"30"`, the SharePoint site-user id, not an Entra object id; after redemption it becomes the Entra object id. A mirror that resolves principals by `user.id` would miss the pending guest or mis-key it. The claim encodes the UPN: decode `<local>_<domain>#ext#@<tenant>` → UPN `…#EXT#@…` → look it up in Entra. `[OBSERVED E35 pre]`
+4. **A guest has access before accepting.** SharePoint already answers Read for a pending guest; redemption only makes sign-in possible. `[OBSERVED E35 pre]`
+5. **Redemption is invisible in every delta variant.** It shows only in /users/delta (externalUserState) and as noise in the change log. After redemption, R1 gains the `user` key without any delta signal, so a mirror that cached the pre-redemption shape must re-resolve principals on its own schedule. `[OBSERVED E35 post]`
+6. **Guest grants and revokes behave like member grants** in delta (+SC with the Prefer set, nothing without). Deleting the guest is invisible in delta. `[OBSERVED E35]`
+
+Not tested: guest expiry (the tenant has ExternalUserExpirationRequired = False, 60 days), "specific people" links to a guest, organization links (documented: they do not work for guests), and a guest in an Entra group.
+
+## 3. Delta feed reference (only what a consumer needs)
+
+### 3.1 Variants
+| Variant | Works app-only with | Token | Notes |
+|---|---|---|---|
+| `/drives/{d}/root/delta` | Sites.Read.All and up; Sites.Selected after a site grant | list-scoped (`4;#4;#1;3;<listId>;<ticks>;<changeNo>…`, base64) | the main feed |
+| same + sharing Prefer set | same | becomes SITE-scoped (`…;1;<siteId>;…`) | only variant that shows permission changes |
+| `/drives/{d}/items/{folder}/delta` | same | site-scoped | 410 on any folder leaving the scope, and on a rename/move of the scope folder; 404 when it is deleted |
+| `/sites/{s}/lists/{l}/items/delta` | Sites.Read.All | list-scoped | adds `fields`; never shows permissions; deleted children are `id:"-1"`; no timestamp token |
+| `/sites/delta` | Sites.Read.All (v1.0 and beta) | — | site rows only (incl. OneDrive); fires on site-level settings, not content |
+
+### 3.2 Options
+- `token=latest`: an empty page and a deltaLink.
+- `token=<ISO time>`: root delta only. A time older than ~2 months gives 410; a future time gives 410 with the "upload differences" text. Exact retention `[UNKNOWN]`.
+- `$select` is honoured and copied into the deltaLink. Leave out `deleted` and you cannot see deletes.
+- `$top` is a hint; ancestors are added on top. Default page ~200; `$top=999` gave one 623-item page with no duplicates.
+- `$expand`: `permissions` gives 501; `listItem` gives only a navigation link.
+- `Prefer` values (none is echoed in `Preference-Applied`):
+  - `hierarchicalsharing`: the `shared` facet only on hierarchy roots (drive root `{}`, unique items `{scope:users}`). Without it EVERY item has `shared:{scope:users}`, which means nothing.
+  - `deltashowsharingchanges`: adds `@microsoft.graph.sharedChanged:"True"`. Accepted alone (and it switches the token scope).
+  - `deltatraversepermissiongaps`: requires `deltashowremovedasdeleted` (400 otherwise). Needed to see granted subtrees under ungranted ancestors.
+  - `deltaExcludeParent`: drops the intermediate ancestors (the root row stays).
+
+### 3.3 Payload
+- Item: id, name, eTag, cTag (files), parentReference {driveId, driveType, id, path, siteId}, file {hashes.quickXorHash, mimeType} or folder {childCount}, fileSystemInfo, createdBy/lastModifiedBy, webUrl, size, shared, and an undocumented `isAuthoritative:false`. `sharepointIds` only if you `$select` it.
+- Deleted row: id, `deleted:{state:"deleted"}`, parentReference {id, driveId, siteId} with no path, file/folder facet (hash all zeros), cTag `…,-1`, size 0, NO name.
+- Permission marker: `@microsoft.graph.sharedChanged:"True"` on the changed item only, never on descendants. It carries no detail about who got what.
+
+### 3.4 Paging, order, duplicates
+- Parents always come before children.
+- Every page repeats the ancestors of its items, so use the last occurrence and key by id.
+- One delta call per drive returns everything changed since the token. It is a state feed, not an event log: two changes to one item come back as one row.
+
+### 3.5 410 resync
+- Body: `{"error":{"code":"resyncRequired","message":…}}`. Folder and Prefer cursors add `"@delta.lastProcessedChange":"1;1;<siteId>;<ticks>;<n>"`.
+- `Location` = the same URL. Following it loops; restart from the base URL with no token.
+- After a resync, nothing tells you what changed. Diff the full enumeration by id against local state, and re-read `/permissions` for everything (or, with `hierarchicalsharing`, at least for every item that has a `shared` facet: those are the unique-scope roots).
+- A token from another drive gives 410. A malformed token gives 400 "Provided sync token is malformed".
+
+Triggers seen for 410:
+
+| Trigger | Which cursors |
+|---|---|
+| folder leaves the folder scope; scope folder renamed or moved | folder delta |
+| web-level grant/revoke; library grant/revoke/reset; membership change of an SP group with a web-level role; site lock ReadOnly/Unlock; site sharing capability change; group visibility Public→Private | all Prefer cursors, every app |
+| role change or reset ON A FOLDER | Prefer cursors of Sites.Read.All / ReadWrite.All / a Sites.Selected read app (FullControl gets SC) |
+| file-level break-no-copy | a Sites.Selected read app |
+
+Never seen: a 410 from token age over 10 h idle.
+
+### 3.6 Other errors
+- 423 `resourceLocked` while the site is NoAccess.
+- 404 after library deletion or scope-folder deletion.
+- 403 after a Sites.Selected grant is revoked (also for an old deltaLink).
+- 404 (not 403) for an item outside a selected-scope app's grant.
+
+### 3.7 Lag and throttling
+- Lag < 1 s (part 1).
+- 600 uploads with 8 threads (41 s) and 300 GETs with 16 threads (4 s): no 429, and no `RateLimit-*` or `Retry-After` headers. `[OBSERVED E11]`
+- Documented cost: delta with a token = 1 resource unit; permission reads = 5 RU; per-app limit 1,250-6,250 RU/min depending on licences. `[DOCUMENTED https://learn.microsoft.com/en-us/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online]`
+
+### 3.8 Identifiers
+| Id | Same-drive move / rename | Recycle restore | Cross-site move |
+|---|---|---|---|
+| driveItem id | same | same | new |
+| listItemId | same | same | new |
+| listItemUniqueId (= the GUID inside eTag/cTag) | same | same | new |
+| path | changes; descendants are NOT re-sent | | new |
+
+List and web GUIDs repeat across sites made from one template, so key by driveId (or siteId + listId).
+
+## 4. Permission model map (enough to read the reconcile results correctly)
+
+### 4.1 Layers, from outside in
+| Layer | What decides access | How to read it | Shows in delta? |
+|---|---|---|---|
+| Tenant policies: RAC, Restricted Content Discovery, conditional access / unmanaged devices, information barriers, sensitivity labels with encryption | can BLOCK a user despite an ACL grant (RCD only hides from search/Copilot) | SPO admin: `Get-SPOSite` (RestrictedAccessControl, Groups, SensitivityLabel, InformationBarriersMode), tenant settings (`m365 spo tenant settings list`) | not tested (licence); never in `/permissions` `[DOCUMENTED]` |
+| Tenant sharing settings | which link types and guests are possible | `m365 spo tenant settings list` (here: SharingCapability ExternalUserAndGuestSharing, DefaultSharingLinkType AnonymousAccess, EEEU claim shown) | no |
+| Site lock state | NoAccess = 423 for everyone including apps; ReadOnly = write rights removed | admin `GetSitePropertiesByUrl` / `m365 spo site list` | ReadOnly: 410 on +P; NoAccess: 423 |
+| Site sharing capability | allows/blocks link kinds on that site | `m365 spo site list` → SharingCapability | 410 on +P |
+| Site collection admins | full control everywhere, even through broken inheritance | `/_api/web/siteusers?$filter=IsSiteAdmin eq true`; on group sites the `…_o` claim is primary admin | invisible (CL User Update only) |
+| M365 group connection | group owners = `_o` claim in the site Owners group + primary admin; members = members claim in the Members group | Graph `/groups/{id}/owners`, `/members`; SP `AssociatedOwnerGroup`/`MemberGroup` users | membership invisible; only /groups/delta |
+| Web role assignments | inherited by every list and item that does not break | `/_api/web/roleassignments?$expand=Member,RoleDefinitionBindings` | 410 on +P |
+| Library role assignments | same, one library | `/_api/web/lists(guid)/roleassignments` | break: root row; grant: 410 |
+| Folder / item | unique scope or inherited | R1 `/permissions`, R2 `roleassignments`, `HasUniqueRoleAssignments` (SP REST only) | +SC on that item with +P (folder changes give 410 for R/RW apps) |
+| Draft / approval visibility | minor versions and pending items are visible only to editors/approvers | list settings DraftVersionVisibility, EnableModeration | no `[DOCUMENTED]` |
+
+Limits `[DOCUMENTED https://learn.microsoft.com/en-us/office365/servicedescriptions/sharepoint-online-service-description/sharepoint-online-limits]`: 50,000 unique scopes per list (5,000 recommended); inheritance cannot be broken or reset on lists/folders over 100,000 items.
+
+Limited Access:
+- A grant on an item adds "Limited Access" for that principal on every parent up to the web, and it stays after the revoke. `[OBSERVED P04/P05/P10]`
+- Graph hides it. It grants nothing on its own (ViewPages/Open bits, `134287360`).
+
+### 4.2 How each principal looks
+| Principal | Graph `/permissions` (`grantedToV2`) | SP REST LoginName | Resolve to Entra |
+|---|---|---|---|
+| User | `user` {id = Entra object id, displayName, email} + `siteUser` {id = site user id, loginName} | `i:0#.f|membership|<upn>` (stays the OLD upn after a rename) | `user.id` |
+| Entra security group (also dynamic, nested) | `group` {@odata.type sharePointIdentity, id = Entra object id, displayName} + `siteUser` | `c:0t.c|tenant|<groupId>` | `group.id`; SharePoint expands nesting (P14: the inner group's member got access) |
+| Entra directory role (Global Administrator as admin) | `group` {id = role object id} + `siteUser` `c:0t.c|tenant|<roleId>` | same | looks like a group; it is a role |
+| M365 group members | `group` {displayName "<name> Members", id = group id} + `siteUser` | `c:0o.c|federateddirectoryclaimprovider|<gid>` | `/groups/{gid}/members` |
+| M365 group owners | `group` "<name> Owners" + `siteUser` | `…|<gid>_o` (on other sites ensureuser maps `_o` to the members principal) | `/groups/{gid}/owners` |
+| Everyone except external users | `siteUser` only, "Everyone except external users" | `c:0-.f|rolemanager|spo-grid-all-users/<tenantId>` | all internal users |
+| SP group | `siteGroup` {id = principal id, displayName, loginName} + `sharePointGroup` {id = base64("<siteId>_<principalId>"), title, principalId} (undocumented key) | group title | `/_api/web/sitegroups(id)/users`; members may be users, Entra groups or claims |
+| Site collection admin (synthetic) | `user` + `siteUser`, role `owner`, on EVERY item, even when not in the item's role assignments | IsSiteAdmin=true | `user.id` |
+| Sharing link | `link` {scope, type, preventsDownload} (+ `grantedToIdentitiesV2` for specific people), no grantedToV2 | `SharingLinks.<guid>.<Kind>.<id>`; anyone link also `c:0u.c|tenant|a.<id>` | exclude |
+| Guest | `[DOCUMENTED]` `user` with UPN `…#EXT#@tenant`; claim `i:0#.f|membership|<x>#ext#@tenant` | | not tested |
+| Deleted user / deleted group | still listed with the old displayName | still listed | Entra returns 404 / `@removed` |
+
+Permission `id`: base64 of the SP group title or of the claim login name, so it is stable per principal.
+
+### 4.3 Roles
+| Graph role | SharePoint level |
+|---|---|
+| `owner` | Full Control, and site admins |
+| `write` | Edit (Members), Contribute |
+| `read` | Read (Visitors), and **custom levels** |
+
+Hidden in Graph: Limited Access, Web-Only Limited Access, System.LimitedView. The real bitmask comes from R2 `RoleDefinitionBindings.BasePermissions` or from `GetUserEffectivePermissions`. Observed `Low` values: Read 138612833, Contribute 1011028719, Edit 1011030767, Full Control 4294705151, Limited Access 134287360.
+
+### 4.4 Which read is the faithful source of truth
+- R2 (SP REST `roleassignments`, `HasUniqueRoleAssignments`, `RoleDefinitionBindings`) is the complete ACL: real level names, Limited Access, SharingLinks groups.
+- R1 (Graph `/permissions`) is complete for principals and links. It adds synthetic site-admin entries, maps every level to read/write/owner, and hides Limited Access. With any app it is enough to know WHO has at least read, except for custom levels that do not include Read.
+- Neither one reflects tenant policies, lock state ReadOnly (R1 then showed only the admin), or Entra group membership. Those need their own reads (§4.1, /groups).
+
+## 5. Gap signals (for what delta does not show)
+
+### 5.1 Webhooks (E30, 2026-10-02 06:16-06:52 UTC)
+Setup: five subscriptions on the research-delta-comm library, `changeType: updated`:
+- w1: lab (FC), drive root, plain
+- w2: lab (FC), drive root, `Prefer: includesecuritywebhooks`
+- w3: crawler (R), drive root, `Prefer: includesecuritywebhooks`
+- w4: lab, the list resource
+- w5: crawler, drive root, plain
+
+All five validated. `Preference-Applied` was absent and `notificationQueryOptions` was null on all of them, yet the header clearly took effect.
+
+| Action | w1 plain (FC) | w5 plain (R) | w4 list | w2 security (FC) | w3 security (R) |
+|---|---|---|---|---|---|
+| A content edit | yes | yes | yes | yes | yes |
+| B break inheritance on a file | — | — | — | yes | yes |
+| C grant user on the file | — | — | — | yes | yes |
+| D revoke that grant (2 min later) | — | — | — | **no** | **no** |
+| K/L/M grant, revoke, reset on the same file (re-test) | — | — | — | yes ×3 | yes ×3 |
+| E add user to an SP group that holds a grant | — | — | — | yes | yes |
+| F/N add/remove a member of an Entra security group that holds a grant | — | — | — | **no** | **no** |
+| G break+grant on a folder | — | — | — | yes | yes |
+| H/I grant/revoke at web level | — | — | — | yes | yes |
+| J org link | — | — | — | yes | yes |
+
+Findings:
+- Plain subscriptions fire only on content changes. With `includesecuritywebhooks`, permission-only changes also fire, for Sites.Read.All as well as FullControl.
+- Notifications came 31-35 s after each action.
+- One revoke (D) did not notify; a later revoke (L) did, so do not rely on a notification for every single change.
+- Entra group membership changes never notify.
+- The payload carries no item: `{subscriptionId, clientState, resource:"/drives/{d}/root", tenantId, resourceData:{"@odata.type":"#Microsoft.Graph.DriveItem"}, subscriptionExpirationDateTime, changeType:"updated"}`. It is only "go call delta".
+- Documented: driveItem subscriptions work on the drive root only, max 42,300 min; latency usually < 1 min, up to 6 h. `[DOCUMENTED https://learn.microsoft.com/en-us/graph/api/resources/subscription]`
+
+### 5.2 /groups/delta and /users/delta (lab app, Group.Read.All / User.Read.All)
+- No `token=latest`. A full first pass is needed; with `$filter=id eq '<gid>'` a single group can be tracked (E21, E25, E33).
+- `$select=members,owners` returns `members@delta` / `owners@delta` with only the changed member ids. Removals carry `@removed:{reason:"deleted"}`.
+- **Changes are reported on the DIRECT group only.** Adding a user to sec1 (nested in sec-outer) reported only sec1 (P15). Expand with `/groups/{id}/transitiveMembers`.
+- A dynamic-rule change appeared as an attribute change in `/users/delta` (10 s) and as `members@delta` on the dynamic group (60 s). P19
+- Lag 10-60 s. A deleted group appears as `@removed` (P58). A deleted user appears in /users/delta as `@removed` (P34); restored users reappear.
+- Documented: directory delta tokens expire after 7 days (`syncStateNotFound`). `[DOCUMENTED https://learn.microsoft.com/en-us/graph/delta-query-overview]` (not tested: too long)
+
+### 5.3 SharePoint change log `POST /_api/site/getchanges` (delegated here)
+Change types seen:
+- 17 ScopeAdd (break), 18 ScopeDelete (reset), 11 AssignmentAdd, 12 AssignmentDelete (with ItemId for items; without it for web/list).
+- 13 MemberAdd, 14 MemberDelete (SP groups only, with GroupId).
+- 8 RoleAdd, 10 RoleUpdate (permission levels), 2 Update with UserId (site admin flag).
+- 2 Update (web) for lock state and sharing capability; Add/DeleteObject with GroupId for SharingLinks groups; 4 Rename for moves.
+
+It gives detail (which item, which group, which role definition) that delta lacks. It is the only signal for site-admin changes. It shows nothing for Entra or M365 membership or lifecycle. It is site-scoped. The token format matches the delta tokens (`1;1;<siteId>;<ticks>;<n>`), so a site token can be built from a delta token's ticks.
+
+### 5.4 Sites.Selected and permission gaps (E21 S1-S4, E22b)
+- No site grant: delta 403.
+- Site-level read grant: delta sees everything, including items whose ACL excludes everyone, and the app can download them.
+- A break-no-copy on a file gave 410 for this read app.
+- Revoking the grant: even old deltaLinks answer 403.
+- Item/folder-level grants (ListItems/Files.SelectedOperations.Selected):
+  - root delta without Prefer → `root` only;
+  - with the full Prefer set → the granted folder subtree and the granted deep file;
+  - folder delta on an ungranted parent → 404;
+  - LIST → the granted items with no Prefer;
+  - GET of an ungranted item → 404.
+- Creating the item-level app grant broke the item's inheritance (visible as SC to other apps).
+
+## 6. Why some earlier results looked odd (resolved)
+- **E25 "403"**: GetUserEffectivePermissions failed at 19:09 UTC because the site was in NoAccess lock (P46) at that moment. It was not a permission problem.
+- **E25 groups_delta "empty"**: the one `members@delta` arrived at t = 70 s; later polls were empty because nothing else changed. P12/P13 saw it at 45 s for the same reason (their poll times were 10/45/100 s).
+- **cD1/cF1 410 from P08**: not token age. E31 reproduced it with tokens taken seconds before the action: folder-level role changes give 410 to R and RW apps and SC to FC (part 2, item 11).
+- **P10 (folder reset) in the first run**: it ran at 16:41 UTC before the network failed. Logs show lab +P cursors with `inh` +SC and crawler +P cursors with 410. The re-run was a no-op (already reset).
+
+## 7. Open questions (could not establish)
+| # | Question | What was tried | What it needs |
+|---|---|---|---|
+| Q1 | **Decision 2026-10-02 (user): recorded as unknown, no sign-in test.** Working rule for consumers: resolve Entra security/dynamic group membership from Entra (`/groups/delta` + `transitiveMembers`), never from SharePoint's effective-permission answer. — Why does SharePoint's GetUserEffectivePermissions ignore Entra security-group and dynamic-group membership changes, including membership a user had when the group was created, while memberships older than the user's first appearance on the site were honoured and M365 group changes applied in under a minute? Is this only for never-signed-in users (SharePoint refreshes a user's group claims at sign-in)? | E25 (84 min), E26 (14 h), E32 (new group, re-ensureuser) | a human signs in as research-delta-u3 / u2 and opens the site, then re-check (see needs-a-human 1). Until then, for a mirror: Entra membership must be resolved from Entra, not from SharePoint's answer |
+| Q2 | **Mostly resolved by E35 (§2.8).** Still open: guest expiry, a guest in an Entra group, links to guests. Original question: how a B2B guest appears in R1/R2, guest expiry, guest removal | tenant refuses invitations ("Guest invitations not allowed for your company"), even app-only with User.Invite.All | a mailbox outside the tenant + temporarily allowing B2B invitations (needs a human) |
+| Q3 | RAC, sensitivity labels, information barriers, conditional access: do they ever appear in delta or in `/permissions`? | — | SharePoint Advanced Management licence; Purview label setup |
+| Q4 | Teams private / shared channel sites, hub permission sync | not run | a team + channel; documented: separate sites, membership synced from Teams; a hub syncs Visitors only |
+| Q5 | Why one revoke (E30 D) produced no security webhook | re-test L notified | more repetitions |
+| Q6 | Exact change-log / delta-token retention | timestamp 2026-09-01 ok, 2026-08-01 410; 10 h idle ok | weeks of waiting; documented 60 days (on-prem) |
+| Q7 | Whether `/sites/delta` reliably reports site create/delete/rename | only observed on setting changes | site lifecycle test (not run; would delete a research site) |
+| Q8 | Large-library behaviour of 410 re-enumeration and of the 50k unique-scope limit | 623 items only | a big corpus |
+| Q9 | Second-stage recycle bin, publish/unpublish under content approval in detail | partial (E23) | more runs |
+| Q10 | Whether SC is ever set on descendants (e.g. with `hierarchicalsharing` removed) | DRIVE+P-H behaved like DRIVE+P | — |
+
+## 8. Needs a human
+1. **Sign-in test for Q1** (declined on 2026-10-02; Q1 stays open). Sign in once in a private browser window as `research-delta-u3@<tenant>.onmicrosoft.com` and as `research-delta-u2@…` (MFA registration may be asked). Open https://<tenant>.sharepoint.com/sites/research-delta-comm/Shared%20Documents/pl. Check whether u2 can open `f06.txt` (granted via the dynamic group) and u3 can open `f19.txt`. Note: u3 was removed from sec3 by E32 step 4, so first add u3 back to research-delta-sec3. Then re-run `scripts/e26_recheck.py`.
+2. **Guest rows** (done on 2026-10-02 as E35, §2.8). Provide an external mailbox you control. Then allow B2B invitations for one experiment (record and revert the value), invite it, and redeem the invite.
+3. **Search and policy visibility.** As u1, search for `f10.txt` (Everyone except external users) and `f14.txt` (an org link, now deleted): is search trimmed the same as the ACL? Optional; licence-bound parts (RAC/labels) are not possible on this trial.
+4. **Cleanup decision.** Everything is listed in `TENANT_CHANGES.md`. Left in place on purpose:
+   - sites research-delta-comm and research-delta-m365;
+   - users u1-u5; groups sec1, sec-outer, dyn, m365, sec3;
+   - apps research-delta-lab(-sel);
+   - root-site folders, and <admin> as an extra admin of the m365 site.
+
+   Already cleaned:
+   - all webhook subscriptions deleted, tunnel and receiver stopped;
+   - all anonymous links deleted (the root-site one by hand after a script parse bug, logged);
+   - the All Company folder grant revoked;
+   - site locks and sharing capability reverted.
+
+   Still present and harmless: an org view link on research-delta-comm/pl/f20.txt (E30 J). The trial ends 2026-10-29.
+
+## 9. Change log of this report
+- E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
+- New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
+- Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations are refused.
+
+## Appendix: independent validation (main session)
+
+- Part 1/2 #11 (R/RW 410 vs FC SC on folder role change): CONFIRMED in logs/E31-results.jsonl steps 2,4,6,7 (incl. empty folder).
+- Part 1 #14 (410 Location == request URL): CONFIRMED in logs/E08.jsonl.
+- Part 1 #16 (inheritedFrom {}): CONFIRMED, 56 occurrences of `"inheritedFrom": {}` in E05 logs.
+- Part 4 P29: was OVERGENERALISED; re-tested as E34 (n=3: f9, f19, folder site; inheriting child not re-sent; crawler 410) — CONFIRMED in logs/E34-results.jsonl, text replaced. Original note: — the level was assigned on one item only (f9); evidence shows f9+SC, nothing about multiple items. Downgrade to "the item(s) carrying the level" (n=1) unless re-tested with ≥2 items.
+- Part 4 P49 (move inheriting file into unique folder: no SC): CONFIRMED in perm-summary.txt (no +SC on any cursor).
+- Part 5 P15 (nested: only INNER group reported in /groups/delta): CONFIRMED — perm-results P15 lG@10s has only research-delta-sec1 members@delta [u4]; outer group absent; later polls empty. Note: u4 effective perms on f4 stayed "0" (same anomaly as #36), so nested access for a NEWLY added member is unproven; P14's "nested expansion works" rests on pre-existing members.
+- Part 5 P26/P27 (site collection admin invisible in delta): CONFIRMED — perm-summary shows only spc Update(UserId), no delta cursor rows.
+- Part 8 P14 (SharePoint expands nested Entra groups): CONFIRMED for PRE-EXISTING members only — sec-outer = {sec1, u2}, sec1 = {u1} since creation (TENANT_CHANGES row 16); after the grant u1 (via inner) and u2 got Read 138612833. A member ADDED later (u4 in P15) stayed 0 — same anomaly as #36.
+- Part 9 webhooks: CONFIRMED by joining logs/E30-actions.jsonl with logs/webhook.jsonl — content edit A hits all 5 subs (+32 s); B,C,E,G,H,I,J,K,L,M hit only w2+w3 (security, both FC and R) at +32..35 s; D (revoke) and F/N (Entra group add/remove) got no notification on any sub.
+- Part 6 E25 "403" explained as NoAccess lock window (P46) — plausible, not re-checked.
+- Part 11 E35 guest shape: CONFIRMED in logs/E35-results.jsonl — pre: grantedToV2 {siteUser only}, legacy grantedTo.user.id = "30" (SP site-user id); post: grantedToV2 {user (id `<guid>` Entra oid), siteUser}.
