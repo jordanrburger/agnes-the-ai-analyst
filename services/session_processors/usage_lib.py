@@ -37,7 +37,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -454,8 +454,29 @@ def _non_empty_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _message_key(turn: dict, msg: Any) -> tuple[str, str] | None:
+    message_id = _non_empty_str(msg.get("id")) if isinstance(msg, dict) else None
+    if message_id is not None:
+        return ("message_id", message_id)
+    line_uuid = _non_empty_str(turn.get("uuid"))
+    if line_uuid is not None:
+        return ("line_uuid", line_uuid)
+    return None
+
+
+def _is_first_line_of_its_message(turn: dict, msg: Any, counted: set[tuple[str, str]]) -> bool:
+    message_key = _message_key(turn, msg)
+    if message_key is None:
+        return True
+    if message_key in counted:
+        return False
+    counted.add(message_key)
+    return True
+
+
 def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
-    counted: set[tuple[str, str]] = set()
+    messages: list[MessageUsage] = []
+    position_of: dict[tuple[str, str], int] = {}
     for turn in turns:
         if turn.get("type") != "assistant":
             continue
@@ -463,25 +484,25 @@ def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
         counts = _token_counts(msg)
         if counts is None:
             continue
-        line_uuid = _non_empty_str(turn.get("uuid"))
-        message_id = _non_empty_str(msg.get("id"))
-        if message_id is not None:
-            message_key: tuple[str, str] | None = ("message_id", message_id)
-        elif line_uuid is not None:
-            message_key = ("line_uuid", line_uuid)
-        else:
-            message_key = None
-        if message_key is not None:
-            if message_key in counted:
-                continue
-            counted.add(message_key)
-        yield MessageUsage(
-            turn_uuid=line_uuid,
+        line = MessageUsage(
+            turn_uuid=_non_empty_str(turn.get("uuid")),
             parent_uuid=turn.get("parentUuid"),
             model=msg.get("model"),
             occurred_at=_parse_ts(turn.get("timestamp")),
             counts=counts,
         )
+        message_key = _message_key(turn, msg)
+        if message_key is None:
+            messages.append(line)
+            continue
+        position = position_of.get(message_key)
+        if position is None:
+            position_of[message_key] = len(messages)
+            messages.append(line)
+        elif messages[position].turn_uuid is None and line.turn_uuid is not None:
+            counted_once = messages[position]
+            messages[position] = replace(line, model=counted_once.model, counts=counted_once.counts)
+    yield from messages
 
 
 def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
@@ -535,6 +556,7 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
     user_messages = 0
     assistant_messages = 0
     model_counter: Counter = Counter()
+    counted_messages: set[tuple[str, str]] = set()
 
     for t in turns:
         ts = _parse_ts(t.get("timestamp"))
@@ -544,8 +566,10 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
         if turn_type == "user":
             user_messages += 1
         elif turn_type == "assistant":
-            assistant_messages += 1
             msg = t.get("message", {}) or {}
+            if not _is_first_line_of_its_message(t, msg, counted_messages):
+                continue
+            assistant_messages += 1
             m = msg.get("model")
             if m:
                 model_counter[m] += 1

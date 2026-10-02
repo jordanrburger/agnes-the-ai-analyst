@@ -205,6 +205,15 @@ def _interleaved_split_messages() -> list[dict]:
     ]
 
 
+def _first_line_of_a_message_without_a_uuid() -> list[dict]:
+    block = {"type": "text", "text": "x"}
+    return [
+        _message_line("", None, block, ts="2026-10-02T10:00:01.000Z", message_id="msg_1"),
+        _message_line("a-2", "a-0", block, ts="2026-10-02T10:00:02.000Z", message_id="msg_1"),
+        _message_line("a-3", "a-2", block, ts="2026-10-02T10:00:03.000Z", message_id="msg_1"),
+    ]
+
+
 def write_session(dir_path: Path, filename: str, events: list[dict]) -> Path:
     dir_path.mkdir(parents=True, exist_ok=True)
     target = dir_path / filename
@@ -385,7 +394,13 @@ class TestAMessageWrittenOverSeveralLinesCountsOnce:
 
     @pytest.mark.parametrize(
         "session",
-        [_two_turn_session, _split_message_session, _lines_without_message_ids, _interleaved_split_messages],
+        [
+            _two_turn_session,
+            _split_message_session,
+            _lines_without_message_ids,
+            _interleaved_split_messages,
+            _first_line_of_a_message_without_a_uuid,
+        ],
     )
     def test_summary_turn_rows_and_transcript_header_report_the_same_tokens(self, session):
         from app.api.admin_sessions import _sum_usage_from_turns
@@ -403,6 +418,57 @@ class TestAMessageWrittenOverSeveralLinesCountsOnce:
             ("cache_creation_tokens", "cache_creation"),
         ):
             assert summary[column] == sum(t[column] for t in turn_rows) == header[header_key], column
+
+    def test_a_split_message_is_one_assistant_message(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        assert compute_summary(_split_message_session(), [])["assistant_messages"] == 2
+        assert compute_summary(_lines_without_message_ids(), [])["assistant_messages"] == 2
+        assert compute_summary(_interleaved_split_messages(), [])["assistant_messages"] == 3
+
+    def test_an_assistant_message_without_usage_is_still_counted_once(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        events = _split_message_session()
+        for event in events:
+            (event.get("message") or {}).pop("usage", None)
+
+        assert compute_summary(events, [])["assistant_messages"] == 2
+
+    def test_the_primary_model_is_the_one_with_the_most_messages_not_the_most_lines(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        block = {"type": "text", "text": "x"}
+        events = [
+            _message_line("a-1", None, block, ts="2026-10-02T10:00:01.000Z", message_id="msg_1", model="claude-opus-5"),
+            _message_line(
+                "a-2", "a-1", block, ts="2026-10-02T10:00:02.000Z", message_id="msg_1", model="claude-opus-5"
+            ),
+            _message_line(
+                "a-3", "a-2", block, ts="2026-10-02T10:00:03.000Z", message_id="msg_1", model="claude-opus-5"
+            ),
+            _message_line(
+                "b-1", "a-3", block, ts="2026-10-02T10:00:04.000Z", message_id="msg_2", model="claude-haiku-4"
+            ),
+            _message_line(
+                "c-1", "b-1", block, ts="2026-10-02T10:00:05.000Z", message_id="msg_3", model="claude-haiku-4"
+            ),
+        ]
+
+        summary = compute_summary(events, [])
+
+        assert summary["primary_model"] == "claude-haiku-4"
+        assert summary["assistant_messages"] == 3
+
+    def test_a_message_whose_first_line_has_no_uuid_is_keyed_by_its_first_line_that_has_one(self):
+        from services.session_processors.usage_lib import iter_turn_usage
+
+        (turn,) = list(iter_turn_usage(_first_line_of_a_message_without_a_uuid()))
+
+        assert turn["turn_uuid"] == "a-2"
+        assert turn["parent_uuid"] == "a-0"
+        assert turn["occurred_at"].isoformat() == "2026-10-02T10:00:02+00:00"
+        assert turn["output_tokens"] == 400
 
     def test_interleaved_messages_are_each_counted_once(self):
         from services.session_processors.usage_lib import compute_summary, iter_turn_usage
@@ -426,6 +492,7 @@ def test_duckdb_summary_counts_a_split_message_once(duckdb_instance, tmp_path):
 
     row = _summary(duckdb_instance, "u1/split.jsonl")
     assert {column: row[column] for column in _SPLIT_SESSION_TOTALS} == _SPLIT_SESSION_TOTALS
+    assert row["assistant_messages"] == 2
     assert row["processor_version"] >= 12
 
 

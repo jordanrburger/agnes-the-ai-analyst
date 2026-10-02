@@ -90,7 +90,7 @@ def _coerce_dt(value: Any) -> datetime | None:
     if value is None or isinstance(value, datetime):
         return value
     if isinstance(value, str):
-        return datetime.fromisoformat(value)
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
     raise TypeError(f"occurred_at must be a datetime or an ISO-8601 string, got {type(value).__name__}")
 
 
@@ -127,8 +127,14 @@ class UsageTurnsPgRepository:
         with self._engine.begin() as conn:
             return self._insert(conn, materialized)
 
-    def replace_for_session_file(
-        self, session_file: str, rows: Iterable[dict[str, Any]], *, surface: str, user_id: str | None = None
+    def supersede_for_session_file(
+        self,
+        session_file: str,
+        rows: Iterable[dict[str, Any]],
+        *,
+        surface: str,
+        processor_version: int,
+        user_id: str | None = None,
     ) -> dict[str, Any]:
         materialized = [dict(r) for r in rows]
         for row in materialized:
@@ -155,12 +161,15 @@ class UsageTurnsPgRepository:
             removed = conn.execute(
                 sa.text(
                     "DELETE FROM usage_turns WHERE session_file = :session_file AND surface = :surface "
-                    "AND turn_uuid <> ALL(CAST(:keep AS text[])) RETURNING 1"
+                    "AND ((processor_version < :processor_version AND turn_uuid <> ALL(CAST(:keep AS text[]))) "
+                    "OR turn_uuid = ANY(CAST(:elsewhere AS text[]))) RETURNING 1"
                 ),
                 {
                     "session_file": session_file,
                     "surface": surface,
+                    "processor_version": processor_version,
                     "keep": [row["turn_uuid"] for row in kept],
+                    "elsewhere": sorted(elsewhere),
                 },
             ).fetchall()
             inserted = self._insert(conn, kept)

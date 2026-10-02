@@ -170,16 +170,22 @@ that usage once per `message.id` (falling back to the line's own `uuid` when a
 line carries no id), through one helper
 (`services/session_processors/usage_lib.py::iter_message_usage`) that the
 session summary, the `usage_turns` rows and the transcript viewer's header all
-read, so the three cannot disagree. The row's `turn_uuid` is the `uuid` of the
+read, so the three cannot disagree. The summary's `assistant_messages` and
+`primary_model` follow the same rule: a message split over three lines is one
+assistant message, and the primary model is the one that wrote the most
+messages, not the most lines. The row's `turn_uuid` is the `uuid` of the
 message's **first** line: a transcript is append-only, so that line is already
 there when a session is uploaded mid-message and the key
 `(session_file, turn_uuid)` does not move when the rest of the message arrives.
-`parent_uuid` and `occurred_at` come from the same line. Each time a session is
-processed, its `claude_code` turn rows are reconciled with what the file yields
-now — rows for a `turn_uuid` the file no longer yields are deleted in the same
-transaction that inserts the new ones — so a change in how turns are keyed
-cleans up after itself as sessions are reprocessed, and chat-surface rows
-(written live, under a different key) are never touched. Processor versions
+`parent_uuid` and `occurred_at` come from the same line. (A message whose first
+line carries no `uuid` is keyed by its first line that has one.) Each time a
+session is processed, the turn rows an **earlier processor version** wrote for
+it on the `claude_code` surface, and that the current version no longer yields,
+are deleted in the same transaction that inserts the new ones. Rows written by
+the current version are never deleted: two passes over one session can overlap
+(the upload's one-shot and the scheduled sweep), and a pass that read an older
+copy of the file must not remove what a newer pass just recorded. Chat-surface
+rows (written live, under a different key) are never touched. Processor versions
 before 12 counted every line; their rows and summaries are corrected as the
 version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old
@@ -210,7 +216,10 @@ counters. The result:
   already shown does not move.
 - Where two files both already hold a turn (rows written before processor
   version 13), the file whose `session_file` sorts first in byte order keeps
-  it, and the other drops it when the version bump reprocesses it.
+  it, and the other drops it when the version bump reprocesses it. This is
+  the one case in which a row the current version wrote can be deleted: a row
+  for a turn recorded under another session file is removed whatever version
+  wrote it.
 - The check and the write run in one transaction under a per-user advisory
   lock, so two uploads processed at the same moment cannot both record a
   message.
