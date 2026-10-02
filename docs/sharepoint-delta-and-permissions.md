@@ -110,7 +110,7 @@ Lag: for every action that showed up in delta, it showed up on the first read. E
     - returns 400 "Object must implement IConvertible" on list delta.
 
     `[CONTRADICTS DOCS][OBSERVED E08]`
-22. With `Prefer: includesecuritywebhooks`, `Preference-Applied` is never returned and `notificationQueryOptions` is null, yet permission notifications DO arrive (part 9). `[OBSERVED E30]`
+22. With `Prefer: includesecuritywebhooks`, `Preference-Applied` is never returned and `notificationQueryOptions` is null, yet permission notifications DO arrive (§5.1). `[OBSERVED E30]`
 23. The admin docs disagree about whether Global/SharePoint admins have automatic access. In Graph `/permissions`, the site collection admin appears as `owner` on every item, including items whose broken ACL excludes them. `[OBSERVED P06, P26]`
 
 ### 1.4 What a naive delta consumer gets wrong
@@ -133,7 +133,7 @@ Lag: for every action that showed up in delta, it showed up on the first read. E
 
     `[OBSERVED P05, P28, P10]`
 33. Editing a permission level's definition re-sends, with SC, every scope root where that level is directly assigned. This was tested on two files and one folder; the folder's inheriting child was not re-sent. A Sites.Read.All cursor gets 410 instead when one of those roots is a folder. `[OBSERVED P29, E34]`
-34. **An SP group membership change re-sends, with SC, the items where that group is assigned directly** (custom group on a file). When the group holds a web-level role, it gives a 410 instead (part 2, item 2). `[OBSERVED P21, P22 vs P23]`
+34. **An SP group membership change re-sends, with SC, the items where that group is assigned directly** (custom group on a file). When the group holds a web-level role, it gives a 410 instead (§1.1, item 2). `[OBSERVED P21, P22 vs P23]`
 35. **ensureuser of the M365 owners claim depends on the site.** On a site NOT connected to the group, `ensureuser("c:0o.c|federateddirectoryclaimprovider|<gid>_o")` returns the MEMBERS principal, so a grant meant for owners goes to members. On the group's own site it resolves to a separate "Owners" principal. `[OBSERVED P36 attempt, E33]`
 36. **SharePoint's own effective-permission answer did not follow Entra security-group membership changes.**
     - Never-signed-in test users only.
@@ -200,7 +200,7 @@ Every delta row below appeared on the first read (< 1 s after the write) unless 
 | P49 | move an inheriting file into a unique folder | normal move rows, no SC | same | same | Rename | ACL is now the new folder's ACL; re-read on every move |
 | E24 i | break library inheritance with `clearSubscopes=true` | nothing | root row only | same | Scope events on the list | child items silently lost their unique ACL; a full re-read is needed |
 
-**Webhook (`Prefer: includesecuritywebhooks`):** a notification about 33 s after break, grant, revoke, reset, link and folder grant. One revoke (D) of four produced none (part 9).
+**Webhook (`Prefer: includesecuritywebhooks`):** a notification about 33 s after break, grant, revoke, reset, link and folder grant. One revoke (D) of four produced none (§5.1).
 
 **If the reader only has DRIVE / LIST (no Prefer):** every row is invisible. The cheapest signal is to add the Prefer set to the same delta call. The next cheapest is CL or a security webhook.
 
@@ -213,7 +213,7 @@ Every delta row below appeared on the first read (< 1 s after the write) unless 
 | P20 | create a custom SP group + grant it on a file | file +SC (with Prefer) | — | Add(Group), AssignmentAdd | |
 | P21/P22 | add/remove a user in an SP group that holds an ITEM grant | that item +SC (with Prefer) | — | MemberAdd / MemberDelete (GroupId) | follows at once |
 | P23/P24 | add a user / an Entra group to the site Members group (web-level role) | **410** on every Prefer cursor; nothing in plain/LIST | — | MemberAdd (GroupId) | follows at once |
-| P12/P13 | add/remove a member of an Entra security group that holds a grant | **nothing** | `members@delta` on that group, 10-45 s | nothing | **did not change** (part 3, item 36) |
+| P12/P13 | add/remove a member of an Entra security group that holds a grant | **nothing** | `members@delta` on that group, 10-45 s | nothing | **did not change** (§1.4, item 36) |
 | P15 | add a user to the INNER group of a nested pair (the outer group holds the grant) | nothing | change only on the INNER group; the outer group is NOT reported | nothing | nested expansion is real: members of the inner group via the outer got Read (P14) |
 | P17, E21 G1/G4 | add/remove an M365 group member | nothing | `members@delta`, 10-60 s | nothing (on the group site: MemberAdd/Update noise) | group site: granted within 60 s; removal took effect after 3-9 min |
 | E21 G2/G3, E33 | add/remove an M365 group OWNER | nothing | `owners@delta`, ~20 s | nothing | owner = site admin within 20 s (full control) |
@@ -292,7 +292,7 @@ Recognising links: any R1 entry with a `link` facet, and any R2 member whose Log
 | rename library, add column, versioning settings, enable content approval | root row only | nothing | nothing | Update (list) | `GET /drives/{d}` (name) or `/sites/{s}/lists/{l}` |
 | create library | nothing on other drives | — | nothing | Add (list) | `GET /sites/{s}/drives` |
 | delete (recycle) library | every cursor **404** itemNotFound | 404 | nothing | DeleteObject (list) | drop the drive |
-| library permission break / grant | see part 5 (§2.3): root row / **410** | nothing | — | Scope/Assignment (list) | R2 on the list |
+| library permission break / grant | see §2.3: root row / **410** | nothing | — | Scope/Assignment (list) | R2 on the list |
 
 Needed rights: these settings need Sites.Manage.All / FullControl (Sites.ReadWrite.All gets 403). `[OBSERVED E12 d]`
 
@@ -380,7 +380,7 @@ Never seen: a 410 from token age over 10 h idle.
 - 404 (not 403) for an item outside a selected-scope app's grant.
 
 ### 3.7 Lag and throttling
-- Lag < 1 s (part 1).
+- Lag < 1 s (§0).
 - 600 uploads with 8 threads (41 s) and 300 GETs with 16 threads (4 s): no 429, and no `RateLimit-*` or `Retry-After` headers. `[OBSERVED E11]`
 - Documented cost: delta with a token = 1 resource unit; permission reads = 5 RU; per-app limit 1,250-6,250 RU/min depending on licences. `[DOCUMENTED https://learn.microsoft.com/en-us/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online]`
 
@@ -513,7 +513,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 ## 6. Why some earlier results looked odd (resolved)
 - **E25 "403"**: GetUserEffectivePermissions failed at 19:09 UTC because the site was in NoAccess lock (P46) at that moment. It was not a permission problem.
 - **E25 groups_delta "empty"**: the one `members@delta` arrived at t = 70 s; later polls were empty because nothing else changed. P12/P13 saw it at 45 s for the same reason (their poll times were 10/45/100 s).
-- **cD1/cF1 410 from P08**: not token age. E31 reproduced it with tokens taken seconds before the action: folder-level role changes give 410 to R and RW apps and SC to FC (part 2, item 11).
+- **cD1/cF1 410 from P08**: not token age. E31 reproduced it with tokens taken seconds before the action: folder-level role changes give 410 to R and RW apps and SC to FC (§1.2, item 11).
 - **P10 (folder reset) in the first run**: it ran at 16:41 UTC before the network failed. Logs show lab +P cursors with `inh` +SC and crawler +P cursors with 410. The re-run was a no-op (already reset).
 
 ## 7. Open questions (could not establish)
@@ -645,7 +645,7 @@ Findings:
 4. A middle path for Read.All: the C4 Prefer set gives a cheap "permissions (or library settings) changed somewhere in this drive" doorbell (ROOT row only) with no 410. `[EDE]`
 5. The app-only SharePoint change log works with a SharePoint-API Sites.Read.All app (not with Graph-only apps): 401 for Graph apps, 200 for research-delta-sprest. It gives AssignmentAdd/ScopeAdd with the exact ItemId for folder changes where Read.All delta gives 410, but no principal or role. It accepts start tokens built from delta-token ticks (same scope object). `[EC]`
 6. Read.All + C4 doorbell + app-only `getchanges` for the item ids + `/permissions` on those items = item-level permission tracking WITHOUT full control and without full re-enumerations. Caveat: web-level and SP-group-at-web changes still mean "everything under the web may have changed". `[EC, EDE]`
-7. Unchanged gaps whatever the permission: Entra membership changes and site-admin changes still need `/groups/delta` and the change log respectively (parts 2 and 5).
+7. Unchanged gaps whatever the permission: Entra membership changes and site-admin changes still need `/groups/delta` and the change log respectively (§1.1 and §2.2–§2.3).
 
 ### 10.6 E-F App-only site groups and site admins (SharePoint-API Sites.Read.All app), 2026-10-02 13:14 UTC
 Read-only; raw data `logs/EF-results.jsonl`.
