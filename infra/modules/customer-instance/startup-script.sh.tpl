@@ -1455,7 +1455,7 @@ fi
 # Without this, a reboot of a cloud/duckdb instance re-engaged the side-car and
 # ran the one-shot `migrate` against it, which fails and blocks app startup via
 # depends_on.
-PERSISTED_BACKEND=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | tr -d '"' | head -1)
+PERSISTED_BACKEND=$(awk '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*$/); next } in_database && /^[ \t]+backend:/ { sub(/^[ \t]+backend:[ \t]*/, ""); gsub(/"/, ""); sub(/[ \t]+$/, ""); print; exit }' "$INSTANCE_YAML" 2>/dev/null)
 if [ "$PERSISTED_BACKEND" = "side_car" ]; then
     COMPOSE_FILE_VALUE="docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml:docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
 else

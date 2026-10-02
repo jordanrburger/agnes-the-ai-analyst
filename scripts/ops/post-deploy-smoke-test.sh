@@ -29,6 +29,7 @@ AGNES_URL="${1:-${AGNES_URL:-http://localhost:8000}}"
 AGNES_PAT="${2:-${AGNES_PAT:-}}"
 OPT_DIR="${AGNES_OPT_DIR:-/opt/agnes}"
 ENV_FILE="$OPT_DIR/.env"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agnes-compose-file.sh"
 PASS=0
 FAIL=0
 WARN=0
@@ -222,7 +223,7 @@ if [ -f "$ENV_FILE" ]; then
     #    writer of COMPOSE_FILE would do, not to parse YAML better than it.
     BACKEND=""
     if [ -f "$INSTANCE_YAML" ]; then
-        BACKEND=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | head -1 | tr -d '"' || true)
+        BACKEND=$(agnes_database_backend "$INSTANCE_YAML" || true)
     fi
     case "$BACKEND" in
         side_car|side_car_in_progress)

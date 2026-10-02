@@ -269,6 +269,26 @@ def test_sweep_stale_parts_removes_only_old_hidden_part_files(tmp_path):
     assert store.get_bytes("artifacts/a/v1/index.html") == b"x"
 
 
+@pytest.mark.parametrize("linked", ["p", "p/q"])
+def test_sweep_stale_parts_never_follows_a_symlinked_prefix_out_of_the_root(tmp_path, linked):
+    import time
+
+    outside = tmp_path / "outside"
+    stale = outside / "v1" / ".index.html.deadbeef.part"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"not ours")
+    past = time.time() - 10_000
+    os.utime(stale, (past, past))
+    root = tmp_path / "root"
+    link = root / linked
+    link.parent.mkdir(parents=True)
+    os.symlink(outside, link)
+    store = LocalDiskObjectStore(root, prefix="p/q")
+
+    assert store.sweep_stale_parts(3600) == 0
+    assert stale.exists()
+
+
 def test_the_main_host_answers_a_typed_503_for_a_root_it_cannot_create(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

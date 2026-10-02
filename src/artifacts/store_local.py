@@ -156,6 +156,21 @@ class _FileChunks:
         self.close()
 
 
+def _sweep_stale_parts_under(base: int, cutoff: float) -> int:
+    swept = 0
+    for _directory, _dirs, files, dir_fd in os.fwalk(".", dir_fd=base, follow_symlinks=False):
+        for name in files:
+            if not (name.startswith(".") and name.endswith(_PART_SUFFIX)):
+                continue
+            try:
+                if os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mtime < cutoff:
+                    os.unlink(name, dir_fd=dir_fd)
+                    swept += 1
+            except OSError:
+                continue
+    return swept
+
+
 class LocalDiskObjectStore:
     can_presign = False
 
@@ -319,18 +334,8 @@ class LocalDiskObjectStore:
             os.close(child)
 
     def sweep_stale_parts(self, older_than_seconds: float) -> int:
-        cutoff = time.time() - older_than_seconds
-        swept = 0
-        for _directory, _dirs, files, dir_fd in os.fwalk(
-            self.root.joinpath(*self._prefix_parts), follow_symlinks=False
-        ):
-            for name in files:
-                if not (name.startswith(".") and name.endswith(_PART_SUFFIX)):
-                    continue
-                try:
-                    if os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mtime < cutoff:
-                        os.unlink(name, dir_fd=dir_fd)
-                        swept += 1
-                except OSError:
-                    continue
-        return swept
+        try:
+            with self._directory(self._prefix_parts) as base:
+                return 0 if base is None else _sweep_stale_parts_under(base, time.time() - older_than_seconds)
+        except InvalidObjectKey:
+            return 0
