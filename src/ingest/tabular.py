@@ -39,8 +39,8 @@ _NATIVE_READERS = {
 _XLSX_EXTS = {"xlsx", "xls"}
 _XLSX_MAX_WORKBOOK_BYTES = 1024 * 1024
 _XLSX_MAX_SHEETS = 64
-_SHEET_TAG = re.compile(r"<(?:[\w.-]+:)?sheet\b[^>]*>", re.IGNORECASE)
-_SHEET_NAME_ATTR = re.compile(r"""(?:^|\s)name\s*=\s*(["'])([^"']*)\1""")
+_SHEET_TAG = re.compile(r"<(?:[\w.-]{1,64}:)?sheet\b[^>]{0,4096}>", re.IGNORECASE)
+_SHEET_NAME_ATTR = re.compile(r"""(?:^|\s)name\s*=\s*(["'])([^"']{0,512})\1""")
 _SHEET_NAME_CHARS = 24
 
 
@@ -226,12 +226,16 @@ def _rebuild_source(source_name: str) -> None:
 
 
 def _sheet_suffixes(sheets: list[str]) -> list[str]:
-    seen: dict[str, int] = {}
+    used: set[str] = set()
     suffixes: list[str] = []
     for name in sheets:
         stem = _sanitize_identifier(name)[:_SHEET_NAME_CHARS]
-        seen[stem] = seen.get(stem, 0) + 1
-        suffixes.append(stem if seen[stem] == 1 else f"{stem}_{seen[stem]}")
+        candidate, ordinal = stem, 1
+        while candidate in used:
+            ordinal += 1
+            candidate = f"{stem}_{ordinal}"
+        used.add(candidate)
+        suffixes.append(candidate)
     return suffixes
 
 

@@ -17,6 +17,7 @@ can mark the file ``rejected`` rather than indexing garbage.
 
 from __future__ import annotations
 
+import codecs
 import html.parser
 import logging
 import posixpath
@@ -254,12 +255,37 @@ _RTF_SYMBOLS = {
     "rdblquote": "\u201d",
 }
 _RTF_MAX_CONTROL_WORD = 32
+_RTF_DEFAULT_CODEPAGE = "cp1252"
+_RTF_CHARSET_WORDS = {"mac": "mac_roman", "pc": "cp437", "pca": "cp850"}
+
+
+def _rtf_codepage(number: str) -> str | None:
+    try:
+        return codecs.lookup(f"cp{int(number)}").name
+    except (LookupError, ValueError):
+        return None
 
 
 def _rtf_to_text(raw: str) -> str:
     if not raw.lstrip().startswith("{\\rtf"):
         return raw
     out: list[str] = []
+    pending_bytes = bytearray()
+    codepage = _RTF_DEFAULT_CODEPAGE
+    pending_high: int | None = None
+    uc_stack = [1]
+
+    def flush_bytes() -> None:
+        if pending_bytes:
+            out.append(pending_bytes.decode(codepage, errors="replace"))
+            pending_bytes.clear()
+
+    def emit(text: str) -> None:
+        nonlocal pending_high
+        flush_bytes()
+        pending_high = None
+        out.append(text)
+
     n = len(raw)
     i = 0
     depth = 0
@@ -271,12 +297,15 @@ def _rtf_to_text(raw: str) -> str:
         if ch == "{":
             depth += 1
             group_start = True
+            uc_stack.append(uc_stack[-1])
             i += 1
             continue
         if ch == "}":
             if skip_depth and depth <= skip_depth:
                 skip_depth = 0
             depth = max(depth - 1, 0)
+            if len(uc_stack) > 1:
+                uc_stack.pop()
             group_start = False
             i += 1
             continue
@@ -289,11 +318,11 @@ def _rtf_to_text(raw: str) -> str:
                 if unicode_skip:
                     unicode_skip -= 1
                 elif not skip_depth:
-                    out.append(nxt)
+                    emit(nxt)
                 i += 1
             elif nxt == "~":
                 if not skip_depth:
-                    out.append(" ")
+                    emit(" ")
                 i += 1
             elif nxt == "*":
                 if group_start and not skip_depth:
@@ -306,7 +335,7 @@ def _rtf_to_text(raw: str) -> str:
                     unicode_skip -= 1
                 elif not skip_depth:
                     try:
-                        out.append(bytes([int(hex_digits, 16)]).decode("cp1252", errors="replace"))
+                        pending_bytes.append(int(hex_digits, 16))
                     except ValueError:
                         pass
             elif nxt.isalpha():
@@ -325,17 +354,31 @@ def _rtf_to_text(raw: str) -> str:
                 if group_start and word in _RTF_SKIPPED_DESTINATIONS and not skip_depth:
                     skip_depth = depth
                 group_start = False
+                if word == "ansicpg" and number:
+                    codepage = _rtf_codepage(number) or codepage
+                elif word in _RTF_CHARSET_WORDS:
+                    codepage = _RTF_CHARSET_WORDS[word]
+                elif word == "uc":
+                    uc_stack[-1] = max(int(number), 0) if number.isdigit() else 1
                 if skip_depth:
                     continue
                 if word in _RTF_NEWLINE_WORDS:
-                    out.append("\n")
+                    emit("\n")
                 elif word in _RTF_SYMBOLS:
-                    out.append(_RTF_SYMBOLS[word])
+                    emit(_RTF_SYMBOLS[word])
                 elif word == "u" and number:
                     code = int(number)
                     code = code + 65536 if code < 0 else code
-                    out.append(chr(code) if 0 < code < 0x110000 and not 0xD800 <= code <= 0xDFFF else "")
-                    unicode_skip = 1
+                    flush_bytes()
+                    if 0xD800 <= code <= 0xDBFF:
+                        pending_high = code
+                    elif 0xDC00 <= code <= 0xDFFF:
+                        if pending_high is not None:
+                            out.append(chr(0x10000 + ((pending_high - 0xD800) << 10) + (code - 0xDC00)))
+                        pending_high = None
+                    elif 0 < code < 0x110000:
+                        emit(chr(code))
+                    unicode_skip = uc_stack[-1]
             else:
                 i += 1
             group_start = False
@@ -349,7 +392,8 @@ def _rtf_to_text(raw: str) -> str:
             unicode_skip -= 1
             continue
         if not skip_depth:
-            out.append(ch)
+            emit(ch)
+    flush_bytes()
     lines = "".join(out).split("\n")
     return re.sub(r"\n{3,}", "\n\n", "\n".join(line.rstrip() for line in lines)).strip()
 

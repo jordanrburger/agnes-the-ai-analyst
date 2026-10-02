@@ -1,5 +1,3 @@
-"""Uploads that are only partly processed say so, and say why (#3239)."""
-
 from __future__ import annotations
 
 import time
@@ -419,3 +417,35 @@ def test_rtf_unicode_escape_never_emits_a_lone_surrogate():
     text = _rtf_to_text("{\\rtf1 a\\u-10240?b\\u55296?c}")
     assert text == "abc"
     text.encode("utf-8")
+
+
+def test_sheet_suffixes_are_unique_even_when_names_collide_with_generated_ones():
+    from src.ingest.tabular import _sheet_suffixes
+
+    suffixes = _sheet_suffixes(["Sales", "Sales!", "Sales_2"])
+    assert len(set(suffixes)) == 3
+    assert suffixes[0] == "sales" and suffixes[1] == "sales_2" and suffixes[2] != "sales_2"
+
+
+def test_rtf_uc_controls_how_many_fallback_characters_follow_a_unicode_escape():
+    from src.ingest.text_extract import _rtf_to_text
+
+    assert _rtf_to_text("{\\rtf1\\uc0 \\u233Z}") == "éZ"
+    assert _rtf_to_text("{\\rtf1\\uc2 \\u233abZ}") == "éZ"
+    assert _rtf_to_text("{\\rtf1 {\\uc0 \\u233Z} \\u233?Z}") == "éZ éZ"
+
+
+def test_rtf_surrogate_pairs_become_one_character():
+    from src.ingest.text_extract import _rtf_to_text
+
+    text = _rtf_to_text("{\\rtf1 smile \\u-10179?\\u-8704?}")
+    assert text == "smile \U0001f600"
+    text.encode("utf-8")
+
+
+def test_rtf_hex_escapes_follow_the_declared_code_page():
+    from src.ingest.text_extract import _rtf_to_text
+
+    assert _rtf_to_text("{\\rtf1\\ansi\\ansicpg1251 \\'ef\\'f0\\'e8\\'e2\\'e5\\'f2}") == "привет"
+    assert _rtf_to_text("{\\rtf1\\ansi\\ansicpg99999 caf\\'e9}") == "café"
+    assert _rtf_to_text("{\\rtf1\\ansi\\ansicpg932 \\'82\\'a0}") == "あ"
