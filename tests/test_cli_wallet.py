@@ -1,4 +1,5 @@
 import json
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -263,7 +264,7 @@ def test_status_error_exits_1():
 def test_buy_help_is_the_desktop_agent_guide():
     result = runner.invoke(app, ["wallet", "buy", "--help"])
     assert result.exit_code == 0
-    text = " ".join(result.output.split())
+    text = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.output).split())
     for needle in ("--quote", "--idempotency-key", "import-token", "refused", "AGNES_CONFIG_DIR"):
         assert needle in text, needle
     assert "x402_probe" not in text and "sandbox=1" not in text
