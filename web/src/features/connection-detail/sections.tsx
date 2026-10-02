@@ -2,7 +2,7 @@ import { Badge } from '@keboola/design'
 import { FactList, IndexBody, RowActions, type Column, type DetailSection } from '../../patterns'
 import type { SourceDetail, SourceTool } from './types'
 
-type BadgeColor = 'green' | 'orange' | 'red' | 'gray'
+type BadgeColor = 'green-inverse' | 'orange-inverse' | 'red' | 'gray-inverse'
 
 interface Status {
   label: string
@@ -19,8 +19,8 @@ function StatusBadge({ status }: { status: Status }) {
 
 function toolStatus(tool: SourceTool): Status {
   if (!tool.allowed) return { label: 'Writes not allowed', color: 'red' }
-  if (tool.mutating) return { label: 'Can change data', color: 'orange' }
-  return { label: 'Read-only', color: 'gray' }
+  if (tool.mutating) return { label: 'Can change data', color: 'orange-inverse' }
+  return { label: 'Read-only', color: 'gray-inverse' }
 }
 
 interface SignInState {
@@ -33,21 +33,21 @@ interface SignInState {
 function signInState(source: SourceDetail): SignInState {
   if (source.state === 'connected') {
     return {
-      status: { label: 'Connected', color: 'green' },
+      status: { label: 'Connected', color: 'green-inverse' },
       text: 'Your agents use this connection as you.',
       action: 'Manage your sign-in',
     }
   }
   if (source.state === 'expired') {
     return {
-      status: { label: 'Sign-in expired', color: 'orange' },
+      status: { label: 'Sign-in expired', color: 'orange-inverse' },
       text: 'Your agents cannot use this connection until you sign in again.',
       action: 'Sign in again',
       tone: 'primary',
     }
   }
   return {
-    status: { label: 'Sign in needed', color: 'orange' },
+    status: { label: 'Sign in needed', color: 'orange-inverse' },
     text: 'Your agents cannot use this connection until you sign in.',
     action: 'Sign in',
     tone: 'primary',
