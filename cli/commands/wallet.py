@@ -264,3 +264,33 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
     typer.echo(f"Remaining ${status.get('remaining_usd')}  outstanding ${status.get('outstanding_usd')}")
     for p in status.get("recent") or []:
         typer.echo(f"{p['purchase_id']}  {p['state']:<8}  ${p['amount_usd']}  {p['reserved_at']}  {p['url']}")
+
+
+@wallet_app.command("discover")
+def wallet_discover(
+    query: str = typer.Argument("", help="Words that must all appear in the service's description or URL"),
+    max_usd: str | None = typer.Option(None, "--max-usd", help="Highest price per call in USD, e.g. 0.05"),
+    limit: int = typer.Option(20, "--limit", min=1, max=100, help="Maximum services"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Find x402 services the Agent Wallet can pay, cheapest first (public x402 discovery catalog).
+
+    A listing is not an endorsement: quote a service with `agnes wallet buy --quote` before buying it."""
+    params: dict = {"query": query}
+    if max_usd:
+        params["max_price_usd"] = max_usd
+    params["limit"] = limit
+    resp = api_get(f"{_API}/discover", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    found = resp.json()
+    if as_json:
+        typer.echo(json.dumps(found, indent=2))
+        return
+    services = found.get("services") or []
+    if not services:
+        typer.echo(f"No services found on {found.get('network')}.")
+        return
+    for s in services:
+        typer.echo(f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  {s.get('description') or ''}")
+    typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
