@@ -1511,6 +1511,12 @@ _EXEMPT: dict[str, str] = {
         "`wallet_status` tool; no MCP tool: agent-PAT MCP transport not "
         "supported yet; desktop agents use the CLI"
     ),
+    "/api/v1/wallet/discover": (
+        "x402 service discovery — CLI-reachable via `agnes wallet discover` "
+        "(a person's PAT or an agent PAT), and by the in-process "
+        "`wallet_discover` tool; no MCP tool: agent-PAT MCP transport not "
+        "supported yet; desktop agents use the CLI"
+    ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
         "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "

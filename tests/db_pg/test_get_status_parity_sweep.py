@@ -250,6 +250,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/wallet/secrets": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "GET /api/v1/wallet/discover": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
     "GET /api/v1/wallet/allowances": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
@@ -289,6 +292,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setattr("src.wallet.discovery._catalog", lambda: [])
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
