@@ -2625,7 +2625,10 @@ middleware — the handler writes no row of its own).
 
 `GET /api/admin/sharepoint/extraction/runs` (no `{connection_id}` — one row
 per SharePoint CONNECTION, not one route per connection) is the extraction
-FLEET dashboard's own endpoint, behind `/admin/extraction`: an operator
+FLEET dashboard's own endpoint, behind `/admin/extraction`. Unlike the
+per-connection routes and the run cancel above, which stay reachable so a
+run can be stopped after the feature is switched off, it is also behind the
+SharePoint feature switch and refuses while that switch is off. An operator
 running several connections' crawl + facts passes at once needs one screen
 that answers "is it on pace, is anything stuck, what is it costing" rather
 than opening N source cards. Default scope (and `?active=1`) is connections

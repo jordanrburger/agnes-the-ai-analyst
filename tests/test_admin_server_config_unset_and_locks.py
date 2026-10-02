@@ -304,3 +304,87 @@ class TestUnsetAgainstTheStaticBase:
             assert r.status_code == 200, r.text
         finally:
             repo.unregister("unset_guard_orders")
+
+
+class TestProspectiveConfigMatchesTheRuntime:
+    @pytest.fixture
+    def static_sources(self, monkeypatch):
+        from app.instance_config import reset_cache
+        from config import loader
+
+        monkeypatch.setattr(
+            loader,
+            "load_instance_config",
+            lambda *a, **k: {
+                "data_source": {
+                    "snowflake": {
+                        "account": "static-acct",
+                        "user": "AGNES_SVC",
+                        "database": "PROD",
+                        "warehouse": "ANALYTICS_WH",
+                        "auth_type": "key_pair",
+                    },
+                    "databricks": {"host": "https://static.example", "warehouse_id": "wh-1"},
+                }
+            },
+        )
+        reset_cache()
+        yield
+        reset_cache()
+
+    @pytest.fixture
+    def registered(self):
+        from src.repositories import table_registry_repo
+
+        repo = table_registry_repo()
+
+        def _register(table_id, source_type):
+            repo.register(
+                id=table_id,
+                name=table_id,
+                source_type=source_type,
+                bucket="GOLD",
+                source_table="ORDERS",
+                query_mode="remote",
+            )
+            return table_id
+
+        created: list[str] = []
+        yield lambda table_id, source_type: created.append(_register(table_id, source_type))
+        for table_id in created:
+            repo.unregister(table_id)
+
+    def test_a_pinned_endpoint_does_not_turn_a_tuning_edit_into_a_repoint(
+        self, seeded_app, static_sources, registered, monkeypatch
+    ):
+        from app.instance_config import reset_cache
+
+        registered("pinned_guard_orders", "databricks")
+        monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "data_source.databricks.host=https://pinned.example")
+        reset_cache()
+        r = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"data_source": {"databricks": {"max_bytes_per_remote_query": 123456}}}},
+            headers=_auth(seeded_app),
+        )
+        assert r.status_code == 200, r.text
+
+    def test_a_legacy_null_overlay_leaf_does_not_turn_a_tuning_edit_into_a_repoint(
+        self, seeded_app, static_sources, registered
+    ):
+        import yaml
+
+        from app.instance_config import reset_cache
+        from app.secrets import _state_dir
+
+        registered("legacy_null_guard_orders", "snowflake")
+        overlay_path = _state_dir() / "instance.yaml"
+        overlay_path.parent.mkdir(parents=True, exist_ok=True)
+        overlay_path.write_text(yaml.safe_dump({"data_source": {"snowflake": {"account": None}}}))
+        reset_cache()
+        r = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"data_source": {"snowflake": {"max_bytes_per_materialize": 4096}}}},
+            headers=_auth(seeded_app),
+        )
+        assert r.status_code == 200, r.text

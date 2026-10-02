@@ -5109,8 +5109,11 @@ _REPOINT_SAMPLE_SIZE = 5
 
 
 def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
+    import copy
+
     import yaml
 
+    from app import instance_config as runtime_config
     from app.config_env_refs import resolve_overlay_env_refs
 
     try:
@@ -5128,7 +5131,8 @@ def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any
     if not isinstance(overlay, dict):
         overlay = {}
     patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
-    return _deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
 
 
 def _guard_connection_repoint(
