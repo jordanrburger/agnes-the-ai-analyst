@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
@@ -39,6 +40,10 @@ UPLOADS_DIRNAME = "uploads"
 #: workdir (agent-writable, no personal-workspace link at all) must never be
 #: mistaken for.
 UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
+
+UPLOADS_OBJECTS_DIRNAME = ".objects"
+UPLOAD_STORAGE_FLAT = "flat"
+UPLOAD_STORAGE_BY_ID = "by_id"
 
 #: Workspace entries ``prepare_session_dir`` symlinks into a session dir
 #: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
@@ -425,6 +430,49 @@ def session_dir_for(user_email: str, chat_id: str) -> Path:
 
 
 _PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+_UPLOAD_ID_RE = re.compile(r"^cup_[0-9a-f]{16}$")
+
+
+def new_upload_id() -> str:
+    return f"cup_{uuid4().hex[:16]}"
+
+
+def upload_storage_path(user_email: str, upload_id: str, filename: str, storage: str = UPLOAD_STORAGE_BY_ID) -> Path:
+    if not isinstance(filename, str) or not _PLAIN_UPLOAD_NAME_RE.fullmatch(filename):
+        raise ValueError("invalid upload name")
+    uploads = user_uploads_dir(user_email)
+    if storage == UPLOAD_STORAGE_FLAT:
+        return uploads / filename
+    if storage != UPLOAD_STORAGE_BY_ID:
+        raise ValueError("unknown upload storage layout")
+    if not isinstance(upload_id, str) or not _UPLOAD_ID_RE.fullmatch(upload_id):
+        raise ValueError("invalid upload id")
+    return uploads / UPLOADS_OBJECTS_DIRNAME / upload_id / filename
+
+
+def contained_upload_path(user_email: str, row: dict) -> Path | None:
+    try:
+        path = upload_storage_path(
+            user_email, str(row["id"]), str(row["filename"]), str(row.get("storage") or UPLOAD_STORAGE_FLAT)
+        )
+        root = user_uploads_dir(user_email).resolve()
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            return None
+    except (ValueError, KeyError, OSError, RuntimeError):
+        return None
+    return path
+
+
+def remove_upload_storage(user_email: str, row: dict) -> None:
+    import shutil
+
+    path = contained_upload_path(user_email, row)
+    if path is None:
+        return
+    if row.get("storage") == UPLOAD_STORAGE_BY_ID:
+        shutil.rmtree(path.parent, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
 
 
 SESSION_UPLOADS_LINKED = "linked"
@@ -908,14 +956,13 @@ class WorkdirManager:
         import os
         import shutil
 
-        from app.chat.sandbox_uploads import visible_upload_names
+        from app.chat.sandbox_uploads import visible_upload_paths
 
         uploads_dir = sdir / UPLOADS_DIRNAME
         if uploads_dir.is_symlink():
             uploads_dir.unlink()
         uploads_dir.mkdir(parents=True, exist_ok=True)
-        src_dir = ws / UPLOADS_DIRNAME
-        visible = visible_upload_names(user_email, chat_id)
+        visible = visible_upload_paths(user_email, chat_id)
         for existing in uploads_dir.iterdir():
             if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
                 continue
@@ -929,23 +976,10 @@ class WorkdirManager:
                 shutil.rmtree(existing, ignore_errors=True)
             else:
                 existing.unlink(missing_ok=True)
-        for name in visible:
-            target = src_dir / name
+        for name, target in visible.items():
             link = uploads_dir / name
-            # The upload endpoint (`app/api/chat_uploads.py`) only ever
-            # writes a plain regular file directly under `src_dir` — never a
-            # symlink. `target.is_symlink()` here means something else put
-            # one there (the workspace uploads dir is agent-writable), and
-            # `is_file()` alone follows it: hard-linking through it would
-            # expose whatever it resolves to — possibly outside `src_dir`
-            # entirely — into the session's mounted uploads view (#2869,
-            # round 5). Rejected outright rather than realpath-checked: a
-            # legitimate upload is never a symlink, so there is no case to
-            # allow.
             if target.is_symlink() or not target.is_file():
                 continue
-            # Unconditional: never "only if missing" — see the forged-link
-            # paragraph above.
             if link.exists() or link.is_symlink():
                 if link.is_dir() and not link.is_symlink():
                     shutil.rmtree(link, ignore_errors=True)

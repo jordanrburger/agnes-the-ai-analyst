@@ -14592,10 +14592,12 @@ export interface paths {
          *
          *     The file lands under ``uploads/`` in your per-user workspace so it is
          *     available in your next chat sandbox session (synced on spawn) — but ONLY
-         *     in ``chat_id``'s sandbox (TEAG-212). The directory itself is still one
-         *     flat per-user tree; ``chat_id`` records which conversation owns this
-         *     upload, and delivery to any OTHER chat is filtered out unless the user
-         *     explicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).
+         *     in ``chat_id``'s sandbox (TEAG-212). ``chat_id`` records which
+         *     conversation owns this upload, and delivery to any OTHER chat is filtered
+         *     out unless the user explicitly attaches it there
+         *     (``POST /api/chat/uploads/{id}/attach``). A file of the same name already
+         *     uploaded into this chat is replaced; a same-named file in another chat is
+         *     left alone.
          *
          *     Args (multipart/form-data):
          *         file: The file to upload.
@@ -14609,15 +14611,20 @@ export interface paths {
          *             filename stem (sanitized).
          *
          *     Returns:
-         *         workspace_path: Workspace-relative path of the uploaded file.
-         *         filename: Sanitized filename on disk.
+         *         workspace_path: Path of the file inside the chat's sandbox
+         *             (``uploads/<filename>``).
+         *         filename: Sanitized filename, also the name inside the sandbox.
          *         size_bytes: Number of bytes written.
          *         kind: Echoed kind.
          *         table_name: Name of the registered table (null when not registered).
          *         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
+         *         artefact_slug: Slug of the Library copy saved for a document or image
+         *             (null when none was saved).
          *         delivery_warning: Set when the file is too large to reach an
-         *             already-running engine-backed sandbox mid-conversation; null
-         *             otherwise (TEAG-95).
+         *             already-running engine-backed sandbox mid-conversation (TEAG-95),
+         *             when it could not be scoped to this chat, or when a document or
+         *             image was accepted for the chat but is a type the Library cannot
+         *             store, so no Library copy was saved; null otherwise.
          */
         post: operations["chat_upload_api_chat_uploads_post"];
         delete?: never;
@@ -14644,6 +14651,7 @@ export interface paths {
          *       - the upload must be owned by the caller (enforced by the repository);
          *       - ``chat_id`` must be one of the caller's OWN chats (enforced here).
          *     Either mismatch is a 404, not a 403 — see ``_require_own_chat_or_404``.
+         *     A chat that already has a different file of the same name answers 409.
          */
         post: operations["attach_chat_upload_api_chat_uploads__upload_id__attach_post"];
         delete?: never;
@@ -14975,7 +14983,7 @@ export interface paths {
          *
          *     * **tier1** (txt, pdf, docx, …) → content-addressed write +
          *       ``processing_status='pending'``.
-         *     * **tier2** (png, jpg, tiff, …) → same write + ``'pending'``
+         *     * **tier2** (png, jpg, gif, webp) → same write + ``'pending'``
          *       (vision/OCR ingestion deferred to Slice 5).
          *     * **bundle** (zip) → same write + ``'pending'``; the background task
          *       unpacks it and ingests every supported member as its own child row

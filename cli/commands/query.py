@@ -10,7 +10,15 @@ from typing import Optional
 
 import typer
 
-from cli.query_hints import missing_table, remote_table_hint, row_scope_note
+from cli.lib.query_scope import (
+    NO_LOCAL_DATA_NOTE,
+    LocalDbMissing,
+    LocalTableMiss,
+    classify_local_failure,
+    decide_scope,
+    table_miss_note,
+)
+from cli.query_hints import remote_table_hint, row_scope_note
 
 # Default TTL for auto-snapshots created by the --auto-snapshot fallback
 # (#616). Reused if still fresh, rebuilt once elapsed.
@@ -19,19 +27,8 @@ _AUTO_SNAPSHOT_TTL = "24h"
 _VALID_SCOPES = ("auto", "local", "server")
 
 
-class _LocalDbMissing(Exception):
-    """Raised by `_run_local` when there's no local DuckDB file yet."""
-
-
-class _LocalTableMiss(Exception):
-    """Raised by `_run_local` when the query failed on an unresolvable
-    table name that might be a `query_mode='remote'` or `server_only`
-    table (i.e. DuckDB's "Table with name X does not exist")."""
-
-    def __init__(self, table: str, original: Exception):
-        super().__init__(str(original))
-        self.table = table
-        self.original = original
+_LocalDbMissing = LocalDbMissing
+_LocalTableMiss = LocalTableMiss
 
 
 def query_command(
@@ -179,11 +176,9 @@ def _run_local(sql: str, fmt: str, limit: int):
     from src.audit_helpers import hash_args
 
     local_dir = resolve_data_workspace()
-    if local_dir is None:
+    if decide_scope(sql, local_dir)[0] == "server":
         raise _LocalDbMissing()
     db_path = local_dir / "user" / "duckdb" / "analytics.duckdb"
-    if not db_path.exists():
-        raise _LocalDbMissing()
 
     conn = _open_duckdb(str(db_path), read_only=True)
     t0 = time.perf_counter()
@@ -218,9 +213,9 @@ def _run_local(sql: str, fmt: str, limit: int):
         # verify against the remote registry here (this command is
         # offline-friendly), so callers treat the match as conditional
         # ("might be") — safe even when the name was just a typo.
-        table = missing_table(str(e))
-        if table:
-            raise _LocalTableMiss(table, e) from e
+        miss = classify_local_failure(e)
+        if miss is not None:
+            raise miss from e
         raise
     finally:
         conn.close()
@@ -262,13 +257,10 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
     try:
         _run_local(sql, fmt, limit)
     except _LocalDbMissing:
-        typer.echo("[scope] no local data yet — running server-side", err=True)
+        typer.echo(NO_LOCAL_DATA_NOTE, err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except _LocalTableMiss as miss:
-        typer.echo(
-            f"[scope] '{miss.table}' not found locally — running server-side",
-            err=True,
-        )
+        typer.echo(table_miss_note(miss.table), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except Exception as e:
         typer.echo(f"Query error: {e}", err=True)

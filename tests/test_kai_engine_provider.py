@@ -79,14 +79,14 @@ def _uploads_visible_everywhere(monkeypatch):
     from app.chat import sandbox_uploads
     from app.chat.workdir import user_uploads_dir
 
-    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+    def _everything(user_email: str, chat_id: str) -> dict:
         uploads = user_uploads_dir(user_email)
         try:
-            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+            return {p.name: p for p in uploads.iterdir() if p.is_file()}
         except OSError:
-            return frozenset()
+            return {}
 
-    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_paths", _everything)
 
 
 # ---------------------------------------------------------------------------

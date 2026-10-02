@@ -3735,8 +3735,10 @@ read-only; the editor refuses a `retry_interval` that is not a multiple of 60,
 since the scheduler runs on whole minutes). `AGNES_SUPPORT_INTAKE_SECRET` and
 `AGNES_SUPPORT_PUSH_SECRET` resolve from the environment, then the vault (`/api/admin/support-secrets`
 below), and never from `instance.yaml`. All five are read per call, so a
-change needs no restart, with one exception: the scheduler registers the
-`support-sync` retry row, and its cadence, when it starts.
+change needs no restart. The scheduler re-derives its rows every minute, so
+the `support-sync` retry row appears, changes cadence or goes away within about
+a minute of the change (it is dropped only after two consecutive checks find it
+unconfigured, so a brief vault or database error does not unregister it).
 
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
@@ -4440,13 +4442,17 @@ field ever being non-empty.
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
   session status WebSocket (`WS /api/chat/status/stream`, see `docs/architecture.md`)
 - /api/chat/uploads — `POST` records the owning chat (`chat_id`, required)
-  so delivery is scoped to it (TEAG-212); `GET` lists the caller's own
-  uploads across every one of their own chats. A `POST` with `register_as_table`
+  so delivery is scoped to it (TEAG-212); the same file name uploaded into
+  another chat is a separate file (its own `id` and bytes), uploading it into
+  the same chat replaces that chat's file, and `workspace_path` is always the
+  sandbox path `uploads/<filename>`; `GET` lists the caller's own uploads
+  across every one of their own chats. A `POST` with `register_as_table`
   whose file lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
-  visibility into another of the caller's own chats (no file copy)
+  visibility into another of the caller's own chats (no file copy); `409` when
+  that chat already has a different file of the same name
 - /api/chat/{session_id}/fork
 - /api/chat/{session_id}/invite
 - /api/chat/{session_id}/join-ticket

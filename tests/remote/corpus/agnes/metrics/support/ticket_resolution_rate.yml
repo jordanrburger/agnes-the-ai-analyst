@@ -1,0 +1,27 @@
+name: ticket_resolution_rate
+display_name: Ticket Resolution Rate
+category: support
+type: ratio
+unit: ratio
+grain: total
+table: support_tickets
+expression: "COUNT(*) FILTER (WHERE status IN ('resolved', 'closed')) / COUNT(*)"
+time_column: created_at
+description: "Share of support tickets that reached resolved or closed."
+dimensions:
+  - category
+  - priority
+synonyms:
+  - resolution_rate
+  - closure_rate
+notes:
+  - "waiting_customer counts as unresolved."
+sql: |
+  SELECT ROUND(COUNT(*) FILTER (WHERE status IN ('resolved', 'closed')) / COUNT(*), 4) AS ticket_resolution_rate
+  FROM support_tickets
+sql_by_priority: |
+  SELECT priority,
+         ROUND(COUNT(*) FILTER (WHERE status IN ('resolved', 'closed')) / COUNT(*), 4) AS ticket_resolution_rate
+  FROM support_tickets
+  GROUP BY 1
+  ORDER BY 1

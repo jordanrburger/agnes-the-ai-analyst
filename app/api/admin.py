@@ -2213,14 +2213,14 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
-    "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
+    "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
-    "support": "restart",  # partial: `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), so a save reaches the next report immediately; but the scheduler decides ONCE at start whether the `support-sync` retry row exists and at what cadence (services/scheduler/__main__.py::_support_sync_schedule from build_jobs()), so a save that first makes the tracker reachable, or that changes `retry_interval`, leaves failed sends unretried (or retried at the old cadence) until the scheduler restarts. Same reasoning as `session_analysis`
+    "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "corporate_memory": "restart",  # partial: most keys (distribution_mode/approval_mode/sources.*) are read fresh via get_corporate_memory_config() per page render, but corporate_memory.confidence is applied ONCE at startup via services/corporate_memory/confidence.configure() (app/main.py) — conservative for the whole section, same reasoning as auth
 }
 
@@ -2242,19 +2242,10 @@ _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 #: tests/test_process_restart.py). Evidence per entry is the matching comment
 #: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
-    "session_analysis": ("scheduler",),
-    "support": ("scheduler",),
-    # Only consulted while the section's effect is `restart`: the scheduler's
-    # build_jobs() reads extraction.schedule once, the same way it reads
-    # session_analysis.
-    "extraction": ("scheduler",),
     "chat": ("api", "gateway"),
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
-    # A `live` section whose `interval_hours` switch is restart-effect: the
-    # scheduler's build_jobs() reads it once (_acl_sync_schedule).
-    "acl_sync": ("scheduler",),
     "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),
@@ -2650,9 +2641,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Seconds between retries of sends that did not complete, minutes-granular: a "
                 "multiple of 60, min 60, default 900. "
-                "The retry job is registered when the scheduler starts, so a change here, or "
-                "turning the mirror on for the first time, is retried on the new footing only "
-                "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+                "The scheduler re-reads this every minute, so a change here, or turning the "
+                "mirror on for the first time, is retried on the new footing within about a "
+                "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
         },
     },
@@ -2902,9 +2893,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "CALL PER CONVERSATION: turning it on starts a pass over existing "
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
-                "Requires a process restart to (de)register the scheduler rows; "
-                'the page\'s "Run now" button processes a batch immediately '
-                "without one."
+                "The scheduler picks up a change within about a minute, "
+                'and the page\'s "Run now" button processes a batch immediately.'
             ),
         },
         # The four knobs below are declared for a reason beyond completeness:
@@ -2946,8 +2936,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`1 day`, `1 week`, `12h`, `90m`. A bare number means "
                 "minutes. Clamped 5 minutes to 1 week; the default is "
                 "hourly. Wins over `interval_minutes` when both are set. "
-                "Read at scheduler start, so a change needs a scheduler "
-                "restart to take effect."
+                "The scheduler re-reads it every minute, so a change "
+                "applies within about a minute."
             ),
         },
         "interval_minutes": {
@@ -2988,7 +2978,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
                 "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
                 "scikit-learn, and it does nothing until `enabled` above is on too. "
-                "Requires a restart to register its scheduler row."
+                "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
                 "enabled": {
@@ -3061,8 +3051,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hours between SharePoint ACL sync runs (scope + zone root "
                 "permission re-reads). The source-side revocation window is at "
-                "most this long. Read by the scheduler sidecar at startup — "
-                "effective after a restart."
+                "most this long. The scheduler re-reads it every minute, so a change "
+                "applies within about a minute."
             ),
         },
         "sweep_interval_days": {
@@ -3455,6 +3445,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "links the column already carries. Hides UI only: the store APIs "
                 "and /api/admin/share-requests* keep serving, so a queued agent "
                 "share stays decidable by API."
+            ),
+        },
+        "claude_http_mcp": {
+            "kind": "bool",
+            "default": _flag_default("features", "claude_http_mcp", False),
+            "hint": (
+                "Register the hosted HTTP MCP server (agnes_server) in Claude Code "
+                "next to the local stdio server when the CLI converges the "
+                "user-scope layer. OFF by default: Claude Code keeps the local "
+                "stdio server only. Codex is unaffected by this switch. The CLI "
+                "learns the value from the X-Agnes-Accepts header on its next "
+                "agnes update."
+            ),
+        },
+        "mcp_fast_start_windows": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_fast_start_windows", False),
+            "hint": (
+                "Let agnes mcp on Windows start the stdio MCP server before the "
+                "rest of the CLI loads, as it always does on macOS and Linux. OFF "
+                "by default until verified on Windows: the fast path skips the "
+                "console UTF-8 setup the full CLI performs."
             ),
         },
         "issue_reports_enabled": {

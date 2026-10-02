@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0184_agent_artifacts_turn_id"
-down_revision: str | None = "0183_artifact_search_reindex"
+revision: str = "0185_agent_artifacts_turn_id"
+down_revision: str | None = "0184_chat_upload_storage"
 branch_labels = None
 depends_on = None
 
