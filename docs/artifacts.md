@@ -133,14 +133,31 @@ module "customer" {
 }
 ```
 
+**Keyless on GCP: `artifacts_store_backend = "gcs"`.** The HMAC key, its two
+Secret Manager secrets and the `*_KEY_ENV`/endpoint/region lines above belong
+to the default `s3` backend. With `artifacts_store_backend = "gcs"` the module
+creates none of them (and needs no `roles/storage.hmacKeyAdmin`): the bucket
+and the VM's `objectAdmin` grant stay, the startup script writes
+`artifacts.object_store.backend: gcs` into `instance.yaml` on every boot, and
+the app reaches the bucket as the VM's service account (see
+[GCS backend (keyless)](#gcs-backend-keyless)). The image must already ship
+the `gcs` backend. Switching an existing instance replaces each VM that
+serves Artifacts, and the same apply deletes the HMAC key and both secrets;
+the bucket and its objects are untouched, so rolling back is setting `s3`
+again.
+
 The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
-The startup script is `ignore_changes` on an existing VM, so turning this on
-for a running instance takes a `terraform apply -replace=
-'module.<name>.google_compute_instance.vm["<vm>"]'` (the data disk survives),
-or the same `.env` lines added by hand.
+The startup script is `ignore_changes` on an existing VM. A VM is replaced on
+its own (the data disk survives) when it starts or stops serving Artifacts or
+when `artifacts_store_backend` changes, so its new startup script runs in the
+same apply that creates or deletes the HMAC key. The one exception is the
+first apply of a module version that introduces this trigger: it records the
+current state without replacing anything, so turning Artifacts on or
+switching the backend in that same apply still takes a `terraform apply
+-replace='module.<name>.google_compute_instance.vm["<vm>"]'`.
 
 To turn it off, set `artifacts_enabled = false` and `artifacts_keep_bucket =
 true` in the same change. The HMAC key, the two secrets and the bucket grant

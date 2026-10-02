@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -237,3 +238,57 @@ def test_startup_writes_the_full_artifacts_env_when_set():
     # script (a stray backtick or `$` in its comments would).
     r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
+
+
+def _gcs_rendered() -> str:
+    return _render(
+        artifacts_host="hub.agnes.example.com",
+        artifacts_bucket="agnes-acme-artifacts",
+        artifacts_prefix="agnes/artifacts/agnes-prod",
+        artifacts_store_backend="gcs",
+    )
+
+
+def test_startup_writes_no_s3_key_lines_for_the_gcs_backend():
+    rendered = _gcs_rendered()
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=agnes-acme-artifacts" in rendered
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-prod" in rendered
+    for absent in ("_ENDPOINT_URL=", "_REGION=", "_ACCESS_KEY_ENV=", "_SECRET_KEY_ENV="):
+        assert f"AGNES_ARTIFACTS_OBJECT_STORE{absent}" not in rendered
+    r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+
+
+def test_startup_leaves_the_backend_alone_on_a_vm_without_artifacts():
+    assert "artifacts.object_store.backend" not in _render()
+
+
+def _backend_writer(rendered: str, backend: str) -> str:
+    marker = f'"$INSTANCE_YAML" "{backend}" <<\'PY\'\n'
+    start = rendered.index(marker) + len(marker)
+    return rendered[start : rendered.index("\nPY\n", start)]
+
+
+@pytest.mark.parametrize("backend", ["gcs", "s3"])
+def test_the_backend_writer_sets_only_the_backend_key(tmp_path, backend):
+    yaml = pytest.importorskip("yaml")
+    rendered = _render(
+        artifacts_host="hub.agnes.example.com",
+        artifacts_bucket="agnes-acme-artifacts",
+        artifacts_prefix="agnes/artifacts/agnes-prod",
+        artifacts_store_backend=backend,
+    )
+    instance_yaml = tmp_path / "instance.yaml"
+    instance_yaml.write_text(
+        "database:\n  backend: side_car\n"
+        "artifacts:\n  download_mode: stream\n  object_store:\n    backend: local\n    region: eu\n"
+    )
+    script = tmp_path / "writer.py"
+    script.write_text(_backend_writer(rendered, backend))
+
+    subprocess.run([sys.executable, str(script), str(instance_yaml), backend], check=True)
+
+    assert yaml.safe_load(instance_yaml.read_text()) == {
+        "database": {"backend": "side_car"},
+        "artifacts": {"download_mode": "stream", "object_store": {"backend": backend, "region": "eu"}},
+    }
