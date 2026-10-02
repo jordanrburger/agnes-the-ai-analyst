@@ -3088,7 +3088,8 @@ wallet; every route needs the grant and none is gated by the `wallet` switch.
 balance_error, outstanding_usd, settled_today_usd, settled_month_usd,
 signed_count, scan_cursor_block, scan_halted_reason}`: `balance_usd` is the
 on-chain USDC balance and is `null` with `balance_error` `not_configured` or
-`chain_unavailable` when the chain cannot be read; `outstanding_usd` is
+`chain_unavailable` when the chain cannot be read, or `chain_mismatch` when the
+RPC URL answers for a different chain than the wallet's network; `outstanding_usd` is
 reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,

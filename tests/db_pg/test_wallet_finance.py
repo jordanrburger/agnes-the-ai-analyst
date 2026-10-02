@@ -418,6 +418,12 @@ def test_overview_reads_the_balance_on_the_wallets_network(env, chain):
     assert chain.asked == ["base-sepolia"]
 
 
+def test_overview_balance_on_a_wrong_chain_rpc_is_chain_mismatch(env, chain):
+    chain.chain_id_value = 8453
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["balance_usd"] is None and body["balance_error"] == "chain_mismatch"
+
+
 def test_resume_scan_clears_the_halt_of_the_live_wallet(env):
     _halt(env)
     with pytest.raises(WalletRefused) as exc:

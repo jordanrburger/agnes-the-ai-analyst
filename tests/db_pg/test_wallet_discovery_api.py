@@ -119,6 +119,21 @@ def test_without_a_wallet_uses_the_configured_network(env):
     assert len(r.json()["services"]) == 3
 
 
+def test_a_frozen_wallet_network_wins_over_the_setting(env, monkeypatch):
+    from src.repositories import wallet_repo
+
+    monkeypatch.setattr(
+        "app.api.wallet_purchases.get_value", lambda section, key, default=None: "base-sepolia" if key == "network" else default
+    )
+    wallet_repo().create_wallet(Account.create().address, "base", BASE.usdc)
+    wallet, changed = wallet_repo().transition_live_wallet("active", "frozen")
+    assert changed and wallet["network"] == "base"
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
+    assert r.status_code == 200, r.text
+    assert r.json()["network"] == BASE.caip2
+    assert [s["resource"] for s in r.json()["services"]] == ["https://mainnet.example/weather"]
+
+
 def test_max_price_and_limit(env):
     r = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params={"max_price_usd": "0.1", "limit": 1})
     assert r.status_code == 200, r.text

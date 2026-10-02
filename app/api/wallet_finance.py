@@ -188,7 +188,10 @@ def _live_wallet(repo) -> dict[str, Any]:
 
 def _balance(wallet: dict[str, Any]) -> tuple[str | None, str | None]:
     try:
-        return atomic_to_usd(chain_client(wallet["network"]).balance_of(wallet["asset"], wallet["address"])), None
+        chain = chain_client(wallet["network"])
+        if chain.chain_id() != wallet["chain_id"]:
+            return None, "chain_mismatch"
+        return atomic_to_usd(chain.balance_of(wallet["asset"], wallet["address"])), None
     except WalletRefused:
         return None, "not_configured"
     except ChainUnavailable:
