@@ -1310,6 +1310,14 @@ everyone else comments. Two kinds of comment, one object:
   200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
   sends, e.g. its complete suggested text or a long structured reply.
 
+On the reader host, `GET /p/<share_id>/comments` marks each thread and each
+reply with `author_name`, `mine` and `author_key`: a 16-hex pseudonym,
+HMAC-SHA256 of the artifact id and the author's user id under the instance's
+signing key (`src/artifacts/secrets.py::comment_author_key`), stable across
+versions and different on every artifact, `null` for a row with no author. It
+exists so the review page can group one person's comments for its People
+filter without handing a link holder raw user ids.
+
 The created thread (and a created reply) also carries `artifact_title` and
 `url` — the HEAD's review page opened on that thread,
 `https://<reader host>/p/<share_id>/review#rv-thread-<id>`, a fragment the

@@ -7,6 +7,7 @@ import { SectionCard } from './SectionCard'
 export interface DetailSection {
   id: string
   title: string
+  badges?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
   body: ReactNode
@@ -34,6 +35,7 @@ function Section({ section }: { section: DetailSection }) {
     <SectionCard
       id={section.id}
       title={section.title}
+      badges={section.badges}
       meta={section.meta}
       actions={section.actions}
     >
@@ -67,19 +69,21 @@ export function DetailPage<T>({
     return failed !== undefined ? <>{failed}</> : null
   }
   const entity = query.data as T
+  const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
+  const single = mainSections.length === 0
   return (
     <>
       <div className="detail-page">
         <PageHeader {...header(entity)} />
         {notes?.(entity)}
-        <div className="detail-page__cols">
+        <div className={`detail-page__cols${single ? ' detail-page__cols--single' : ''}`}>
           <div className="detail-page__main">
-            {sections(entity).map((s) => (
+            {(single ? asideSections : mainSections).map((s) => (
               <Section key={s.id} section={s} />
             ))}
           </div>
-          {asideSections.length > 0 && (
+          {!single && asideSections.length > 0 && (
             <div className="detail-page__aside">
               {asideSections.map((s) => (
                 <Section key={s.id} section={s} />

@@ -85,6 +85,9 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+Comments and replies are written in Markdown — headings, lists, bold,
+`code`, quotes and links show formatted on the review page.
+
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first asks for your approval;
 nothing lands until you allow it. When it uses its built-in artifact tools,
@@ -98,8 +101,27 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+The side panel lists comments newest first, so a comment you just posted
+appears right below the box you wrote it in.
+
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
+
+When a thread list has comments from at least two people, the review page
+offers a **People** filter. Pick one or more people to see only the threads
+they wrote or replied to (a mention does not count), search the list by name,
+or choose **Me** for your own threads. You can combine it with the status
+filter. Clicking an author's name in a thread or reply filters to that person
+too. The threads that match stay whole, with the matching replies marked, and
+the highlights in the document follow the filter. Remove a person with the
+chip above the list, or use **Clear filters**.
+
+On a phone the document fills the screen with a bar at the bottom. Tap the
+thread count to read the comments full screen, and **Add comment** to write
+one on the whole document. Select text in the document and the action becomes
+**Comment on selection**. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to thread** returns you to the
+comment. A comment you have not sent yet is kept when you close the dialog.
 
 If {{ brand }} is restarting for an update when you send a comment or reply,
 the review page says so, keeps your text and sends it on its own as soon as

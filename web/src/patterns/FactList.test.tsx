@@ -41,6 +41,13 @@ describe('FactList', () => {
     expect(within(value).getByText('0 groups').tagName).toBe('STRONG')
   })
 
+  it('lays facts out in rows unless a grid is asked for', () => {
+    const { rerender } = render(<FactList facts={[{ label: 'Owner', value: 'Ada' }]} />)
+    expect(screen.getByRole('definition').closest('dl')).toHaveAttribute('data-layout', 'rows')
+    rerender(<FactList layout="grid" facts={[{ label: 'Owner', value: 'Ada' }]} />)
+    expect(screen.getByRole('definition').closest('dl')).toHaveAttribute('data-layout', 'grid')
+  })
+
   it('leaves a plain value without a tone', () => {
     render(<FactList facts={[{ label: 'Owner', value: 'Ada' }]} />)
     expect(screen.getByRole('definition')).not.toHaveAttribute('data-tone')
