@@ -375,7 +375,6 @@ def _has_codex(workspace: Path) -> bool:
 
 
 def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
-    """Keep a Codex workspace's skill links and generated instructions file in step with `.claude/`."""
     from cli.clients import _codex_workspace
 
     try:

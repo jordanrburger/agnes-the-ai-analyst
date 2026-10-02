@@ -411,11 +411,6 @@ def _validate_client_ids(ids: list[str]) -> None:
 
 
 def _finalize_clients(workspace: Path, server_url: str, selected: list[str], agnes_version: str) -> None:
-    """Record the workspace's clients in its manifest and set up the non-Claude ones.
-
-    Runs in both template modes. Claude-only (the default) writes no manifest
-    and changes nothing; `codex` writes the manifest and adds its workspace files.
-    """
     from cli import clients as client_registry
     from cli.lib.workspace_manifest import ensure_manifest, write_manifest
 
@@ -439,13 +434,6 @@ def _finalize_clients(workspace: Path, server_url: str, selected: list[str], agn
 
 
 def _add_clients(workspace: Path, ids: list[str]) -> None:
-    """Add clients to an already initialized workspace without re-running init.
-
-    `agnes init --client codex` on a workspace that has Claude Code must add
-    Codex and leave Claude's files alone (spec §4.6) — the full init would
-    re-render `CLAUDE.md` and needs `--force`. The manifest's clients become
-    the union of what it holds and what was asked for.
-    """
     from importlib import metadata as _md
 
     from cli.config import get_server_url
