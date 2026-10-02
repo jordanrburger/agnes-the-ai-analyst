@@ -319,6 +319,91 @@ def test_reprocessing_one_session_leaves_other_sessions_and_surfaces_alone(pg_in
     assert {r["turn_uuid"] for r in _turns("u1/split.jsonl")} == {"a-1-thinking", "a-2", "live-1"}
 
 
+_ORIGINAL_SESSION_ID = "11111111-aaaa-4aaa-8aaa-111111111111"
+_FORKED_SESSION_ID = "22222222-bbbb-4bbb-8bbb-222222222222"
+
+_MESSAGE_USAGE = {
+    "msg_1": {
+        "input_tokens": 10,
+        "output_tokens": 40,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 900,
+    },
+    "msg_2": {
+        "input_tokens": 10,
+        "output_tokens": 31,
+        "cache_read_input_tokens": 900,
+        "cache_creation_input_tokens": 86,
+    },
+    "msg_3": {
+        "input_tokens": 10,
+        "output_tokens": 30,
+        "cache_read_input_tokens": 986,
+        "cache_creation_input_tokens": 77,
+    },
+}
+
+_ONCE_PER_MESSAGE = {
+    "input_tokens": 30,
+    "output_tokens": 101,
+    "cache_read_tokens": 1886,
+    "cache_creation_tokens": 1063,
+}
+
+
+def _api_message(session_id: str, message_id: str, uuid: str, parent: str | None, ts: str) -> dict:
+    line = _assistant(uuid, parent, ts, "claude-haiku-4-5", dict(_MESSAGE_USAGE[message_id]))
+    line["sessionId"] = session_id
+    line["requestId"] = f"req_{message_id}"
+    line["message"]["id"] = message_id
+    return line
+
+
+def _history(session_id: str) -> list[dict]:
+    return [
+        _api_message(session_id, "msg_1", "a-1", None, "2026-10-02T17:41:53.000Z"),
+        _api_message(session_id, "msg_2", "a-2", "a-1", "2026-10-02T17:44:46.000Z"),
+    ]
+
+
+def _original_session() -> list[dict]:
+    return _history(_ORIGINAL_SESSION_ID)
+
+
+def _forked_session() -> list[dict]:
+    return [
+        *_history(_FORKED_SESSION_ID),
+        _api_message(_FORKED_SESSION_ID, "msg_3", "a-3", "a-2", "2026-10-02T17:47:10.000Z"),
+    ]
+
+
+def _process_original_and_fork(tmp_path: Path, order: tuple[str, ...]) -> None:
+    sessions = {"original": _original_session(), "fork": _forked_session()}
+    for name in order:
+        filename = f"{name}.jsonl"
+        path = _write(tmp_path / "user_sessions" / "u1", filename, sessions[name])
+        _process(path, f"u1/{filename}")
+
+
+@pytest.mark.parametrize("order", [("original", "fork"), ("fork", "original")])
+def test_history_copied_into_a_forked_session_counts_once_for_the_user(pg_instance, tmp_path, order):
+    from app.services.usage_stats import token_totals
+    from src.repositories import usage_turns_repo
+
+    _process_original_and_fork(tmp_path, order)
+
+    ledger = usage_turns_repo().totals_for_user("u1", None)
+    assert {column: ledger[column] for column in _ONCE_PER_MESSAGE} == _ONCE_PER_MESSAGE
+    assert ledger["turns"] == 3
+    totals = token_totals("u1")
+    assert {
+        "input_tokens": totals["input"],
+        "output_tokens": totals["output"],
+        "cache_read_tokens": totals["cache_read"],
+        "cache_creation_tokens": totals["cache_creation"],
+    } == _ONCE_PER_MESSAGE
+
+
 # ---------------------------------------------------------------------------
 # Chat exports — turns are written live, not by this processor
 # ---------------------------------------------------------------------------
