@@ -32,3 +32,7 @@ def canonical_chrome_path(path: str) -> str:
     if path.startswith(LEGACY_MIRROR_PREFIX + "/"):
         return path[len(LEGACY_MIRROR_PREFIX) :]
     return path
+
+
+def is_legacy_mirror_path(path: str) -> bool:
+    return canonical_chrome_path(path) != path

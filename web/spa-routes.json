@@ -161,6 +161,13 @@
       "admin": false,
       "entity": "data_package_by_slug",
       "detail_back": "data_package"
+    },
+    {
+      "path": "/apps",
+      "spa": false,
+      "title": "Data apps",
+      "chrome": "app",
+      "admin": false
     }
   ]
 }
