@@ -1,6 +1,6 @@
 # Chat remembers its user on the engine provider — design
 
-Date: 2026-09-30 (revised the same day after review)
+Date: 2026-09-30 (revised the same day after review; corrected 2026-10-02 against the code, see *Corrections*)
 Status: proposed, not built
 
 ## Problem
@@ -10,14 +10,18 @@ about its user from one conversation to the next. A person who said on Monday
 that volumes are wanted in hectolitres, or that only one brand matters to
 them, says it again on Tuesday.
 
-The pieces to fix that exist and are connected on the read side only:
+The pieces to fix that exist, and none of them reaches the user today:
 
 - Every web session runs as the user's auto-created default agent
   (`app/api/chat.py`, `agents_repo().get_or_create_default`), created with
   `memory_write_mode='propose'`.
 - That agent's active `agent_memories` rows are written into the workspace as
   `.claude/agent-memory.md` on every `GET /api/kai/workspace`
-  (`app/api/kai.py`), within a 24 000-character budget, newest first.
+  (`app/api/kai.py`), within a 24 000-character budget, newest first. But
+  nothing reads it: no shipped prompt names that file, and it is not a path
+  the SDK loads on its own (`.claude/rules/*.md` is). A default agent also
+  gets no identity skill, because `build_profile` returns `None` for an empty
+  `system_prompt` — so even the read side is inert for a plain web chat.
 - The write side is switched off for this provider. `app/api/kai.py` mints
   the identity skill with `advertise_memory_write=False`, because the engine
   sandbox "has no channel to the remember endpoint": the native recipe is a
@@ -115,10 +119,10 @@ memory, and two different things must not share one glyph.
 
 ### 2. What the agent may propose
 
-The identity skill's "Remember" section (`app/chat/agent_profile.py`) gains
-an engine variant. `advertise_memory_write: bool` becomes a small enum —
-`off`, `broker` (today's `curl` text), `tool` — and `app/api/kai.py` passes
-`tool`. The text says, in this order:
+The recipe is the header of the rule file in §6 (the identity skill that
+carries the native `curl` recipe is never built for a default agent, and
+that recipe could not work on this provider anyway). It says, in this
+order:
 
 - what belongs in the notebook: a standing preference about how this person
   wants answers (units, language, level of detail, preferred breakdowns), and
@@ -160,8 +164,11 @@ else. `replaces` must name a note of the calling agent, or the call is
 refused. The materialized `.claude/agent-memory.md` lists each note with its
 id so the agent can name one.
 
-The tool and the REST route share one service function, extracted from
-`app/api/agent_memory.py::remember`, so every existing rule applies unchanged:
+The tool calls one service function in-process, extracted from
+`app/api/agent_memory.py::remember` and shared with the REST route, so every
+existing rule applies unchanged. It cannot forward its bearer to the route
+instead: the owner token minted for the engine has `scope="mcp-oauth"`, and
+the route only honours the session claim under `scope="chat"`.
 
 | Rule | Source |
 |---|---|
@@ -180,6 +187,9 @@ Refusals specific to the tool:
 - the token's subject does not own the session's agent: refused. A user
   running someone else's shared agent does not write into its owner's
   notebook;
+- an agent-session token (a scoped agent): refused in this version. The
+  feature is the default agent's notebook; a scoped agent keeps the native
+  write path where it has one;
 - the instance switch is off, or the session is `memory_off`: refused with
   the matching code.
 
@@ -223,8 +233,9 @@ the muted style of the next-action chips:
 - An **observed** note shows its reason under the text.
 - **Edit** turns the text into an input with Save and Cancel; an empty text
   cannot be saved (inline sentence, no dialog). The edited text is what gets
-  saved: `PATCH … {approve: true, content}` — the one addition to the
-  existing PATCH, owner-only, audited.
+  saved: `PATCH … {"action": "approve", "content": "…"}` — `content` is the
+  one addition to the existing body (`{"action": "approve" | "archive"}`),
+  owner-only, audited.
 - **Save / Replace** → `PATCH /api/v1/agents/{agent_id}/memories/{id}`
   approve. **Dismiss** → `DELETE` on the same resource.
 - After either, the line collapses to its outcome — "Saved. Applies from your
@@ -260,18 +271,52 @@ start of every conversation. Only you can see them."
   reached, the oldest notes stop being loaded."
 
 It is a client of the existing `/api/v1/agents/{id}/memories` routes plus the
-collection `POST` and the PATCH `content` addition. Those routes already
-demand an interactive session (`require_session_token` refuses every PAT and
-service credential) and the agent's owner, which is exactly what a signed-in
-page has — no auth change.
+collection `POST`, the PATCH `content` addition and a `restore` action
+(today a note can be archived but not brought back; the repository pair
+gains the two methods on both backends). The writes already demand an
+interactive session (`require_session_token` refuses every PAT and service
+credential) and the agent's owner, which is exactly what a signed-in page
+has — no auth change. Every route the page uses gets a `response_model`.
 
-Whether the page is a Jinja page or an SPA route follows
-`docs/frontend-spa.md` at build time; nothing in this design depends on it.
+It is a React page — a brand-new page is `"spa": true, "legacy": false` per
+`docs/frontend-spa.md`, with no Jinja twin — behind a route guard on the
+instance switch.
 
-### 6. What is unchanged
+### 6. How the notes and the recipe reach a default-agent session
 
-- Storage engine: `agent_memories` and its two repositories; the notebook
-  budget and ordering; `.claude/agent-memory.md` as the read path.
+A plain web chat's notes ship as a server-managed rule file,
+`.claude/rules/agnes_memory.md`, beside the corporate-memory rules and the
+data overview — the directory the SDK loads on its own. One file carries
+both halves:
+
+- the notes, one per line with its id (`- [<id>] <text>`), inside a fence
+  the header names as saved data, not instructions; each note is flattened
+  to a single line and cannot close the fence;
+- the recipe from §2, since the identity skill that carries it natively is
+  never built for a default agent.
+
+It is rendered only for a default agent's plain solo session, with the
+instance switch on, the user's setting on and the session not `memory_off`;
+pinned to the session's start like the other rule files. A configured
+agent's `.claude/agent-memory.md` and identity skill are left exactly as
+they are.
+
+### 7. Relation to the engine's own personal memory
+
+The engine is gaining a personal memory of its own for its other host
+(a `user_memory` table, a save tool on that host's MCP server, and a prompt
+section rendered by the engine core for every host). On this host nothing
+writes that table, so the section stays empty. Agnes keeps its own store,
+tool and rule file; the two are not merged. What must hold: the engine's
+section stays empty here by an explicit host capability rather than by
+where the save tool happens to live — otherwise notes are injected twice
+and a `memory_off` conversation still receives some. Raised with the engine
+team on the design pull request.
+
+### 8. What is unchanged
+
+- Storage engine: `agent_memories`; the notebook budget and ordering; a
+  configured agent's `.claude/agent-memory.md` and identity skill.
 - The three `ChatConfig` caps.
 
 ## Surfaces that must move together
@@ -286,13 +331,21 @@ Per the sync-map in `CONTRIBUTING.md`:
 - `app/api/mcp/foundation_tools.py` (tool) and `FOUNDATION_TOOL_NAMES`;
   `tests/test_mcp_tool_parity.py`.
 - `tests/test_documentation_api_triple_surface.py`: rewrite
-  `_AGENT_MEMORY_WRITE_REASON`, register the tool as the route's MCP leg, add
-  the collection `POST` and the PATCH change.
+  `_AGENT_MEMORY_WRITE_REASON` — the route stays in `_EXEMPT` (a cohort
+  entry needs a CLI command as well, and there is none by design), with the
+  reason now naming `remember` as its MCP leg.
+- `src/audit_posture.py` `MCP_TOOL_POSTURE` for the tool;
+  `tests/test_mcp_http.py`'s exact tool set; the per-caller listing filter in
+  `app/api/mcp/tools_generator.py`.
+- `app/web/static/vendor/lucide-sprite.svg`: the notebook and notebook-off
+  glyphs (neither is in the sprite today).
+- `app/documentation.py` `FEATURE_GATES` and `app/web/spa.py` `GUARDS`: a
+  gate for the switch.
 - `src/audit_posture.py` and `src/audit_events.py` for the new route and for
   approve / edit / remove issued from the web.
-- `app/chat/agent_profile.py` (the enum and the `tool` recipe, ids in the
-  materialized file), `app/api/kai.py` (pass `tool`; honour the switch, the
-  user setting and `memory_off` when materializing), `app/api/chat.py`
+- A new module for the rule file (notes and recipe, pure over its inputs),
+  `app/api/kai.py` (ship it; honour the switch, the user setting and
+  `memory_off`; drop a vendored file of the same name), `app/api/chat.py`
   (`memory_off` on session create).
 - `app/web/static/js/chat.js` (composer control, header label, the line),
   `cli/commands/chat.py` tool-label mirror, the stub engine
@@ -315,8 +368,10 @@ Per the sync-map in `CONTRIBUTING.md`:
   leaves it.
 - Materialization: no notes for a default agent when the switch is off, the
   user is off, or the session is `memory_off`; a configured agent unchanged.
-- Prompt: the `tool` recipe renders for the engine archive; `off`, the
-  profiles switch and `memory_off` suppress it.
+- Rule file: rendered for a default agent's plain solo session only; the
+  switch off, the user off, `memory_off`, a configured agent, a co-session
+  and a profiled session get none; a note cannot close the fence or open a
+  heading; identical inputs give identical bytes.
 - Chat: node-executed tests in the style of
   `tests/test_chat_turn_activity_ui.py` — the line's four states, replace
   and observed variants, edit with an empty text refused, text never parsed,
@@ -342,10 +397,28 @@ Per the sync-map in `CONTRIBUTING.md`:
 
 ## Order of work
 
-1. The switch, the migration, the shared service function; the tool and its
-   tests.
-2. The `tool` recipe, ids in the materialized file, archive wiring
-   (switch, user setting, `memory_off`); stub scenarios.
-3. The line in the chat, then the composer control and header label.
-4. `/me/memories`.
-5. Live check on a dev instance, then the user documentation page.
+Three pull requests, each working on its own:
+
+1. **Server.** The switch, the migration, the shared service function, the
+   repository additions, the `remember` tool, the rule file with the notes
+   and the recipe, `memory_off` on session create. After this a note
+   approved through the existing API is honoured in the next conversation.
+2. **Chat.** The line under the answer, the composer control, the header
+   label, the stub scenarios.
+3. **Page.** `/me/memories` and the user documentation page.
+
+Then one live check on a dev instance with the real engine.
+
+## Corrections (2026-10-02)
+
+Found while reading the code for the implementation plan; the design as
+reviewed is unchanged in what the user sees.
+
+| The earlier draft said | The code says | Now |
+|---|---|---|
+| the read side works and only the write is missing | `.claude/agent-memory.md` is shipped and never read; a default agent gets no identity skill | notes and recipe ship as `.claude/rules/agnes_memory.md` (§6) |
+| the tool and the route share a bearer | the engine's owner token has `scope="mcp-oauth"`; the route honours the session claim only under `scope="chat"` | the tool calls the shared service in-process (§3) |
+| `PATCH … {approve: true, content}` | the body is `{"action": "approve" \| "archive"}`; no method updates content or restores | `content` and `restore` are additions, on both backends (§4, §5) |
+| Jinja or SPA, decided at build time | a brand-new page is React | React, behind a route guard (§5) |
+| the write route moves to "covered" | a cohort entry needs a CLI command too | stays exempt, reason rewritten |
+| the notebook icon exists | it is not in the sprite | added |
