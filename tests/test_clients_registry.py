@@ -13,6 +13,8 @@ def test_enabled_clients_default_and_roundtrip(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         clients.set_enabled_clients([])
     assert clients.enabled_clients() == ["codex", "claude-code"]
+    clients.reset_enabled_clients()
+    assert clients.enabled_clients() == ["claude-code"]
 
 
 def test_workspace_clients_legacy_and_manifest(tmp_path):
