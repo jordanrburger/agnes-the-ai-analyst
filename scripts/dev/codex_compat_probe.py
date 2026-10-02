@@ -1017,7 +1017,7 @@ def t14_rollout_cwd_filtering():
     )
 
 
-def main() -> None:
+def main() -> int:
     ver = subprocess.run([CX, "--version"], capture_output=True, text=True).stdout.strip()
     print(f"codex: {ver}\nwork:  {WORK}\n")
     WORK.mkdir(parents=True, exist_ok=True)
@@ -1032,7 +1032,8 @@ def main() -> None:
     (WORK / "results.json").write_text(json.dumps({"codex": ver, "results": RESULTS}, indent=1))
     n = {s: sum(1 for r in RESULTS if r["status"] == s) for s in ("PASS", "FAIL", "INFO")}
     print(f"\nsummary: {n}")
+    return 1 if n["FAIL"] else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

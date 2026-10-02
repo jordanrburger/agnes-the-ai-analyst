@@ -23,11 +23,12 @@ from tests.fixtures import analyst_bootstrap as ab
 if len(sys.argv) != 3:
     sys.exit(
         "usage: codex_e2e.py <codex-binary> <work-dir>\n"
-        "Runs the Codex client end to end against a local seeded server, in an isolated HOME under <work-dir>."
+        "Runs the Codex client end to end against a local seeded server, in an isolated HOME under\n"
+        "<work-dir>/agnes-codex-e2e (only that subfolder is cleared between runs)."
     )
 
 CX = sys.argv[1]
-ROOT = Path(sys.argv[2]).resolve()
+ROOT = Path(sys.argv[2]).resolve() / "agnes-codex-e2e"
 HOME = ROOT / "home"
 WS = ROOT / "ws"
 DATA = ROOT / "server-data"

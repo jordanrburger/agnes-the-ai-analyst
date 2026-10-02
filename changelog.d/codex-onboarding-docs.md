@@ -1,8 +1,12 @@
 ### Added
 - **The install prompt has a Codex variant.** `GET /llms.txt?agent=codex`
   returns setup instructions for Codex (`agnes onboard --client codex`), and
-  the home page's Codex tile uses it; the default prompt is unchanged. New
-  user page "Using Agnes from Codex".
+  the home page's Codex tile uses it. New user page "Using Agnes from Codex".
+
+### Fixed
+- The install prompt (`/llms.txt`) now tells the agent to create the workspace
+  folder before running `agnes onboard`, which never creates it. Before, a
+  first install into a folder that did not exist yet stopped at that step.
 
 ### Internal
 - The sync-map has a row for the client-adapter layer, so a change to a client

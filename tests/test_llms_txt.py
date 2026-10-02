@@ -116,6 +116,13 @@ class TestLlmsTxtCodexVariant:
         assert "--client codex" not in default
         assert "Claude Code" in default
 
+    def test_both_variants_tell_the_agent_to_create_the_folder_first(self, seeded_app):
+        client = seeded_app["client"]
+        for params in ({}, {"agent": "codex"}):
+            body = client.get("/llms.txt", params=params).text
+            assert "mkdir -p <FOLDER>" in body
+            assert body.index("mkdir -p <FOLDER>") < body.index("agnes onboard --server-url")
+
     def test_override_is_kept_and_gets_a_codex_note(self):
         from app.web.setup_instructions import render_llms_txt
 

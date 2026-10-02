@@ -717,7 +717,7 @@ def render_setup_instructions(
 
 def _codex_changes_lines(brand: str) -> list[str]:
     return [
-        "- Creates the workspace folder named in the person's message (default",
+        "- Sets up the workspace folder named in the person's message (default",
         f"  `~/{brand}`): `AGENTS.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
         "  (what was installed and how to remove it), `.agents/skills` (links to the",
         "  workspace skills), `.codex/config.toml` (lets `agnes` commands reach this",
@@ -857,7 +857,9 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
         "## Step 2 — Authenticate and prepare the workspace",
         "",
         "One command does the rest. `<FOLDER>` is the folder from the person's",
-        "message; `<CODE>` is their one-time setup code:",
+        "message; `<CODE>` is their one-time setup code. `agnes onboard` never",
+        "creates the folder, so create it first when it does not exist",
+        "(`mkdir -p <FOLDER>`):",
         "",
         f'    agnes onboard --server-url "{server_url}" --workspace <FOLDER> --setup-code <CODE>'
         + (" --client codex" if codex else ""),
