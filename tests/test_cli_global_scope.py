@@ -87,6 +87,8 @@ def env(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setattr(gs_module, "_verify_credentials", lambda: True)
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: None)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return {
         "rec": rec,
         "claude_md": claude_md,
@@ -152,7 +154,10 @@ def test_disable_reverts_exactly(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -188,7 +193,10 @@ def test_disable_leaves_foreign_mcp_entry(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/somethingelse\n  Args: serve\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/somethingelse\n  Args: serve\n",
+                stderr="",
             ),
         ),
     )
@@ -204,7 +212,10 @@ def test_status_reports_each_artifact(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout=f"agnes:\n  Scope: User config (available in all your projects)\n  Command: {env['agnes_bin']}\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -228,7 +239,10 @@ def test_same_name_foreign_mcp_with_mcp_args_is_not_ours(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/other-tool\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /usr/bin/other-tool\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -246,7 +260,10 @@ def test_status_drifted_when_registered_binary_missing(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -263,7 +280,10 @@ def test_convergence_repairs_dead_binary_path(env):
         (
             ("claude", "mcp", "get"),
             subprocess.CompletedProcess(
-                args=[], returncode=0, stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n", stderr=""
+                args=[],
+                returncode=0,
+                stdout="agnes:\n  Scope: User config (available in all your projects)\n  Command: /gone/away/agnes\n  Args: mcp\n",
+                stderr="",
             ),
         ),
     )
@@ -826,8 +846,7 @@ def test_a_drift_check_marks_the_clone_fresh(env):
 
     assert marker.exists(), "the drift check must stamp a freshness marker"
     assert gs_module._clone_is_stale(clone) is False, (
-        "a clone checked seconds ago must not read as stale — otherwise every "
-        "convergence re-probes the remote"
+        "a clone checked seconds ago must not read as stale — otherwise every convergence re-probes the remote"
     )
 
 
@@ -868,3 +887,144 @@ def test_force_repairs_an_entry_whose_probe_never_answered(monkeypatch, env):
     CliRunner().invoke(gs_module.global_app, ["enable", "--force"])
     adds = [c for c in rec.calls[before:] if c[1:3] == ["mcp", "add"]]
     assert adds, "--force must be able to repair an entry the probe could not read"
+
+
+def _http_get_stdout(scope: str, url: str) -> str:
+    return f"agnes_server:\n  Scope: {scope}\n  Status: connected\n  Type: http\n  URL: {url}\n"
+
+
+def _http_feature(env, on: bool = True) -> None:
+    from cli.config import save_config
+
+    save_config({"server_features": ["claude-http-mcp"] if on else []})
+
+
+def _script_http_get(env, stdout: str, returncode: int = 0) -> None:
+    _http_feature(env)
+    scripts = env["rec"].scripts
+    scripts[:] = [entry for entry in scripts if entry[0] != ("claude", "mcp", "get", "agnes_server")]
+    scripts.append(
+        (
+            ("claude", "mcp", "get", "agnes_server"),
+            subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=""),
+        )
+    )
+
+
+def test_enable_registers_the_hosted_http_mcp_without_a_secret_on_argv(env):
+    _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    adds = [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert len(adds) == 1
+    argv = adds[0]
+    assert argv[3:5] == ["--scope", "user"] and argv[5] == "agnes_server"
+    payload = json.loads(argv[6])
+    assert payload == {
+        "type": "http",
+        "url": "http://localhost:9/api/mcp/http",
+        "headersHelper": f"{env['agnes_bin']} mcp headers",
+    }
+    assert not any("pat" == part or "Bearer" in part for call in env["rec"].calls for part in call)
+    assert any(c[:3] == ["claude", "mcp", "add"] and c[-1] == "mcp" for c in env["rec"].calls)
+
+
+def test_enable_leaves_a_current_http_entry_alone(env):
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "http://localhost:9/api/mcp/http")
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+
+
+def test_enable_replaces_an_http_entry_pointing_at_another_server(env):
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "https://old.example/api/mcp/http")
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    calls = env["rec"].calls
+    assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in calls
+    assert [c for c in calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_a_project_scope_http_hit_is_not_ours(env):
+    _script_http_get(env, _http_get_stdout("Project config (shared via .mcp.json)", "http://localhost:9/api/mcp/http"))
+    assert gs_module._http_mcp_info() == ("absent", None)
+
+
+def test_a_foreign_user_scope_http_entry_is_skipped_unless_forced(env):
+    _script_http_get(env, _http_get_stdout("User config (available in all your projects)", "https://other.example/mcp"))
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    CliRunner().invoke(gs_module.global_app, ["enable", "--force"])
+    assert [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_disable_removes_our_http_entry_and_status_reports_it(env):
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "http://localhost:9/api/mcp/http")
+    )
+    status = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+    rows = {row["artifact"]: row["state"] for row in json.loads(status.output)["artifacts"]}
+    assert rows["mcp_server"] == "ok"
+    CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in env["rec"].calls
+
+
+def test_no_server_configured_registers_no_http_entry(env, monkeypatch):
+    _http_feature(env)
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: None)
+    report: list[dict] = []
+    gs_module._converge_http_mcp(force=False, report=report)
+    assert report[0]["status"] == "missing" and "agnes auth login" in report[0]["detail"]
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_switch_off_registers_no_http_entry_and_makes_no_http_call(env):
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
+    assert result.exit_code == 0, result.output
+    calls = env["rec"].calls
+    assert not [c for c in calls if "agnes_server" in c]
+    rows = {row["stage"]: row for row in json.loads(result.output)["report"]}
+    assert rows["mcp_server"]["status"] == "disabled"
+    assert rows["mcp_server"]["detail"] == "features.claude_http_mcp is off on this instance"
+
+
+def test_switch_off_removes_an_entry_of_ours(env, tmp_path):
+    (tmp_path / "home").mkdir(exist_ok=True)
+    (tmp_path / "home" / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"agnes_server": {"type": "http", "url": "http://localhost:9/api/mcp/http"}}}),
+        encoding="utf-8",
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    calls = env["rec"].calls
+    assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in calls
+    assert not [c for c in calls if c[:3] == ["claude", "mcp", "add-json"]]
+
+
+def test_switch_off_leaves_a_foreign_entry_alone(env, tmp_path):
+    (tmp_path / "home").mkdir(exist_ok=True)
+    (tmp_path / "home" / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"agnes_server": {"type": "http", "url": "https://other.example/mcp"}}}),
+        encoding="utf-8",
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+
+
+def test_enable_refreshes_the_server_features_once(env, monkeypatch):
+    calls: list[int] = []
+
+    def fetched():
+        calls.append(1)
+        return {"session-gzip", "claude-http-mcp"}
+
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", fetched)
+    _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert len(calls) == 1
+    assert [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
+    from cli.lib.server_features import cached_server_features
+
+    assert cached_server_features() == {"session-gzip", "claude-http-mcp"}
