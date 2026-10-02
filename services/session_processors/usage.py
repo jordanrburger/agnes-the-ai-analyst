@@ -40,6 +40,12 @@ _CHAT_SESSION_PREFIX = "chat-"
 _PROCESSOR_SURFACE = "claude_code"
 
 
+def turn_surface(turns: list[dict]) -> str:
+    if any(isinstance(turn, dict) and turn.get("client") == "codex" for turn in turns):
+        return "codex"
+    return _PROCESSOR_SURFACE
+
+
 class UsageProcessor:
     name: str = "usage"
     cadence_minutes: int = 10
@@ -205,13 +211,14 @@ class UsageProcessor:
                     summary["cache_creation_tokens"] = totals["cache_creation_tokens"]
                 return 0
 
+            surface = turn_surface(turns)
             rows = [
                 {
                     **turn,
                     "session_file": session_key,
                     "session_id": session_id,
                     "user_id": user_id,
-                    "surface": _PROCESSOR_SURFACE,
+                    "surface": surface,
                     "processor_version": USAGE_PROCESSOR_VERSION,
                 }
                 for turn in iter_turn_usage(turns)
@@ -219,7 +226,7 @@ class UsageProcessor:
             written = repo.supersede_for_session_file(
                 session_key,
                 rows,
-                surface=_PROCESSOR_SURFACE,
+                surface=surface,
                 processor_version=USAGE_PROCESSOR_VERSION,
             )
             if written["removed"]:
