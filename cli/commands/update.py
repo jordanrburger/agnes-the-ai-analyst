@@ -235,6 +235,12 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
         report.append({"stage": name, "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
 
 
+def _step_server_features() -> None:
+    from cli.lib.server_features import refresh_server_features
+
+    refresh_server_features()
+
+
 # --------------------------------------------------------------------------- #
 # Step 1 — CLI binary (only step with a rollback)
 # --------------------------------------------------------------------------- #
@@ -863,6 +869,8 @@ def update(
         # nothing. Child steps otherwise print progress, so route them through
         # a combined quiet flag.
         step_quiet = quiet or as_json
+
+        _run_step("server-features", _step_server_features, report)
 
         # Step 1 — CLI binary (workspace-independent; always runs).
         _run_step("cli", lambda: _step_cli(quiet=step_quiet, report=report), report)

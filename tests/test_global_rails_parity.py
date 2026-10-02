@@ -1,5 +1,3 @@
-"""The Codex rails mirror the Claude rails and speak in tools, not commands."""
-
 import pathlib
 import re
 
