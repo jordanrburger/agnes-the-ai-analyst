@@ -77,7 +77,7 @@ def test_body_is_the_spec_shape(client):
         "external_identity",
     }
     assert set(body["features"]) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
-    assert set(body["brand"]) == {"name"}
+    assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}
     # Nullable (task-7-review I-3): None when unresolvable/unavailable

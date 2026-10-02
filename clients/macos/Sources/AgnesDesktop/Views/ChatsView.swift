@@ -198,7 +198,7 @@ struct ChatsView: View {
         titleCell(row)
         Text(ChatsBrowseModel.agentLabel(
           for: row, agents: chat.agents,
-          brand: account.identity?.brand.name ?? Vocabulary.brandDefaultName))
+          brand: account.identity?.brand.short ?? Vocabulary.brandDefaultName))
           .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.textSecondary)
         lastMessageCell(row)
