@@ -883,10 +883,10 @@ class WalletPgRepository:
                         _usage(conn, merchant_scope, month_start, month_end),
                     )
                 )
-        cap = mandate["per_purchase_cap_atomic"]
-        if cap is None and merchant is not None:
-            cap = merchant["published_max_atomic"]
-        if cap is not None:
+        caps = [mandate["per_purchase_cap_atomic"], merchant["published_max_atomic"] if merchant else None]
+        bounded = [c for c in caps if c is not None]
+        if bounded:
+            cap = min(bounded)
             checks.append(LimitCheck(Refusal.over_purchase_cap, cap, Usage(0, 0)))
         checks.append(LimitCheck(Refusal.over_instance_ceiling, settings.max_purchase_atomic, Usage(0, 0)))
         return checks
