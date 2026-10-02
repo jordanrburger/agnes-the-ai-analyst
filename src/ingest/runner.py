@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 from src.ingest.chunking import chunk_text
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
-from src.ingest.tabular import EmptyExtraction, UnsupportedTabular, ingest_tabular_detailed
+from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
@@ -60,6 +60,16 @@ def _tabular_note(table_ids: Sequence[str], skipped: Sequence[str]) -> str:
     ]
     parts.extend(skipped)
     return " ".join(parts)
+
+
+def _text_columns_note(loaded: TabularIngest) -> str:
+    if len(loaded.table_ids) == 1:
+        return TEXT_COLUMNS_NOTE
+    names = ", ".join(repr(sheet) for sheet in loaded.text_sheets)
+    return (
+        f"Sheets {names} were loaded with every column as text because some of their columns "
+        "could not be typed automatically."
+    )
 
 
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
@@ -186,7 +196,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             }
             if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
-                detail["note"] = f"{detail['note']} {TEXT_COLUMNS_NOTE}"
+                detail["note"] = f"{detail['note']} {_text_columns_note(loaded)}"
             cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 

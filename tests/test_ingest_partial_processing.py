@@ -457,3 +457,49 @@ def test_rtf_surrogate_halves_separated_by_text_do_not_pair():
     assert _rtf_to_text("{\\rtf1\\uc0 \\u55357\\'41\\u56832}") == "A"
     assert _rtf_to_text("{\\rtf1\\uc0 \\u55357 B\\u56832}") == "B"
     assert _rtf_to_text("{\\rtf1 \\u-10179?\\u-8704?}") == "\U0001f600"
+
+
+def test_an_unreadable_sheet_outranks_an_empty_one_when_nothing_loads(e2e_env, tmp_path, monkeypatch):
+    from src.ingest import tabular
+    from src.ingest.runner import ingest_file
+
+    def no_sheet_loads(*args, sheet=None, **kwargs):
+        if sheet == "Empty":
+            raise tabular.EmptyExtraction("no rows")
+        raise tabular.SheetUnreadable("broken sheet")
+
+    monkeypatch.setattr(tabular, "ingest_tabular", no_sheet_loads)
+    corpus_id = _new_corpus("xlsx-empty-then-bad")
+    path = _write_xlsx(tmp_path / "book.xlsx", {"Empty": [], "Bad": [["a"], ["1"]]})
+    file_id = _add_file(corpus_id, "book.xlsx", "xlsx", path)
+
+    assert ingest_file(file_id) == "rejected"
+    assert "broken sheet" in _detail(file_id)["reason"]
+
+
+def test_a_workbook_note_names_only_the_sheets_read_as_text(e2e_env, tmp_path, monkeypatch):
+    from src.ingest import tabular
+    from src.ingest.runner import ingest_file
+    from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE, XlsxReader
+
+    real_open_xlsx = tabular.open_xlsx
+
+    def notes_fall_back_to_text(conn, path, *, sheet=None):
+        reader = real_open_xlsx(conn, path, sheet=sheet)
+        if sheet == "Notes":
+            return XlsxReader(relation=reader.relation, columns_read_as_text=True)
+        return reader
+
+    monkeypatch.setattr(tabular, "open_xlsx", notes_fall_back_to_text)
+    corpus_id = _new_corpus("xlsx-mixed-types")
+    path = _write_xlsx(
+        tmp_path / "book.xlsx",
+        {"Sales": [["amount"], ["1"], ["2"]], "Notes": [["text"], ["x"], ["y"]]},
+    )
+    file_id = _add_file(corpus_id, "book.xlsx", "xlsx", path)
+
+    assert ingest_file(file_id) == "indexed"
+    detail = _detail(file_id)
+    assert detail["columns_read_as_text"] is True
+    assert "Sheets 'Notes' were loaded with every column as text" in detail["note"]
+    assert TEXT_COLUMNS_NOTE not in detail["note"]

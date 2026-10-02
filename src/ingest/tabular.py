@@ -68,6 +68,7 @@ class TabularIngest:
     table_ids: list[IngestedTable]
     skipped: list[str] = field(default_factory=list)
     columns_read_as_text: bool = False
+    text_sheets: list[str] = field(default_factory=list)
 
 
 class EmptyExtraction(Exception):
@@ -285,38 +286,45 @@ def ingest_tabular_detailed(
             f"Skipped {len(sheets) - _XLSX_MAX_SHEETS} sheets: only the first {_XLSX_MAX_SHEETS} are loaded."
         )
         sheets = sheets[:_XLSX_MAX_SHEETS]
-    first_error: Exception | None = None
+    unreadable_error: Exception | None = None
+    text_sheets: list[str] = []
     for sheet, suffix in zip(sheets, _sheet_suffixes(sheets)):
         try:
-            table_ids.append(
-                ingest_tabular(
-                    corpus_id,
-                    file_id,
-                    storage_path,
-                    file_type,
-                    filename=filename,
-                    registered_by=registered_by,
-                    sheet=sheet,
-                    table_suffix=suffix,
-                    rebuild=False,
-                )
+            table = ingest_tabular(
+                corpus_id,
+                file_id,
+                storage_path,
+                file_type,
+                filename=filename,
+                registered_by=registered_by,
+                sheet=sheet,
+                table_suffix=suffix,
+                rebuild=False,
             )
         except SheetUnreadable as exc:
-            first_error = first_error or exc
+            unreadable_error = unreadable_error or exc
             skipped.append(f"Skipped sheet {sheet!r}: it could not be read as a table.")
+            continue
         except UnsupportedTabular:
             raise
+        except EmptyExtraction:
+            skipped.append(f"Skipped sheet {sheet!r}: it has no rows.")
+            continue
         except Exception as exc:  # noqa: BLE001
-            first_error = first_error or exc
-            reason = "it has no rows" if isinstance(exc, EmptyExtraction) else f"it could not be read ({exc})"
-            skipped.append(f"Skipped sheet {sheet!r}: {reason}.")
+            unreadable_error = unreadable_error or exc
+            skipped.append(f"Skipped sheet {sheet!r}: it could not be read ({exc}).")
+            continue
+        table_ids.append(table)
+        if table.columns_read_as_text:
+            text_sheets.append(sheet)
     if not table_ids:
-        if first_error is None or isinstance(first_error, EmptyExtraction):
-            raise EmptyExtraction(f"every sheet of {filename!r} is empty")
-        raise first_error
+        if unreadable_error is not None:
+            raise unreadable_error
+        raise EmptyExtraction(f"every sheet of {filename!r} is empty")
     _rebuild_source(f"collection_{corpus_id}")
     return TabularIngest(
         table_ids=table_ids,
         skipped=skipped,
-        columns_read_as_text=any(t.columns_read_as_text for t in table_ids),
+        columns_read_as_text=bool(text_sheets),
+        text_sheets=text_sheets,
     )
