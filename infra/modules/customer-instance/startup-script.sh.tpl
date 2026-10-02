@@ -514,6 +514,43 @@ PY
     fi
 fi
 
+%{ if artifacts_host != "" ~}
+if [ -f "$INSTANCE_YAML" ]; then
+    if ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml unavailable — cannot set artifacts.object_store.backend in $INSTANCE_YAML this boot; will retry next boot" >&2
+    else
+        IY_OWNER=$(stat -c '%u:%g' "$INSTANCE_YAML")
+        IY_MODE=$(stat -c '%a' "$INSTANCE_YAML")
+        if python3 - "$INSTANCE_YAML" "${artifacts_store_backend}" <<'PY'
+import sys, os, yaml
+path, value = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        existing = yaml.safe_load(f.read()) or {}
+except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+    print(f"cannot read {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+artifacts = dict(existing.get("artifacts") or {})
+object_store = dict(artifacts.get("object_store") or {})
+if object_store.get("backend") != value:
+    object_store["backend"] = value
+    artifacts["object_store"] = object_store
+    existing["artifacts"] = artifacts
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=True)
+    os.replace(tmp, path)
+PY
+        then
+            chown "$IY_OWNER" "$INSTANCE_YAML"
+            chmod "$IY_MODE" "$INSTANCE_YAML"
+        else
+            echo "WARN: setting artifacts.object_store.backend in $INSTANCE_YAML failed — will retry next boot" >&2
+        fi
+    fi
+fi
+
+%{ endif ~}
 # --- 3. App directory + extract host artifacts from the pinned image ---
 APP_DIR="/opt/agnes"
 mkdir -p "$APP_DIR"
@@ -2093,10 +2130,12 @@ AGNES_ARTIFACTS_ENABLED=true
 AGNES_ARTIFACTS_HOST=${artifacts_host}
 AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${artifacts_bucket}
 AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=${artifacts_prefix}
+%{ if artifacts_store_backend == "s3" ~}
 AGNES_ARTIFACTS_OBJECT_STORE_ENDPOINT_URL=https://storage.googleapis.com
 AGNES_ARTIFACTS_OBJECT_STORE_REGION=auto
 AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+%{ endif ~}
 %{ endif ~}
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 DATABASE_URL=postgresql+psycopg://agnes:$POSTGRES_PASSWORD@postgres:5432/agnes

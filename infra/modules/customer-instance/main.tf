@@ -512,13 +512,13 @@ resource "google_storage_bucket" "artifacts" {
 # (vm_artifacts_bucket) is what actually limits what the key can reach;
 # the key itself carries no permissions of its own.
 resource "google_storage_hmac_key" "artifacts" {
-  count                 = var.artifacts_enabled ? 1 : 0
+  count                 = local.artifacts_hmac ? 1 : 0
   project               = var.gcp_project_id
   service_account_email = google_service_account.vm.email
 }
 
 resource "google_secret_manager_secret" "artifacts_access_key" {
-  count     = var.artifacts_enabled ? 1 : 0
+  count     = local.artifacts_hmac ? 1 : 0
   secret_id = "agnes-${var.customer_name}-artifacts-access-key"
   project   = var.gcp_project_id
   replication {
@@ -527,13 +527,13 @@ resource "google_secret_manager_secret" "artifacts_access_key" {
 }
 
 resource "google_secret_manager_secret_version" "artifacts_access_key" {
-  count       = var.artifacts_enabled ? 1 : 0
+  count       = local.artifacts_hmac ? 1 : 0
   secret      = google_secret_manager_secret.artifacts_access_key[0].id
   secret_data = google_storage_hmac_key.artifacts[0].access_id
 }
 
 resource "google_secret_manager_secret" "artifacts_secret_key" {
-  count     = var.artifacts_enabled ? 1 : 0
+  count     = local.artifacts_hmac ? 1 : 0
   secret_id = "agnes-${var.customer_name}-artifacts-secret-key"
   project   = var.gcp_project_id
   replication {
@@ -542,7 +542,7 @@ resource "google_secret_manager_secret" "artifacts_secret_key" {
 }
 
 resource "google_secret_manager_secret_version" "artifacts_secret_key" {
-  count       = var.artifacts_enabled ? 1 : 0
+  count       = local.artifacts_hmac ? 1 : 0
   secret      = google_secret_manager_secret.artifacts_secret_key[0].id
   secret_data = google_storage_hmac_key.artifacts[0].secret
 }
@@ -599,7 +599,8 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime" {
 # into the caller-supplied map, so the generic IAM grant below and the
 # generic startup-script env-injection loop pick them up unmodified.
 locals {
-  artifacts_secret_env = var.artifacts_enabled ? {
+  artifacts_hmac = var.artifacts_enabled && var.artifacts_store_backend == "s3"
+  artifacts_secret_env = local.artifacts_hmac ? {
     (google_secret_manager_secret.artifacts_access_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY"
     (google_secret_manager_secret.artifacts_secret_key[0].secret_id) = "AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY"
   } : {}
@@ -1021,6 +1022,7 @@ resource "google_compute_instance" "vm" {
     artifacts_host                = local.artifacts_host_by_vm[each.value.name]
     artifacts_bucket              = var.artifacts_enabled ? try(google_storage_bucket.artifacts[0].name, "") : ""
     artifacts_prefix              = "agnes/artifacts/${each.value.name}"
+    artifacts_store_backend       = var.artifacts_store_backend
     enable_watchdog               = var.enable_watchdog
     cloud_logging_logs_active     = local.cloud_logging_logs_active
     alert_webhook_url             = var.alert_webhook_url

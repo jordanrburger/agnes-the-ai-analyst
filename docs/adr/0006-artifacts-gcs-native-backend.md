@@ -48,7 +48,10 @@ configuration. Nothing outside the backend module branches on the cloud.
   4. Disable the HMAC key reversibly.
   5. Delete the key and its secrets only after the rollback window.
 
-  Steps 4 and 5 are #3078's Terraform phase and are not part of this change.
+  The Terraform module offers it as `artifacts_store_backend = "gcs"`,
+  which creates no HMAC key and no secret. A fleet that has a single
+  Artifacts instance may combine steps 2 to 5 in one apply, because the
+  bucket is untouched and rolling back is setting `s3` again.
 - ADC checks environment and file credentials before the attached service
   account. The store probe reports the identity it actually used.
 - The distribution mirror keeps its own S3-only configuration. Enabling

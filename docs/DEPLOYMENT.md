@@ -1918,7 +1918,9 @@ or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud.
 On GCP the Terraform module provisions a bucket, an HMAC key pair, and the
 two Secret Manager secrets that reach the VM through the existing
 `runtime_secret_env` mechanism (`artifacts_enabled = true`,
-`artifacts_host = "hub.<your-domain>"` on `module.customer`). Off Google
+`artifacts_host = "hub.<your-domain>"` on `module.customer`); with
+`artifacts_store_backend = "gcs"` it creates no key and no secret and the
+VM's service account reaches the bucket directly. Off Google
 Cloud, follow the on-prem runbook:
 [`on-prem-deployment.md`](on-prem-deployment.md#artifacts) (store choice,
 SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,

@@ -58,6 +58,7 @@ BASE_VARS: dict = {
     "artifacts_host": "",
     "artifacts_bucket": "",
     "artifacts_prefix": "",
+    "artifacts_store_backend": "s3",
     "enable_watchdog": True,
     "cloud_logging_logs_active": True,
     "alert_webhook_url": "",

@@ -1156,10 +1156,35 @@ variable "artifacts_keep_bucket" {
     that sets `artifacts_enabled = false`; re-enabling later reuses the same
     bucket instead of creating one with a new random suffix. Leave it false
     on an instance that never enabled Artifacts, so no bucket is created.
-    The HMAC key, secrets and IAM grant are still removed on disable.
+    The HMAC key, secrets (with the s3 backend) and IAM grant are still
+    removed on disable.
   EOT
   type        = bool
   default     = false
+}
+
+variable "artifacts_store_backend" {
+  description = <<-EOT
+    How the app reaches the Artifacts bucket. "s3" (default) uses the
+    GCS S3-interoperability endpoint with an HMAC key on the VM's service
+    account; the module mints the key, keeps it in two Secret Manager
+    secrets and writes it into the VM's .env. "gcs" uses Google's own
+    client with Application Default Credentials, so the VM's service
+    account is the identity and no HMAC key or secret exists; downloads
+    stream through Agnes because GCS cannot presign without a key.
+    Written into instance.yaml as `artifacts.object_store.backend` on
+    every boot of a VM that serves Artifacts, so the module owns it. The
+    image must ship the `gcs` backend. Switching an existing instance
+    changes nothing in the bucket; its VM must be replaced for the new
+    startup script to run, and switching to "gcs" deletes the HMAC key
+    and both secrets in the same apply.
+  EOT
+  type        = string
+  default     = "s3"
+  validation {
+    condition     = contains(["s3", "gcs"], var.artifacts_store_backend)
+    error_message = "artifacts_store_backend must be \"s3\" or \"gcs\"."
+  }
 }
 
 variable "artifacts_host" {

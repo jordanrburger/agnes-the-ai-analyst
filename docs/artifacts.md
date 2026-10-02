@@ -133,6 +133,19 @@ module "customer" {
 }
 ```
 
+**Keyless on GCP: `artifacts_store_backend = "gcs"`.** The HMAC key, its two
+Secret Manager secrets and the `*_KEY_ENV`/endpoint/region lines above belong
+to the default `s3` backend. With `artifacts_store_backend = "gcs"` the module
+creates none of them (and needs no `roles/storage.hmacKeyAdmin`): the bucket
+and the VM's `objectAdmin` grant stay, the startup script writes
+`artifacts.object_store.backend: gcs` into `instance.yaml` on every boot, and
+the app reaches the bucket as the VM's service account (see
+[GCS backend (keyless)](#gcs-backend-keyless)). The image must already ship
+the `gcs` backend. Switching an existing instance needs a VM replacement for
+the new startup script, and the same apply deletes the HMAC key and both
+secrets; the bucket and its objects are untouched, so rolling back is setting
+`s3` again and replacing the VM.
+
 The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
