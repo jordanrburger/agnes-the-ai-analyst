@@ -20,7 +20,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from connectors.mcp.client import call_tool_async
+from app.api.mcp_policy import caller_safe_upstream_error
+from connectors.mcp.client import call_tool_async, exc_summary
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -72,6 +73,7 @@ async def _forward_with_gates(
     only for the caller-less direct-synthesis unit tests.
     """
     pii_fields: Optional[List[str]] = None
+    caller_is_admin = False
     if tool_id is not None:
         from app.api.mcp_policy import (
             GrantDenied,
@@ -93,9 +95,11 @@ async def _forward_with_gates(
         try:
             # A resolved agent gates as a restricted authority, never with
             # its owner's admin short-circuit — see ``agent_call_authority``.
-            enforce_passthrough_access(fresh, agent_call_authority(caller_user_id, caller_agent_id))
+            authority = agent_call_authority(caller_user_id, caller_agent_id)
+            enforce_passthrough_access(fresh, authority)
         except (GrantDenied, MutatingNotAllowed, RateLimited) as exc:
             raise RuntimeError(str(exc)) from exc
+        caller_is_admin = authority.is_admin
         # Re-fetch the source row fresh too (not the one captured at
         # registration time), so an admin disabling the source or flipping its
         # scope/credentials takes effect immediately — matching the REST
@@ -141,13 +145,17 @@ async def _forward_with_gates(
     # ``caller_agent_id`` (resolved by the transport through
     # ``app.api.mcp_policy.credential_agent_id``): an agent holding its own
     # credential for this source forwards under it rather than its owner's.
-    result = await call_tool_async(
-        source,
-        original_name,
-        arguments=arguments,
-        caller_user_id=caller_user_id,
-        caller_agent_id=caller_agent_id,
-    )
+    try:
+        result = await call_tool_async(
+            source,
+            original_name,
+            arguments=arguments,
+            caller_user_id=caller_user_id,
+            caller_agent_id=caller_agent_id,
+        )
+    except Exception as exc:
+        logger.warning("mcp tool call to source %s failed: %s", source.get("id"), exc_summary(exc), exc_info=True)
+        raise RuntimeError(caller_safe_upstream_error(exc, source, is_admin=caller_is_admin)) from exc
     if result.is_error:
         raise RuntimeError(f"upstream tool {original_name!r} returned error: {result.text[:300]}")
     if pii_fields:

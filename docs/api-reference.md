@@ -5606,6 +5606,16 @@ covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, 
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
 no evaluation.
 
+The `upstream call failed: …` detail above is what an admin sees. Any other caller gets the same
+failure as `upstream call to <source name> failed: …`, on the passthrough route's 502 and in the
+tool error on the SSE and Streamable-HTTP transports. That includes an agent session, except an
+admin's own default chat agent. The source's configured url, its origin and its host (also in
+IDNA form) are replaced by the source's name (its id when it has none), and the error type and
+message are kept. A single-label host such as `mcp` is replaced only together with its scheme or
+port, so a tool or argument of the same name stays readable. Only those forms are recognised: an address the upstream's text gives in another
+form, such as an address a hostname resolved to or a redirect target, is not replaced. The server
+log keeps the full detail.
+
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
 read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
 description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
