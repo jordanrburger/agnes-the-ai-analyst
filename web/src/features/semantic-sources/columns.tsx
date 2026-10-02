@@ -13,7 +13,7 @@ export function matchesFilter(s: SemanticSource, filter: string): boolean {
 }
 
 function fmtLastSync(s: SemanticSource) {
-  if (!s.last_sync_at) return <Badge color="gray">never synced</Badge>
+  if (!s.last_sync_at) return <Badge color="gray-inverse">never synced</Badge>
   const when = new Date(s.last_sync_at).toLocaleString()
   if (s.last_sync_status === 'error') {
     return (
@@ -28,14 +28,14 @@ function fmtLastSync(s: SemanticSource) {
   if (s.last_sync_status === 'ok') {
     return (
       <>
-        <Badge color="green">✓ ok</Badge> · {when}
+        <Badge color="green-inverse">✓ ok</Badge> · {when}
       </>
     )
   }
   if (s.last_sync_status === 'skipped') {
     return (
       <>
-        <Badge color="gray" title={s.last_sync_error || ''}>
+        <Badge color="gray-inverse" title={s.last_sync_error || ''}>
           — skipped
         </Badge>{' '}
         · {when}
@@ -69,7 +69,7 @@ function fmtOwnedModels(s: SemanticSource) {
     return (
       <Badge
         variant="pill"
-        color="orange"
+        color="orange-inverse"
         title="Synced, but imported nothing — check this source's scope/config."
       >
         {label}
@@ -83,23 +83,23 @@ function fmtOwnedModels(s: SemanticSource) {
         href={`/semantic-layer?tab=models&source_ref=${encodeURIComponent(ref)}`}
         title="See the imported models."
       >
-        <Badge variant="pill" color="blue">
+        <Badge variant="pill" color="blue-inverse">
           {label}
         </Badge>
       </a>
     )
   }
   return (
-    <Badge variant="pill" color="gray" title="Nothing imported yet.">
+    <Badge variant="pill" color="gray-inverse" title="Nothing imported yet.">
       {label}
     </Badge>
   )
 }
 
-const KIND_COLOR: Record<string, 'blue' | 'orange' | 'green'> = {
-  git: 'blue',
-  upload: 'orange',
-  connection: 'green',
+const KIND_COLOR: Record<string, 'blue-inverse' | 'orange-inverse' | 'green-inverse'> = {
+  git: 'blue-inverse',
+  upload: 'orange-inverse',
+  connection: 'green-inverse',
 }
 
 export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
@@ -112,7 +112,7 @@ export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
     id: 'kind',
     header: 'Kind',
     cell: (s) => (
-      <Badge variant="pill" color={KIND_COLOR[s.kind || 'git'] ?? 'gray'}>
+      <Badge variant="pill" color={KIND_COLOR[s.kind || 'git'] ?? 'gray-inverse'}>
         {s.kind || ''}
       </Badge>
     ),
@@ -128,7 +128,7 @@ export const SEMANTIC_SOURCE_COLUMNS: Column<SemanticSource>[] = [
     cell: (s) => {
       const enabled = s.enabled !== false
       return (
-        <Badge variant="pill" color={enabled ? 'green' : 'gray'}>
+        <Badge variant="pill" color={enabled ? 'green-inverse' : 'gray-inverse'}>
           {enabled ? 'Enabled' : 'Disabled'}
         </Badge>
       )
