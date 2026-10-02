@@ -89,7 +89,7 @@ public enum Vocabulary {
   public static let libraryEmpty = "Your library is empty"
   public static let libraryEmptyFiltered = "Nothing matches these filters"
   public static let agentsTitle = "Agents"
-  public static let agentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready."
+  public static let agentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready; Schedules shows what your agents have been doing on their own."
   public static let agentsReady = "Ready"
   public static let agentsReadyLede = "Click one to open its builder — Chat starts a conversation."
   public static let agentsDrafts = "Drafts"
@@ -99,8 +99,9 @@ public enum Vocabulary {
   public static let agentsUntitled = "Untitled"
   public static let agentsNoRole = "No role yet — open to configure."
   public static let agentsChat = "Chat"
+  public static let agentsEdit = "Edit"
   public static let agentsDelete = "Delete"
-  public static let agentsDefault = "Default"
+  public static let agentsDefault = "Default agent"
   public static let agentsSharedWithYou = "Shared with you"
   public static func agentsOwnedBy(name: CustomStringConvertible) -> String {
     "Owned by \(name)"
@@ -137,7 +138,9 @@ public enum Vocabulary {
   public static let libraryDetailMcpServers = "MCP servers"
   public static let libraryDetailUseCases = "When to use it"
   public static let libraryDetailTables = "Tables in this package"
-  public static let chatsDefaultAgent = "Default agent"
+  public static func chatsDefaultAgent(brandShort: CustomStringConvertible) -> String {
+    "\(brandShort)"
+  }
   public static let commonTimeJustNow = "just now"
   public static func commonTimeMinutesAgo(minutes: CustomStringConvertible) -> String {
     "\(minutes)m ago"
