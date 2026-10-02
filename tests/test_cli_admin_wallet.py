@@ -52,6 +52,17 @@ def test_key_generate_prints_once_and_uploads():
     assert "Back this key up" in result.output
 
 
+@pytest.mark.parametrize(
+    ("network", "funding"),
+    [("base-sepolia", "testnet USDC on base-sepolia"), ("base", "real USDC on base (mainnet)")],
+)
+def test_key_generate_names_what_to_fund_on_the_wallets_network(network, funding):
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, {"address": ADDR, "network": network})):
+        result = runner.invoke(app, ["admin", "wallet", "key", "generate"])
+    assert result.exit_code == 0, result.output
+    assert f"Fund {ADDR} with {funding}." in result.output
+
+
 def test_rpc_set_hidden_prompt():
     with patch("cli.commands.admin_wallet.api_put", return_value=_resp(204)) as put:
         result = runner.invoke(app, ["admin", "wallet", "rpc", "set"], input="https://rpc.example.test/k\n")

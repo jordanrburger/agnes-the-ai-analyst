@@ -52,7 +52,8 @@ def key_generate():
     typer.echo(f"Address:     {body['address']}")
     typer.echo(f"Private key: {private_key}")
     typer.echo("Back this key up now. It is shown once and the server never returns it.")
-    typer.echo(f"Uploaded. Fund {body['address']} with testnet USDC on {body['network']}.")
+    funding = "real USDC on base (mainnet)" if body["network"] == "base" else f"testnet USDC on {body['network']}"
+    typer.echo(f"Uploaded. Fund {body['address']} with {funding}.")
 
 
 def _generate_private_key() -> str:
