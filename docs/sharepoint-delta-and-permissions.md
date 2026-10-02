@@ -1,6 +1,6 @@
 # SharePoint delta feed vs. every action that can change access (test tenant, 2026-10-01/02)
 
-> **Status:** research reference, 2026-10-01/02. Empirical: every claim is tagged with
+> **Status:** research reference, 2026-10-01/02 (round 2 on FullControl vs Read.All: §10). Empirical: every claim is tagged with
 > the experiment that showed it on a Microsoft 365 trial tenant (E-numbers, P-numbers).
 > Scope: what SharePoint / Microsoft Graph *do*, independent of how Agnes calls them.
 > It is the map for the future SharePoint change-detection and permission-mirroring
@@ -553,6 +553,100 @@ It gives detail (which item, which group, which role definition) that delta lack
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations are refused.
 
+## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
+
+Raw data: logs/EA-results.jsonl, EB-results.jsonl, EC-results.jsonl, EDE-results.jsonl.
+
+### 10.1 E-A Sites.Selected at site role `fullcontrol` (research-delta-lab-sel on research-delta-comm)
+- `POST /sites/{id}/permissions` with `roles:["fullcontrol"]` was accepted directly (201). PATCH to `read` worked too. `[OBSERVED EA]`
+- Fresh Prefer-all cursors were taken right before each action:
+
+| Action | labsel, Selected = fullcontrol | lab, FullControl.All | crawler, Read.All |
+|---|---|---|---|
+| P07 break inheritance on a folder | folder +SC | folder +SC | folder +SC |
+| P08 grant on a broken folder | folder +SC | folder +SC | **410** |
+| P10 reset inheritance on a folder | folder +SC | folder +SC | **410** |
+| P06 break-no-copy on a file | file +SC | file +SC | file +SC |
+| after PATCH back to `read`: P07 again | folder +SC | folder +SC | folder +SC |
+| after PATCH back to `read`: P08 again | **410** | folder +SC | **410** |
+
+Conclusion: the 410-free behaviour comes from the full-control ROLE, not from the tenant-wide scope. A Sites.Selected grant with `fullcontrol` on a site behaves exactly like Sites.FullControl.All for delta. `[OBSERVED EA]` The labsel grant is left at `read`.
+
+### 10.2 E-B Escapes from a Read.All 410 (sp-crawler, P08-shaped folder grant)
+1. **Timestamp token taken 2 min before the grant:** `GET /root/delta?token=<T0>` with the Prefer set → 410 `resyncRequired`, with `@delta.lastProcessedChange`. No escape. `[OBSERVED EB]`
+2. **Folder-scoped +P cursor on the parent of the changed folder:** also 410. `[OBSERVED EB]`
+3. **Full re-enumeration with `$top=999` + the full Prefer set:**
+   - `$top=999` is honoured with the Prefer set: 1 page, 54 rows = 54 unique items, 588 ms.
+   - Items with a `shared` facet: 27. Items whose `/permissions` contain at least one entry with no `inheritedFrom` key: 27. **Exact match 27/27**: 0 shared-but-inheriting, 0 unique-without-shared. The drive root is in both sets.
+   - `/permissions` read: 309 ms per item, sequential, no throttling.
+
+   `[OBSERVED EB]`
+
+Sizing, extrapolated linearly; the per-page time at 999 items is `[UNKNOWN]`, since only 54 items were measured:
+- Re-enumeration: about 11 ms per item → about 55 min for 300k items in 301 pages. Throttling cost: 301 delta calls.
+- Then `/permissions` only for the `shared`-facet items (= unique scope roots). At 309 ms each sequentially: 1% unique (3k) ≈ 15 min; 10% (30k) ≈ 2.6 h. Parallel reads shorten this; the documented cost is 5 RU per permission read.
+- Inheriting items do not need a read: their ACL equals the nearest ancestor that has a `shared` facet.
+
+### 10.3 E-C App-only SharePoint REST change log
+- A Graph-only app gets a token for `https://<tenant>.sharepoint.com/.default` (a token with no SharePoint roles), but every `_api` call answers **401**. This was true for sp-crawler (Graph Sites.Read.All) and for research-delta-lab (Graph Sites.FullControl.All). `[OBSERVED EC]`
+- A new app **research-delta-sprest** has exactly one permission: application `Sites.Read.All` on "Office 365 SharePoint Online" (resource appId 00000003-0000-0ff1-ce00-000000000000; the CLI needed the SPN `https://microsoft.sharepoint-df.com`). Admin consent was needed and granted at creation. It got 200 on `_api/site` and `POST _api/site/getchanges` immediately. "ACS app-only is disabled" does not matter here: this is an Entra certificate token. `[OBSERVED EC]`
+- **Folder grant detail:** the change log returns `ChangeType 11 AssignmentAdd` with ItemId (= the folder's listItemId 55), UniqueId, ListId, WebId and Time. **It does NOT name the principal or role**: `SharedWithUsers` and `SharedByUser` are null. `[OBSERVED EC]` So it says "which item", like SC, but works for Read.All, with no 410.
+- **ChangeTokenStart from a delta token:**
+  - The decoded delta token is `4;#4;#1;<scope>;<objectId>;<ticks>;<changeNo>;…`.
+  - Rule: scope 3 = list → `POST _api/web/lists(guid'<objectId>')/getchanges`; scope 1 = site → `_api/site/getchanges`. Build the start token as `1;<scope>;<objectId>;<ticks>;-1`.
+  - It worked for both the plain and the Prefer-all crawler drive token: 200, 41 changes for the hour before.
+  - Mixing objects fails: a list-scoped token against `_api/site` → 500 "Cannot use the changeToken from one object against a different object".
+  - Correction to part 3, item 23: today the crawler's Prefer-all drive token was LIST-scoped too.
+  - `[OBSERVED EC]`
+- **How far back:**
+  - On research-delta-comm (created 2026-10-01 16:07), start tokens 1-365 days back all returned 200, starting at the site's first change. A page is capped at 1000 changes (default FetchLimit).
+  - On the root site (created 2026-09-07), every start from 20 to 365 days back returned 200 and began at 2026-09-29 12:40 (that is when the root site's first change entries start).
+  - A start older than the log does NOT throw, contrary to the on-prem doc: it starts from the oldest entry. The real retention is `[UNKNOWN]` because the tenant is younger than the documented 60 days.
+  - `FetchLimit` must be sent as a string ("5"); a number gives 400 "Cannot convert a primitive value to … Edm.Int64".
+  - `[OBSERVED EC]`
+
+### 10.4 E-D and E-E: sp-crawler (Sites.Read.All) under every Prefer combination
+Setup:
+- A new library, research-delta-prefermx-46288. Folder `fold` and file `top.txt` both already have unique permissions; later the library itself is broken too.
+- Fresh cursors (`token=latest`) for every combination, taken right before each action, read 20 s after. `[OBSERVED EDE]`
+
+Combinations tried (Prefer header value):
+- C0: no Prefer
+- C1: `deltashowsharingchanges`
+- C2: `hierarchicalsharing`
+- C3: `deltashowremovedasdeleted`
+- C4: `deltashowremovedasdeleted, deltatraversepermissiongaps`
+- C5: `deltashowsharingchanges, hierarchicalsharing`
+- C6: `deltashowremovedasdeleted, deltatraversepermissiongaps, deltashowsharingchanges`
+- C7: all four
+- C8: `deltashowsharingchanges, deltashowremovedasdeleted`
+- C9: `deltatraversepermissiongaps` alone → refused already at `token=latest` with 400 "Must also prefer deltashowremovedasdeleted when preferring deltatraversepermissiongaps"
+
+| Action | C0 | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 |
+|---|---|---|---|---|---|---|---|---|---|
+| E-E: grant on a unique FOLDER | — | **410** | — | — | ROOT | **410** | **410** | **410** | **410** |
+| control: grant on a unique FILE | — | file +SC | — | — | ROOT | file +SC | file +SC | file +SC | file +SC |
+| E-D: web-level grant | — | **410** | — | — | ROOT | **410** | **410** | **410** | **410** |
+| E-D: web-level revoke | — | **410** | — | — | ROOT | **410** | **410** | **410** | **410** |
+| E-D: library-level grant | — | **410** | — | — | ROOT | **410** | **410** | **410** | **410** |
+
+"—" means an empty change set (nothing at all). ROOT means only the drive root row came back.
+
+Findings:
+- **E-E:** for Sites.Read.All a folder grant gives 410 with `deltashowsharingchanges` ALONE. No minimal Prefer avoids it. `[OBSERVED EDE]`
+- **E-D:** a web-level or library-level grant gives 410 under every combination that contains `deltashowsharingchanges` (C1, C5-C8), and nothing under C0, C2, C3. `[OBSERVED EDE]`
+- **New:** `deltashowsharingchanges` is what turns a Read.All "can't describe this" into a 410. Without it (C4: `deltashowremovedasdeleted, deltatraversepermissiongaps`) every permission change, at any level (file, folder, library, web), returns just the drive ROOT row: no 410, no item, no SC. A pure permission change can therefore be told from "no change" (empty), but it is not localised. `[OBSERVED EDE]` **Caveat (main-session review):** library-settings changes (rename, column, versioning, approval) also return the ROOT row alone (§2.7, E23), so a ROOT-only C4 response means "a permission OR library-settings change", not a permission change for sure.
+- `hierarchicalsharing` alone (C2) and `deltashowremovedasdeleted` alone (C3) show nothing for permission changes. `[OBSERVED EDE]`
+
+### 10.5 Summary (for the FullControl.All vs Read.All decision)
+1. 410-free permission tracking needs the full-control ROLE: Sites.FullControl.All, or Sites.Selected with site role `fullcontrol` per site. Read.All, ReadWrite.All and Selected-`read` all get 410 for folder-, library- and web-level changes. `[EA, E31]`
+2. With Read.All there is no cheap escape from a 410: a timestamp token, a folder-scoped cursor on the parent, and every Prefer combination still give 410 (E-B, E-D/E-E).
+3. With Read.All the 410 cost is: re-enumerate the drive (`$top=999` works with Prefer; ~11 ms per item measured on 54 items), then read `/permissions` only for the items with a `shared` facet. Those were exactly the unique-scope roots, 27/27, no mismatch (small lab library; re-check on a large one). `[EB]`
+4. A middle path for Read.All: the C4 Prefer set gives a cheap "permissions (or library settings) changed somewhere in this drive" doorbell (ROOT row only) with no 410. `[EDE]`
+5. The app-only SharePoint change log works with a SharePoint-API Sites.Read.All app (not with Graph-only apps): 401 for Graph apps, 200 for research-delta-sprest. It gives AssignmentAdd/ScopeAdd with the exact ItemId for folder changes where Read.All delta gives 410, but no principal or role. It accepts start tokens built from delta-token ticks (same scope object). `[EC]`
+6. Read.All + C4 doorbell + app-only `getchanges` for the item ids + `/permissions` on those items = item-level permission tracking WITHOUT full control and without full re-enumerations. Caveat: web-level and SP-group-at-web changes still mean "everything under the web may have changed". `[EC, EDE]`
+7. Unchanged gaps whatever the permission: Entra membership changes and site-admin changes still need `/groups/delta` and the change log respectively (parts 2 and 5).
+
 ## Appendix: independent validation (main session)
 
 - Part 1/2 #11 (R/RW 410 vs FC SC on folder role change): CONFIRMED in logs/E31-results.jsonl steps 2,4,6,7 (incl. empty folder).
@@ -566,3 +660,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - Part 9 webhooks: CONFIRMED by joining logs/E30-actions.jsonl with logs/webhook.jsonl — content edit A hits all 5 subs (+32 s); B,C,E,G,H,I,J,K,L,M hit only w2+w3 (security, both FC and R) at +32..35 s; D (revoke) and F/N (Entra group add/remove) got no notification on any sub.
 - Part 6 E25 "403" explained as NoAccess lock window (P46) — plausible, not re-checked.
 - Part 11 E35 guest shape: CONFIRMED in logs/E35-results.jsonl — pre: grantedToV2 {siteUser only}, legacy grantedTo.user.id = "30" (SP site-user id); post: grantedToV2 {user (id `<guid>` Entra oid), siteUser}.
+- Part 12 E-A: CONFIRMED in logs/EA-results.jsonl (labsel fullcontrol: P08/P10 folder+SC; crawler 410; after PATCH to read, labsel 410 on P08).
+- Part 12 E-B: CONFIRMED in logs/EB-results.jsonl (T0 token 410; parent folder cursor 410; 1 page/54 rows/588 ms; shared 27 == unique 27). CAVEAT: the drive is a small lab drive where half the items have unique scopes — the 27/27 match is n=54 and should be re-checked on a large realistic library before relying on it for sizing. "Inheriting items need no read (ACL = nearest shared ancestor)" is an INFERENCE, not observed.
+- Part 12 E-C: CONFIRMED in logs/EC-results.jsonl (Graph-only apps 401 on _api; sprest 200; ChangeType 11 with ItemId 55, SharedWithUsers/SharedByUser null).
+- Part 12 E-D/E-E: CONFIRMED in logs/EDE-results.jsonl (C1/C5-C8 410 for folder, web grant/revoke, library grant; C4 ROOT only; C0/C2/C3 empty; file grant +SC under sharingchanges combos). Main-session caveat added: ROOT-only is also what library-settings changes return (E23), so the C4 doorbell is not permission-specific.
