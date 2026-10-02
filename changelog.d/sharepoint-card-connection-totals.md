@@ -13,3 +13,8 @@
   pass)" now shows the newest facts pass over this connection's own
   collections, not the newest pass on the whole instance, which on an
   instance with two SharePoint connections was often the other one's.
+
+### Internal
+- Migration `0184` adds a GIN index on `graph_ingest_runs.corpus_ids`
+  (`jsonb_path_ops`) so the per-connection "last pass" lookup stays a few
+  milliseconds however long the facts-ingest history grows.

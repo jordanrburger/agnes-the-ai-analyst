@@ -2411,3 +2411,21 @@ def test_status_run_trigger_is_null_when_the_job_is_unknown(tmp_path, monkeypatc
     repo.finish(run_id, status="done", report={"new": 1})
     body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
     assert body["last_completed"]["trigger"] is None
+
+
+def test_status_survives_a_malformed_scopes_value(tmp_path, monkeypatch, pg_engine):
+    """A corrupted `config.scopes` must not take the whole polled status down —
+    the indexed count reads `null` (the tile keeps its value) and every other
+    field still answers."""
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(
+        id="sp-bad", name="sp bad", source_type="sharepoint", config={"tenant_id": "t1", "client_id": "c1", "scopes": 42}
+    )
+
+    r = client.get(f"{BASE}/sp-bad/extraction/status", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["indexed_documents"] is None
+    assert body["runs_total"] == 0

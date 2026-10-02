@@ -561,3 +561,88 @@ def test_llm_usage_rollup_by_corpus_ids_a_run_shared_by_two_keys_appears_in_both
     assert [r["id"] for r in out["conn_a"]["runs"]] == [run_id]
     assert [r["id"] for r in out["conn_b"]["runs"]] == [run_id]
     assert out["conn_a"]["runs"][0]["estimated_cost_usd"] == out["conn_b"]["runs"][0]["estimated_cost_usd"]
+
+
+def _backdate_minutes(run_id: str, minutes: int) -> None:
+    import sqlalchemy as sa
+
+    import src.db_pg as db_pg
+
+    with db_pg.get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE graph_ingest_runs SET created_at = now() - make_interval(mins => :m) WHERE id = :id"),
+            {"m": minutes, "id": run_id},
+        )
+
+
+def _latest_by_key_fixture(repo):
+    """col_a: an older and a newer run; col_b: one old run; col_c: none.
+    The instance's newest run touches only col_z."""
+    old_a = _create(repo, corpus_ids=["col_a"])
+    new_a = _create(repo, corpus_ids=["col_a", "col_b"])
+    only_b = _create(repo, corpus_ids=["col_b"])
+    newest = _create(repo, corpus_ids=["col_z"])
+    _backdate_minutes(old_a, 90)
+    _backdate_minutes(only_b, 60)
+    _backdate_minutes(new_a, 30)
+    _backdate_minutes(newest, 1)
+    return old_a, new_a, only_b, newest
+
+
+def _latest_by_key(repo):
+    return repo.latest_for_corpus_ids_by_key(
+        {"conn_a": ["col_a"], "conn_b": ["col_b"], "conn_c": ["col_c"], "conn_none": []}
+    )
+
+
+def test_latest_for_corpus_ids_by_key_resolves_each_key_to_its_own_newest_run(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _, new_a, _, _ = _latest_by_key_fixture(repo)
+
+    out = _latest_by_key(repo)
+    assert out["conn_a"]["id"] == new_a
+    assert out["conn_b"]["id"] == new_a  # newer than col_b's own-only run
+    assert out["conn_c"] is None
+    assert out["conn_none"] is None
+    # Full, decoded rows — the same shape `list_recent` returns.
+    assert out["conn_a"]["claims_rejected"][0]["reason"] == "verbatim_gate_failed"
+
+
+def test_latest_for_corpus_ids_by_key_falls_back_past_the_recent_window(pg_engine, monkeypatch):
+    """A key whose newest run is older than the `created_at` window is still
+    found — through the GIN-probed fallback — with the same answer."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    _, new_a, _, _ = _latest_by_key_fixture(repo)
+
+    import src.repositories.graph_ingest_runs_pg as mod
+
+    monkeypatch.setattr(mod, "_LATEST_RUN_WINDOW", 1)  # only the col_z run
+    out = _latest_by_key(repo)
+    assert out["conn_a"]["id"] == new_a
+    assert out["conn_b"]["id"] == new_a
+    assert out["conn_c"] is None
+
+
+def test_latest_for_corpus_ids_by_key_skips_the_fallback_when_the_window_covers_the_table(pg_engine, monkeypatch):
+    """Fewer runs than the window means every run was already read — a key
+    still unresolved has no run at all, so no further query is issued."""
+    import sqlalchemy as sa
+
+    repo = _make_repo(pg_engine, monkeypatch)
+    _latest_by_key_fixture(repo)
+
+    import src.db_pg as db_pg
+
+    statements: list = []
+    engine = db_pg.get_engine()
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    sa.event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        out = repo.latest_for_corpus_ids_by_key({"conn_c": ["col_c"]})
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", _capture)
+    assert out == {"conn_c": None}
+    assert len(statements) == 1, statements

@@ -1938,17 +1938,16 @@ def _indexed_documents(connection: Dict[str, Any]) -> Optional[int]:
     renders at first paint. Carried on the poll so the tile stays true while
     runs come and go; a run's own counters say what THAT run did, which after
     a targeted retry is a single file. ``0`` for a connection with no scopes,
-    ``None`` when the count could not be read (the tile keeps its value)."""
-    scope_ids = sorted(
-        {
-            s["collection_id"]
-            for s in (connection.get("config") or {}).get("scopes") or []
-            if isinstance(s, dict) and s.get("collection_id")
-        }
-    )
-    if not scope_ids:
-        return 0
+    ``None`` when the count could not be read — including a malformed
+    ``config.scopes`` — so the tile keeps its value and the rest of this
+    polled response still answers."""
     try:
+        raw_scopes = (connection.get("config") or {}).get("scopes") or []
+        if not isinstance(raw_scopes, list):
+            raise TypeError(f"config.scopes is a {type(raw_scopes).__name__}, not a list")
+        scope_ids = sorted({s["collection_id"] for s in raw_scopes if isinstance(s, dict) and s.get("collection_id")})
+        if not scope_ids:
+            return 0
         from src.repositories import corpus_files_repo
 
         counts = corpus_files_repo().status_counts_for_corpora(scope_ids)

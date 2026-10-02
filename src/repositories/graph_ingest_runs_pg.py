@@ -28,6 +28,11 @@ from sqlalchemy.engine import Engine
 
 _LIST_JSON_FIELDS = ("corpus_ids", "claims_rejected", "source_urls_rejected", "deferred", "review_items")
 
+#: How many of the newest runs `latest_for_corpus_ids_by_key` reads by
+#: `created_at` before falling back to the GIN-probed join for the keys it did
+#: not resolve — see that method.
+_LATEST_RUN_WINDOW = 500
+
 # Approximate per-million-token USD rates (input, output) for a handful of
 # common LLM families — cost-VISIBILITY only, never billing-grade: real
 # pricing varies by tier/region/contract and drifts over time. Prompt-cache
@@ -258,31 +263,68 @@ class GraphIngestRunsPgRepository:
         ``{connection_id: [collection_id, ...]}``. :meth:`list_recent`'s
         ``[0]`` is the newest run on the whole INSTANCE, which on an instance
         with two connections is the other connection's pass half the time.
-        One statement for every key (``DISTINCT ON`` over the unnested
-        ``(key, collection)`` pairs), never one per card.
+
+        Read on the page render, so its cost must not grow with run history,
+        and no single query shape is cheap for every key. Walking back by
+        ``created_at`` finds a busy connection's newest run in a handful of
+        rows but reads the whole table for a connection no run ever touched.
+        Probing ``idx_graph_ingest_runs_corpus_ids_gin`` (migration ``0184``)
+        is the reverse — instant for an untouched connection, every row of
+        its history for one that owns most of the table. So, at most three
+        statements regardless of key count:
+
+        1. the newest :data:`_LATEST_RUN_WINDOW` runs (id + ``corpus_ids``
+           only, off the ``created_at`` index) — every key whose newest run
+           is in there is resolved exactly, since anything newer would be
+           in the window too;
+        2. only the keys still unresolved, and only when the window did not
+           already cover the whole table, go to the GIN-probed pair join;
+        3. the chosen runs' full rows, by primary key.
         """
         out: Dict[str, Optional[Dict[str, Any]]] = {key: None for key in corpus_ids_by_key}
-        pairs = [(key, str(cid)) for key, ids in corpus_ids_by_key.items() for cid in (ids or [])]
-        if not pairs:
+        id_sets = {key: {str(c) for c in (ids or [])} for key, ids in corpus_ids_by_key.items()}
+        pending = {key for key, ids in id_sets.items() if ids}
+        if not pending:
             return out
+        chosen: Dict[str, str] = {}
         with self._engine.connect() as conn:
+            window = conn.execute(
+                sa.text("SELECT id, corpus_ids FROM graph_ingest_runs ORDER BY created_at DESC, id DESC LIMIT :n"),
+                {"n": _LATEST_RUN_WINDOW},
+            ).all()
+            for run_id, raw in window:
+                run_ids = raw if isinstance(raw, list) else (json.loads(raw) if isinstance(raw, str) else [])
+                run_set = {str(c) for c in run_ids}
+                for key in [k for k in pending if id_sets[k] & run_set]:
+                    chosen[key] = run_id
+                    pending.discard(key)
+                if not pending:
+                    break
+            if pending and len(window) == _LATEST_RUN_WINDOW:
+                pairs = [(key, cid) for key in sorted(pending) for cid in sorted(id_sets[key])]
+                older = conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT ON (p.key) p.key, g.id "
+                        "FROM unnest(CAST(:keys AS text[]), CAST(:cids AS text[])) AS p(key, cid) "
+                        "JOIN graph_ingest_runs g ON g.corpus_ids @> jsonb_build_array(p.cid) "
+                        "ORDER BY p.key, g.created_at DESC, g.id DESC"
+                    ),
+                    {"keys": [k for k, _ in pairs], "cids": [c for _, c in pairs]},
+                ).all()
+                chosen.update({key: run_id for key, run_id in older})
+            if not chosen:
+                return out
             rows = (
                 conn.execute(
-                    sa.text(
-                        "SELECT DISTINCT ON (k.key) k.key AS _key, r.* "
-                        "FROM unnest(CAST(:keys AS text[]), CAST(:cids AS text[])) AS k(key, cid) "
-                        "JOIN graph_ingest_runs r ON r.corpus_ids @> jsonb_build_array(k.cid) "
-                        "ORDER BY k.key, r.created_at DESC, r.id DESC"
-                    ),
-                    {"keys": [p[0] for p in pairs], "cids": [p[1] for p in pairs]},
+                    sa.text("SELECT * FROM graph_ingest_runs WHERE id = ANY(:ids)"),
+                    {"ids": sorted(set(chosen.values()))},
                 )
                 .mappings()
                 .all()
             )
-        for r in rows:
-            row = dict(r)
-            key = row.pop("_key")
-            out[key] = _decode_row(row)
+        by_id = {r["id"]: _decode_row(dict(r)) for r in rows}
+        for key, run_id in chosen.items():
+            out[key] = by_id.get(run_id)
         return out
 
     def llm_usage_rollup(self) -> Dict[str, Any]:
