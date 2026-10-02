@@ -739,7 +739,7 @@ Burst: 100 content edits on 10 files, plus break+grant on a file and break on a 
 | only `RoleAssignmentAdd, RoleAssignmentDelete, Item` | 5 item rows, but web and library assignment rows are then MISSING: they need the `Web` and `List` flags |
 | permission types + `Item, List, Web` | item, list and web assignment rows only (checked with a web grant/revoke and a library grant) |
 
-Rule: change-type flags AND object flags must both be set. `RoleAssignmentAdd/Delete + Item + List + Web` gives a permission-only feed with no content rows.
+Rule: change-type flags AND object flags must both be set. `RoleAssignmentAdd/Delete + Item + List + Web` gives a permission-only feed with no content rows, but it does NOT include permission-level edits (`RoleUpdate`, a ChangeWeb row, §11.1). Add `RoleDefinitionAdd/Update/Delete` (with `Web`) to keep them. Whether a level edit actually comes through that extended filter was not exercised in this burst `[UNKNOWN]`; the level edit row itself was observed with all flags set.
 
 ### 11.5 R2 app-only, SharePoint-API Sites.Read.All `[OBSERVED EG-r2]`
 | Call | Result |
@@ -768,7 +768,7 @@ Creating `research-delta-spmanage` (SharePoint-API Sites.Manage.All) to find the
 3. It does NOT show SP group membership changes (removals leave nothing; additions only leave anonymous User-Info-List SystemUpdates) or site-admin changes as such. Delegated sees MemberAdd/MemberDelete/User rows, app-only does not.
 4. Moves and renames give only Rename rows: inherited-ACL changes from moves must be inferred.
 5. clearSubscopes=true is indistinguishable from a plain break.
-6. Filters work: RoleAssignmentAdd/Delete + Item + List + Web returns permission rows only (5 of 105 in a 100-edit burst).
+6. Filters work: RoleAssignmentAdd/Delete + Item + List + Web returns permission rows only (5 of 105 in a 100-edit burst). Add RoleDefinitionAdd/Update/Delete to also keep permission-level edits (RoleUpdate); that extended filter is untested.
 7. Paging: FetchLimit (string) + last-row ChangeToken. A too-old start silently begins at the oldest entry; detectable as a tick gap, not provable.
 8. R2 role assignments are 403 at this permission; HasUniqueRoleAssignments, site groups, members and role definitions are readable.
 9. Verdict: getchanges can be the primary feed for item, folder, library and web ACL changes with plain Graph delta and no full control, PLUS /groups/delta for Entra and an SP-group membership poll (sitegroups/users diff), because the app-only log is blind to SP group membership. Main-session caveat: that poll cannot read groups set to "only members can view membership" (403, §10.6), and site admins are invisible app-only at this permission (§10.6).
