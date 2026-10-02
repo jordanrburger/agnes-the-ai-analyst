@@ -113,8 +113,9 @@ A session's analysis row (`session_facets`, `source='analyst'`) is keyed by
 the session id written inside the transcript, so it is deleted only when no
 other transcript recorded in the store carries the same id — a resumed
 session split over two files keeps its analysis until the last file goes, and
-a transcript that names somebody else's session id cannot remove theirs. A
-chat-named transcript never selects an analysis row by what it says inside.
+a transcript that names somebody else's session id cannot remove theirs.
+Deleting a chat never selects an analysis row by what its transcript says
+inside: that path purges by the chat's own id.
 
 The retention sweep removes a transcript only after the rows derived from it
 are gone. When a store fails, the files of that batch stay for the next run
@@ -123,6 +124,8 @@ and the sweep result carries the store's name under `failed`.
 A transcript's age is its last activity: the file's modification time, and
 for an exported chat the last-message time recorded beside it when that is
 older — an old conversation exported yesterday is as old as its last message.
+The recorded time counts only while the sidecar's digest matches the
+transcript, so an export interrupted between the two writes ages by its file.
 With a retention window set, a chat whose last message is older than the
 window is no longer exported, so a removed copy does not come back; the
 transcript viewer answers `chat_transcript_expired` for it. A transcript the

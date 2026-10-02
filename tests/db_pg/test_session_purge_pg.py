@@ -437,7 +437,18 @@ def test_a_transcript_naming_someone_elses_session_id_cannot_delete_their_analys
     assert session_facets_repo().get("analyst", "cc-victim") is not None
 
 
-def test_a_chat_named_transcript_never_deletes_analysis_by_what_it_says_inside(store):
+def test_an_uploaded_transcript_named_like_a_chat_takes_its_analysis_with_it(store):
+    upload = _write_transcript(store, OWNER, "chat-quarterly-review.jsonl", "cc-review")
+    _seed_file_rows(f"{OWNER}/chat-quarterly-review.jsonl", "cc-review")
+    _seed_facet("analyst", "cc-review")
+
+    session_purge.purge_session_files([f"{OWNER}/chat-quarterly-review.jsonl"])
+
+    assert not upload.exists()
+    assert session_facets_repo().get("analyst", "cc-review") is None
+
+
+def test_deleting_a_chat_never_selects_analysis_by_what_its_transcript_says_inside(store):
     _seed_facet("analyst", "cc-victim-without-summary")
     planted = _write_transcript(store, OWNER, "chat-c1.jsonl", "cc-victim-without-summary")
 

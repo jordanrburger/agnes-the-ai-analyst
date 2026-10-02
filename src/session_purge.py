@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -72,11 +73,14 @@ def transcript_expired(last_activity: datetime | None, retention_days: int, *, n
     return aware < (now or datetime.now(UTC)) - timedelta(days=retention_days)
 
 
-def purge_session_files(session_files: Sequence[str], *, keep_files_on_failure: bool = False) -> PurgeReport:
+def purge_session_files(
+    session_files: Sequence[str], *, keep_files_on_failure: bool = False, thread_ids_from_content: bool = True
+) -> PurgeReport:
     report = PurgeReport()
     keys = list(dict.fromkeys(key for key in session_files if key))
     for start in range(0, len(keys), _BATCH_SIZE):
-        report.add(_purge_batch(keys[start : start + _BATCH_SIZE], keep_files_on_failure))
+        batch = keys[start : start + _BATCH_SIZE]
+        report.add(_purge_batch(batch, keep_files_on_failure, thread_ids_from_content))
     return report
 
 
@@ -89,7 +93,8 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     from src.repositories import agent_runs_repo, llm_usage_repo, session_facets_repo, usage_turns_repo
 
     if owner_user_id and _is_single_path_component(owner_user_id):
-        report.add(purge_session_files([f"{owner_user_id}/{chat_transcript_name(chat_id)}" for chat_id in ids]))
+        exports = [f"{owner_user_id}/{chat_transcript_name(chat_id)}" for chat_id in ids]
+        report.add(purge_session_files(exports, thread_ids_from_content=False))
     report.usage_turns += _attempt(
         report,
         "usage_turns",
@@ -135,12 +140,11 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
         return PurgeReport()
     cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).timestamp()
     report = PurgeReport()
-    newest = _listing(report, "transcript_files", lambda: list(_newest_copy_by_key().items()))
-    expired = [key for key, modified in newest if modified < cutoff]
+    expired = _listing(report, "transcript_files", lambda: _expired_keys(cutoff))
     return report.add(purge_session_files(expired, keep_files_on_failure=True))
 
 
-def _purge_batch(keys: list[str], keep_files_on_failure: bool) -> PurgeReport:
+def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
         session_annotations_repo,
         session_facets_repo,
@@ -150,7 +154,8 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool) -> PurgeReport:
     )
 
     report = PurgeReport()
-    facet_keys = [(ANALYST_SOURCE, thread_id) for thread_id in _unshared_thread_ids(report, keys)]
+    thread_ids = _unshared_thread_ids(report, keys) if thread_ids_from_content else keys
+    facet_keys = [(ANALYST_SOURCE, thread_id) for thread_id in thread_ids]
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_session_files(keys))
     report.processor_state += _attempt(
@@ -187,8 +192,6 @@ def _unshared_thread_ids(report: PurgeReport, keys: list[str]) -> list[str]:
 def _content_thread_ids(session_file: str) -> list[str]:
     from src.repositories import usage_repo
 
-    if _is_chat_transcript(session_file):
-        return []
     thread_ids = []
     try:
         summary = usage_repo().get_session_summary(session_file)
@@ -203,39 +206,37 @@ def _content_thread_ids(session_file: str) -> list[str]:
     return [thread_id for thread_id in dict.fromkeys(thread_ids) if thread_id != session_file]
 
 
-def _newest_copy_by_key() -> dict[str, float]:
-    newest: dict[str, float] = {}
+def _expired_keys(cutoff: float) -> list[str]:
+    every_copy_expired: dict[str, bool] = {}
     for root in session_roots():
         for path in _transcripts_under(root):
-            active = _last_activity(path)
-            if active is not None:
-                newest[_key(path)] = max(active, newest.get(_key(path), active))
-    return newest
+            key = _key(path)
+            every_copy_expired[key] = every_copy_expired.get(key, True) and _is_expired(path, cutoff)
+    return [key for key, expired in every_copy_expired.items() if expired]
 
 
-def _last_activity(path: Path) -> float | None:
+def _is_expired(path: Path, cutoff: float) -> bool:
     modified = _modified_at(path)
-    if modified is None or not path.name.startswith(CHAT_TRANSCRIPT_PREFIX):
-        return modified
-    last_message = _exported_last_message_at(path)
-    return modified if last_message is None else min(modified, last_message)
+    if modified is None:
+        return False
+    if modified < cutoff:
+        return True
+    if not path.name.startswith(CHAT_TRANSCRIPT_PREFIX):
+        return False
+    last_message = _vouched_last_message_at(path)
+    return last_message is not None and last_message < cutoff
 
 
-def _exported_last_message_at(transcript: Path) -> float | None:
+def _vouched_last_message_at(transcript: Path) -> float | None:
     try:
-        text = transcript.with_name(transcript.name + WATERMARK_SUFFIX).read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        payload = text
-    recorded = payload.get("last_message_at") if isinstance(payload, dict) else payload
-    if not isinstance(recorded, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(recorded)
-    except ValueError:
+        sidecar = transcript.with_name(transcript.name + WATERMARK_SUFFIX).read_bytes()
+        payload = json.loads(sidecar.decode("utf-8", errors="replace"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("last_message_at"), str):
+            return None
+        if payload.get("content_sha256") != hashlib.sha256(transcript.read_bytes()).hexdigest():
+            return None
+        parsed = datetime.fromisoformat(payload["last_message_at"])
+    except (OSError, ValueError):
         return None
     return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
 
@@ -282,10 +283,6 @@ def _split_key(session_file: str) -> tuple[str, str] | None:
 
 def _key(path: Path) -> str:
     return f"{path.parent.name}/{path.name}"
-
-
-def _is_chat_transcript(session_file: str) -> bool:
-    return session_file.rsplit("/", 1)[-1].startswith(CHAT_TRANSCRIPT_PREFIX)
 
 
 def _dir_of(session_file: str) -> str | None:

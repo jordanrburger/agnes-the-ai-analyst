@@ -226,28 +226,73 @@ def test_the_sweep_names_the_stores_it_could_not_purge(monkeypatch):
     assert result == {"pruned": 3, "failed": ["session_facets"], "skipped": False}
 
 
+def _write_watermark(transcript, last_message_at, *, digest=None) -> None:
+    import hashlib
+
+    transcript.with_name(transcript.name + ".watermark").write_text(
+        json.dumps(
+            {
+                "last_message_at": last_message_at.isoformat(),
+                "messages": 2,
+                "content_sha256": digest or hashlib.sha256(transcript.read_bytes()).hexdigest(),
+            }
+        )
+    )
+
+
 def test_a_chat_export_ages_from_its_last_message_not_from_when_it_was_written(duckdb_store):
     import os
 
     exported_yesterday = _write_transcript(duckdb_store, "u-1", "chat-old.jsonl", "old")
-    exported_yesterday.with_name("chat-old.jsonl.watermark").write_text(
-        json.dumps({"last_message_at": (NOW - timedelta(days=100)).isoformat(), "messages": 2})
-    )
+    _write_watermark(exported_yesterday, NOW - timedelta(days=100))
     still_active = _write_transcript(duckdb_store, "u-1", "chat-live.jsonl", "live")
-    still_active.with_name("chat-live.jsonl.watermark").write_text(
-        json.dumps({"last_message_at": (NOW - timedelta(days=3)).isoformat(), "messages": 2})
-    )
-    legacy_sidecar = _write_transcript(duckdb_store, "u-1", "chat-legacy.jsonl", "legacy")
-    legacy_sidecar.with_name("chat-legacy.jsonl.watermark").write_text((NOW - timedelta(days=100)).isoformat())
-    unreadable_sidecar = _write_transcript(duckdb_store, "u-1", "chat-odd.jsonl", "odd")
-    unreadable_sidecar.with_name("chat-odd.jsonl.watermark").write_text("not a timestamp")
+    _write_watermark(still_active, NOW - timedelta(days=3))
     yesterday = (NOW - timedelta(days=1)).timestamp()
-    for path in (exported_yesterday, still_active, legacy_sidecar, unreadable_sidecar):
+    for path in (exported_yesterday, still_active):
         os.utime(path, (yesterday, yesterday))
 
     session_purge.purge_expired_transcripts(30, now=NOW)
 
     assert not exported_yesterday.exists()
-    assert not legacy_sidecar.exists()
     assert still_active.exists()
-    assert unreadable_sidecar.exists()
+
+
+def test_a_sidecar_that_does_not_vouch_for_the_transcript_beside_it_cannot_expire_it(duckdb_store):
+    import os
+
+    rewritten_without_its_sidecar = _write_transcript(duckdb_store, "u-1", "chat-torn.jsonl", "torn")
+    _write_watermark(rewritten_without_its_sidecar, NOW - timedelta(days=100), digest="0" * 64)
+    bare_timestamp = _write_transcript(duckdb_store, "u-1", "chat-legacy.jsonl", "legacy")
+    bare_timestamp.with_name("chat-legacy.jsonl.watermark").write_text((NOW - timedelta(days=100)).isoformat())
+    no_digest = _write_transcript(duckdb_store, "u-1", "chat-nodigest.jsonl", "nodigest")
+    no_digest.with_name("chat-nodigest.jsonl.watermark").write_text(
+        json.dumps({"last_message_at": (NOW - timedelta(days=100)).isoformat(), "messages": 2})
+    )
+    yesterday = (NOW - timedelta(days=1)).timestamp()
+    for path in (rewritten_without_its_sidecar, bare_timestamp, no_digest):
+        os.utime(path, (yesterday, yesterday))
+
+    report = session_purge.purge_expired_transcripts(30, now=NOW)
+
+    assert report.transcript_files == 0
+    assert rewritten_without_its_sidecar.exists()
+    assert bare_timestamp.exists()
+    assert no_digest.exists()
+
+
+def test_one_undecodable_sidecar_does_not_stop_the_sweep(duckdb_store):
+    import os
+
+    undecodable = _write_transcript(duckdb_store, "u-1", "chat-odd.jsonl", "odd")
+    undecodable.with_name("chat-odd.jsonl.watermark").write_bytes(b"\xff\xfe not text")
+    expired = _write_transcript(duckdb_store, "u-1", "sess-old.jsonl", "cc-old")
+    yesterday = (NOW - timedelta(days=1)).timestamp()
+    os.utime(undecodable, (yesterday, yesterday))
+    long_ago = (NOW - timedelta(days=90)).timestamp()
+    os.utime(expired, (long_ago, long_ago))
+
+    report = session_purge.purge_expired_transcripts(30, now=NOW)
+
+    assert report.failed == []
+    assert not expired.exists()
+    assert undecodable.exists()
