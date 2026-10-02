@@ -217,7 +217,7 @@ and check the price against what the answer is worth. Discovery itself is free
 and pays nothing. While the wallet is switched off, searches still answer from
 the last copy, which is no longer refreshed. An admin can point the hourly
 refresh at another catalog with the `wallet.discovery_url` setting in
-[Server config](/admin/server-config).
+[Server config](/admin/server-config); it must be a public https address.
 
 ## Desktop coding agents
 

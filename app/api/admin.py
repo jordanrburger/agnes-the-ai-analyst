@@ -3078,7 +3078,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "discovery_url": {
             "kind": "string",
             "default": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
-            "hint": "x402 discovery catalog copied hourly by the wallet-catalog-sync job while the wallet is on, and searched by `agnes wallet discover` and the wallet_discover tool (public, no credentials). Point it at an internal mirror to keep discovery inside your network.",
+            "hint": "x402 discovery catalog copied hourly by the wallet-catalog-sync job while the wallet is on, and searched by `agnes wallet discover` and the wallet_discover tool (public, no credentials). Must be a public https host; private and internal addresses are refused. To keep discovery traffic off the internet, block the host (searches then answer from the last copy) or leave the wallet off.",
         },
     },
     "graph": {
