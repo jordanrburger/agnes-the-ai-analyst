@@ -91,7 +91,12 @@ from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
-from src.data_apps.packages import broad_share_risk, declared_package_ids_of
+from src.data_apps.packages import (
+    broad_share_risk,
+    declared_package_ids_of,
+    packages_with_row_policy,
+    row_policy_hint,
+)
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
@@ -1854,16 +1859,20 @@ async def patch_data_app(
                 and not payload.confirm_broad_share
                 and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
             ):
+                rls_package_ids = packages_with_row_policy(effective_package_ids)
                 raise HTTPException(
                     status_code=409,
                     detail={
                         "error": "broad_share_needs_confirmation",
                         "data_package_ids": effective_package_ids,
+                        "rls_package_ids": rls_package_ids,
                         "hint": (
                             "This app is already shared broadly, and this update would leave it in "
                             "'owner' data identity with data packages declared: every viewer will see "
                             f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
-                            "their own. Resend with confirm_broad_share=true to proceed anyway."
+                            "their own."
+                            + row_policy_hint(rls_package_ids)
+                            + " Resend with confirm_broad_share=true to proceed anyway."
                         ),
                     },
                 )
