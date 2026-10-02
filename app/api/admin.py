@@ -1054,20 +1054,18 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     f"artifacts.status_bars.{extra[0]} cannot be changed here; only expiry_warning_days and draft are."
                 ),
             )
-        if "expiry_warning_days" in status_bars:
-            days = status_bars["expiry_warning_days"]
-            if isinstance(days, bool) or not isinstance(days, int) or days < 0:
-                raise HTTPException(
-                    status_code=422,
-                    detail="artifacts.status_bars.expiry_warning_days must be a non-negative integer",
-                )
-        if "draft" in status_bars:
-            draft = status_bars["draft"]
-            if draft not in ("badge", "full"):
-                raise HTTPException(
-                    status_code=422,
-                    detail='artifacts.status_bars.draft must be "badge" or "full"',
-                )
+        days = status_bars.get("expiry_warning_days")
+        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 0):
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.status_bars.expiry_warning_days must be a non-negative integer",
+            )
+        draft = status_bars.get("draft")
+        if draft is not None and draft not in ("badge", "full"):
+            raise HTTPException(
+                status_code=422,
+                detail='artifacts.status_bars.draft must be "badge" or "full"',
+            )
     if "expiry_reminders" in patch:
         expiry_reminders = patch["expiry_reminders"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1081,14 +1079,16 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     f"artifacts.expiry_reminders.{extra[0]} cannot be changed here; only default_days and enforce are."
                 ),
             )
-        if "default_days" in expiry_reminders:
-            default_days = expiry_reminders["default_days"]
-            if isinstance(default_days, bool) or not isinstance(default_days, int) or not (1 <= default_days <= 365):
-                raise HTTPException(
-                    status_code=422,
-                    detail="artifacts.expiry_reminders.default_days must be an integer between 1 and 365",
-                )
-        if "enforce" in expiry_reminders and not isinstance(expiry_reminders["enforce"], bool):
+        default_days = expiry_reminders.get("default_days")
+        if default_days is not None and (
+            isinstance(default_days, bool) or not isinstance(default_days, int) or not (1 <= default_days <= 365)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="artifacts.expiry_reminders.default_days must be an integer between 1 and 365",
+            )
+        enforce = expiry_reminders.get("enforce")
+        if enforce is not None and not isinstance(enforce, bool):
             raise HTTPException(status_code=422, detail="artifacts.expiry_reminders.enforce must be a boolean")
     if "usage_telemetry" in patch:
         telemetry = patch["usage_telemetry"]
@@ -1105,10 +1105,10 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     "PUT /api/admin/artifacts/usage-telemetry/headers."
                 ),
             )
-        if "enabled" in telemetry and not isinstance(telemetry["enabled"], bool):
+        if telemetry.get("enabled") is not None and not isinstance(telemetry["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.enabled must be a boolean")
-        if "endpoint" in telemetry:
-            endpoint = telemetry["endpoint"]
+        endpoint = telemetry.get("endpoint")
+        if endpoint is not None:
             if not isinstance(endpoint, str):
                 raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.endpoint must be a string")
             if endpoint and not endpoint.strip().lower().startswith("https://"):
@@ -1116,14 +1116,14 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     status_code=422,
                     detail="artifacts.usage_telemetry.endpoint must be an https:// URL (or empty to unset)",
                 )
-        if "scope" in telemetry and telemetry["scope"] not in ("all", "live", "static"):
+        if telemetry.get("scope") is not None and telemetry["scope"] not in ("all", "live", "static"):
             raise HTTPException(
                 status_code=422,
                 detail='artifacts.usage_telemetry.scope must be "all", "live" or "static"',
             )
-        if "include_identity" in telemetry and not isinstance(telemetry["include_identity"], bool):
+        if telemetry.get("include_identity") is not None and not isinstance(telemetry["include_identity"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
-        if "events" in telemetry and not isinstance(telemetry["events"], bool):
+        if telemetry.get("events") is not None and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
     if "chat" in patch:
         chat = patch["chat"]
@@ -1139,14 +1139,13 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                     "artifacts.chat.selection_images are."
                 ),
             )
-        if "enabled" in chat and not isinstance(chat["enabled"], bool):
+        if chat.get("enabled") is not None and not isinstance(chat["enabled"], bool):
             raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
-        if "selection_images" in chat:
-            limit = chat["selection_images"]
-            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3:
-                raise HTTPException(
-                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
-                )
+        limit = chat.get("selection_images")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3):
+            raise HTTPException(
+                status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
+            )
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -3108,7 +3107,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hard ceiling on one built-in crawl run, in seconds — at expiry the crawl "
                 "stops between files/pages, persists its state and the job fails; the next "
-                "run resumes from the persisted deltaLinks/cTags. 0 = unbounded. Must be "
+                "run resumes from the persisted deltaLinks/cTags. Must be "
                 "between 60 and 86400 (24h)."
             ),
         },
@@ -3655,7 +3654,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "widgets, analytics tags, and error-capture snippets. Rendered with "
                 "| safe — admin trust boundary. Review "
                 "third-party widget privacy posture before enabling (most "
-                "capture session data). Restart required after save."
+                "capture session data). Applies on the next page load."
             ),
         },
         # Operator-authored Support HTML rendered inside the welcome
@@ -4858,16 +4857,18 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
-    """Merge `patch` into `base` recursively, returning a new dict.
-
-    Patch values overwrite base values. Dict-into-dict recurses; everything
-    else (lists, scalars, None) is replaced wholesale — admin sets
-    ``email: {smtp_port: 465}`` and we don't try to re-merge nested ports.
-    """
+    """Merge `patch` into `base` recursively, returning a new dict."""
     out = dict(base)
     for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict):
+            current = out.get(key)
+            merged = _deep_merge(current if isinstance(current, dict) else {}, value)
+            if merged or not value:
+                out[key] = merged
+            else:
+                out.pop(key, None)
         else:
             out[key] = value
     return out
@@ -5108,10 +5109,39 @@ def _load_raw_overlay() -> dict:
 _REPOINT_SAMPLE_SIZE = 5
 
 
+def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
+    import copy
+
+    import yaml
+
+    from app import instance_config as runtime_config
+    from app.config_env_refs import resolve_overlay_env_refs
+
+    try:
+        from config.loader import load_instance_config as _load_static
+
+        base = _load_static() or {}
+    except Exception:  # noqa: BLE001
+        base = {}
+    overlay: dict = {}
+    if config_path.exists():
+        try:
+            overlay = yaml.safe_load(config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            overlay = {}
+    if not isinstance(overlay, dict):
+        overlay = {}
+    patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
+    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
+
+
 def _guard_connection_repoint(
     before: dict,
     sections: dict[str, dict[str, Any]],
     confirmed: bool,
+    *,
+    prospective: dict | None = None,
 ) -> None:
     """Refuse an unconfirmed change to *which upstream* a data source points at.
 
@@ -5135,6 +5165,7 @@ def _guard_connection_repoint(
 
     before_ds = before.get("data_source")
     before_ds = before_ds if isinstance(before_ds, dict) else {}
+    prospective_ds = (prospective or {}).get("data_source") if prospective is not None else None
 
     from app.connection_identity import identity_changes
     from src.repositories import table_registry_repo
@@ -5143,7 +5174,13 @@ def _guard_connection_repoint(
         if not isinstance(source_patch, dict):
             continue
         before_block = before_ds.get(source)
-        changes = identity_changes(source, before_block if isinstance(before_block, dict) else {}, source_patch)
+        before_block = before_block if isinstance(before_block, dict) else {}
+        if isinstance(prospective_ds, dict):
+            after_block = prospective_ds.get(source)
+            after_block = after_block if isinstance(after_block, dict) else {}
+            changes = identity_changes(source, before_block, after_block, replace_semantics=True)
+        else:
+            changes = identity_changes(source, before_block, source_patch)
         if not changes:
             continue
 
@@ -5445,12 +5482,12 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             else:
                 from app.switches import switch_value
 
-                value = str(switch_value(flag.name))
+                value = switch_value(flag.name)
                 source = _flag_source(flag) or "default"
             out.append(
                 {
                     "name": flag.name,
-                    "value_label": value,
+                    "value_label": str(value),
                     "effective": value != flag.default,
                     "source": source,
                     "default": flag.default,
@@ -5704,7 +5741,11 @@ def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any
         existing = overlay_payload.get(section)
         if not isinstance(existing, dict):
             existing = {}
-        overlay_payload[section] = _deep_merge(existing, patch)
+        merged = _deep_merge(existing, patch)
+        if merged or not patch:
+            overlay_payload[section] = merged
+        else:
+            overlay_payload.pop(section, None)
 
     # Atomic via tmp + os.replace so two concurrent admin saves can't
     # interleave bytes and produce corrupt YAML (especially harmful since
@@ -5722,6 +5763,59 @@ def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any
     # scripts/ops/agnes-state-applier.sh, which already do this.
     os.chmod(tmp_path, 0o600)
     os.replace(tmp_path, config_path)
+
+
+_RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("data_source", "keboola", "skip_unchanged"): (
+        "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
+        "`on_change` refresh mode now. Send null to remove a leftover value."
+    ),
+}
+
+
+def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    for path, reason in _RETIRED_CONFIG_KEYS.items():
+        patch = sections.get(path[0])
+        if not isinstance(patch, dict) or not _leaf_touched(patch, path[1:]):
+            continue
+        node: Any = patch
+        for key in path[1:]:
+            node = node[key]
+        if node is None:
+            continue
+        field = ".".join(path)
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "retired_key",
+                "section": path[0],
+                "field": field,
+                "message": f"{field} cannot be set: {reason}",
+            },
+        )
+
+
+def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown: list[str]) -> None:
+    for section in unknown:
+        locked = [s for s in SWITCHES if not s.editable and s.config_keys and s.config_keys[0] == section]
+        if not locked:
+            continue
+        patch = sections[section]
+        touched = [s for s in locked if isinstance(patch, dict) and _switch_touched_by_patch(s, patch)]
+        switch = (touched or locked)[0]
+        field = ".".join(switch.config_keys)
+        reason = f": {switch.lock_reason}" if switch.lock_reason else ""
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "switch_locked",
+                "section": section,
+                "switch": switch.name,
+                "field": field,
+                "lock_reason": switch.lock_reason,
+                "message": f"{field} is locked and cannot be changed here{reason}",
+            },
+        )
 
 
 @router.post("/server-config")
@@ -5750,6 +5844,7 @@ async def update_server_config(
     # their colour change apply.
     unknown = sorted(set(request.sections.keys()) - set(_EDITABLE_SECTIONS))
     if unknown:
+        _refuse_locked_switch_sections(request.sections, unknown)
         raise HTTPException(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
@@ -5764,6 +5859,8 @@ async def update_server_config(
             status_code=400,
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
+
+    _validate_retired_keys_in_patch(request.sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
@@ -5878,23 +5975,18 @@ async def update_server_config(
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
         # operator confirmed against is the one that actually applies.
-        _guard_connection_repoint(before, scrubbed_sections, request.confirm_connection_change)
-
-        # Deep merge — section-by-section so we never accidentally delete a
-        # sibling section the patch didn't touch. Use the redaction-scrubbed
-        # patch so a round-tripped GET payload can't overwrite real secrets
-        # with the `***` placeholder.
-        after = dict(before)
         for section, patch in scrubbed_sections.items():
             if not isinstance(patch, dict):
                 raise HTTPException(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
-            if isinstance(after.get(section), dict):
-                after[section] = _deep_merge(after[section], patch)
-            else:
-                after[section] = patch
+        _guard_connection_repoint(
+            before,
+            scrubbed_sections,
+            request.confirm_connection_change,
+            prospective=_effective_config_after(config_path, scrubbed_sections),
+        )
 
         # Write only the sections the user actually patched in this request.
         # Two reasons:
@@ -5920,6 +6012,7 @@ async def update_server_config(
         # change. Hot-reload of running modules (auth providers, SMTP client)
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
+        after = _load_current_instance_yaml()
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
