@@ -28,6 +28,7 @@ from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
+from src.corporate_memory.capture import capture_memory_signals
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
@@ -316,7 +317,8 @@ class FacetsProcessor:
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
         facets = extract_facets(record, self._extractor, model=self._model, timeout_s=_call_budget())
-        if not repo.upsert(facets.to_row()):
+        stored = repo.upsert(facets.to_row())
+        if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
             # stored a newer extraction of this conversation. The stored row
             # wins; this session still counts as processed.
@@ -324,6 +326,13 @@ class FacetsProcessor:
                 "session-facets: kept a newer stored row for analyst/%s, discarding this one",
                 record.thread_id,
             )
+        else:
+            try:
+                capture_memory_signals(
+                    facets, self._extractor, model=self._model, deadline=time.monotonic() + _call_budget()
+                )
+            except Exception:
+                logger.exception("memory-signals: capture failed for analyst/%s", record.thread_id)
         return ProcessorResult(items_count=1)
 
 

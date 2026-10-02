@@ -59,6 +59,7 @@ from typing import Any
 
 from app.instance_config import get_session_analysis_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from src.corporate_memory.capture import capture_memory_signals
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -639,7 +640,8 @@ def run_session_facets(payload: dict) -> dict:
         # channel, and the shared `Facets` dataclass should not grow a
         # chat-only field.
         row["feedback_seen_at"] = feedback_seen.get(record.thread_id)
-        if not facets_repo.upsert(row):
+        stored = facets_repo.upsert(row)
+        if not stored:
             # A concurrent job already stored a NEWER extraction of this same
             # conversation. Not an error and not a retry: the stored row is
             # the current one, so this conversation is handled either way.
@@ -647,6 +649,11 @@ def run_session_facets(payload: dict) -> dict:
                 "session-facets: kept a newer stored row for chat/%s, discarding this one",
                 record.thread_id,
             )
+        else:
+            try:
+                capture_memory_signals(result, extractor, model=model, deadline=deadline)
+            except Exception:
+                logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
         return True
 
     # Carry the worker's LLM-call labels into the pool threads. The runtime
