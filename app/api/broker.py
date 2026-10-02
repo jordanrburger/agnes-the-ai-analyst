@@ -62,6 +62,7 @@ from app.api.broker_agent_policy import (
     check_model,
     check_model_value,
     check_run_budget,
+    mark_run_budget_refused,
     parse_usage,
     parse_usage_from_edges,
     run_budget_state,
@@ -1738,11 +1739,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]
+            await asyncio.to_thread(mark_run_budget_refused, row.get("session_id"))
             raise HTTPException(
                 status_code=429,
                 detail={"code": run_err},
                 headers={
                     **budget_headers,
+                    "x-should-retry": "false",
                     "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
                     "x-agnes-run-spent-usd": f"{spent:.4f}",
                 },

@@ -406,6 +406,7 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            "glossary_get",
             # The metric REGISTRY (`metric_definitions`) — the canonical SQL
             # and business rules an agent must adapt rather than invent.
             # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
@@ -661,6 +662,8 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "wallet_overview",
+            "wallet_purchases",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -2360,3 +2363,4 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
+

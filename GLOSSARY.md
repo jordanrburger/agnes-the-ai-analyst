@@ -219,6 +219,10 @@ _Avoid_: Flea Market
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity
 
+**Held Review**:
+A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
+_Avoid_: Stuck review, paused review
+
 ## Artifacts
 
 **Artifact**:
@@ -240,3 +244,33 @@ _Avoid_: Author filter (a person who only replied also matches), user filter
 **Mention**:
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
+
+## Agent Wallet
+
+**Agent Wallet**:
+The instance's operating wallet agents pay from.
+_Avoid_: Account, purse, treasury (the company's own wallet outside Agnes)
+
+**Spending Allowance**:
+A user's daily and monthly limit on what agents may spend on their behalf.
+_Avoid_: Quota, budget (alone)
+
+**Spending Mandate**:
+The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend.
+_Avoid_: Grant, approval, budget (alone)
+
+**Funding User**:
+The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+_Avoid_: Payer (that is the wallet address on chain)
+
+**Wallet Purchase**:
+One paid request, from reservation to settlement.
+_Avoid_: Payment (alone), transaction (the on-chain record)
+
+**Merchant**:
+An x402 service an agent paid, identified by origin, payee address and network.
+_Avoid_: Provider, vendor, seller
+
+**Settlement**:
+The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
+_Avoid_: Confirmation

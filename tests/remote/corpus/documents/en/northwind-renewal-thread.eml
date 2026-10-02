@@ -1,0 +1,112 @@
+From: Jonah Achterberg <jonah.achterberg@example.com>
+To: Dana Whitfield <dana.whitfield@example.com>
+Cc: Mara Lindqvist <mara.lindqvist@example.com>
+Subject: Re: Northwind renewal options
+Date: Wed, 23 Sep 2026 09:14:00 +0000
+Message-ID: <renewal-options-3@mail.example.com>
+In-Reply-To: <renewal-options-2@mail.example.com>
+References:
+ <renewal-options-1@mail.example.com> <renewal-options-2@mail.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=====kestrel-mixed-0001====="
+
+--=====kestrel-mixed-0001=====
+Content-Type: multipart/alternative; boundary="=====kestrel-alt-0001====="
+
+--=====kestrel-alt-0001=====
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Hi Dana,
+
+Thank you for the call yesterday. By default, the product trio publishes the
+mutual action plan with a short written summary. In most weeks, the Prague
+engineering hub monitors discount requests and records the outcome in the
+tracker. Across all regions, the support rota reconciles the incident log
+without touching production data. Thread note KESTREL-9411: Northwind asked
+for a three-year renewal with a 6 percent discount.
+
+For the next cycle, the release captain validates the pilot success criteria
+so the next shift can pick it up. After the last incident, the support rota
+reviews renewal risks so that decisions stay traceable. Thread note
+KESTREL-1666: the revised proposal is due on 9 October 2026. In practice,
+the account team reconciles the partitioning scheme and records the outcome
+in the tracker. Where possible, the Lisbon sales office reconciles customer
+feedback themes so that nobody is surprised at quarter end.
+
+In most weeks, the platform team signs off on wellbeing guidance with the
+relevant owner in copy. For the next cycle, the finance office revisits
+schema changes in Ledger with the relevant owner in copy. In most weeks, the
+people team signs off on the executive summary for the customer before the
+customer notices anything. Once a quarter, the customer success lead
+reconciles the design review notes before the customer notices anything.
+Without exception, the release captain monitors renewal risks in line with
+the data retention policy. Expansion conversations start from measured
+outcomes, not from feature lists.
+
+The attached sheet lists the three commercial options we discussed.
+
+Best regards,
+Jonah Achterberg
+Account Director, Kestrel Analytics
+
+> On 22 September 2026, Dana Whitfield wrote:
+> Open questions get an owner and a date before the meeting ends. In 
+> most weeks, the release captain tracks discount requests with a short 
+> written summary. For the next cycle, the support rota publishes open 
+> commercial questions with a short written summary. As a rule, the 
+> finance office revisits encryption settings and records the outcome in 
+> the tracker.
+
+--=====kestrel-alt-0001=====
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><p>Hi Dana,</p><p>Thank you for the call yesterday. By default, t=
+he product trio publishes the mutual action plan with a short written summary=
+. In most weeks, the Prague engineering hub monitors discount requests and re=
+cords the outcome in the tracker. Across all regions, the support rota reconc=
+iles the incident log without touching production data. Thread note KESTREL-9=
+411: Northwind asked for a three-year renewal with a 6 percent discount.</p><=
+p>For the next cycle, the release captain validates the pilot success criteri=
+a so the next shift can pick it up. After the last incident, the support rota=
+ reviews renewal risks so that decisions stay traceable. Thread note KESTREL-=
+1666: the revised proposal is due on 9 October 2026. In practice, the account=
+ team reconciles the partitioning scheme and records the outcome in the track=
+er. Where possible, the Lisbon sales office reconciles customer feedback them=
+es so that nobody is surprised at quarter end.</p><p>In most weeks, the platf=
+orm team signs off on wellbeing guidance with the relevant owner in copy. For=
+ the next cycle, the finance office revisits schema changes in Ledger with th=
+e relevant owner in copy. In most weeks, the people team signs off on the exe=
+cutive summary for the customer before the customer notices anything. Once a =
+quarter, the customer success lead reconciles the design review notes before =
+the customer notices anything. Without exception, the release captain monitor=
+s renewal risks in line with the data retention policy. Expansion conversatio=
+ns start from measured outcomes, not from feature lists.</p><p>The attached s=
+heet lists the three commercial options we discussed.</p><p>Best regards,
+Jonah Achterberg
+Account Director, Kestrel Analytics</p><p>&gt; On 22 September 2026, Dana Whi=
+tfield wrote:
+&gt; Open questions get an owner and a date before the meeting ends. In=20
+&gt; most weeks, the release captain tracks discount requests with a short=20
+&gt; written summary. For the next cycle, the support rota publishes open=20
+&gt; commercial questions with a short written summary. As a rule, the=20
+&gt; finance office revisits encryption settings and records the outcome in=20
+&gt; the tracker.</p></body></html>
+
+--=====kestrel-alt-0001=====--
+
+--=====kestrel-mixed-0001=====
+Content-Type: text/csv
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="renewal-options.csv"
+MIME-Version: 1.0
+
+b3B0aW9uLHByb2R1Y3RzLGFubnVhbF9wcmljZV9ldXIsdGVybV95ZWFycyxub3RlCkEsS2VzdHJl
+bCBGb3JlY2FzdCw0MTAwMDAsMywKQixLZXN0cmVsIEZvcmVjYXN0IGFuZCBLZXN0cmVsIFB1bHNl
+LDkyMDAwLDMsIkF0dGFjaG1lbnQgbm90ZSBLRVNUUkVMLTIzNjQ6IG9wdGlvbiBCIGJ1bmRsZXMg
+S2VzdHJlbCBQdWxzZSBhdCA5MiwwMDAgRVVSIHBlciB5ZWFyLiIKQyxGb3JlY2FzdCArIFB1bHNl
+ICsgbWFuYWdlZCBJbmdlc3QsNTM4MDAwLDMsSW5jbHVkZXMgMjAgbWFuYWdlZCBmZWVkcwo=
+
+--=====kestrel-mixed-0001=====--

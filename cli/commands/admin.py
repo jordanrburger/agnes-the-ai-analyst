@@ -36,6 +36,7 @@ from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from src.repositories import (
@@ -107,6 +108,7 @@ admin_app.add_typer(
     admin_config_app, name="config", help="Export/apply the server-config overlay as reviewable YAML (Track D3)"
 )
 admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills management")
+admin_app.add_typer(admin_wallet_app, name="wallet", help="Agent Wallet key and RPC provisioning (experimental)")
 admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
 admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
 admin_app.add_typer(admin_graph_app, name="graph", help="Node-graph maintenance (TCRD-296 synthesis E.21)")
@@ -779,12 +781,23 @@ def unregister_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     raise typer.Exit(1)
+
+
+def _response_detail(resp):
+    try:
+        return resp.json().get("detail", resp.text)
+    except Exception:
+        return resp.text
+
+
+def _echo_refusal_fix(detail, status_code: int) -> None:
+    if isinstance(detail, dict) and detail.get("fix"):
+        typer.echo(f"Refused ({detail.get('reason', status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
 
 
 @admin_app.command("update-table")
@@ -954,10 +967,8 @@ def update_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
     # neither query_mode='remote' nor server_only. Name the exact next

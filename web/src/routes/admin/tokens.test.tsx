@@ -38,6 +38,12 @@ afterEach(() => vi.unstubAllGlobals())
 
 const NOW = Date.parse('2026-09-30T12:00:00Z')
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => vi.useRealTimers())
+
 const ACTIVE = {
   id: 't1',
   name: 'CI token',

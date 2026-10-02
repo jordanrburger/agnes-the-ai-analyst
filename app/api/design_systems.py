@@ -37,13 +37,15 @@ from app.api.artifacts_models import (
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
 )
-from app.artifacts.access import human_id, require_person
+from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
 
-router = APIRouter(prefix="/api/design-systems", tags=["design-systems"])
+router = APIRouter(
+    prefix="/api/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+)
 
 #: The starter bundles shipped with the source tree — one JSON file per
 #: design system, ``{slug, name, description, note, bundle}``, where
@@ -369,7 +371,9 @@ def delete_bundle_version(
 # A separate router because the path lives under `/api/admin/...` (the prefix
 # an operator surface wears here, cf. `app/api/artifacts_admin.py`), not
 # under the catalogue's own `/api/design-systems`.
-admin_router = APIRouter(prefix="/api/admin/design-systems", tags=["design-systems"])
+admin_router = APIRouter(
+    prefix="/api/admin/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
+)
 
 
 class ImportExamplesResponse(BaseModel):
