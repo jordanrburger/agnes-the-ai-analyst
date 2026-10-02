@@ -1,0 +1,164 @@
+---
+title: Agent Wallet
+summary: Let an agent pay for a paywalled data service from the company wallet, within a budget you set. Experimental, testnet only.
+section: Building with Agnes
+order: 40
+requires: wallet
+---
+
+## What it is
+
+The Agent Wallet lets an agent pay for a service that sits behind a paywall
+(an x402 service) while it works for you, without you handing it a card or a
+key. The money comes from one company wallet that your finance team funds,
+and the agent can spend only what you gave it for one task: a Spending
+Mandate.
+
+This feature is **experimental**. It works on a test network only (Base
+Sepolia, test USDC with no monetary value), it needs a Postgres-backed
+{{ brand }} instance, and an admin has to switch it on in
+[server configuration](/admin/server-config) (the `wallet` switch). Nothing is
+spent until a person gives an agent a budget.
+
+Three limits apply to every purchase, and the strictest wins: the Spending
+Mandate you gave the agent, your own Spending Allowance (a daily and a monthly
+ceiling finance sets for you), and the per-purchase ceiling of the instance.
+
+## For finance and admins
+
+Everything here is a person's decision. Agents, agent tokens and the MCP
+surface can never set a key, an allowance or a limit.
+
+1. **Create the operating key.** Run `agnes admin wallet key generate`. It
+   makes a fresh key on your machine, prints the address and the key once, and
+   uploads the key to the server's vault. Back it up: the server never shows it
+   again. `agnes admin wallet key set` stores a key you already have, and
+   `agnes admin wallet key delete` retires the wallet.
+2. **Set the chain endpoint.** `agnes admin wallet rpc set` stores the Base
+   Sepolia JSON-RPC URL (it can contain an API key, so it is write-only).
+   `agnes admin wallet secrets` shows which of the two are set, never their
+   values.
+3. **Fund the address.** Send test USDC to the wallet address on Base Sepolia.
+   A deposit is noticed and journaled automatically.
+4. **Give people an allowance.** `agnes admin wallet allowance set <user-id>
+   --daily 2 --monthly 20` sets a user's ceilings in USD; `--frozen` stops that
+   user's spending. `agnes admin wallet allowance list` shows them. A user with
+   no allowance cannot give an agent any budget.
+5. **Watch it.** `agnes admin wallet overview` shows the balance, what is
+   still outstanding, what has settled and the wallet's state.
+   `agnes admin wallet purchases` lists every Wallet Purchase, filterable by
+   user, agent, merchant, mandate, state and date, and `--csv` prints the export.
+6. **Control merchants.** Agents choose their own merchants and need no
+   approval to pay a new one; you see each merchant once it is used. `agnes admin wallet merchants` lists
+   them, `merchant block <id> --reason ...` refuses a merchant, `merchant
+   promote <id> --daily-usd ... --monthly-usd ...` sets ceilings for it, and
+   `merchant unblock <id>` undoes a block.
+7. **Freeze.** `agnes admin wallet freeze` stops all new spending at once;
+   `unfreeze` resumes it. Purchases already signed still run to their outcome.
+
+The same actions are available over the API (see the
+[API reference](/documentation/api)) for admins and holders of the Agent
+Wallet grant.
+
+Notices: admins and Agent Wallet grant holders are told, in the app and by
+email, about a low balance, a signed purchase that stays unresolved, a deposit,
+and an outflow that no purchase explains. A mismatch between the chain and the
+ledger halts the wallet until someone looks.
+
+Optional settings under `wallet:` in [server configuration](/admin/server-config)
+include the per-purchase ceiling (`max_purchase_usd`), the low-balance
+threshold and the intent check. The intent check has a model compare each
+purchase with the task before it is signed and refuse a mismatch; it needs a
+working model provider.
+
+**What a key leak means.** The operating key can move everything in the wallet
+directly on the chain, around {{ brand }}. Allowances, mandates and freezes
+limit what agents can do through {{ brand }}; they do not protect against
+someone who holds the key. Keep only what you are willing to lose in the wallet,
+which is why it is testnet only for now. If a key leaks, run `agnes admin
+wallet key delete`, move any funds out, and generate a new key.
+
+## For users: give an agent a budget
+
+You pay for what your agents buy, within the allowance finance gave you. A
+budget belongs to one agent and one task.
+
+- **In the agent builder.** Open [Agents](/agents), pick the agent and use its
+  Spending section to set an amount, the task the money is for, an optional
+  per-purchase ceiling and an expiry.
+- **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
+  --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
+  for a per-purchase ceiling, `--period monthly` for a budget that renews, and
+  `--session` to tie it to one chat. `agnes wallet mandate list` shows yours and
+  `agnes wallet mandate revoke <id>` stops future spending at once.
+- **For one run only.** A call to `POST /api/v1/agents/{slug}/responses` can
+  carry `mandate: {amount_usd, task, per_purchase_cap_usd}`; the budget exists
+  for that run alone.
+
+Revoking stops new purchases. A payment already signed still completes, and
+counts against your limits. There is at most one standing budget per agent and
+user, and an agent can never raise its own.
+
+## For agents: quote first, then buy
+
+Inside a run, an agent has two tools: `paid_fetch` and `wallet_status`.
+
+1. Check `wallet_status`: the task, what remains and what is outstanding.
+2. Ask for a quote with `paid_fetch` and `quote_only`. The merchant's price,
+   payee and network come back and nothing is paid. If the merchant offers a free
+   preview, try it first.
+3. Buy: call `paid_fetch` again without `quote_only`, with `max_amount_usd` set
+   to the most the answer is worth, a purpose and what you expect to receive.
+   A higher price is refused, not paid. Any call without `quote_only` can pay,
+   whatever the URL looks like.
+
+Every purchase carries an idempotency key. If a call fails or its answer is
+lost, retry with the **same** key: the stored result comes back and nothing is
+paid twice. A new key is a new purchase.
+
+A purchase moves through these states: **reserved** (the amount is held against
+every limit), **signed** (the payment authorization was created and sent),
+**settled** (the chain confirmed the transfer; the money is spent) and
+**released** (it did not happen; the hold is freed). A signed purchase is
+resolved only from what the chain finalizes, so it can stay signed for a short
+while.
+
+A refusal names its reason and nothing was paid; do not repeat the same call.
+
+| Code | Meaning |
+|---|---|
+| `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
+| `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
+| `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
+| `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant, or its ceiling is reached. |
+| `over_max_amount`, `over_purchase_cap`, `over_instance_ceiling` | The price is above your `max_amount_usd`, the mandate's per-purchase cap or the instance ceiling. |
+| `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. |
+| `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
+| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
+| `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
+
+## Desktop coding agents
+
+An agent running on a desktop (Claude Code and similar) buys with its own agent
+token, never with your login. Mint a token on the agent's page in
+[Agents](/agents), keep it in its own configuration directory, and import it:
+
+```bash
+export AGNES_CONFIG_DIR=~/.config/agnes-<agent>
+agnes auth import-token --token <agent-token> --server {{ server_url }} --skip-verify
+agnes wallet status
+agnes wallet buy https://merchant.example/report --max-usd 0.25 \
+  --purpose "needed for the churn analysis" --expect "a CSV of churn by month" --quote
+```
+
+Rerun without `--quote` to pay. Use `--idempotency-key` to retry safely. The
+agent spends the standing budget its owner gave it. A person's own login is
+refused here on purpose: only an agent buys.
+
+## A payment agent for other agents
+
+To keep spending in one place, give a single "payment" agent a standing budget
+and let other agents delegate the purchase to it with an @delegate request. The
+delegate runs as the person who started the turn, so it spends that person's
+budget and allowance, never its owner's. Other agents then need no budget of
+their own.
