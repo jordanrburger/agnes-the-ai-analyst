@@ -17,6 +17,7 @@ from gh_api import GitHub, GitHubError
 from nights import did_work, night_at, night_of_run, night_start
 
 EXIT_OK = 0
+EXIT_REFUSED = 1
 EXIT_ERROR = 2
 
 NIGHT_TZ = ZoneInfo("Europe/Prague")
@@ -28,13 +29,13 @@ REQUIRED_ENV = (
     "GH_TOKEN",
     "GITHUB_API_URL",
     "GITHUB_REPOSITORY",
-    "GITHUB_REF_NAME",
     "GITHUB_RUN_ID",
     "GITHUB_OUTPUT",
     "GITHUB_STEP_SUMMARY",
 )
 WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9_.-]+\.ya?ml$")
+NIGHT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class GateError(Exception):
@@ -84,15 +85,23 @@ def parse_now(text: str) -> datetime:
     return moment
 
 
+def parse_night(text: str) -> date:
+    if not NIGHT_RE.match(text):
+        raise GateError(f"--night {text!r} must be a YYYY-MM-DD date")
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise GateError(f"--night {text!r} is not a calendar date") from exc
+
+
 def done_elsewhere(
     github: GitHub,
     *,
     repo: str,
     workflow: str,
-    branch: str,
     night: date,
     current_run_id: int,
-    work_job: str | None = None,
+    work_jobs: Sequence[str] = (),
     work_step: str | None = None,
 ) -> str | None:
     start_of_night_before = night_start(night - timedelta(days=1), NIGHT_TZ, NIGHT_OFFSET_HOURS).strftime(
@@ -101,20 +110,22 @@ def done_elsewhere(
     runs = github.pages(
         f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow)}/runs",
         "workflow_runs",
-        {"created": f">={start_of_night_before}", "branch": branch, "exclude_pull_requests": "true"},
+        {"created": f">={start_of_night_before}", "exclude_pull_requests": "true"},
     )
     for run in sorted(runs, key=lambda item: int(item["id"])):
         run_id = int(run["id"])
         if run_id == current_run_id or night_of_run(run, NIGHT_TZ, NIGHT_OFFSET_HOURS) != night:
             continue
-        if run.get("head_branch") != branch:
-            continue
         url = str(run.get("html_url") or run_id)
         if run.get("status") == "completed":
-            if work_job is None and run.get("conclusion") != "success":
+            if not work_jobs and run.get("conclusion") != "success":
                 continue
             jobs = github.pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
-            if did_work(run, jobs, GATE_JOBS, job=work_job, step=work_step):
+            if work_jobs:
+                worked = any(did_work(run, jobs, GATE_JOBS, job=job, step=work_step) for job in work_jobs)
+            else:
+                worked = did_work(run, jobs, GATE_JOBS)
+            if worked:
                 return f"{workflow} already did the work for night {night} in {url}"
         elif run_id < current_run_id:
             return (
@@ -132,8 +143,7 @@ def decide(
     window: Window,
     now: datetime,
     current_run_id: int,
-    branch: str,
-    work_job: str | None = None,
+    work_jobs: Sequence[str] = (),
     work_step: str | None = None,
 ) -> Decision:
     local = now.astimezone(NIGHT_TZ)
@@ -145,10 +155,9 @@ def decide(
         github,
         repo=repo,
         workflow=workflow,
-        branch=branch,
         night=night,
         current_run_id=current_run_id,
-        work_job=work_job,
+        work_jobs=work_jobs,
         work_step=work_step,
     )
     if reason is not None:
@@ -156,9 +165,33 @@ def decide(
     return Decision(
         night,
         True,
-        f"{clock} is inside the window {window} and no earlier run of {workflow} on {branch} "
+        f"{clock} is inside the window {window} and no earlier run of {workflow} on any branch "
         f"did the work for night {night}",
     )
+
+
+def decide_night(
+    github: GitHub,
+    *,
+    repo: str,
+    workflow: str,
+    night: date,
+    current_run_id: int,
+    work_jobs: Sequence[str] = (),
+    work_step: str | None = None,
+) -> Decision:
+    reason = done_elsewhere(
+        github,
+        repo=repo,
+        workflow=workflow,
+        night=night,
+        current_run_id=current_run_id,
+        work_jobs=work_jobs,
+        work_step=work_step,
+    )
+    if reason is not None:
+        return Decision(night, False, reason)
+    return Decision(night, True, f"no earlier run of {workflow} on any branch did the work for night {night}")
 
 
 def _environment(env: Mapping[str, str]) -> dict[str, str]:
@@ -175,44 +208,71 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     parser = argparse.ArgumentParser(
         description="Write night= and run= for a clock-gated step of the nightly RC chain."
     )
-    parser.add_argument("--window", required=True, help="the Prague window, HH:MM-HH:MM, both minutes included")
+    when = parser.add_mutually_exclusive_group(required=True)
+    when.add_argument("--window", help="the Prague window, HH:MM-HH:MM, both minutes included")
+    when.add_argument(
+        "--night",
+        help="YYYY-MM-DD: skip the clock and refuse (exit 1) when an earlier run already did this night's work",
+    )
     parser.add_argument("--workflow", required=True, help="the workflow file of the step, e.g. rc-freeze.yml")
     parser.add_argument("--now", help="ISO 8601 time with offset to use instead of the clock")
     parser.add_argument(
         "--work-job",
-        help="the job that does the step; a run counts once this job succeeded, even if a later job failed the run",
+        action="append",
+        default=[],
+        help="the job that does the step, repeatable for each name it has had; a run counts once one of them "
+        "succeeded, even if a later job failed the run",
     )
     parser.add_argument(
         "--work-step",
-        help="with --work-job: a run counts once this step of that job succeeded, even if the job failed later",
+        help="with --work-job: a run counts once this step of such a job succeeded, even if the job failed later",
     )
     args = parser.parse_args(argv)
     try:
-        window = parse_window(args.window)
+        night = parse_night(args.night) if args.night is not None else None
+        if night is not None and args.now is not None:
+            raise GateError("--now has no meaning with --night")
         if not WORKFLOW_RE.match(args.workflow):
             raise GateError(f"workflow {args.workflow!r} must be a workflow file name such as rc-freeze.yml")
-        if args.work_job is not None and not args.work_job.strip():
+        if any(not job.strip() for job in args.work_job):
             raise GateError("--work-job must name a job")
-        if args.work_step is not None and (args.work_job is None or not args.work_step.strip()):
+        if args.work_step is not None and (not args.work_job or not args.work_step.strip()):
             raise GateError("--work-step must name a step and needs --work-job")
-        now = parse_now(args.now) if args.now else datetime.now(UTC)
         values = _environment(os.environ if env is None else env)
         github = GitHub(values["GITHUB_API_URL"], values["GH_TOKEN"], GITHUB_REQUEST_TIMEOUT_S)
-        decision = decide(
-            github,
-            repo=values["GITHUB_REPOSITORY"],
-            workflow=args.workflow,
-            window=window,
-            now=now,
-            current_run_id=int(values["GITHUB_RUN_ID"]),
-            branch=values["GITHUB_REF_NAME"],
-            work_job=args.work_job,
-            work_step=args.work_step,
-        )
+        repo = values["GITHUB_REPOSITORY"]
+        current_run_id = int(values["GITHUB_RUN_ID"])
+        work_jobs = tuple(args.work_job)
+        if night is not None:
+            decision = decide_night(
+                github,
+                repo=repo,
+                workflow=args.workflow,
+                night=night,
+                current_run_id=current_run_id,
+                work_jobs=work_jobs,
+                work_step=args.work_step,
+            )
+        else:
+            window = parse_window(args.window)
+            now = parse_now(args.now) if args.now else datetime.now(UTC)
+            decision = decide(
+                github,
+                repo=repo,
+                workflow=args.workflow,
+                window=window,
+                now=now,
+                current_run_id=current_run_id,
+                work_jobs=work_jobs,
+                work_step=args.work_step,
+            )
     except (GateError, GitHubError, KeyError, ValueError) as exc:
         detail = str(exc) if isinstance(exc, (GateError, GitHubError)) else f"unexpected answer ({type(exc).__name__})"
         print(f"::error::clock gate: {detail}; this run does not do the step")
         return EXIT_ERROR
+    if night is not None and not decision.run:
+        print(f"::error::clock gate: refused, because {decision.reason}; this run does not do the step")
+        return EXIT_REFUSED
     outcome = "true" if decision.run else "false"
     with Path(values["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
         handle.write(f"night={decision.night.isoformat()}\nrun={outcome}\n")

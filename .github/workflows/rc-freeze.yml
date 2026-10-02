@@ -61,14 +61,13 @@ jobs:
         id: manual
         if: github.event_name == 'workflow_dispatch'
         env:
+          GH_TOKEN: ${{ github.token }}
           NIGHT: ${{ inputs.night }}
         run: |
           set -euo pipefail
           python3 scripts/rc/candidate.py check --night "${NIGHT}"
-          {
-            echo "night=${NIGHT}"
-            echo "run=true"
-          } >> "${GITHUB_OUTPUT}"
+          python3 scripts/rc/clock_gate.py --night "${NIGHT}" --workflow rc-freeze.yml \
+            --work-job "${RC_WORK_JOB}" --work-step "${RC_WORK_STEP}"
 
   freeze:
     name: Freeze tonight's candidate

@@ -114,6 +114,20 @@ def test_a_manual_run_names_its_night_and_checks_it():
     assert 'scripts/rc/candidate.py check --night "${NIGHT}"' in manual["run"]
 
 
+def test_a_manual_run_is_refused_for_a_night_already_handed_to_fleet():
+    manual = next(step for step in JOBS["gate"]["steps"] if step.get("id") == "manual")
+    script = manual["run"]
+    gate_call = (
+        f'python3 scripts/rc/clock_gate.py --night "${{NIGHT}}" --workflow {WORKFLOW_FILE} \\\n'
+        '  --work-job "${RC_WORK_JOB}" --work-step "${RC_WORK_STEP}"'
+    )
+    assert gate_call in script
+    assert script.index("candidate.py check") < script.index("clock_gate.py")
+    assert script.startswith("set -euo pipefail\n")
+    assert "GITHUB_OUTPUT" not in script
+    assert manual["env"] == {"GH_TOKEN": "${{ github.token }}", "NIGHT": "${{ inputs.night }}"}
+
+
 def test_the_freeze_runs_only_when_the_gate_says_so():
     freeze = JOBS["freeze"]
     assert freeze["needs"] == "gate"
