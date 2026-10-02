@@ -1272,16 +1272,6 @@ older version may no longer match this text.</p>
 <div class="rv-filterbar">
 <span class="rv-when" id="rv-count"></span>
 <div class="rv-filters" id="rv-filters" hidden>
-<div class="rv-people" id="rv-people">
-<button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
-  aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>
-<div class="rv-people-pop" id="rv-people-pop" role="group" aria-label="Filter by person" hidden>
-<label class="rv-sr" for="rv-people-search">Search people</label>
-<input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
-  placeholder="Search people">
-<ul class="rv-people-list" id="rv-people-list"></ul>
-</div>
-</div>
 <div class="rv-fmenu" id="rv-fmenu">
 <button type="button" class="btn btn-sm rv-iconbtn" id="rv-filter-btn" aria-haspopup="true"
   aria-expanded="false" aria-controls="rv-filter-pop" aria-label="Filter and sort threads"
@@ -1300,6 +1290,12 @@ older version may no longer match this text.</p>
 <option value="newest">Newest first</option>
 <option value="oldest">Oldest first</option>
 </select>
+<div class="rv-people" id="rv-people" hidden>
+<label for="rv-people-search">People</label>
+<input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
+  placeholder="Search people">
+<ul class="rv-people-list" id="rv-people-list" aria-label="Filter by person"></ul>
+</div>
 <button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
 </div>
 </div>

@@ -70,7 +70,6 @@
   var statusFilter = storedChoice(STATUS_FILTER_KEY, STATUS_FILTERS, "open");
   var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
   var peopleSearch = "";
-  var peopleOpen = false;
   var filterMenuOpen = false;
   var pendingFocusKey = null;
   var pinnedOnOpen = [];
@@ -537,25 +536,12 @@
 
   function setFilterMenu(open, refocus) {
     filterMenuOpen = open;
+    if (open) { pinnedOnOpen = peopleFilter.slice(); }
     $("rv-filter-btn").setAttribute("aria-expanded", open ? "true" : "false");
     show($("rv-filter-pop"), open);
+    renderPeople();
     if (open) { $("rv-status-filter").focus(); }
     if (refocus) { $("rv-filter-btn").focus(); }
-  }
-
-  function openPeople() {
-    peopleOpen = true;
-    pinnedOnOpen = peopleFilter.slice();
-    $("rv-people-btn").setAttribute("aria-expanded", "true");
-    renderPeople();
-    $("rv-people-search").focus();
-  }
-
-  function closePeople(refocus) {
-    peopleOpen = false;
-    $("rv-people-btn").setAttribute("aria-expanded", "false");
-    show($("rv-people-pop"), false);
-    if (refocus) { $("rv-people-btn").focus(); }
   }
 
   function peopleRow(key, name, count, checked, onChange) {
@@ -577,10 +563,8 @@
     var all = participants();
     all.forEach(function (person) { peopleNames[person.key] = person.name; });
     var shown = all.length >= 2 || peopleFilter.length > 0;
-    show($("rv-people-btn"), shown);
-    if (!shown && peopleOpen) { closePeople(false); }
-    show($("rv-people-pop"), shown && peopleOpen);
-    if (!peopleOpen) { return; }
+    show($("rv-people"), shown);
+    if (!shown || !filterMenuOpen) { return; }
 
     var list = $("rv-people-list");
     var focused = document.activeElement;
@@ -1276,7 +1260,6 @@
   });
   document.addEventListener("click", function (event) {
     if (filterMenuOpen && !$("rv-fmenu").contains(event.target)) { setFilterMenu(false, false); }
-    if (peopleOpen && !$("rv-people").contains(event.target)) { closePeople(false); }
   }, true);
   $("rv-sort").value = threadOrder;
   $("rv-sort").addEventListener("change", function () {
@@ -1289,19 +1272,9 @@
     applyFilters();
   });
   $("rv-clear-filters").addEventListener("click", clearFilters);
-  $("rv-people-btn").addEventListener("click", function () {
-    if (peopleOpen) { closePeople(true); } else { openPeople(); }
-  });
   $("rv-people-search").addEventListener("input", function () {
     peopleSearch = $("rv-people-search").value;
     renderPeople();
-  });
-  $("rv-people").addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && peopleOpen) {
-      event.preventDefault();
-      event.stopPropagation();
-      closePeople(true);
-    }
   });
 
   /* ------------------------------------------------------------ start */

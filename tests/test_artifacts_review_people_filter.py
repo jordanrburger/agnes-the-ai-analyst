@@ -94,8 +94,8 @@ def test_participants_include_reply_authors_with_thread_counts_and_me_first():
         _THREADS,
         """
         await start();
-        nodes['rv-people-btn'].fire('click');
-        console.log(JSON.stringify({ hidden: nodes['rv-people-btn'].hidden, rows: rows().map(({ box, ...r }) => r) }));
+        nodes['rv-filter-btn'].fire('click');
+        console.log(JSON.stringify({ hidden: nodes['rv-people'].hidden, rows: rows().map(({ box, ...r }) => r) }));
         """,
     )
     assert result["hidden"] is False
@@ -112,7 +112,7 @@ def test_people_are_ored_and_anded_with_the_status_filter():
         _THREADS,
         """
         await start();
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
         const pick = (name) => rows().find((r) => r.name === name).box.fire('change');
         pick('Carol Žák');
         const carol = visible();
@@ -135,7 +135,7 @@ def test_search_ignores_case_and_diacritics_and_selected_people_sort_first_on_re
         _THREADS,
         """
         await start();
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
         nodes['rv-people-search'].value = 'zak';
         nodes['rv-people-search'].fire('input');
         const found = rows().map((r) => r.name);
@@ -143,8 +143,8 @@ def test_search_ignores_case_and_diacritics_and_selected_people_sort_first_on_re
         nodes['rv-people-search'].fire('input');
         rows().find((r) => r.name === 'Carol Žák').box.fire('change');
         const whileOpen = rows().map((r) => r.name);
-        nodes['rv-people-btn'].fire('click');
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
         console.log(JSON.stringify({ found, whileOpen, reopened: rows().map((r) => r.name) }));
         """,
     )
@@ -153,9 +153,9 @@ def test_search_ignores_case_and_diacritics_and_selected_people_sort_first_on_re
     assert result["reopened"] == ["Me", "Carol Žák", "Alice", "Bob"]
 
 
-def test_the_people_button_is_hidden_below_two_participants():
+def test_the_people_section_is_hidden_below_two_participants():
     solo = [{**_THREADS[0], "replies": []}]
-    result = _run(solo, "await start(); console.log(JSON.stringify({ hidden: nodes['rv-people-btn'].hidden }));")
+    result = _run(solo, "await start(); console.log(JSON.stringify({ hidden: nodes['rv-people'].hidden }));")
     assert result["hidden"] is True
 
 
@@ -165,7 +165,7 @@ def test_anchors_follow_the_filter_and_clear_restores_everything():
         """
         await start();
         const before = lastAnchors();
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
         rows().find((r) => r.name === 'Carol Žák').box.fire('change');
         const filtered = lastAnchors();
         const clearShown = !nodes['rv-clear-filters'].hidden;
@@ -208,7 +208,7 @@ def test_the_filter_survives_a_reload_and_keeps_a_chip_for_a_vanished_person():
         _THREADS,
         """
         await start();
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
         rows().find((r) => r.name === 'Carol Žák').box.fire('change');
         poll();
         await settle();
@@ -227,20 +227,20 @@ def test_the_filter_survives_a_reload_and_keeps_a_chip_for_a_vanished_person():
     assert result["stale"] is True
 
 
-def test_escape_closes_the_popover_and_returns_focus_and_an_outside_click_closes_it():
+def test_escape_closes_the_menu_and_returns_focus_and_an_outside_click_closes_it():
     result = _run(
         _THREADS,
         """
         await start();
         let focused = null;
-        nodes['rv-people-btn'].focus = () => { focused = 'button'; };
-        nodes['rv-people-btn'].fire('click');
-        const opened = [nodes['rv-people-pop'].hidden, nodes['rv-people-btn'].getAttribute('aria-expanded')];
-        nodes['rv-people'].fire('keydown', { key: 'Escape' });
-        const afterEsc = [nodes['rv-people-pop'].hidden, nodes['rv-people-btn'].getAttribute('aria-expanded'), focused];
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].focus = () => { focused = 'button'; };
+        nodes['rv-filter-btn'].fire('click');
+        const opened = [nodes['rv-filter-pop'].hidden, nodes['rv-filter-btn'].getAttribute('aria-expanded')];
+        nodes['rv-fmenu'].fire('keydown', { key: 'Escape' });
+        const afterEsc = [nodes['rv-filter-pop'].hidden, nodes['rv-filter-btn'].getAttribute('aria-expanded'), focused];
+        nodes['rv-filter-btn'].fire('click');
         document.listeners.click.forEach((f) => f({ target: new El('div') }));
-        console.log(JSON.stringify({ opened, afterEsc, afterOutside: nodes['rv-people-pop'].hidden }));
+        console.log(JSON.stringify({ opened, afterEsc, afterOutside: nodes['rv-filter-pop'].hidden }));
         """,
     )
     assert result["opened"] == [False, "true"]
@@ -255,7 +255,7 @@ def test_a_new_reply_refreshes_the_people_list_and_keyboard_focus_survives_reren
         await start();
         await poll();
         await settle();
-        nodes['rv-people-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
         rows().find((r) => r.name === 'Bob').box.fire('change');
         await settle();
         const focusedAfterPick = document.activeElement && document.activeElement.getAttribute('data-key');

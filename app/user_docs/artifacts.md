@@ -120,8 +120,8 @@ your browser for every artifact you review.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
-When a thread list has comments from at least two people, the review page
-offers a **People** filter. Pick one or more people to see only the threads
+When a thread list has comments from at least two people, the **Filter and
+sort threads** menu lists them under *People*. Pick one or more people to see only the threads
 they wrote or replied to (a mention does not count), search the list by name,
 or choose **Me** for your own threads. You can combine it with the status
 filter. Clicking an author's name in a thread or reply filters to that person

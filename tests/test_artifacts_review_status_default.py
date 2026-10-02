@@ -312,9 +312,10 @@ def test_status_and_order_sit_in_a_menu_that_is_closed_until_asked_for():
     assert " hidden" in menu_tag
     assert 'aria-controls="rv-filter-pop"' in page[button : page.index(">", button)]
     assert 'aria-expanded="false"' in page[button : page.index(">", button)]
-    for control in ('id="rv-status-filter"', 'id="rv-sort"', 'id="rv-clear-filters"'):
+    for control in ('id="rv-status-filter"', 'id="rv-sort"', 'id="rv-people-search"', 'id="rv-clear-filters"'):
         assert page.index(control) > menu
-    assert page.index('id="rv-people-btn"') < button
+    assert 'id="rv-people-btn"' not in page
+    assert page.count("<button") == page.count("</button>")
 
 
 def test_the_filter_button_opens_the_menu_and_escape_or_a_click_elsewhere_closes_it():
@@ -371,20 +372,18 @@ def test_the_filter_button_is_marked_while_threads_are_hidden():
     assert result == {"hiding": True, "showingAll": False}
 
 
-def test_the_menus_close_on_a_click_whose_propagation_a_field_stops():
+def test_the_menu_closes_on_a_click_whose_propagation_a_field_stops():
     result = _run(
         [_thread("t1", "open"), _thread("t2", "open", author_name="Bob", author_key="bbbb")],
         """
+        nodes['rv-fmenu'].appendChild(nodes['rv-people-search']);
         nodes['rv-filter-btn'].fire('click');
-        nodes['rv-people-btn'].fire('click');
-        const before = [nodes['rv-filter-pop'].hidden, nodes['rv-people-pop'].hidden];
-        const inside = { target: nodes['rv-people-search'] };
-        nodes['rv-people'].appendChild(nodes['rv-people-search']);
-        captured.forEach((f) => f(inside));
-        const afterInsidePeople = [nodes['rv-filter-pop'].hidden, nodes['rv-people-pop'].hidden];
+        const before = nodes['rv-filter-pop'].hidden;
+        captured.forEach((f) => f({ target: nodes['rv-people-search'] }));
+        const afterInside = nodes['rv-filter-pop'].hidden;
         captured.forEach((f) => f({ target: new El('textarea') }));
-        console.log(JSON.stringify({ captured: captured.length, before, afterInsidePeople,
-          menu: nodes['rv-filter-pop'].hidden, people: nodes['rv-people-pop'].hidden }));
+        console.log(JSON.stringify({ captured: captured.length, before, afterInside,
+          afterOutside: nodes['rv-filter-pop'].hidden }));
         """,
         setup="""
         const captured = [];
@@ -395,8 +394,17 @@ def test_the_menus_close_on_a_click_whose_propagation_a_field_stops():
         };
         """,
     )
-    assert result["captured"] >= 1
-    assert result["before"] == [False, False]
-    assert result["afterInsidePeople"] == [True, False]
-    assert result["menu"] is True
-    assert result["people"] is True
+    assert result == {"captured": 1, "before": False, "afterInside": False, "afterOutside": True}
+
+
+def test_people_are_listed_inside_the_menu_only_while_it_is_open():
+    result = _run(
+        [_thread("t1", "open"), _thread("t2", "open", author_name="Bob", author_key="bbbb")],
+        """
+        const names = () => (nodes['rv-people-list'] ? nodes['rv-people-list'].children.length : 0);
+        const closed = { section: nodes['rv-people'].hidden, rows: names() };
+        nodes['rv-filter-btn'].fire('click');
+        console.log(JSON.stringify({ closed, open: { section: nodes['rv-people'].hidden, rows: names() } }));
+        """,
+    )
+    assert result == {"closed": {"section": False, "rows": 0}, "open": {"section": False, "rows": 2}}
