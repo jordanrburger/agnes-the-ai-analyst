@@ -111,11 +111,20 @@ def test_windows_fast_path_needs_the_server_token(tmp_path, monkeypatch):
     from cli import main as cli_main
 
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
     _config_with(tmp_path, monkeypatch, None)
     assert cli_main._fast_path_allowed() is False
-    _config_with(tmp_path, monkeypatch, "server_features:\n  - session-gzip\n")
+    _config_with(
+        tmp_path,
+        monkeypatch,
+        "server: http://localhost:9\nserver_features:\n  server: http://localhost:9\n  accepts:\n    - session-gzip\n",
+    )
     assert cli_main._fast_path_allowed() is False
-    _config_with(tmp_path, monkeypatch, "server_features:\n  - mcp-fast-start-windows\n")
+    _config_with(
+        tmp_path,
+        monkeypatch,
+        "server: http://localhost:9\nserver_features:\n  server: http://localhost:9\n  accepts:\n    - mcp-fast-start-windows\n",
+    )
     assert cli_main._fast_path_allowed() is True
 
 
@@ -140,7 +149,11 @@ def test_fast_path_declines_without_serving_on_windows_without_the_token(tmp_pat
     monkeypatch.setattr("cli.mcp.server.run", lambda: served.append(1))
     assert cli_main._stdio_server_fast_path() is False
     assert served == []
-    _config_with(tmp_path, monkeypatch, "server_features:\n  - mcp-fast-start-windows\n")
+    _config_with(
+        tmp_path,
+        monkeypatch,
+        "server: http://localhost:9\nserver_features:\n  server: http://localhost:9\n  accepts:\n    - mcp-fast-start-windows\n",
+    )
     assert cli_main._stdio_server_fast_path() is True
     assert served == [1]
 
@@ -166,3 +179,18 @@ def test_fast_path_repairs_the_proxy_environment_before_serving(tmp_path, monkey
     monkeypatch.setattr("cli.mcp.server.run", lambda: seen.append(os.environ.get("ALL_PROXY")))
     assert cli_main._stdio_server_fast_path() is True
     assert seen == [None]
+
+
+def test_windows_fast_path_ignores_a_flag_read_from_another_server(tmp_path, monkeypatch):
+    from cli import main as cli_main
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    _config_with(
+        tmp_path,
+        monkeypatch,
+        "server: http://localhost:9\nserver_features:\n  server: http://localhost:9\n  accepts:\n    - mcp-fast-start-windows\n",
+    )
+    monkeypatch.setenv("AGNES_SERVER", "https://other.example.com")
+    assert cli_main._fast_path_allowed() is False
+    monkeypatch.delenv("AGNES_SERVER")
+    assert cli_main._fast_path_allowed() is True

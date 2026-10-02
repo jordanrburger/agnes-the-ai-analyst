@@ -25,15 +25,10 @@ def _prefer_http_proxy_over_unusable_socks() -> None:
 def _fast_path_allowed() -> bool:
     if sys.platform != "win32":
         return True
-    import os
-
     try:
-        import yaml
+        from cli.lib.server_features import MCP_FAST_START_WINDOWS, cached_server_features
 
-        path = os.path.join(os.environ.get("AGNES_CONFIG_DIR", os.path.expanduser("~/.config/agnes")), "config.yaml")
-        with open(path, encoding="utf-8") as handle:
-            features = yaml.safe_load(handle).get("server_features")
-        return "mcp-fast-start-windows" in features
+        return MCP_FAST_START_WINDOWS in cached_server_features()
     except Exception:  # noqa: BLE001
         return False
 
