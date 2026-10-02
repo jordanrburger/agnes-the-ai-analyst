@@ -3228,3 +3228,28 @@ def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_
     assert [(r["table_id"], r["queries"]) for r in everyone] == [("sessions", 3), ("orders", 3)]
 
     assert repo.table_usage_ranking(since=since, until=until, user_id="nobody") == []
+
+
+def test_table_usage_ranking_folds_spellings_onto_the_registry_id_inside_a_half_open_window(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+    _seed_registered_table(repo, backend, conn, "orders_eu", bucket="sales", source_table="orders")
+
+    def seed(resource, ts):
+        _seed_ranking_audit(repo, conn, backend, user_id="alice", resource=resource, ts=ts)
+
+    seed("table:orders_eu", start - timedelta(hours=1))
+    seed("table:ORDERS_EU", start - timedelta(hours=2))
+    seed("table:bq.sales.orders", start - timedelta(hours=3))
+    seed("table:sales.orders", start - timedelta(hours=4))
+    seed("table:orders_eu", since)
+    seed("table:orders_eu", until)
+    seed("table:elsewhere.orders", start - timedelta(hours=5))
+
+    ranked = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+
+    assert [(r["table_id"], r["queries"], r["registered"]) for r in ranked] == [
+        ("orders_eu", 5, True),
+        ("elsewhere.orders", 1, False),
+    ]
