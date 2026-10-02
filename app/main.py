@@ -3682,7 +3682,7 @@ def create_app() -> FastAPI:
         "/marketplace.git",
         "/marketplace/info",
         "/marketplace/cowork/",
-        "/admin/chat",
+        "/admin/chat/",
     )
 
     # Reader-facing copy for every status the error page can render, keyed by
