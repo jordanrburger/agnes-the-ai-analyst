@@ -52,10 +52,77 @@ def test_rejects_a_symlink_that_escapes_the_root(store, tmp_path):
     assert list(store.list_keys("artifacts/")) == []
 
 
+def test_a_directory_swapped_for_a_symlink_mid_read_cannot_redirect_the_read(store, tmp_path, monkeypatch):
+    from src.artifacts import store_local
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "index.html").write_bytes(b"secret")
+    store.put_bytes("artifacts/a1/v1/index.html", b"inside", _md5(b"inside"))
+    folder = store.root / "agnes" / "artifacts" / "artifacts" / "a1" / "v1"
+    real_open = store_local._open_regular_at
+
+    def _swap_then_open(parent, name):
+        folder.rename(folder.with_name("moved"))
+        os.symlink(outside, folder)
+        return real_open(parent, name)
+
+    monkeypatch.setattr(store_local, "_open_regular_at", _swap_then_open)
+
+    assert store.get_bytes("artifacts/a1/v1/index.html") == b"inside"
+
+
+def test_a_directory_swapped_for_a_symlink_mid_write_cannot_redirect_the_write(store, tmp_path, monkeypatch):
+    from src.artifacts import store_local
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    store.put_bytes("artifacts/a1/v1/old.html", b"x", _md5(b"x"))
+    folder = store.root / "agnes" / "artifacts" / "artifacts" / "a1" / "v1"
+    real_replace = store_local._replace_atomically_at
+    swapped = []
+
+    def _swap_then_replace(parent, name, fill):
+        if not swapped:
+            folder.rename(folder.with_name("moved"))
+            os.symlink(outside, folder)
+            swapped.append(True)
+        return real_replace(parent, name, fill)
+
+    monkeypatch.setattr(store_local, "_replace_atomically_at", _swap_then_replace)
+    store.put_bytes("artifacts/a1/v1/new.html", b"y", _md5(b"y"))
+
+    assert list(outside.iterdir()) == []
+    assert (folder.with_name("moved") / "new.html").read_bytes() == b"y"
+
+
+def test_a_symlinked_object_reads_as_missing_and_is_never_deleted_through(store, tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"secret")
+    folder = store.root / "agnes" / "artifacts" / "artifacts" / "a1" / "v1"
+    folder.mkdir(parents=True)
+    os.symlink(outside, folder / "index.html")
+
+    assert store.get_bytes("artifacts/a1/v1/index.html") is None
+    assert store.head_md5("artifacts/a1/v1/index.html") is None
+    assert store.last_modified("artifacts/a1/v1/index.html") is None
+    store.delete_object("artifacts/a1/v1/index.html")
+    assert outside.read_bytes() == b"secret"
+
+
+def test_a_fifo_in_place_of_an_object_reads_as_missing_without_blocking(store):
+    folder = store.root / "agnes" / "artifacts" / "artifacts" / "a1" / "v1"
+    folder.mkdir(parents=True)
+    os.mkfifo(folder / "index.html")
+
+    assert store.get_bytes("artifacts/a1/v1/index.html") is None
+    assert store.head_md5("artifacts/a1/v1/index.html") is None
+
+
 def test_a_failed_write_keeps_the_old_object_and_leaves_no_temp_file(store, monkeypatch):
     store.put_bytes("artifacts/a1/v1/index.html", b"old", _md5(b"old"))
 
-    def _boom(src, dst):
+    def _boom(src, dst, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr("src.artifacts.store_local.os.replace", _boom)

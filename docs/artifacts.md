@@ -225,7 +225,7 @@ agnes admin artifacts store-credentials status   # source: vault | legacy_env | 
 agnes admin artifacts store-credentials clear
 ```
 
-The same pair is managed in the **Store credentials** card of
+The same pair is managed in the **Object store credentials** card of
 `/admin/server-config` (Services group): it shows the active source and the
 latest store probe, and its fields are write-only.
 

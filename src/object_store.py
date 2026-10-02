@@ -348,7 +348,7 @@ class S3ObjectStore:
 
     def list_keys(self, prefix: str) -> Iterator[str]:
         full = self._key(prefix)
-        if prefix.endswith("/") and not full.endswith("/"):
+        if (prefix.endswith("/") or not prefix.strip("/")) and full and not full.endswith("/"):
             full += "/"
         paginator = self._client.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=self.bucket, Prefix=full):

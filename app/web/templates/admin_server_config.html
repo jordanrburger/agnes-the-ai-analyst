@@ -642,7 +642,7 @@
   <section class="cfg-section" id="artifacts-store-credentials-section">
     <header>
       <div>
-        <h3>Store credentials</h3>
+        <h3>Object store credentials</h3>
         <div class="section-help">
           The access key pair for the Artifacts object store, stored encrypted
           in the server vault and never shown again after saving. The pair in
@@ -1687,7 +1687,7 @@ const SECTION_GROUPS = [
     { id: "support-secrets-section", title: "Support mirror secrets" },
     { id: "jira-secrets-section", title: "Jira secrets" },
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
-    { id: "artifacts-store-credentials-section", title: "Store credentials" },
+    { id: "artifacts-store-credentials-section", title: "Object store credentials" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
     { id: "processes-section",     title: "Restart processes" },
@@ -3573,9 +3573,9 @@ async function storeCredSave(btn) {
     if (!r.ok) throw new Error(await storeCredErrorMessage(r));
     accessInput.value = "";
     secretInput.value = "";
-    showBanner("Store credentials saved.", "success");
+    showBanner("Object store credentials saved.", "success");
   } catch (e) {
-    showBanner("Failed to save store credentials: " + e.message, "error");
+    showBanner("Failed to save object store credentials: " + e.message, "error");
   } finally {
     btn.disabled = false;
     storeCredRefresh();
@@ -3583,14 +3583,14 @@ async function storeCredSave(btn) {
 }
 
 async function storeCredClear(btn) {
-  if (!(await confirmModal({ title: "Clear store credentials?", message: "The store falls back to the legacy environment source or the default credential chain.", confirmText: "Clear", danger: true }))) return;
+  if (!(await confirmModal({ title: "Clear object store credentials?", message: "The store falls back to the legacy environment source or the default credential chain.", confirmText: "Clear", danger: true }))) return;
   btn.disabled = true;
   try {
     const r = await fetch(STORE_CRED_API, { method: "DELETE", credentials: "include" });
     if (!r.ok) throw new Error(await storeCredErrorMessage(r));
-    showBanner("Store credentials cleared.", "success");
+    showBanner("Object store credentials cleared.", "success");
   } catch (e) {
-    showBanner("Failed to clear store credentials: " + e.message, "error");
+    showBanner("Failed to clear object store credentials: " + e.message, "error");
   } finally {
     btn.disabled = false;
     storeCredRefresh();

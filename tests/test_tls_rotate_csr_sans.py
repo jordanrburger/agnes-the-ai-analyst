@@ -429,7 +429,9 @@ def _run_on_terminal(prog: str, seconds: float) -> tuple[int | None, str]:
                     output += os.read(controller, 4096)
                 except OSError:
                     break
-        if child.poll() is None:
+        try:
+            child.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
             return None, output.decode(errors="replace")

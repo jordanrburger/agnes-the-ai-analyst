@@ -38,18 +38,13 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.artifacts.store_probe import WRITE_PROBE_PREFIX
 from src.audit_helpers import log_safe
 from src.object_store import ObjectStore
 
 logger = logging.getLogger(__name__)
 
-#: The two object-key namespaces GC ever touches (spec §"Object keys"):
-#: ``artifacts/{artifact_id}/v{n}/...`` and
-#: ``design-systems/{ds_id}/v{n}/bundle.json``. Anything outside these
-#: prefixes is none of this module's business, even if it lives in the same
-#: bucket (``artifacts.object_store.prefix`` is dedicated, but a future
-#: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("artifacts/", "design-systems/")
+_SWEPT_PREFIXES = ("artifacts/", "design-systems/", WRITE_PROBE_PREFIX)
 
 #: A wave-2 live-data snapshot object:
 #: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the

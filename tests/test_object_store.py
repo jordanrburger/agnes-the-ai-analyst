@@ -360,6 +360,26 @@ def test_list_keys_strips_prefix(monkeypatch):
     paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/artifacts/artifacts/p1/")
 
 
+def test_list_keys_with_an_empty_prefix_lists_only_under_the_store_prefix(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": []}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="agnes/artifacts")
+    assert list(store.list_keys("")) == []
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/artifacts/")
+
+
+def test_list_keys_with_no_store_prefix_lists_the_whole_bucket(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": []}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="")
+    assert list(store.list_keys("")) == []
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="")
+
+
 def test_iter_bytes_streams_chunks(monkeypatch):
     client = _fake_client(monkeypatch)
     body = MagicMock()

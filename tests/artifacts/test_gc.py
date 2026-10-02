@@ -341,6 +341,22 @@ def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
     assert out["unknown_deleted"] == 1
 
 
+def test_reconcile_sweeps_a_write_probe_object_its_probe_could_not_delete(repos, store, monkeypatch):
+    store.objects["_probe/0123456789abcdef"] = b"agnes artifacts store write probe\n"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+    assert out["unknown_deleted"] == 1
+    assert "_probe/0123456789abcdef" not in store.objects
+
+
+def test_reconcile_keeps_a_write_probe_object_inside_the_grace_period(repos, store, monkeypatch):
+    store.objects["_probe/0123456789abcdef"] = b"agnes artifacts store write probe\n"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
+    assert out["unknown_deleted"] == 0
+    assert "_probe/0123456789abcdef" in store.objects
+
+
 def test_reconcile_keeps_an_unreferenced_object_whose_age_is_unknown(repos, store, monkeypatch):
     """A failed HEAD must not delete: the referenced set was read before the
     listing, so a version reserved meanwhile is unreferenced but live."""

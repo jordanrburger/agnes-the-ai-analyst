@@ -144,7 +144,7 @@ class GcsObjectStore:
 
     def list_keys(self, prefix: str) -> Iterator[str]:
         full = self._key(prefix)
-        if prefix.endswith("/") and not full.endswith("/"):
+        if (prefix.endswith("/") or not prefix.strip("/")) and full and not full.endswith("/"):
             full += "/"
         for blob in self._storage_client().list_blobs(self.bucket, prefix=full, **self._call_kwargs()):
             name = blob.name

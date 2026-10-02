@@ -191,7 +191,7 @@ Clearing the address stops the export, unless the server was set up with
 the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
 their collector.
 
-If Artifacts are on, the **Store credentials** card on the same page sets
+If Artifacts are on, the **Object store credentials** card on the same page sets
 the access key pair of the Artifacts object store. It shows where the
 store's credentials come from (Vault, Environment (legacy), Default
 credential chain, or Invalid when only one key is stored) and whether the

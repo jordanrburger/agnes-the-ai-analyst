@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import contextlib
+import errno
+import hashlib
 import json
 import os
 import secrets
@@ -12,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
-from src.object_store import PresignNotSupported, hash_file_md5
+from src.object_store import PresignNotSupported
 
 _READ_CHUNK_BYTES = 1024 * 1024
 _PART_SUFFIX = ".part"
@@ -34,13 +36,94 @@ def key_segments(value: str, *, what: str = "object key") -> list[str]:
     return parts
 
 
-def _fsync_directory(directory: Path) -> None:
-    with contextlib.suppress(OSError):
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC
+_SUBDIRECTORY_FLAGS = _DIRECTORY_FLAGS | os.O_NOFOLLOW
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
+_CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
+
+
+def _is_symlink_at(parent: int, name: str) -> bool:
+    try:
+        return stat.S_ISLNK(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode)
+    except OSError:
+        return False
+
+
+def _open_subdirectory(parent: int, name: str) -> int | None:
+    try:
+        return os.open(name, _SUBDIRECTORY_FLAGS, dir_fd=parent)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        if _is_symlink_at(parent, name):
+            raise InvalidObjectKey("object key passes through a symbolic link") from exc
+        return None
+
+
+def _regular_stat_at(parent: int, name: str) -> os.stat_result | None:
+    try:
+        st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
+def _open_regular_at(parent: int, name: str) -> IO[bytes] | None:
+    try:
+        fd = os.open(name, _READ_FLAGS, dir_fd=parent)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return None
+        raise
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, "rb")
+
+
+def _sidecar_name(name: str) -> str:
+    return f".{name}{_MD5_SUFFIX}"
+
+
+def _read_sidecar_at(parent: int, name: str) -> object:
+    try:
+        handle = _open_regular_at(parent, _sidecar_name(name))
+        if handle is None:
+            return None
+        with handle:
+            return json.loads(handle.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _md5_of(handle: IO[bytes]) -> str:
+    digest = hashlib.md5(usedforsecurity=False)
+    while chunk := handle.read(_READ_CHUNK_BYTES):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _replace_atomically_at(parent: int, name: str, fill: Callable[[IO[bytes]], object]) -> os.stat_result:
+    temp = f".{name}.{secrets.token_hex(8)}{_PART_SUFFIX}"
+    fd = os.open(temp, _CREATE_FLAGS, 0o666, dir_fd=parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            fill(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+            written = os.fstat(handle.fileno())
+        os.replace(temp, name, src_dir_fd=parent, dst_dir_fd=parent)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp, dir_fd=parent)
+        raise
+    return written
 
 
 def _fingerprint(st: os.stat_result) -> dict[str, int]:
@@ -79,110 +162,98 @@ class LocalDiskObjectStore:
     def __init__(self, root: str | Path, *, prefix: str = "") -> None:
         self.root = Path(os.path.realpath(root))
         self.prefix = "/".join(key_segments(prefix, what="prefix"))
-        self._base = self.root.joinpath(*self.prefix.split("/")) if self.prefix else self.root
+        self._prefix_parts = self.prefix.split("/") if self.prefix else []
 
-    def _contain(self, path: Path) -> None:
-        resolved = Path(os.path.realpath(path))
-        if resolved != self.root and not resolved.is_relative_to(self.root):
-            raise InvalidObjectKey("object key resolves outside the store root")
-
-    def _path(self, key: str) -> Path:
+    def _locate(self, key: str) -> tuple[list[str], str]:
         parts = key_segments(key)
         if not parts:
             raise InvalidObjectKey("object key is empty")
-        path = self._base.joinpath(*parts)
-        self._contain(path)
-        return path
+        return [*self._prefix_parts, *parts[:-1]], parts[-1]
 
-    @staticmethod
-    def _sidecar(path: Path) -> Path:
-        return path.with_name(f".{path.name}{_MD5_SUFFIX}")
-
-    @staticmethod
-    def _temp_for(path: Path) -> Path:
-        return path.with_name(f".{path.name}.{secrets.token_hex(8)}{_PART_SUFFIX}")
-
-    def _replace_atomically(self, path: Path, fill: Callable[[IO[bytes]], object]) -> os.stat_result:
-        temp = self._temp_for(path)
+    def _open_root(self, *, create: bool) -> int | None:
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
         try:
-            with open(temp, "xb") as handle:
-                fill(handle)
-                handle.flush()
-                os.fsync(handle.fileno())
-                written = os.fstat(handle.fileno())
-            os.replace(temp, path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                temp.unlink()
-            raise
-        return written
-
-    def _write(self, path: Path, md5: str, fill: Callable[[IO[bytes]], object]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._contain(path)
-        written = self._replace_atomically(path, fill)
-        record = json.dumps({"md5": md5, **_fingerprint(written)}).encode()
-        self._replace_atomically(self._sidecar(path), lambda handle: handle.write(record))
-        _fsync_directory(path.parent)
-
-    def _regular_stat(self, path: Path) -> os.stat_result | None:
-        try:
-            st = path.stat()
+            return os.open(self.root, _DIRECTORY_FLAGS)
         except (FileNotFoundError, NotADirectoryError):
+            if create:
+                raise
             return None
-        return st if stat.S_ISREG(st.st_mode) else None
 
-    def _open(self, path: Path) -> IO[bytes] | None:
-        if self._regular_stat(path) is None:
-            return None
+    @contextlib.contextmanager
+    def _directory(self, segments: list[str], *, create: bool = False) -> Iterator[int | None]:
+        fd = self._open_root(create=create)
         try:
-            return open(path, "rb")
-        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-            return None
+            for name in segments:
+                if fd is None:
+                    break
+                if create:
+                    with contextlib.suppress(FileExistsError):
+                        os.mkdir(name, dir_fd=fd)
+                child = _open_subdirectory(fd, name)
+                os.close(fd)
+                fd = child
+            yield fd
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def _write(self, key: str, md5: str, fill: Callable[[IO[bytes]], object]) -> None:
+        segments, name = self._locate(key)
+        with self._directory(segments, create=True) as parent:
+            if parent is None:
+                raise FileNotFoundError(f"the directory for {key!r} vanished while it was being created")
+            written = _replace_atomically_at(parent, name, fill)
+            record = json.dumps({"md5": md5, **_fingerprint(written)}).encode()
+            _replace_atomically_at(parent, _sidecar_name(name), lambda handle: handle.write(record))
+            with contextlib.suppress(OSError):
+                os.fsync(parent)
+
+    def _open(self, key: str) -> IO[bytes] | None:
+        segments, name = self._locate(key)
+        with self._directory(segments) as parent:
+            return None if parent is None else _open_regular_at(parent, name)
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         raise PresignNotSupported("the local-disk object store cannot presign; downloads stream through Agnes")
 
     def put_file(self, local_path: str | Path, key: str, md5: str) -> None:
-        path = self._path(key)
         with open(local_path, "rb") as source:
-            self._write(path, md5, lambda handle: shutil.copyfileobj(source, handle, _READ_CHUNK_BYTES))
+            self._write(key, md5, lambda handle: shutil.copyfileobj(source, handle, _READ_CHUNK_BYTES))
 
     def put_bytes(self, key: str, data: bytes, md5: str) -> None:
-        path = self._path(key)
-        self._write(path, md5, lambda handle: handle.write(data))
+        self._write(key, md5, lambda handle: handle.write(data))
 
     def head_md5(self, key: str) -> str | None:
-        path = self._path(key)
-        st = self._regular_stat(path)
-        if st is None:
-            return None
-        try:
-            record = json.loads(self._sidecar(path).read_bytes())
-        except (OSError, ValueError):
-            record = None
-        if isinstance(record, dict) and {k: record.get(k) for k in ("ino", "size", "mtime_ns")} == _fingerprint(st):
-            return str(record.get("md5"))
-        try:
-            return hash_file_md5(path)
-        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-            return None
+        segments, name = self._locate(key)
+        with self._directory(segments) as parent:
+            if parent is None:
+                return None
+            handle = _open_regular_at(parent, name)
+            if handle is None:
+                return None
+            with handle:
+                record = _read_sidecar_at(parent, name)
+                current = _fingerprint(os.fstat(handle.fileno()))
+                if isinstance(record, dict) and {k: record.get(k) for k in ("ino", "size", "mtime_ns")} == current:
+                    return str(record.get("md5"))
+                return _md5_of(handle)
 
     def get_bytes(self, key: str) -> bytes | None:
-        handle = self._open(self._path(key))
+        handle = self._open(key)
         if handle is None:
             return None
         with handle:
             return handle.read()
 
     def open_stream(self, key: str, *, chunk_size: int = _READ_CHUNK_BYTES) -> Iterator[bytes] | None:
-        handle = self._open(self._path(key))
+        handle = self._open(key)
         if handle is None:
             return None
         return _FileChunks(handle, chunk_size)
 
     def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
-        handle = self._open(self._path(key))
+        handle = self._open(key)
         if handle is None:
             raise KeyError(key)
         with handle:
@@ -190,57 +261,75 @@ class LocalDiskObjectStore:
                 yield chunk
 
     def last_modified(self, key: str) -> datetime | None:
-        st = self._regular_stat(self._path(key))
+        segments, name = self._locate(key)
+        with self._directory(segments) as parent:
+            st = None if parent is None else _regular_stat_at(parent, name)
         if st is None:
             return None
         return datetime.fromtimestamp(st.st_mtime, UTC)
 
     def delete_object(self, key: str) -> None:
-        path = self._path(key)
-        if self._regular_stat(path) is not None:
-            with contextlib.suppress(FileNotFoundError):
-                path.unlink()
-        with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-            self._sidecar(path).unlink()
+        segments, name = self._locate(key)
+        with self._directory(segments) as parent:
+            if parent is None:
+                return
+            if _regular_stat_at(parent, name) is not None:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=parent)
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                os.unlink(_sidecar_name(name), dir_fd=parent)
 
     def list_keys(self, prefix: str) -> Iterator[str]:
         parts = key_segments(prefix.rsplit("/", 1)[0] if "/" in prefix else "", what="prefix")
         wanted = "/".join([part for part in prefix.split("/") if part])
         if prefix.endswith("/") and wanted:
             wanted += "/"
-        start = self._base.joinpath(*parts)
-        self._contain(start)
-        yield from self._walk(start, "/".join(parts), wanted)
+        with self._directory([*self._prefix_parts, *parts]) as start:
+            if start is not None:
+                yield from self._walk(start, "/".join(parts), wanted)
 
-    def _walk(self, directory: Path, relative: str, wanted: str) -> Iterator[str]:
-        try:
-            with os.scandir(directory) as entries:
-                listed = [
-                    (entry.name + "/" if entry.is_dir(follow_symlinks=False) else entry.name, entry)
+    def _walk(self, directory: int, relative: str, wanted: str) -> Iterator[str]:
+        with os.scandir(directory) as entries:
+            listed = sorted(
+                (
+                    (entry.name, entry.is_dir(follow_symlinks=False), entry.is_file(follow_symlinks=False))
                     for entry in entries
                     if not entry.name.startswith(".")
-                ]
-        except (FileNotFoundError, NotADirectoryError):
-            return
-        for _, entry in sorted(listed, key=lambda item: item[0]):
-            key = f"{relative}/{entry.name}" if relative else entry.name
-            if entry.is_dir(follow_symlinks=False):
+                ),
+                key=lambda item: item[0] + "/" if item[1] else item[0],
+            )
+        for name, is_dir, is_file in listed:
+            key = f"{relative}/{name}" if relative else name
+            if is_dir:
                 if (key + "/").startswith(wanted) or wanted.startswith(key + "/"):
-                    yield from self._walk(Path(entry.path), key, wanted)
-            elif entry.is_file(follow_symlinks=False) and key.startswith(wanted):
+                    yield from self._walk_into(directory, name, key, wanted)
+            elif is_file and key.startswith(wanted):
                 yield key
+
+    def _walk_into(self, parent: int, name: str, relative: str, wanted: str) -> Iterator[str]:
+        try:
+            child = _open_subdirectory(parent, name)
+        except InvalidObjectKey:
+            return
+        if child is None:
+            return
+        try:
+            yield from self._walk(child, relative, wanted)
+        finally:
+            os.close(child)
 
     def sweep_stale_parts(self, older_than_seconds: float) -> int:
         cutoff = time.time() - older_than_seconds
         swept = 0
-        for directory, _dirs, files in os.walk(self._base, followlinks=False):
+        for _directory, _dirs, files, dir_fd in os.fwalk(
+            self.root.joinpath(*self._prefix_parts), follow_symlinks=False
+        ):
             for name in files:
                 if not (name.startswith(".") and name.endswith(_PART_SUFFIX)):
                     continue
-                path = Path(directory) / name
                 try:
-                    if path.lstat().st_mtime < cutoff:
-                        path.unlink()
+                    if os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(name, dir_fd=dir_fd)
                         swept += 1
                 except OSError:
                     continue

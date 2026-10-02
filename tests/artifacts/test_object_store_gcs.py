@@ -66,6 +66,15 @@ def test_list_keys_strips_prefix_and_isolates_prefixes(client):
     assert one.get_bytes("a/x") == b"1"
 
 
+def test_an_empty_listing_prefix_stays_inside_the_store_prefix(client):
+    one = GcsObjectStore(bucket="b", prefix="one", client=client)
+    neighbour = GcsObjectStore(bucket="b", prefix="one-other", client=client)
+    one.put_bytes("a/x", b"1", "m")
+    neighbour.put_bytes("file", b"2", "m")
+    assert list(one.list_keys("")) == ["a/x"]
+    assert list(neighbour.list_keys("")) == ["file"]
+
+
 def test_stream_is_chunked_and_closes_reader(store, client):
     store.put_bytes("big", b"x" * 100, "m")
     chunks = list(store.open_stream("big", chunk_size=30))
