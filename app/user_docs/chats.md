@@ -141,7 +141,10 @@ up.
 
 **Archive versus delete.** Archive puts a conversation away: it leaves the
 active list, and you can bring it back with **Restore** from the archived
-view. Delete removes it for good. When in doubt, archive.
+view. Delete removes it for good: the conversation, its messages, the
+transcript copy an administrator could open, and what was derived from it.
+Only token and cost totals stay, with nothing linking them to you or to the
+conversation. When in doubt, archive.
 
 Labels on a row tell you more about it:
 

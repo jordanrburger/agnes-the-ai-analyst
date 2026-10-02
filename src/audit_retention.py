@@ -131,6 +131,12 @@ def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _prune_session_transcripts(days: int, repo: Optional[Any] = None) -> int:
+    from src.session_purge import purge_expired_transcripts
+
+    return purge_expired_transcripts(days).transcript_files
+
+
 # ``{trail: prune_fn(days, repo=None) -> deleted_count}``. ``audit_log`` is
 # deliberately NOT here — it keeps its own standalone job/endpoint
 # (``prune_audit_log`` above); folding it in would change nothing
@@ -144,6 +150,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "llm_calls": _prune_llm_calls,
     "chat_feedback": _prune_chat_feedback,
     "web_journeys": _prune_web_journeys,
+    "session_transcripts": _prune_session_transcripts,
 }
 
 

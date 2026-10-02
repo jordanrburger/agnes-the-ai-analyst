@@ -15,7 +15,7 @@ Chat transcripts used to have no admin viewer at all (a deliberate privacy
 decision). Since the audit-full-coverage plan's F4 bridge, a chat session is
 materialized into the SAME jsonl shape and `SESSION_DATA_DIR` layout a
 CLI/analyst session already uses (`app/chat/session_export.py`), on session
-end (archive/delete/idle-reaper kill) and via a bounded pipeline sweep for
+end (archive/idle-reaper kill — never a permanent delete) and via a bounded pipeline sweep for
 still-active sessions — so it becomes visible at `/admin/sessions` and feeds
 the usage rollups exactly like a CLI session. Controlled by
 `sessions.include_chat` (`config/instance.yaml.example`, env override
@@ -68,8 +68,8 @@ Retention, per trail:
 | `agent_scope_snapshots` | `retention.agent_scope_snapshots_days` | 0 = forever | daily `retention-prune` |
 | `usage_events` | `retention.usage_events_days` (or `USAGE_EVENTS_RETENTION_DAYS` env, which wins when set) | 0 = forever | own job, `POST /api/admin/telemetry/prune` (`agnes admin telemetry prune`); on the DuckDB app-state backend at most 50,000 rows per run |
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
-| CLI session JSONLs | — | no policy | — (filesystem, out of scope for DB retention) |
-| Exported chat-session JSONLs | `sessions.include_chat` (default: on) | no policy, same as CLI session JSONLs above | — (filesystem, out of scope for DB retention; viewer: `/admin/sessions`) |
+| CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
+| Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -78,6 +78,43 @@ window defaults to `0` = keep forever, so a freshly-installed instance prunes
 nothing until an admin opts in. See `src/audit_retention.py` for the
 dispatcher and `config/instance.yaml.example` for the full `retention:`
 block.
+
+### What deleting a chat, purging an account and transcript retention remove
+
+One rule decides every row below: a derived record follows its source, what
+was said and who said it are deleted, and what it cost is kept without the
+person or the conversation. All three paths run the same code
+(`src/session_purge.py`), so they cannot drift apart on what "deleted" means.
+
+| Record | Permanent chat delete (`DELETE /api/chat/sessions/{id}/permanent`) | Account purge (`DELETE /api/users/{id}?hard=true`) | Transcript retention (`retention.session_transcripts_days`) |
+|---|---|---|---|
+| `chat_sessions`, `chat_messages`, participants, `chat_message_feedback` | deleted | deleted | kept (the conversation stays in its owner's history) |
+| Exported chat transcript `chat-<id>.jsonl` and its `.watermark` | deleted | deleted | deleted once the last activity is older than the window |
+| Uploaded Claude Code transcripts | — | the account's whole directory deleted | deleted once older than the window |
+| `usage_events`, `usage_session_summary`, `session_processor_state`, `session_annotations`, `session_facets` with `source='analyst'` (and their embeddings and topic assignments) | deleted for that transcript | deleted | deleted with the file |
+| `usage_turns` written live by the chat, `session_facets` with `source='chat'` | deleted | deleted | kept (their source is `chat_messages`, which stays) |
+| `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted; runs it triggered on a shared agent are blanked | kept |
+| `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
+| `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+
+A permanent delete does not write a fresh transcript on its way out: the
+session teardown skips the export it performs for an archive or an idle
+session, and an export already in flight removes what it wrote once it sees
+the conversation is gone. Each store is purged independently; one that fails
+is named in the `failed` list of the audit record (`chat.session.delete`,
+`user.hard_delete_chat_data`) and does not stop the others.
+
+An account's legacy collector directory (named after the email's local part)
+is purged only when no remaining account resolves to that name; otherwise it
+is left in place and listed under `skipped_shared_dirs`.
+
+With a retention window set, a chat whose last message is older than the
+window is no longer exported, so a removed copy does not come back; the
+transcript viewer answers `chat_transcript_expired` for it. A transcript the
+server removed is not uploaded again by `agnes push`, which skips files it
+already sent at the same size. Not covered by any of the three paths:
+`user_artifacts/`, an uploaded `CLAUDE.local.md`, and corporate-memory items
+already extracted from a session.
 
 ### Self-service usage data — the `agnes-usage` package
 

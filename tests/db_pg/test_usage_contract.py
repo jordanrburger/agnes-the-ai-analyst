@@ -3181,3 +3181,51 @@ def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
     unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
 
     assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1
+
+
+def test_session_keys_for_user_matches_the_user_and_their_directories(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="sid-a", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="alice/old.jsonl", username="alice", session_id="sid-old", started_at=now)
+    _seed_summary(repo, session_file="alice_b/x.jsonl", username="alice_b", session_id="sid-x", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", session_id="sid-b", user_id="u-2", started_at=now)
+
+    assert repo.session_keys_for_user("u-1") == [("u-1/a.jsonl", "sid-a")]
+    assert repo.session_keys_for_user("u-1", ["alice"]) == [
+        ("alice/old.jsonl", "sid-old"),
+        ("u-1/a.jsonl", "sid-a"),
+    ]
+
+
+def test_purge_for_user_removes_that_users_events_and_summaries_only(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", user_id="u-2", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, user_id="u-1")
+    _seed_event(repo, event_id="e2", username="b@x", session_file="u-2/b.jsonl", occurred_at=now, user_id="u-2")
+    repo.emit_server_event(event_type="stack.subscribe", user_id="u-1", username="a@x")
+
+    assert repo.purge_for_user("u-1") == 2
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-2/b.jsonl") is not None
+
+
+def test_purge_for_session_counts_the_events_it_removed(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now)
+    _seed_event(repo, event_id="e2", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, tool_name="Edit")
+    _seed_event(repo, event_id="e3", username="a@x", session_file="u-1/b.jsonl", occurred_at=now)
+
+    assert repo.purge_for_session("u-1/a.jsonl") == 2
+    assert repo.purge_for_session("u-1/a.jsonl") == 0
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-1/b.jsonl") is not None
