@@ -15547,13 +15547,15 @@ if (_recoveredDraftAttachments.length) {
   });
 
   let _uploadListSeq = 0;
+  let _uploadListApplied = 0;
   document.addEventListener("agnes:upload-complete", async () => {
     const chatId = currentChatId;
     if (!chatId) return;
     const mine = ++_uploadListSeq;
     const owner = _filesSeq;
     const { files, truncated, supported, ok } = await fetchSessionFiles(chatId, { quiet: true });
-    if (!ok || mine !== _uploadListSeq || owner !== _filesSeq || currentChatId !== chatId) return;
+    if (!ok || mine < _uploadListApplied || owner !== _filesSeq || currentChatId !== chatId) return;
+    _uploadListApplied = mine;
     updateFilesBadge(files.length);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
   });

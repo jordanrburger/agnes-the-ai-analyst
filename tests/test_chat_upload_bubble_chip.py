@@ -96,4 +96,6 @@ def test_upload_listing_is_ordered_against_itself_and_the_drawer_owner():
     js = _read(CHAT_JS)
     block = js[js.index('document.addEventListener("agnes:upload-complete"') :][:900]
     assert "++_uploadListSeq" in block
+    assert "mine < _uploadListApplied" in block
+    assert "_uploadListApplied = mine" in block
     assert "owner !== _filesSeq" in block
