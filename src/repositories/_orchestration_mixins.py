@@ -24,6 +24,7 @@ import yaml
 
 from src.metric_yaml import (
     DIRECTORY_IMPORT_SOURCE,
+    SINGLE_FILE_PRUNE_REFUSAL,
     MetricDocument,
     discover_metric_files,
     load_documents,
@@ -98,10 +99,7 @@ class MetricYamlMixin:
         """
         path = Path(path)
         if prune and path.is_file():
-            raise ValueError(
-                "refusing to prune against a single file: a file describes some metrics, "
-                "not the whole scope. Point --prune at the export directory."
-            )
+            raise ValueError(SINGLE_FILE_PRUNE_REFUSAL)
 
         files, skipped_files = discover_metric_files(path)
         documents, unreadable_reads = load_documents(files)

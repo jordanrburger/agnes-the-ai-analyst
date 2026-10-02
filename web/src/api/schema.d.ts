@@ -5000,9 +5000,13 @@ export interface paths {
          *     `mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.
          *     `mode=directory` is a directory sync: it stamps `yaml_import` like the CLI
          *     and only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`
-         *     belong to that mode and are refused without it. `dry_run` reports what would
-         *     change and writes nothing. Files the import did not read are returned under
-         *     `skipped`; files that held no readable metric under `unreadable`.
+         *     belong to that mode and are refused without it. `prune` treats the parts
+         *     sent as the WHOLE export directory: every `yaml_import` metric of the same
+         *     `source_ref` that the upload does not name is deleted, so send the complete
+         *     directory and run `dry_run` first. A file that cannot be read as metrics
+         *     refuses the prune. `dry_run` reports what would change and writes nothing.
+         *     Files the import did not read are returned under `skipped`; files that held
+         *     no readable metric, or an entry without a `name`, under `unreadable`.
          */
         post: operations["import_metrics_api_admin_metrics_import_post"];
         delete?: never;

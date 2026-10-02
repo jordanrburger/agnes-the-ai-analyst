@@ -4,8 +4,11 @@ from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
+
+
 def _clean(s: str) -> str:
     return _ANSI_RE.sub("", s)
+
 
 from cli.commands.admin import admin_app
 
@@ -110,7 +113,7 @@ def test_refused_prune_exits_with_the_reason_not_a_traceback(monkeypatch, tmp_pa
 
 
 def test_taking_over_another_sources_metric_is_called_out(monkeypatch, tmp_path):
-    """"added" would read as "a new metric appears"; this row already exists
+    """ "added" would read as "a new metric appears"; this row already exists
     and is about to change owner, which the operator needs to see."""
     report = {"added": [], "updated": [], "adopted": ["revenue/mrr"], "written": ["revenue/mrr"], "deleted": []}
     result, _ = _run(monkeypatch, tmp_path, report, ["--dry-run"])
@@ -140,8 +143,12 @@ def test_unreadable_files_are_reported_not_swallowed(monkeypatch, tmp_path):
     """Skipping a broken file is right — one bad file must not abort a
     directory — but silence lets a partial import read as a complete one."""
     report = {
-        "added": ["a/1"], "updated": [], "adopted": [], "written": ["a/1"],
-        "deleted": [], "unreadable": ["/x/revenue/broken.yml"],
+        "added": ["a/1"],
+        "updated": [],
+        "adopted": [],
+        "written": ["a/1"],
+        "deleted": [],
+        "unreadable": ["/x/revenue/broken.yml"],
     }
     result, _ = _run(monkeypatch, tmp_path, report, [])
     out = _clean(result.output)
@@ -262,3 +269,63 @@ def test_prune_against_a_single_file_is_refused_before_anything_is_sent(monkeypa
 def test_an_unknown_scope_is_rejected(monkeypatch, tmp_path):
     result, _ = _api_run(monkeypatch, tmp_path, ["--scope", "everywhere"])
     assert result.exit_code == 2
+
+
+def test_remote_import_with_nothing_eligible_lists_the_skipped_files_without_a_request(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "mrr.yml").unlink()
+    result = CliRunner().invoke(admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server"])
+    assert result.exit_code == 0, result.output
+    assert calls == []
+    assert "Imported 0 metric(s)" in _clean(result.output)
+    assert "top.yml" in result.stderr
+
+
+def test_remote_prune_with_nothing_eligible_is_refused_before_anything_is_sent(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "mrr.yml").unlink()
+    result = CliRunner().invoke(
+        admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server", "--prune"]
+    )
+    assert result.exit_code == 1
+    assert calls == []
+    assert "refusing to prune" in result.stderr
+
+
+def _make_unreadable(monkeypatch, name):
+    from pathlib import Path as _P
+
+    real = _P.read_bytes
+
+    def read_bytes(self):
+        if self.name == name:
+            raise PermissionError(f"{self} is not readable")
+        return real(self)
+
+    monkeypatch.setattr(_P, "read_bytes", read_bytes)
+
+
+def test_remote_import_reports_an_unreadable_file_and_sends_the_rest(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "arr.yml").write_text("name: arr\nsql: SELECT 1\n")
+    _make_unreadable(monkeypatch, "arr.yml")
+    result = CliRunner().invoke(admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server"])
+    assert result.exit_code == 0, result.output
+    assert [f[1][0] for f in calls[0][1]["files"]] == ["revenue/mrr.yml"]
+    assert "arr.yml" in result.stderr
+
+
+def test_remote_prune_refuses_when_a_file_cannot_be_read(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "arr.yml").write_text("name: arr\nsql: SELECT 1\n")
+    _make_unreadable(monkeypatch, "arr.yml")
+    result = CliRunner().invoke(
+        admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server", "--prune"]
+    )
+    assert result.exit_code == 1
+    assert calls == []
+    assert "refusing to prune" in result.stderr and "arr.yml" in result.stderr

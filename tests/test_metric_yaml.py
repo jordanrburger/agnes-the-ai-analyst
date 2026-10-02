@@ -69,3 +69,19 @@ def test_a_single_file_is_discovered_as_itself(tmp_path):
     found, skipped = discover_metric_files(f)
     assert found == [f]
     assert skipped == []
+
+
+def test_a_list_with_an_unnamed_entry_keeps_the_named_rows_but_is_unreadable():
+    text = "- name: mrr\n  sql: SELECT 1\n- sql: SELECT 2\n- just a string\n"
+    parsed = parse_documents([_doc("revenue/all.yml", "revenue", text)])
+    assert [r["id"] for r in parsed.rows] == ["revenue/mrr"]
+    assert parsed.unreadable == ["revenue/all.yml"]
+
+
+def test_a_traversal_segment_in_an_upload_name_is_not_a_location():
+    from src.metric_yaml import is_directory_import_location, split_upload_name
+
+    assert split_upload_name("../mrr.yml") == ()
+    assert split_upload_name("revenue/../mrr.yml") == ()
+    assert is_directory_import_location(split_upload_name("../mrr.yml")) is False
+    assert split_upload_name("revenue/mrr.yml") == ("revenue", "mrr.yml")

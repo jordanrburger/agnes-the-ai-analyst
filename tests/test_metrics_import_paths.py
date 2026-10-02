@@ -129,6 +129,29 @@ class TestUploadAgreesWithTheCli:
         assert resp.status_code == 400
         assert "refusing to prune" in resp.json()["detail"]
 
+    def test_prune_refuses_when_a_list_entry_has_no_name(self, admin):
+        client, headers = admin
+        _upload(client, headers, [("file", ("revenue/mrr.yml", YAML, "x"))], mode="directory")
+        mixed = b"- name: mrr\n  sql: SELECT 1\n- sql: SELECT 2\n"
+        resp = _upload(client, headers, [("file", ("revenue/all.yml", mixed, "x"))], mode="directory")
+        assert resp.status_code == 200
+        assert resp.json()["unreadable"] == ["revenue/all.yml"]
+        assert resp.json()["count"] == 1
+        resp = _upload(client, headers, [("file", ("revenue/all.yml", mixed, "x"))], mode="directory", prune=True)
+        assert resp.status_code == 400
+        assert "refusing to prune" in resp.json()["detail"]
+
+    def test_a_traversal_segment_never_becomes_a_category(self, admin):
+        client, headers = admin
+        files = [("file", ("revenue/mrr.yml", YAML, "x")), ("file", ("../evil.yml", YAML, "x"))]
+        resp = _upload(client, headers, files, mode="directory")
+        body = resp.json()
+        assert body["added"] == ["revenue/mrr"]
+        assert body["skipped"] == ["../evil.yml"]
+        resp = _upload(client, headers, [("file", ("../evil.yml", YAML, "x"))])
+        assert resp.status_code == 400
+        assert client.get("/api/metrics/../mrr", headers=headers).status_code in (404, 400)
+
     def test_prune_deletions_are_audited(self, admin):
         client, headers = admin
         both = [

@@ -11,6 +11,10 @@ YAML_SUFFIXES = (".yml", ".yaml")
 DIRECTORY_IMPORT_DEPTH = 2
 DIRECTORY_IMPORT_SOURCE = "yaml_import"
 UPLOAD_SOURCE = "web_upload"
+SINGLE_FILE_PRUNE_REFUSAL = (
+    "refusing to prune against a single file: a file describes some metrics, "
+    "not the whole scope. Point --prune at the export directory."
+)
 
 
 @dataclass(frozen=True)
@@ -35,7 +39,10 @@ def is_yaml_name(name: str) -> bool:
 
 
 def split_upload_name(filename: str) -> tuple[str, ...]:
-    return tuple(p for p in PurePosixPath(filename.replace("\\", "/")).parts if p not in ("/", "", "."))
+    parts = tuple(p for p in PurePosixPath(filename.replace("\\", "/")).parts if p not in ("/", "", "."))
+    if any(p == ".." for p in parts):
+        return ()
+    return parts
 
 
 def discover_metric_files(path: Path) -> tuple[list[Path], list[Path]]:
@@ -89,7 +96,7 @@ def parse_documents(documents: Iterable[MetricDocument]) -> ParsedMetrics:
             continue
 
         rows = [_row_from_entry(d, document.directory) for d in named]
-        if any(row is None for row in rows):
+        if len(named) < len(entries) or any(row is None for row in rows):
             parsed.unreadable.append(document.label)
         parsed.rows.extend(row for row in rows if row is not None)
     return parsed

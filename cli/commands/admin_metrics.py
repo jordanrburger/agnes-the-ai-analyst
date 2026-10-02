@@ -11,7 +11,7 @@ import typer
 
 from cli.client import api_post, error_detail
 from cli.config import get_token, resolve_server_url
-from src.metric_yaml import discover_metric_files
+from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 from src.repositories import (
     metric_repo,
     table_registry_repo,
@@ -114,21 +114,54 @@ def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, 
             conn.close()
 
 
+def _empty_report(*, skipped: list[str], unreadable: list[str]) -> dict:
+    return {
+        "added": [],
+        "updated": [],
+        "adopted": [],
+        "written": [],
+        "deleted": [],
+        "unreadable": unreadable,
+        "skipped": skipped,
+    }
+
+
 def _import_through_api(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
+    found, skipped_paths = discover_metric_files(import_path)
+    skipped = [str(p) for p in skipped_paths]
     if prune and import_path.is_file():
+        typer.echo(f"Error: {SINGLE_FILE_PRUNE_REFUSAL}", err=True)
+        raise typer.Exit(1)
+
+    root = import_path if import_path.is_dir() else import_path.resolve().parent
+    files = []
+    unreadable: list[str] = []
+    for file_path in found:
+        relative = file_path.relative_to(root) if import_path.is_dir() else Path(root.name) / file_path.name
+        try:
+            content = file_path.read_bytes()
+        except OSError:
+            unreadable.append(str(file_path))
+            continue
+        files.append(("file", (relative.as_posix(), content, "application/x-yaml")))
+
+    if prune and unreadable:
         typer.echo(
-            "Error: refusing to prune against a single file: a file describes some metrics, "
-            "not the whole scope. Point --prune at the export directory.",
+            f"Error: refusing to prune: {len(unreadable)} file(s) could not be read ({', '.join(unreadable[:5])}). "
+            "A half-written export is indistinguishable from one that dropped those metrics.",
             err=True,
         )
         raise typer.Exit(1)
-
-    found, skipped = discover_metric_files(import_path)
-    root = import_path if import_path.is_dir() else import_path.resolve().parent
-    files = []
-    for file_path in found:
-        relative = file_path.relative_to(root) if import_path.is_dir() else Path(root.name) / file_path.name
-        files.append(("file", (relative.as_posix(), file_path.read_bytes(), "application/x-yaml")))
+    if prune and not files:
+        typer.echo(
+            f"Error: refusing to prune: no metrics found under {import_path} — expected "
+            "<dir>/<category>/<name>.yml files. Pruning on an empty read would delete every metric "
+            "this importer previously wrote.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if not files:
+        return _empty_report(skipped=skipped, unreadable=unreadable)
 
     data = {"mode": "directory", "dry_run": str(dry_run).lower(), "prune": str(prune).lower()}
     if source_ref:
@@ -139,7 +172,8 @@ def _import_through_api(import_path: Path, *, source_ref: str | None, prune: boo
         raise typer.Exit(1)
     report = resp.json()
     report["written"] = [*report["added"], *report["updated"], *report["adopted"]]
-    report["skipped"] = [str(p) for p in skipped] + report.get("skipped", [])
+    report["unreadable"] = unreadable + report.get("unreadable", [])
+    report["skipped"] = skipped + report.get("skipped", [])
     return report
 
 

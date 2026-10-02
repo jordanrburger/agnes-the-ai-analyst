@@ -225,9 +225,13 @@ async def import_metrics(
     `mode=upload` (default) stamps `web_upload`, a writer `prune` never touches.
     `mode=directory` is a directory sync: it stamps `yaml_import` like the CLI
     and only parts shaped `<dir>/<file>.yml` are read. `prune` and `source_ref`
-    belong to that mode and are refused without it. `dry_run` reports what would
-    change and writes nothing. Files the import did not read are returned under
-    `skipped`; files that held no readable metric under `unreadable`.
+    belong to that mode and are refused without it. `prune` treats the parts
+    sent as the WHOLE export directory: every `yaml_import` metric of the same
+    `source_ref` that the upload does not name is deleted, so send the complete
+    directory and run `dry_run` first. A file that cannot be read as metrics
+    refuses the prune. `dry_run` reports what would change and writes nothing.
+    Files the import did not read are returned under `skipped`; files that held
+    no readable metric, or an entry without a `name`, under `unreadable`.
     """
     if (prune or source_ref) and mode != "directory":
         raise HTTPException(status_code=422, detail="'prune' and 'source_ref' require mode=directory")
@@ -236,7 +240,7 @@ async def import_metrics(
     skipped: list[str] = []
     for part in file:
         parts = split_upload_name(part.filename or "")
-        label = "/".join(parts) or "(unnamed)"
+        label = "/".join(parts) or part.filename or "(unnamed)"
         location_ok = is_directory_import_location(parts) if mode == "directory" else 0 < len(parts) <= 2
         if not location_ok:
             skipped.append(label)
