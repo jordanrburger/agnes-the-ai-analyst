@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -206,6 +207,65 @@ def test_refuses_before_signing_when_terms_disagree(repo, world, account, over):
     assert signer.calls == 0
     assert merchant.paid == []
     assert _count(repo, "wallet_purchases") == 0
+
+
+def _quote(req):
+    return dataclasses.replace(req, quote_only=True)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_quote_returns_terms_without_signing_or_reserving(repo, world, account, version):
+    from src.wallet.service import PurchaseQuote
+
+    merchant = FakeMerchant(version=version)
+    signer = CountingSigner(account)
+    intent = Intent()
+    service = _service(repo, merchant, account, signer=signer, intent=intent)
+    req = _quote(_request())
+
+    quote = _purchase(service, req)
+
+    assert isinstance(quote, PurchaseQuote)
+    assert quote.amount_usd == "0.25"
+    assert quote.pay_to == MERCHANT_PAY_TO
+    assert quote.network == "eip155:84532"
+    assert quote.asset == "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+    assert quote.merchant["origin"] == MERCHANT_ORIGIN
+    assert quote.resource
+    assert signer.calls == 0
+    assert intent.calls == 0
+    assert merchant.paid == []
+    assert len(merchant.requests) == 1
+    assert _count(repo, "wallet_purchases") == 0
+    assert _count(repo, "merchants") == 1
+
+    bought = _purchase(service, dataclasses.replace(req, quote_only=False))
+    assert bought.paid is True and signer.calls == 1
+
+
+def test_quote_refuses_over_max_and_blocked_like_a_purchase(repo, world, account):
+    merchant = FakeMerchant(price_atomic=2 * USD)
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_max_amount
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_quote_of_free_resource_returns_it_unpaid(repo, world, account):
+    merchant = FakeMerchant()
+    outcome = _purchase(_service(repo, merchant, account), _quote(_request(MERCHANT_ORIGIN + "/free")))
+    assert outcome.paid is False and outcome.status == 200 and outcome.body == merchant.body
+
+
+def test_quote_needs_mandate_and_switch(repo, world, account):
+    merchant = FakeMerchant()
+    assert _refusal(lambda: _purchase(_service(repo, merchant, account, enabled=False), _quote(_request()))) == (
+        Refusal.wallet_disabled
+    )
+    repo.revoke_mandate(world["mandate"]["id"], "admin")
+    assert _refusal(lambda: _purchase(_service(repo, merchant, account), _quote(_request()))) == (
+        Refusal.no_active_mandate
+    )
+    assert merchant.requests == []
 
 
 def test_intent_rejection_refuses_before_reserving(repo, world, account):

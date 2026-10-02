@@ -17,7 +17,14 @@ from src.repositories import chat_session_repo, wallet_repo
 from src.wallet.chain import ChainUnavailable
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.refusals import WalletRefused
-from src.wallet.service import MerchantUnreachable, PurchaseOutcome, PurchaseRequest, Spender, WalletService
+from src.wallet.service import (
+    MerchantUnreachable,
+    PurchaseOutcome,
+    PurchaseQuote,
+    PurchaseRequest,
+    Spender,
+    WalletService,
+)
 from src.wallet.signer import SignerMismatch
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-purchases"])
@@ -32,6 +39,17 @@ class PurchaseBody(BaseModel):
     purpose: str = Field(min_length=1, max_length=2000)
     expected_deliverable: str = Field(min_length=1, max_length=2000)
     idempotency_key: str = Field(min_length=1, max_length=200)
+    quote_only: bool = False
+
+
+class PurchaseQuoteView(BaseModel):
+    quoted: bool
+    amount_usd: str
+    merchant: dict[str, Any]
+    pay_to: str
+    network: str
+    asset: str
+    resource: str
 
 
 class PurchaseOutcomeView(BaseModel):
@@ -161,11 +179,23 @@ def _view(outcome: PurchaseOutcome) -> dict[str, Any]:
     }
 
 
-def _audit(caller_user_id: str, spender: Spender, params: dict[str, Any]) -> None:
+def _quote_view(quote: PurchaseQuote) -> dict[str, Any]:
+    return {
+        "quoted": True,
+        "amount_usd": quote.amount_usd,
+        "merchant": quote.merchant,
+        "pay_to": quote.pay_to,
+        "network": quote.network,
+        "asset": quote.asset,
+        "resource": quote.resource,
+    }
+
+
+def _audit(caller_user_id: str, spender: Spender, params: dict[str, Any], action: str = "wallet.purchase") -> None:
     purchase_id = params.get("purchase_id")
     log_safe(
         user_id=caller_user_id,
-        action="wallet.purchase",
+        action=action,
         resource=f"wallet_purchase:{purchase_id}" if purchase_id else f"agent:{spender.agent_id}",
         params={"agent_id": spender.agent_id, "session_id": spender.session_id, **params},
     )
@@ -182,7 +212,7 @@ def _decode_body(raw: str | None) -> bytes | None:
 
 @router.post(
     "/purchases",
-    response_model=PurchaseOutcomeView,
+    response_model=PurchaseOutcomeView | PurchaseQuoteView,
     responses=_ERROR_RESPONSES,
 )
 async def create_purchase(
@@ -194,7 +224,11 @@ async def create_purchase(
 
     Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
     buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
-    names the reason. Request and response bodies travel base64-encoded."""
+    names the reason. Request and response bodies travel base64-encoded.
+
+    With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
+    network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
+    unpaid as usual."""
     spender, caller_user_id = resolved
     try:
         request = PurchaseRequest(
@@ -206,10 +240,16 @@ async def create_purchase(
             purpose=body.purpose,
             expected_deliverable=body.expected_deliverable,
             idempotency_key=body.idempotency_key,
+            quote_only=body.quote_only,
         )
         outcome = await wallet_service().purchase(spender, request)
     except WalletRefused as exc:
-        _audit(caller_user_id, spender, {"refusal": exc.code.value})
+        _audit(
+            caller_user_id,
+            spender,
+            {"refusal": exc.code.value},
+            "wallet.quote" if body.quote_only else "wallet.purchase",
+        )
         return _error(402, exc.code.value, exc.detail)
     except MerchantUnreachable as exc:
         return _error(502, "merchant_unreachable", str(exc))
@@ -219,6 +259,14 @@ async def create_purchase(
         return _error(503, "signing_unavailable")
     except ValueError as exc:
         return _error(422, "invalid_request", str(exc))
+    if isinstance(outcome, PurchaseQuote):
+        _audit(
+            caller_user_id,
+            spender,
+            {"merchant": outcome.merchant.get("origin"), "amount_usd": outcome.amount_usd},
+            "wallet.quote",
+        )
+        return _quote_view(outcome)
     view = _view(outcome)
     _audit(
         caller_user_id,

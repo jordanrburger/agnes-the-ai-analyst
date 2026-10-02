@@ -164,6 +164,26 @@ def test_purchase_route_resolves_spender_and_funding_user(env):
     assert "body" not in json.dumps(params) and "accept" not in json.dumps(params)
 
 
+def test_quote_returns_terms_without_paying_or_purchase_audit(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body(quote_only=True))
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["quoted"] is True
+    assert out["amount_usd"] == "0.25"
+    assert out["pay_to"] == MERCHANT_PAY_TO
+    assert out["network"] == "eip155:84532" and out["asset"] == USDC
+    assert out["merchant"]["origin"] == MERCHANT_ORIGIN and out["resource"]
+    assert env["merchant"].paid == []
+    assert _purchase_rows(env) == []
+    assert _audit(env, "wallet.purchase") == []
+    quotes = _audit(env, "wallet.quote")
+    assert len(quotes) == 1
+    params = quotes[0]["params"] if isinstance(quotes[0]["params"], dict) else json.loads(quotes[0]["params"])
+    assert params["amount_usd"] == "0.25" and params["merchant"] == MERCHANT_ORIGIN
+
+
 def test_agent_principal_spends_its_own_mandate(env):
     session_id = _session("ag_narrow")
     _mandate("ag_narrow", session_id)

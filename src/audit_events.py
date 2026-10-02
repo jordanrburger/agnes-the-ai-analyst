@@ -507,6 +507,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.purchase": AuditEvent(
         "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."
     ),
+    "wallet.quote": AuditEvent(
+        "wallet.quote", "read", "An agent asked a Merchant for its x402 price without paying (a quote)."
+    ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
     ),

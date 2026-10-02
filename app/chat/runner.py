@@ -2097,15 +2097,17 @@ _WALLET_UNDELIVERED_NOTE = (
 _PAID_FETCH_DESCRIPTION = (
     "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
     "company Agent Wallet. Spending is allowed only within the Spending Mandate your user gave this run; "
-    "there is no approval prompt, the mandate is the approval. Before paying, use a merchant's free price "
-    "probe, sandbox or preview where it offers one (merchants commonly accept e.g. ?x402_probe=1 or "
-    "?sandbox=1). Set max_amount_usd to the most you will pay for this one request, and state the purpose "
-    "and the expected deliverable truthfully: they are checked against the mandate's task. A refusal returns "
-    "`error` naming the reason (no mandate, mandate or allowance exhausted, merchant blocked, over your max "
-    "amount, ...) so you can pick another path; do not retry a refusal unchanged. Every result carries an "
-    "idempotency_key: to retry or re-read a purchase, call again with the same key and the same request, "
-    "never as a new purchase. `delivered` false with `paid` true means the merchant took the authorization "
-    "but sent no content yet."
+    "there is no approval prompt, the mandate is the approval. Quote first: call with quote_only true to get "
+    "the merchant's price, payee and network without paying anything; a resource that is not behind a "
+    "paywall comes back unpaid either way. If the merchant documents a free preview of the answer, use that "
+    "before buying. Then buy with quote_only false (the default). Any call without quote_only can pay, "
+    "whatever the URL looks like. Set max_amount_usd to the most you will pay for this one request, and "
+    "state the purpose and the expected deliverable truthfully: they are checked against the mandate's task. "
+    "A refusal returns `error` naming the reason (no mandate, mandate or allowance exhausted, merchant "
+    "blocked, over your max amount, ...) so you can pick another path; do not retry a refusal unchanged. "
+    "Every result carries an idempotency_key: to retry or re-read a purchase, call again with the same key "
+    "and the same request, never as a new purchase. `delivered` false with `paid` true means the merchant "
+    "took the authorization but sent no content yet."
 )
 _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
@@ -2122,6 +2124,10 @@ _PAID_FETCH_SCHEMA = {
         "body": {"type": "string", "description": "Request body as UTF-8 text"},
         "headers": {"type": "object", "additionalProperties": {"type": "string"}},
         "idempotency_key": {"type": "string", "description": "Key of an earlier call to retry; minted if absent"},
+        "quote_only": {
+            "type": "boolean",
+            "description": "true: return the merchant's price and terms without paying; default false",
+        },
     },
     "required": ["url", "max_amount_usd", "purpose", "expected_deliverable"],
 }
@@ -2182,6 +2188,17 @@ def _wallet_body_for_model(raw: str | None) -> dict:
 def _present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
         return {**_wallet_error(status, data), "idempotency_key": idempotency_key}
+    if data.get("quoted"):
+        return {
+            "quoted": True,
+            "paid": False,
+            "amount_usd": data.get("amount_usd"),
+            "merchant": data.get("merchant"),
+            "pay_to": data.get("pay_to"),
+            "network": data.get("network"),
+            "asset": data.get("asset"),
+            "resource": data.get("resource"),
+        }
     delivered = bool(data.get("delivered"))
     out = {
         "paid": bool(data.get("paid")),
@@ -2216,6 +2233,7 @@ async def _paid_fetch(args: dict) -> dict:
         "expected_deliverable": str(args.get("expected_deliverable") or ""),
         "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {},
         "idempotency_key": idempotency_key,
+        "quote_only": str(args.get("quote_only")).lower() == "true",
     }
     if body is not None and body != "":
         import base64

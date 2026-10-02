@@ -3096,11 +3096,16 @@ Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session) gets `403 wallet_requires_agent`.
 `POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
-purpose, expected_deliverable, idempotency_key}`; the server fetches the HTTPS
+purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
 Wallet within the agent's Spending Mandate, then returns `{paid, delivered,
 state, purchase_id, amount_usd, merchant, status, headers, body_base64,
-truncated, response_available}`. Repeating an `idempotency_key` with the same
+truncated, response_available}`. With `quote_only: true` it stops after
+checking the terms against the wallet, the mandate, `max_amount_usd` and the
+merchant, and returns `{quoted: true, amount_usd, merchant, pay_to, network,
+asset, resource}` with nothing reserved, signed or paid (audited as
+`wallet.quote`, not `wallet.purchase`); a resource that is not behind a paywall
+comes back unpaid as usual. Repeating an `idempotency_key` with the same
 request returns the stored result instead of paying again. Every refusal is
 `402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
 `no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed

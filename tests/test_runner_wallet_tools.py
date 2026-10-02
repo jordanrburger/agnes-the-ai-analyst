@@ -146,6 +146,44 @@ def test_paid_fetch_encodes_body_and_mints_a_key(monkeypatch):
     assert again["idempotency_key"] == "k-1" and seen[1]["json"]["idempotency_key"] == "k-1"
 
 
+def test_paid_fetch_quote_only_returns_terms(monkeypatch):
+    seen: list[dict] = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "quoted": True,
+                "amount_usd": "0.25",
+                "merchant": {"origin": "https://merchant.test"},
+                "pay_to": "0xabc",
+                "network": "eip155:84532",
+                "asset": "0xusdc",
+                "resource": "https://merchant.test/data",
+            },
+        )
+
+    _transport(monkeypatch, handler)
+    out = asyncio.run(runner._paid_fetch(_args(quote_only=True)))
+    assert seen[0]["quote_only"] is True
+    assert out["quoted"] is True and out["paid"] is False and out["amount_usd"] == "0.25"
+    assert out["pay_to"] == "0xabc" and out["network"] == "eip155:84532"
+    asyncio.run(runner._paid_fetch(_args()))
+    assert seen[1]["quote_only"] is False
+
+
+def test_guidance_says_quote_first_and_never_probe_through_the_paying_tool():
+    from cli.commands.wallet import _BUY_HELP
+
+    template = (Path(__file__).resolve().parents[1] / "cli/templates/commands/agnes-wallet.md").read_text()
+    for text in (runner._PAID_FETCH_DESCRIPTION, _BUY_HELP, template):
+        assert "x402_probe" not in text and "sandbox=1" not in text
+    assert "quote_only" in runner._PAID_FETCH_DESCRIPTION
+    assert "quote_only" in runner._PAID_FETCH_SCHEMA["properties"]
+    assert "--quote" in _BUY_HELP and "--quote" in template
+
+
 def test_paid_fetch_explains_an_undelivered_payment(monkeypatch):
     def handler(request):
         return httpx.Response(

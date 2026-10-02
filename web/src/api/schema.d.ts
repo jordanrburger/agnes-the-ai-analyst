@@ -23406,6 +23406,10 @@ export interface paths {
          *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
          *     buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
          *     names the reason. Request and response bodies travel base64-encoded.
+         *
+         *     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
+         *     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
+         *     unpaid as usual.
          */
         post: operations["create_purchase_api_v1_wallet_purchases_post"];
         delete?: never;
@@ -35529,6 +35533,11 @@ export interface components {
             method: string;
             /** Purpose */
             purpose: string;
+            /**
+             * Quote Only
+             * @default false
+             */
+            quote_only: boolean;
             /** Url */
             url: string;
         };
@@ -35560,6 +35569,25 @@ export interface components {
             status: number | null;
             /** Truncated */
             truncated: boolean;
+        };
+        /** PurchaseQuoteView */
+        PurchaseQuoteView: {
+            /** Amount Usd */
+            amount_usd: string;
+            /** Asset */
+            asset: string;
+            /** Merchant */
+            merchant: {
+                [key: string]: unknown;
+            };
+            /** Network */
+            network: string;
+            /** Pay To */
+            pay_to: string;
+            /** Quoted */
+            quoted: boolean;
+            /** Resource */
+            resource: string;
         };
         /** QueryRequest */
         QueryRequest: {
@@ -84041,7 +84069,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PurchaseOutcomeView"];
+                    "application/json": components["schemas"]["PurchaseOutcomeView"] | components["schemas"]["PurchaseQuoteView"];
                 };
             };
             /** @description Not authenticated */

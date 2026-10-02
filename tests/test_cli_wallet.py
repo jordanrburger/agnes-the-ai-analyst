@@ -264,5 +264,39 @@ def test_buy_help_is_the_desktop_agent_guide():
     result = runner.invoke(app, ["wallet", "buy", "--help"])
     assert result.exit_code == 0
     text = " ".join(result.output.split())
-    for needle in ("x402_probe=1", "--idempotency-key", "import-token", "refused", "AGNES_CONFIG_DIR"):
+    for needle in ("--quote", "--idempotency-key", "import-token", "refused", "AGNES_CONFIG_DIR"):
         assert needle in text, needle
+    assert "x402_probe" not in text and "sandbox=1" not in text
+
+
+QUOTE = {
+    "quoted": True,
+    "amount_usd": "0.25",
+    "merchant": {"origin": "https://merchant.example"},
+    "pay_to": "0xabc",
+    "network": "eip155:84532",
+    "asset": "0xusdc",
+    "resource": "https://merchant.example/data",
+}
+
+
+def test_buy_quote_sends_quote_only_and_prints_terms():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, QUOTE)) as post:
+        result = runner.invoke(app, _buy("--quote"))
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"]["quote_only"] is True
+    assert "0.25" in result.output and "merchant.example" in result.output and "0xabc" in result.output
+    assert "not paid" in result.output
+
+
+def test_buy_quote_json_prints_terms():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, QUOTE)):
+        result = runner.invoke(app, _buy("--quote", "--json"))
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["quoted"] is True
+
+
+def test_buy_without_quote_sends_quote_only_false():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)) as post:
+        runner.invoke(app, _buy())
+    assert post.call_args.kwargs["json"]["quote_only"] is False

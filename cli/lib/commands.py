@@ -63,8 +63,9 @@ _FALLBACK_BODIES: dict[str, str] = {
         "description: Buy a paid (x402) data source or service through the Agnes Agent Wallet\n"
         "---\n"
         "\n"
-        "Read `agnes wallet buy --help`, check `agnes wallet status`, then buy with "
-        "`agnes wallet buy <url> --max-usd <usd> --purpose <why> --expect <what>`; "
+        "Read `agnes wallet buy --help`, check `agnes wallet status`, quote first with "
+        "`agnes wallet buy <url> --max-usd <usd> --purpose <why> --expect <what> --quote` (pays nothing), "
+        "then buy with the same command without `--quote`; "
         "retry only with the same `--idempotency-key`.\n"
     ),
 }

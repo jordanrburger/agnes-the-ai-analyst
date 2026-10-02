@@ -75,6 +75,17 @@ class PurchaseRequest:
     purpose: str
     expected_deliverable: str
     idempotency_key: str
+    quote_only: bool = False
+
+
+@dataclass(frozen=True)
+class PurchaseQuote:
+    amount_usd: str
+    merchant: dict[str, Any]
+    pay_to: str
+    network: str
+    asset: str
+    resource: str
 
 
 @dataclass(frozen=True)
@@ -297,7 +308,7 @@ class WalletService:
             return None
         return turn.turn_id
 
-    async def purchase(self, spender: Spender, req: PurchaseRequest) -> PurchaseOutcome:
+    async def purchase(self, spender: Spender, req: PurchaseRequest) -> PurchaseOutcome | PurchaseQuote:
         started = self._clock()
         if not self._spending_enabled():
             raise WalletRefused(Refusal.wallet_disabled)
@@ -306,9 +317,10 @@ class WalletService:
         wallet = await asyncio.to_thread(repo.get_active_wallet)
         if wallet is None:
             raise WalletRefused(Refusal.wallet_not_configured)
-        existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
-        if existing is not None:
-            return await self._replay(repo, spender, existing, prepared)
+        if not req.quote_only:
+            existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
+            if existing is not None:
+                return await self._replay(repo, spender, existing, prepared)
         if wallet["status"] != "active":
             raise WalletRefused(Refusal.wallet_frozen)
         mandate = await asyncio.to_thread(
@@ -337,6 +349,15 @@ class WalletService:
                 )
             requirement = self._requirement(first, network, max_atomic)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
+            if req.quote_only:
+                return PurchaseQuote(
+                    amount_usd=atomic_to_usd(requirement.amount),
+                    merchant=_merchant_view(merchant),
+                    pay_to=requirement.pay_to,
+                    network=requirement.network,
+                    asset=requirement.asset,
+                    resource=requirement.resource or prepared.url,
+                )
             turn_id = self._turn_id(spender, started)
             await asyncio.to_thread(
                 self._check_intent,

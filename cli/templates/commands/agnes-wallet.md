@@ -18,9 +18,15 @@ Then check what is left on the mandate:
 agnes wallet status
 ```
 
-Preview before paying where the merchant offers it (a free probe or
-sandbox URL), then buy with an explicit ceiling, purpose and expected
-result:
+Quote first: the same command with `--quote` asks the merchant for its
+price and terms and pays nothing. If the merchant documents a free preview
+of the answer, use it. Any call without `--quote` can pay.
+
+```bash
+agnes wallet buy <url> --max-usd <usd> --purpose "<why>" --expect "<what>" --quote
+```
+
+Then buy with the same explicit ceiling, purpose and expected result:
 
 ```bash
 agnes wallet buy <url> --max-usd <usd> --purpose "<why>" --expect "<what>"

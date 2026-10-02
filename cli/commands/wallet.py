@@ -115,9 +115,10 @@ verifies against). The agent buys from the standing Spending Mandate its owner g
 When to buy: only when the task needs data or a service that is behind a paywall and no free or already
 granted source answers it. State the purpose and what you expect to receive; both are recorded and checked.
 
-Before paying, preview: many merchants offer a free probe or sandbox (append ?x402_probe=1 or ?sandbox=1
-where the merchant documents one) that shows the price and the shape of the answer. Set --max-usd to the
-most the answer is worth; a higher price is refused, not paid.
+Quote first: run the same command with --quote. The merchant is asked once and its price, payee and
+network are printed; nothing is reserved, signed or paid. If the merchant documents a free preview of the
+answer, use it before buying. Then rerun without --quote to buy. Any call without --quote can pay, whatever
+the URL looks like. Set --max-usd to the most the answer is worth; a higher price is refused, not paid.
 
 Retrying: every purchase has an idempotency key, minted when you omit --idempotency-key and printed in the
 summary. If the call fails or the answer is lost, rerun with the SAME --idempotency-key; the stored result is
@@ -165,6 +166,17 @@ def _refusal(resp) -> tuple[str, str | None] | None:
     return str(body["error"]), body.get("detail")
 
 
+def _print_quote(quote: dict, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(quote, indent=2))
+        return
+    merchant = (quote.get("merchant") or {}).get("origin") or "-"
+    typer.echo(
+        f"quote (not paid): ${quote.get('amount_usd')} merchant={merchant} pay_to={quote.get('pay_to')} "
+        f"network={quote.get('network')} asset={quote.get('asset')} resource={quote.get('resource')}"
+    )
+
+
 @wallet_app.command("buy", help=_BUY_HELP)
 def wallet_buy(
     url: str = typer.Argument(..., help="HTTPS URL of the paid resource"),
@@ -178,6 +190,7 @@ def wallet_buy(
     idempotency_key: str | None = typer.Option(
         None, "--idempotency-key", help="Reuse to retry without paying twice; minted when omitted"
     ),
+    quote: bool = typer.Option(False, "--quote", help="Show the merchant's price and terms without paying"),
     as_json: bool = typer.Option(False, "--json", help="Print the whole outcome as JSON"),
 ):
     key = idempotency_key or str(uuid.uuid4())
@@ -190,6 +203,7 @@ def wallet_buy(
         "purpose": purpose,
         "expected_deliverable": expect,
         "idempotency_key": key,
+        "quote_only": quote,
     }
     resp = api_post(f"{_API}/purchases", json=body, timeout=180.0)
     refusal = _refusal(resp)
@@ -203,6 +217,9 @@ def wallet_buy(
         typer.echo(f"Error ({resp.status_code}): {error_detail(resp)} (idempotency key {key})", err=True)
         raise typer.Exit(1)
     outcome = resp.json()
+    if outcome.get("quoted"):
+        _print_quote(outcome, as_json)
+        return
     if as_json:
         typer.echo(json.dumps({**outcome, "idempotency_key": key}, indent=2))
     else:

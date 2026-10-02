@@ -24897,6 +24897,11 @@
             "title": "Purpose",
             "type": "string"
           },
+          "quote_only": {
+            "default": false,
+            "title": "Quote Only",
+            "type": "boolean"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -25019,6 +25024,50 @@
           "delivered"
         ],
         "title": "PurchaseOutcomeView",
+        "type": "object"
+      },
+      "PurchaseQuoteView": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "merchant": {
+            "additionalProperties": true,
+            "title": "Merchant",
+            "type": "object"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "pay_to": {
+            "title": "Pay To",
+            "type": "string"
+          },
+          "quoted": {
+            "title": "Quoted",
+            "type": "boolean"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quoted",
+          "amount_usd",
+          "merchant",
+          "pay_to",
+          "network",
+          "asset",
+          "resource"
+        ],
+        "title": "PurchaseQuoteView",
         "type": "object"
       },
       "QueryRequest": {
@@ -102121,7 +102170,7 @@
     },
     "/api/v1/wallet/purchases": {
       "post": {
-        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet\nbuy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`\nnames the reason. Request and response bodies travel base64-encoded.",
+        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet\nbuy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`\nnames the reason. Request and response bodies travel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual.",
         "operationId": "create_purchase_api_v1_wallet_purchases_post",
         "parameters": [
           {
@@ -102156,7 +102205,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PurchaseOutcomeView"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PurchaseOutcomeView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PurchaseQuoteView"
+                    }
+                  ],
+                  "title": "Response Create Purchase Api V1 Wallet Purchases Post"
                 }
               }
             },
