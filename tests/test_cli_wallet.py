@@ -300,3 +300,33 @@ def test_buy_without_quote_sends_quote_only_false():
     with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)) as post:
         runner.invoke(app, _buy())
     assert post.call_args.kwargs["json"]["quote_only"] is False
+
+
+def test_buy_prints_the_key_before_sending_and_exits_3_on_transport_failure():
+    from cli.client import AgnesTransportError
+
+    with patch("cli.commands.wallet.api_post", side_effect=AgnesTransportError("connection reset")):
+        result = runner.invoke(app, _buy("--idempotency-key", "k-lost"))
+    assert result.exit_code == 3, result.output
+    assert "idempotency key: k-lost" in result.stderr
+    assert "outcome unknown" in result.stderr
+    assert "--idempotency-key k-lost" in result.stderr
+
+
+def test_buy_minted_key_survives_a_transport_failure():
+    from cli.client import AgnesTransportError
+
+    with patch("cli.commands.wallet.api_post", side_effect=AgnesTransportError("timed out")) as post:
+        result = runner.invoke(app, _buy())
+    key = post.call_args.kwargs["json"]["idempotency_key"]
+    assert result.exit_code == 3
+    assert f"idempotency key: {key}" in result.stderr
+    assert f"--idempotency-key {key}" in result.stderr
+
+
+def test_buy_json_prints_the_key_on_stderr_and_keeps_stdout_json():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)):
+        result = runner.invoke(app, _buy("--json", "--idempotency-key", "k9"))
+    assert result.exit_code == 0, result.output
+    assert "idempotency key: k9" in result.stderr
+    assert json.loads(result.stdout)["idempotency_key"] == "k9"

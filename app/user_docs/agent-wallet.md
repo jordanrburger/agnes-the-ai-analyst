@@ -152,7 +152,10 @@ agnes wallet buy https://merchant.example/report --max-usd 0.25 \
   --purpose "needed for the churn analysis" --expect "a CSV of churn by month" --quote
 ```
 
-Rerun without `--quote` to pay. Use `--idempotency-key` to retry safely. The
+Rerun without `--quote` to pay. The command prints `idempotency key: <key>` to
+stderr before it sends anything; if the connection drops it exits 3 with the
+outcome unknown, and rerunning with `--idempotency-key <key>` returns the stored
+result instead of paying again. The
 agent spends the standing budget its owner gave it. A person's own login is
 refused here on purpose: only an agent buys.
 

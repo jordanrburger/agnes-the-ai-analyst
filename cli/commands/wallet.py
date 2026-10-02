@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_delete, api_get, api_post, error_detail
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
 mandate_app = typer.Typer(help="Spending Mandates you give an agent", no_args_is_help=True)
@@ -120,13 +120,15 @@ network are printed; nothing is reserved, signed or paid. If the merchant docume
 answer, use it before buying. Then rerun without --quote to buy. Any call without --quote can pay, whatever
 the URL looks like. Set --max-usd to the most the answer is worth; a higher price is refused, not paid.
 
-Retrying: every purchase has an idempotency key, minted when you omit --idempotency-key and printed in the
-summary. If the call fails or the answer is lost, rerun with the SAME --idempotency-key; the stored result is
-returned and nothing is paid twice. Never re-buy with a fresh key to retry.
+Retrying: every purchase has an idempotency key, minted when you omit --idempotency-key and printed to
+stderr as `idempotency key: <key>` before the request is sent. If the call fails or the answer is lost, rerun
+with the SAME --idempotency-key; the stored result is returned and nothing is paid twice. Never re-buy with a
+fresh key to retry.
 
 Refusals print `refused: <code> — <detail>` and exit 2 (no_active_mandate, mandate_exhausted,
 over_max_amount, merchant_blocked, wallet_disabled, ...): nothing was paid, do not retry the same purchase -
-pick another path or ask the person. Other errors exit 1. The summary goes to stderr, the merchant's
+pick another path or ask the person. A lost connection exits 3: the outcome is unknown, so rerun with the
+same --idempotency-key. Other errors exit 1. The summary goes to stderr, the merchant's
 response body to stdout (--json prints the whole outcome instead)."""
 
 
@@ -205,7 +207,13 @@ def wallet_buy(
         "idempotency_key": key,
         "quote_only": quote,
     }
-    resp = api_post(f"{_API}/purchases", json=body, timeout=180.0)
+    typer.echo(f"idempotency key: {key}", err=True)
+    try:
+        resp = api_post(f"{_API}/purchases", json=body, timeout=180.0)
+    except AgnesTransportError as exc:
+        typer.echo(f"Error: {exc.user_message}", err=True)
+        typer.echo(f"outcome unknown — retry with --idempotency-key {key} so the purchase is not paid twice", err=True)
+        raise typer.Exit(3) from None
     refusal = _refusal(resp)
     if refusal is not None:
         code, detail = refusal
