@@ -159,6 +159,12 @@ describe('AdminSyncPage', () => {
     expect(screen.getByText('Synced').nextElementSibling).toHaveTextContent('1')
     expect(screen.getByText('Never synced').nextElementSibling).toHaveTextContent('1')
     expect(screen.getByText('Errors').nextElementSibling).toHaveTextContent('1')
+    for (const label of ['Total tables', 'Synced', 'Never synced', 'Errors']) {
+      const term = screen.getByText(label)
+      expect(term.tagName).toBe('DT')
+      expect(term.nextElementSibling?.tagName).toBe('DD')
+      expect(term.closest('dl')).not.toBeNull()
+    }
   })
 
   it('shows the empty state when there are no tables', async () => {

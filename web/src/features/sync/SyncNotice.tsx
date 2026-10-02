@@ -54,7 +54,7 @@ export function SyncNotice({
           <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}
         </Badge>
       </div>
-      <div className="tw:flex tw:flex-wrap tw:gap-3">
+      <dl className="tw:m-0 tw:flex tw:flex-wrap tw:gap-3">
         <SummaryCard label="Total tables" value={summary.total} />
         <SummaryCard label="Synced" value={summary.synced} />
         <SummaryCard
@@ -67,7 +67,7 @@ export function SyncNotice({
           value={summary.errors}
           tone={summary.errors > 0 ? 'error' : undefined}
         />
-      </div>
+      </dl>
       {summary.zeroExplain && (
         <p className="tw:text-sm tw:text-muted-foreground">{summary.zeroExplain}</p>
       )}
@@ -91,12 +91,12 @@ function SummaryCard({
 }) {
   return (
     <Card bordered className="tw:flex-1 tw:min-w-40">
-      <div className="tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-muted-foreground">
+      <dt className="tw:mb-1 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-muted-foreground">
         {label}
-      </div>
-      <div className={`tw:mt-1 tw:text-2xl tw:font-semibold ${tone ? TONE_CLASS[tone] : ''}`}>
+      </dt>
+      <dd className={`tw:m-0 tw:text-2xl tw:font-semibold ${tone ? TONE_CLASS[tone] : ''}`}>
         {value}
-      </div>
+      </dd>
     </Card>
   )
 }
