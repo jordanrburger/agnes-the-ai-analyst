@@ -23,7 +23,6 @@ from src.wallet.networks import network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.storable import storable_json, storable_text
 
-
 _MANDATE_FIELDS = frozenset(
     {
         "wallet_id",
@@ -326,7 +325,9 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
-    def create_wallet(self, address: str, network: str, asset: str) -> dict[str, Any]:
+    def create_wallet(
+        self, address: str, network: str, asset: str, before_commit: Callable[[], None] | None = None
+    ) -> dict[str, Any]:
         chain_id = network_for(network).chain_id
         wallet_id = _new_id()
         with self._engine.begin() as conn:
@@ -368,11 +369,9 @@ class WalletPgRepository:
                     "hash": cursor.scan_cursor_hash if cursor is not None else None,
                 },
             ).first()
+            if before_commit is not None:
+                before_commit()
         return dict(row._mapping)
-
-    def has_open_purchases(self, wallet_id: str) -> bool:
-        with self._engine.connect() as conn:
-            return conn.execute(sa.text(_OPEN_PURCHASES_SQL), {"ids": [wallet_id]}).first() is not None
 
     def retire_live_wallet(self) -> dict[str, Any] | None:
         with self._engine.begin() as conn:

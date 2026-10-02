@@ -374,3 +374,37 @@ def test_create_wallet_refuses_a_network_switch_with_purchases_in_flight(api, pg
     with pytest.raises(PurchasesInFlight):
         wallet_repo().create_wallet(first["address"], mainnet.key, mainnet.usdc)
     assert wallet_repo().get_active_wallet()["id"] == first["id"]
+
+
+def test_purchase_reserved_after_the_precheck_leaves_key_and_wallet_unchanged(api, pg_engine, monkeypatch):
+    client, admin = api
+    client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    from src.repositories import system_secrets_repo, wallet_repo
+
+    first = wallet_repo().get_active_wallet()
+    _open_purchase(pg_engine, first["id"], "reserved")
+    _network_setting(monkeypatch, "base")
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": "0x" + "22" * 32})
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("purchases_in_flight")
+    assert system_secrets_repo().get("wallet/operating_key") == KEY
+    assert wallet_repo().get_active_wallet()["id"] == first["id"]
+
+
+def test_a_failed_vault_write_leaves_the_live_wallet_unchanged(api, monkeypatch):
+    client, admin = api
+    client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    from app.secrets_vault import VaultKeyNotConfiguredError
+    from src.repositories import system_secrets_repo, wallet_repo
+    from src.repositories.secrets_vault_pg import SystemSecretsPgRepository
+
+    first = wallet_repo().get_active_wallet()
+
+    def refuse(self, name, value):
+        raise VaultKeyNotConfiguredError("no key")
+
+    monkeypatch.setattr(SystemSecretsPgRepository, "upsert", refuse)
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": "0x" + "22" * 32})
+    assert r.status_code == 409
+    assert wallet_repo().get_active_wallet()["id"] == first["id"]
+    assert system_secrets_repo().get("wallet/operating_key") == KEY

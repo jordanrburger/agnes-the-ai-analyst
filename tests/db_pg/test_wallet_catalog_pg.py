@@ -228,7 +228,9 @@ def test_price_network_order_and_limit(repo, monkeypatch):
     ]
     assert len(discovery.discover("", BASE_SEPOLIA, None, 1)) == 1
     mainnet = discovery.discover("", BASE, None, 10)
-    assert [(s.resource, s.network, s.price_usd) for s in mainnet] == [("https://main.example/x", BASE.caip2, "0.00001")]
+    assert [(s.resource, s.network, s.price_usd) for s in mainnet] == [
+        ("https://main.example/x", BASE.caip2, "0.00001")
+    ]
 
 
 def test_bad_listings_never_fail_a_page(repo, monkeypatch):
@@ -306,7 +308,9 @@ def test_a_successful_sync_with_no_matching_rows_answers_an_empty_list(repo, mon
 
 def test_rows_without_a_successful_sync_are_still_a_refusal(repo, monkeypatch):
     monkeypatch.setattr(catalog, "PAGE_SIZE", 1)
-    _serve(monkeypatch, FakeCatalog([[_item("https://a.example/x", "a")], [_item("https://b.example/x", "b")]], fail_at=1))
+    _serve(
+        monkeypatch, FakeCatalog([[_item("https://a.example/x", "a")], [_item("https://b.example/x", "b")]], fail_at=1)
+    )
     assert _sync(repo).status == "failed"
     with pytest.raises(WalletRefused) as exc:
         discovery.discover("", BASE_SEPOLIA, None, 10)

@@ -123,7 +123,8 @@ def test_a_frozen_wallet_network_wins_over_the_setting(env, monkeypatch):
     from src.repositories import wallet_repo
 
     monkeypatch.setattr(
-        "app.api.wallet_purchases.get_value", lambda section, key, default=None: "base-sepolia" if key == "network" else default
+        "app.api.wallet_purchases.get_value",
+        lambda section, key, default=None: "base-sepolia" if key == "network" else default,
     )
     wallet_repo().create_wallet(Account.create().address, "base", BASE.usdc)
     wallet, changed = wallet_repo().transition_live_wallet("active", "frozen")

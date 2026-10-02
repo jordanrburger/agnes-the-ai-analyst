@@ -103,17 +103,18 @@ def set_wallet_key(
     network = _configured_network()
     repo = wallet_repo()
     active = repo.get_active_wallet()
-    if active is not None and active["network"] != network.key and repo.has_open_purchases(active["id"]):
-        raise _purchases_in_flight(active, network)
+    secrets = system_secrets_repo()
     try:
-        system_secrets_repo().upsert(KEY_SECRET, key)
+        if active is not None and active["address"].lower() == address.lower() and active["network"] == network.key:
+            secrets.upsert(KEY_SECRET, key)
+        else:
+            repo.create_wallet(
+                address, network.key, network.usdc, before_commit=lambda: secrets.upsert(KEY_SECRET, key)
+            )
     except VaultKeyNotConfiguredError as exc:
         raise _vault_unavailable() from exc
-    if active is None or active["address"].lower() != address.lower() or active["network"] != network.key:
-        try:
-            repo.create_wallet(address, network.key, network.usdc)
-        except PurchasesInFlight:
-            raise _purchases_in_flight(active or {"network": "live"}, network) from None
+    except PurchasesInFlight:
+        raise _purchases_in_flight(active or {"network": "live"}, network) from None
     return {"address": address, "network": network.key}
 
 
