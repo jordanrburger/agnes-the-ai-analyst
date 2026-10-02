@@ -127,3 +127,23 @@ def test_retention_off_exports_a_chat_however_old(chat_api, monkeypatch):
     _let_days_pass(monkeypatch, 4000)
 
     assert export_chat_session_jsonl(chat_id) is not None
+
+
+def test_the_viewer_says_why_an_expired_transcript_is_missing_or_frozen():
+    from app.api.admin_sessions import _chat_transcript_freshness_note, _chat_transcript_not_found_detail
+    from app.chat.session_export import ChatTranscriptFreshness
+
+    expired = ChatTranscriptFreshness(
+        path=None,
+        session_found=True,
+        lookup_failed=False,
+        export_disabled=False,
+        message_count=2,
+        last_message_at=datetime.now(UTC) - timedelta(days=45),
+        retention_expired=True,
+    )
+
+    assert _chat_transcript_not_found_detail(expired)["error"] == "chat_transcript_expired"
+    note = _chat_transcript_freshness_note(expired, served="{}")
+    assert note["verified"] is False
+    assert note["reason"] == "chat_transcript_expired"

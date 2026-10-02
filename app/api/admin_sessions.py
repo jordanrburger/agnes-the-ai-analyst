@@ -2237,6 +2237,15 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
                 "off. Newer messages are not in it."
             ),
         }
+    if freshness.retention_expired:
+        return {
+            "verified": False,
+            "reason": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`. "
+                "The file is no longer refreshed and the next retention sweep removes it."
+            ),
+        }
     return {
         "verified": False,
         "reason": "export_not_written",
