@@ -647,6 +647,24 @@ Findings:
 6. Read.All + C4 doorbell + app-only `getchanges` for the item ids + `/permissions` on those items = item-level permission tracking WITHOUT full control and without full re-enumerations. Caveat: web-level and SP-group-at-web changes still mean "everything under the web may have changed". `[EC, EDE]`
 7. Unchanged gaps whatever the permission: Entra membership changes and site-admin changes still need `/groups/delta` and the change log respectively (parts 2 and 5).
 
+### 10.6 E-F App-only site groups and site admins (SharePoint-API Sites.Read.All app), 2026-10-02 13:14 UTC
+Read-only; raw data `logs/EF-results.jsonl`.
+
+| Call (app research-delta-sprest; control: sp-crawler) | sprest | crawler (Graph-only) |
+|---|---|---|
+| `GET /_api/web/sitegroups` | 200: all 6 groups, incl. "Limited Access System Group" entries | 401 |
+| `GET /_api/web/sitegroups(<id>)/users`, default site groups (Owners/Members/Visitors) | 200: members incl. users (`i:0#.f|membership|…`, PrincipalType 1) and Entra groups as claims (`c:0t.c|tenant|<oid>`, PrincipalType 4) | — |
+| same, custom SP group with `OnlyAllowMembersViewMembership = true` | **403** Access denied | — |
+| `GET /_api/web/siteusers?$filter=IsSiteAdmin eq true` | 200 but **empty** | 401 |
+| `siteusers` unfiltered / `getbyid(<admin>)` | 200, but the real site collection admin has **`IsSiteAdmin: false`** | — |
+| `GET /_api/site/owner` | **403** | — |
+
+Delegated (site admin) for comparison: the IsSiteAdmin filter returns the admin, and the custom group has `OnlyAllowMembersViewMembership = true`. `[OBSERVED EF]`
+
+Findings:
+- App-only SharePoint-API Sites.Read.All CAN read site groups and the membership of groups whose membership is visible to everyone (the default Owners/Members/Visitors). It CANNOT read a group set to "only members can view membership". `[OBSERVED EF]`
+- App-only Sites.Read.All CANNOT see site collection admins: `IsSiteAdmin` is false for the real admin and `site/owner` is 403. `[OBSERVED EF]` Whether a SharePoint-API `Sites.FullControl.All` app sees them is `[UNKNOWN]` (not tested). The app-only alternative already observed: Graph `/permissions` lists site admins as synthetic `owner` entries on every item (§4.2), and the change log shows `Update(User)` when the admin flag changes (§2.3).
+
 ## Appendix: independent validation (main session)
 
 - Part 1/2 #11 (R/RW 410 vs FC SC on folder role change): CONFIRMED in logs/E31-results.jsonl steps 2,4,6,7 (incl. empty folder).
