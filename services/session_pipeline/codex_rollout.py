@@ -86,8 +86,9 @@ _CALL_OUTPUT_TYPES = ("function_call_output", "custom_tool_call_output")
 def _output_text(output: Any) -> str:
     if isinstance(output, str):
         return output
-    if isinstance(output, list):
-        return _text_of(output)
+    if output and isinstance(output, list):
+        if all(isinstance(item, dict) and isinstance(item.get("text"), str) for item in output):
+            return _text_of(output)
     return json.dumps(output)
 
 

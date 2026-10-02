@@ -239,3 +239,22 @@ def test_the_usage_surface_follows_the_client_of_the_converted_records():
     assert turn_surface(C.convert(_records())) == "codex"
     assert turn_surface([{"type": "assistant", "uuid": "a", "message": {"role": "assistant"}}]) == "claude_code"
     assert turn_surface([]) == "claude_code"
+
+
+def test_a_tool_output_that_is_not_text_items_is_kept_as_json():
+    def result_of(ptype, output):
+        records = [
+            {"type": "session_meta", "payload": {"id": "s1", "cwd": "/w"}},
+            {"type": "response_item", "ordinal": 1, "payload": {"type": ptype, "call_id": "c", "output": output}},
+        ]
+        return C.convert(records)[0]["message"]["content"][0]["content"]
+
+    for ptype in ("function_call_output", "custom_tool_call_output"):
+        assert result_of(ptype, ["first", "second"]) == '["first", "second"]'
+        assert result_of(ptype, [{"type": "input_text", "text": "a"}, {"rows": 3}]) == json.dumps(
+            [{"type": "input_text", "text": "a"}, {"rows": 3}]
+        )
+        assert result_of(ptype, [{"type": "input_text", "text": "a"}, {"type": "input_text", "text": "b"}]) == "a\nb"
+        assert result_of(ptype, {"exit_code": 0}) == '{"exit_code": 0}'
+        assert result_of(ptype, "plain") == "plain"
+        assert result_of(ptype, []) == "[]"
