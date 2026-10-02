@@ -88,13 +88,6 @@ def _agnes_binary() -> str:
 
 
 def _mcp_get(name: str) -> tuple[str, dict[str, str]]:
-    """`claude mcp get <name>` as ``('found' | 'absent' | 'unknown', fields)``.
-
-    ``fields`` maps each ``Key: value`` line (``Scope``, ``Command``, ``Args``,
-    ``URL``, ...) to its value. ``mcp get`` connects to the server rather than
-    just reading config, so the call carries a timeout: it runs from the
-    user-level SessionStart hook inside the convergence lock.
-    """
     base = _claude_cmd()
     if base is None:
         return "unknown", {}
@@ -228,11 +221,6 @@ def _http_mcp_payload(url: str) -> str:
 
 
 def _http_mcp_info() -> tuple[str, str | None]:
-    """(`'ours' | 'foreign' | 'unclassified' | 'absent' | 'unknown'`, url) for `agnes_server`.
-
-    Scope first, like `_mcp_entry_info`: only a user-scope hit counts. An entry
-    is ours when its URL is this layer's hosted MCP path.
-    """
     status, fields = _mcp_get(MCP_HTTP_SERVER_NAME)
     if status != "found":
         return status, None
@@ -506,6 +494,7 @@ def run_convergence(
     recorded, never raised.
     """
     from cli import clients as client_registry
+
     cfg = load_config()
     if cli_access is None:
         cli_access = bool(cfg.get("codex_cli_access", False))
@@ -526,7 +515,6 @@ def run_convergence(
 
 
 def _row_to_dict(client_id: str, row) -> dict:
-    """An adapter `ArtifactState` as a convergence report row."""
     from cli.clients.claude_code import LEGACY_STAGE
 
     if client_id == "claude-code":
@@ -537,13 +525,6 @@ def _row_to_dict(client_id: str, row) -> dict:
 
 
 def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
-    """Claude Code's half of `run_convergence`.
-
-    Workspace-independent and safe from any cwd — the user-target reconcile
-    performs no cwd writes (spec §7.1) and everything else targets the
-    user's home-scope files only (spec §8).
-    """
-
     from cli.commands.refresh_marketplace import (
         _EXIT_MARKETPLACE_DRIFT,
         CLONE_DIR,
@@ -748,7 +729,6 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
 
 
 def _validated_clients(values: list[str] | None) -> list[str]:
-    """`--client` values, validated against the client definitions."""
     from src.clients import client_ids
 
     given = list(dict.fromkeys(values or []))
@@ -889,8 +869,6 @@ def enable(
 
 
 def _remove_claude_code(report: list[dict]) -> list[str]:
-    """Claude Code's half of `disable`: revert the user-scope artifacts and
-    return what was left behind (empty when everything was removed)."""
     from cli.commands.refresh_marketplace import _list_installed_agnes_plugins
 
     left_behind: list[str] = []
@@ -1045,7 +1023,6 @@ def disable(
 
 
 def _status_claude_code(cfg: dict) -> list[dict]:
-    """Claude Code's artifact rows for `status` (legacy `artifact` names)."""
     from cli.commands.refresh_marketplace import (
         CLONE_DIR,
         _list_installed_agnes_plugins,

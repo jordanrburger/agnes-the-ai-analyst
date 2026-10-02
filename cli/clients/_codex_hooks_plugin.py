@@ -1,13 +1,3 @@
-"""The local marketplace that carries Agnes's Codex hooks.
-
-Codex trusts a plugin hook by a key that holds no absolute path
-(``agnes-hooks@agnes-local:hooks/hooks.json:<event>:0:0``), so shipping the
-hooks in a generated plugin keeps a user's one-time ``/hooks`` review valid
-across upgrades. The plugin version is the hook *contract* version: bump it only
-when a hook definition changes, and rendering rewrites a file only when its
-content differs so the hook hash never moves for no reason.
-"""
-
 from __future__ import annotations
 
 import json
@@ -70,7 +60,6 @@ def _files() -> dict[str, dict]:
 
 
 def render_hooks_marketplace(root: Path) -> None:
-    """Write the marketplace under ``root``; idempotent (unchanged files untouched)."""
     for rel, payload in _files().items():
         target = Path(root) / rel
         text = json.dumps(payload, indent=2) + "\n"

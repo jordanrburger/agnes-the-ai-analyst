@@ -9,11 +9,13 @@ come from `agnes`. When asked about org data, follow this protocol:
 
 1. **Discover first** — `catalog`, then `schema` and `describe` (a few rows)
    for each table you will touch. Never `SELECT *` blindly.
-2. **Check `query_mode`** per table: `local` → `query` with `scope="auto"` runs on the laptop;
-   `remote` → `snapshot_create` with `estimate=true` first, or `query` with
-   `scope="server"` for one-shot server-side execution; `server_only` →
-   `query` with `scope="server"` only. Always pass `scope="auto"` explicitly
-   to let `query` choose; it says where it ran.
+2. **Check `query_mode`** per table: `local` → `query` with `scope="auto"`
+   runs on the laptop; `remote` → `snapshot_create` with `estimate=true`
+   first, or `query` with `scope="server"` for one-shot server-side
+   execution; `server_only` → the data is not on the laptop, so `query` runs
+   server-side (`scope="auto"` falls back to it, `scope="server"` asks for it
+   directly). Pass `scope` on every `query` call — left out, it means
+   `"server"` — and read where it ran from the result.
 3. **Reuse snapshots** across questions; `snapshot_list` before fetching;
    drop with `snapshot_drop` when done.
 4. **Business metrics**: look up canonical definitions first — `metrics_list`

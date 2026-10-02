@@ -515,12 +515,6 @@ def _run_update() -> dict:
 
 
 def _add_clients_to_workspace(workspace: Path, *, server_url: str, clients: list[str]) -> str | None:
-    """Give an already-initialized workspace the selected non-default clients.
-
-    `agnes init` refuses an initialized workspace, so the client files are added
-    through the same finalizer init uses. Returns a detail fragment, or ``None``
-    when every selected client is already recorded in the workspace manifest.
-    """
     from cli import clients as client_registry
     from cli.commands.init import _finalize_clients
     from cli.commands.update import _running_cli_version
@@ -652,11 +646,6 @@ def _step_preflight(clients: list[str] | None = None) -> dict:
 
 
 def _step_global(*, clients: list[str], workspace: Path) -> dict:
-    """`agnes global enable --client <ids>` for a run that selected Codex.
-
-    Skipped for the default (Claude-only) run: the user-level layer stays an
-    explicit opt-in there, exactly as before.
-    """
     if _is_default_clients(clients):
         return _row("global", "skipped", "Claude Code only — `agnes global enable` is opt-in")
     args = ["global", "enable"]
@@ -775,9 +764,6 @@ _CLIENT_LABEL = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
 def _open_workspace_command(workspace: Path, client: str = DEFAULT_CLIENT) -> str:
-    """The exact line that opens the finished workspace in a fresh session of
-    ``client``, quoted for the shell the person is in. ``&&`` is not a chain
-    operator in Windows PowerShell 5.1, so the PowerShell form uses ``;``."""
     path = str(workspace.resolve())
     binary = _CLIENT_BINARY[client]
     if sys.platform == "win32":

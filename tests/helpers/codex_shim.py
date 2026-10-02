@@ -1,12 +1,3 @@
-"""A fake ``codex`` executable for adapter tests.
-
-``install_shim(tmp_path)`` writes an executable script named ``codex`` into a
-temp dir and returns ``(bin_dir, state_path)``. The state file path is baked
-into the script text, so nothing leaks through the test process environment.
-Every invocation's argv is appended (as JSON) to ``argv.log`` beside the state
-file. The shim models only what the adapter uses, deterministically.
-"""
-
 from __future__ import annotations
 
 import stat

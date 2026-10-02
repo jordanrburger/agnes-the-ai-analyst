@@ -1,17 +1,3 @@
-"""Codex adapter.
-
-Everything Agnes writes for Codex is reached through the ``codex`` CLI where a
-non-interactive command exists (plugins) and through the files Codex documents
-otherwise (``config.toml`` tables, ``AGENTS.md``). Two rules come from measured
-behaviour of Codex CLI 0.159.2:
-
-* ``codex mcp add`` rewrites every ``[mcp_servers.*]`` table and drops comments,
-  so the ``[mcp_servers.agnes]`` table is written by the text-level editor in
-  ``_toml`` and nothing else in the file is touched.
-* A same-version ``plugin add`` flips ``enabled`` back to true, so a plugin the
-  user disabled is never re-added; it is reported ``drifted`` instead.
-"""
-
 from __future__ import annotations
 
 import json
@@ -89,11 +75,6 @@ def _run(args: list[str], *, timeout: float = _PLUGIN_TIMEOUT_S) -> subprocess.C
 
 
 def _mentions(output: str, name: str) -> bool:
-    """Whether ``name`` appears as a whole marketplace name in a listing.
-
-    Path characters are excluded on both sides so ``~/.agnes/...`` and
-    ``agnes-local`` do not read as ``agnes``.
-    """
     import re
 
     return re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-])", output) is not None
@@ -107,7 +88,6 @@ def _marketplace_registered(name: str) -> bool | None:
 
 
 def _register_marketplace(name: str, directory: Path) -> str | None:
-    """Register ``directory`` as marketplace ``name`` unless it is; error text or None."""
     registered = _marketplace_registered(name)
     if registered is None:
         return "`codex plugin marketplace list` did not answer"
@@ -120,7 +100,6 @@ def _register_marketplace(name: str, directory: Path) -> str | None:
 
 
 def _plugin_state() -> dict[str, dict] | None:
-    """``{pluginId: {version, enabled, installed}}`` from ``codex plugin list --json``."""
     result = _run(["plugin", "list", "--json"], timeout=_LIST_TIMEOUT_S)
     if result is None or result.returncode != 0:
         return None
@@ -161,7 +140,6 @@ _APP_SERVER_TIMEOUT_S = 10.0
 
 
 def _app_server_hooks(cwd: Path) -> list[dict] | None:
-    """Hooks ``codex app-server`` reports for ``cwd`` (``hooks/list``); ``None`` on any failure."""
     import queue
     import signal
     import threading
@@ -241,7 +219,6 @@ def _app_server_hooks(cwd: Path) -> list[dict] | None:
 
 
 def _hooks_state() -> ArtifactState:
-    """Install and trust state of the Agnes hooks plugin (never writes trust)."""
     installed = _plugin_state()
     if installed is None:
         return ArtifactState("codex", "hooks", "unknown", "`codex plugin list --json` did not answer")
@@ -288,7 +265,6 @@ def _converge_hooks_plugin() -> ArtifactState:
 
 
 def _plugins_plan(manifest: dict[str, str], installed: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
-    """``(to_add, to_remove, disabled)`` plugin ids for the served manifest."""
     suffix = f"@{MARKETPLACE_NAME}"
     to_add: list[str] = []
     disabled: list[str] = []
@@ -308,14 +284,6 @@ def _plugins_plan(manifest: dict[str, str], installed: dict[str, dict]) -> tuple
 
 
 def _expected_versions(served: dict[str, str]) -> dict[str, str]:
-    """The version Codex will report for each served plugin.
-
-    Codex reads a plugin's version from its own `plugin.json`, not from the
-    marketplace entry, and the two can disagree in a served clone. Comparing
-    against the marketplace entry would then report the plugin as stale on
-    every run and re-add it each time; so the expected version is the
-    `plugin.json` one wherever the clone has it.
-    """
     from cli.lib.marketplace import CLONE_DIR
 
     manifest_path = CLONE_DIR / ".claude-plugin" / "marketplace.json"
@@ -567,7 +535,6 @@ def _remove_mcp_server() -> tuple[ArtifactState, str | None]:
 
 
 def _guarded(capability: str, fn) -> list[ArtifactState]:
-    """Run one converge step; an exception becomes an ``unknown`` row."""
     try:
         out = fn()
     except Exception as exc:  # noqa: BLE001 — convergence must not abort

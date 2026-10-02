@@ -127,8 +127,6 @@ def _fetch_hint(
 
 
 def _fetch_hint_tools(table_id: str, source_type: str, server_only: bool, query_mode: str) -> str:
-    """``fetch_via`` in tool phrasing, for a caller that has MCP tools and no
-    shell (``?surface=mcp``). Same branches and precedence as the CLI wording."""
     if server_only:
         return "server-only — not synced locally; run it with the `query` tool (scope auto or server)"
     if source_type == "bigquery":

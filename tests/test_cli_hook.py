@@ -58,6 +58,22 @@ def test_session_end_spawns_push_with_transcript(monkeypatch, tmp_path):
     assert spawned[0] == ["agnes", "push", "--quiet", "--client", "codex", "--transcript", "/x/rollout.jsonl"]
 
 
+def test_session_end_for_claude_code_runs_the_plain_push(monkeypatch, tmp_path):
+    spawned = []
+    monkeypatch.setattr("cli.commands.hook._spawn_detached", lambda argv: spawned.append(argv))
+    r = CliRunner().invoke(
+        app, ["hook", "session-end", "--client", "claude-code"], input=json.dumps({"transcript_path": "/x/s.jsonl"})
+    )
+    assert r.exit_code == 0
+    assert spawned == [["agnes", "push", "--quiet"]]
+
+
+def test_hook_commands_skip_the_version_probe():
+    from cli.main import _NO_PROBE_COMMANDS
+
+    assert "hook" in _NO_PROBE_COMMANDS
+
+
 def test_unknown_client_is_rejected():
     r = CliRunner().invoke(app, ["hook", "session-end", "--client", "cursor"], input="{}")
     assert r.exit_code != 0

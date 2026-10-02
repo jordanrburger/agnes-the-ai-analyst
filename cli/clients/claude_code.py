@@ -1,13 +1,3 @@
-"""Claude Code adapter.
-
-Claude Code's behaviour is pinned by the existing CLI tests, so this adapter
-delegates to the code that already implements it (``cli.commands.global_scope``
-for the user-scope layer, ``cli.lib.hooks`` / ``cli.lib.commands`` for the
-workspace files, ``cli.lib.session_paths`` for transcripts) instead of
-re-implementing it. The user-scope helpers stay in ``global_scope`` because the
-tests replace them by name there; the adapter looks them up at call time.
-"""
-
 from __future__ import annotations
 
 import shutil

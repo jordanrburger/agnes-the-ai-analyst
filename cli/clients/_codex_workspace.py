@@ -1,16 +1,3 @@
-"""Codex workspace files: instructions split, skill links, CLI access, root marker.
-
-Everything Agnes writes into a workspace for Codex lives here so the adapter
-(``cli/clients/codex.py``) only delegates. A workspace without ``codex`` in its
-manifest clients is never touched.
-
-Codex reads ``AGENTS.md``; Claude Code reads ``CLAUDE.md``. In DEFAULT mode the
-server-rendered content becomes ``AGENTS.md`` and ``CLAUDE.md`` shrinks to an
-``@AGENTS.md`` import plus the import lines it had. In OVERRIDE mode the
-template owns ``CLAUDE.md``; a template that does not ship ``AGENTS.md`` gets a
-generated one (header-marked, regenerated on every update).
-"""
-
 from __future__ import annotations
 
 import json
@@ -43,7 +30,6 @@ def _split_lines(text: str) -> tuple[list[str], list[str]]:
 
 
 def split_instructions(claude_md_text: str) -> tuple[str, str]:
-    """``(AGENTS.md, CLAUDE.md)``: the text minus ``@`` imports, and the import stub."""
     body, imports = _split_lines(claude_md_text)
     return "".join(body), IMPORT_LINE + "".join(imports)
 
@@ -104,7 +90,6 @@ def _converge_instructions(workspace: Path) -> ArtifactState:
 
 
 def regenerate_agents_md(workspace: Path) -> bool:
-    """Regenerate a generated ``AGENTS.md`` after the template changed ``CLAUDE.md``."""
     claude_text = _read(workspace / "CLAUDE.md")
     agents_text = _read(workspace / "AGENTS.md")
     if claude_text is None or agents_text is None or is_split(claude_text) or not is_generated(agents_text):
@@ -117,10 +102,6 @@ def regenerate_agents_md(workspace: Path) -> bool:
 
 
 def refresh_default_split(workspace: Path, content: str) -> str:
-    """Apply fresh server-rendered content to a split DEFAULT workspace.
-
-    Returns ``"ok"`` when nothing changed, ``"refreshed"`` otherwise.
-    """
     from cli.commands.update import _mask_volatile_dates
 
     body, stub = split_instructions(content)
@@ -137,7 +118,6 @@ def refresh_default_split(workspace: Path, content: str) -> str:
 
 
 def restore_claude_md(workspace: Path) -> list[str]:
-    """Undo the split and drop an Agnes-generated ``AGENTS.md``; names of changed files."""
     changed: list[str] = []
     claude, agents = workspace / "CLAUDE.md", workspace / "AGENTS.md"
     claude_text, agents_text = _read(claude), _read(agents)
@@ -153,7 +133,6 @@ def restore_claude_md(workspace: Path) -> list[str]:
 
 
 def link_skills(workspace: Path) -> list[str]:
-    """``.agents/skills/<n>`` -> ``../../.claude/skills/<n>`` for every Claude skill; prunes dangling."""
     target_dir = workspace / ".agents" / "skills"
     target_dir.mkdir(parents=True, exist_ok=True)
     for entry in target_dir.iterdir():
@@ -173,7 +152,6 @@ def link_skills(workspace: Path) -> list[str]:
 
 
 def unlink_skills(workspace: Path) -> list[str]:
-    """Remove the symlinks :func:`link_skills` made (and the directories it leaves empty)."""
     target_dir = workspace / ".agents" / "skills"
     removed: list[str] = []
     if target_dir.is_dir():
@@ -190,14 +168,12 @@ def unlink_skills(workspace: Path) -> list[str]:
 
 
 def host_of(server_url: str) -> str:
-    """``hostname[:port]`` of a server URL (scheme and credentials dropped)."""
     parts = urlsplit(server_url if "//" in server_url else f"//{server_url}")
     host = parts.hostname or ""
     return f"{host}:{parts.port}" if host and parts.port else host
 
 
 def cli_access_body(host: str) -> tuple[str, str, str]:
-    """``(sandbox table body, proxy table body, host)`` — the TOML the block amounts to."""
     roots = ", ".join(json.dumps(r) for r in WRITABLE_ROOTS)
     sandbox = f"writable_roots = [{roots}]\nnetwork_access = true\n"
     proxy = "enabled = true\ndomains = { " + json.dumps(host) + ' = "allow" }\n'
@@ -205,7 +181,6 @@ def cli_access_body(host: str) -> tuple[str, str, str]:
 
 
 def write_cli_access(config_path: Path, host: str) -> None:
-    """Merge the CLI-access block. The proxy goes first: ``network_access`` never stands alone."""
     if not host:
         raise ValueError("cannot grant CLI access without a server host")
     _toml.set_value(config_path, PROXY_TABLE, "enabled", True)
@@ -215,7 +190,6 @@ def write_cli_access(config_path: Path, host: str) -> None:
 
 
 def remove_cli_access(config_path: Path, host: str) -> None:
-    """Remove the two roots and the host; drop what ends up empty. ``network_access`` stays."""
     if not config_path.exists():
         return
     _toml.remove_list_values(config_path, SANDBOX_TABLE, "writable_roots", WRITABLE_ROOTS)
@@ -252,7 +226,6 @@ def converge_cli_access(config_path: Path, server_url: str) -> ArtifactState:
 
 
 def ensure_root_marker(user_config: Path) -> None:
-    """Make Codex find the workspace root through ``.agnes/workspace.json``."""
     _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
 
 
@@ -274,7 +247,6 @@ def instruction_budget_left(workspace: Path) -> int:
 
 
 def marker_hazard(workspace: Path) -> Path | None:
-    """First ancestor (up to ``$HOME`` and ``/``) holding a workspace marker of its own."""
     workspace = Path(workspace)
     home = Path.home()
     ordered = [workspace.parent, *workspace.parent.parents]
@@ -398,7 +370,6 @@ def status_files(workspace: Path, *, user_config: Path) -> list[ArtifactState]:
 
 
 def global_cli_access(user_config: Path) -> ArtifactState:
-    """``agnes global enable --cli-access``: the block in the user-level Codex config."""
     from cli.config import get_server_url
 
     return converge_cli_access(user_config, get_server_url())

@@ -43,3 +43,23 @@ def test_an_empty_header_clears_the_cache(tmp_path, monkeypatch):
 def test_no_cache_means_no_features(tmp_path, monkeypatch):
     _config(tmp_path, monkeypatch)
     assert sf.cached_server_features() == set()
+
+
+def test_the_cache_belongs_to_the_server_it_was_read_from(tmp_path, monkeypatch):
+    _config(tmp_path, monkeypatch)
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    monkeypatch.setattr(sf, "fetch_server_features", lambda: {"mcp-fast-start-windows"})
+    sf.refresh_server_features()
+    assert sf.cached_server_features() == {"mcp-fast-start-windows"}
+    monkeypatch.setenv("AGNES_SERVER", "https://other.example.com")
+    assert sf.cached_server_features() == set()
+    monkeypatch.setenv("AGNES_SERVER", "http://localhost:9/")
+    assert sf.cached_server_features() == {"mcp-fast-start-windows"}
+
+
+def test_a_list_stored_without_its_server_is_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "server: http://localhost:9\nserver_features:\n  - mcp-fast-start-windows\n", encoding="utf-8"
+    )
+    assert sf.cached_server_features() == set()
