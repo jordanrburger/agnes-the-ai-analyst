@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from eth_account import Account
@@ -470,3 +472,123 @@ def test_merchant_verifies_signature_against_token_domain(repo, world, account):
     assert outcome.status == 402
     assert [p.reason for p in merchant.paid] == ["signer is not payer"] * 3
     assert _row(repo, outcome.purchase_id)["state"] == "signed"
+
+
+def test_signed_key_replay_after_delivery_returns_stored_response(repo, world, account):
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    req = _request()
+    first = _purchase(service, req)
+    assert first.status == 200
+    seen = len(merchant.requests)
+    merchant.paid_script = ["reject402", "reject402", "reject402"]
+
+    again = _purchase(service, req)
+
+    assert again.purchase_id == first.purchase_id
+    assert again.status == 200
+    assert again.body == merchant.body
+    assert again.state == "signed"
+    assert len(merchant.requests) == seen
+    assert signer.calls == 1
+    row = _row(repo, first.purchase_id)
+    assert row["response_status"] == 200
+    assert bytes(row["response_body"]) == merchant.body
+    assert row["merchant_claim"]["success"] is True
+    assert row["send_attempts"] == 1
+
+
+def test_same_key_race_signs_once(repo, world, account):
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    barrier = threading.Barrier(2)
+
+    def intent(*args, **kwargs):
+        barrier.wait(timeout=30)
+
+    service = _service(repo, merchant, account, signer=signer, intent=intent)
+    req = _request()
+    results: list[object] = []
+    lock = threading.Lock()
+
+    def worker():
+        try:
+            out: object = _purchase(service, req)
+        except WalletRefused as exc:
+            out = exc.code
+        with lock:
+            results.append(out)
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+
+    assert signer.calls == 1
+    assert _count(repo, "wallet_purchases") == 1
+    outcomes = [r for r in results if not isinstance(r, Refusal)]
+    refusals = [r for r in results if isinstance(r, Refusal)]
+    assert len(results) == 2
+    assert outcomes and outcomes[0].status == 200
+    assert refusals in ([Refusal.purchase_in_flight], [])
+    assert len({o.purchase_id for o in outcomes}) == 1
+    assert len({p.header_value for p in merchant.paid}) == 1
+
+
+class SSRFTransport(httpx.AsyncBaseTransport):
+    def __init__(self, merchant, *, on_paid_only):
+        self._inner = httpx.ASGITransport(app=merchant)
+        self._on_paid_only = on_paid_only
+
+    async def handle_async_request(self, request):
+        from src.net.ssrf_safe_client import SSRFRejected
+
+        paid = "payment-signature" in request.headers or "x-payment" in request.headers
+        if paid or not self._on_paid_only:
+            raise SSRFRejected("blocked address")
+        return await self._inner.handle_async_request(request)
+
+
+def _ssrf_service(repo, merchant, account, *, on_paid_only, signer=None):
+    from src.wallet.service import WalletService
+
+    return WalletService(
+        repo=repo,
+        http_client_factory=lambda timeout: httpx.AsyncClient(
+            transport=SSRFTransport(merchant, on_paid_only=on_paid_only), timeout=timeout
+        ),
+        chain=FakeChain(),
+        signer=signer or CountingSigner(account),
+        manifest_fetcher=merchant.fetch_manifest,
+        intent_check=Intent(),
+        spending_enabled=lambda: True,
+        turn_reader=lambda session_id: None,
+    )
+
+
+def test_ssrf_rejection_on_first_request_is_merchant_unreachable(repo, world, account):
+    from src.wallet.service import MerchantUnreachable
+
+    merchant = FakeMerchant()
+    service = _ssrf_service(repo, merchant, account, on_paid_only=False)
+    with pytest.raises(MerchantUnreachable):
+        _purchase(service, _request())
+    assert _count(repo, "wallet_purchases") == 0
+    assert _count(repo, "merchants") == 0
+
+
+def test_ssrf_rejection_on_paid_send_keeps_purchase_signed(repo, world, account):
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    service = _ssrf_service(repo, merchant, account, on_paid_only=True, signer=signer)
+    outcome = _purchase(service, _request())
+    assert outcome.paid is True
+    assert outcome.status is None
+    assert outcome.state == "signed"
+    assert signer.calls == 1
+    row = _row(repo, outcome.purchase_id)
+    assert row["state"] == "signed"
+    assert row["send_attempts"] == 3
+    assert row["response_status"] is None

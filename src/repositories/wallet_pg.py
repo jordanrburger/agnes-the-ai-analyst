@@ -59,6 +59,7 @@ _USAGE_SCOPES = frozenset({"wallet_id", "mandate_id", "funding_user_id", "mercha
 _MAX_STORED_BODY = 1024 * 1024
 _STALE_RESERVATION = "reservation_lease_expired"
 _SIGNED_AUTHORIZATION_SET = '"authorization" = CAST(:authorization AS jsonb)'
+_KEEP = "WHEN response_status BETWEEN 200 AND 299"
 
 
 class UnbalancedJournal(ValueError):
@@ -488,7 +489,7 @@ class WalletPgRepository:
         fields: dict[str, Any],
         now: datetime,
         settings: ReservationSettings,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], bool]:
         unknown = set(fields) - _PURCHASE_FIELDS
         if unknown:
             raise ValueError(f"unknown purchase fields: {sorted(unknown)}")
@@ -504,13 +505,13 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
             if existing is not None:
-                return existing
+                return existing, False
             wallet, allowance, mandate, merchant = _lock_chain(
                 conn, wallet_id, funding_user_id, mandate_id, merchant_id
             )
             existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
             if existing is not None:
-                return existing
+                return existing, False
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
@@ -654,7 +655,7 @@ class WalletPgRepository:
         checks.append(LimitCheck(Refusal.over_instance_ceiling, settings.max_purchase_atomic, Usage(0, 0)))
         return checks
 
-    def _insert_reserved(self, conn: Connection, values: dict[str, Any]) -> dict[str, Any]:
+    def _insert_reserved(self, conn: Connection, values: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         params = {**values, "id": _new_id()}
         headers = params.get("request_headers")
         params["request_headers"] = json.dumps(headers) if headers is not None else None
@@ -672,8 +673,8 @@ class WalletPgRepository:
                 conn, values["funding_user_id"], values["idempotency_key"], values["request_sha256"]
             )
             assert existing is not None
-            return existing
-        return dict(row._mapping)
+            return existing, False
+        return dict(row._mapping), True
 
     def mark_signed(
         self,
@@ -754,9 +755,12 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE wallet_purchases SET response_status = :status,"
-                    " response_headers = CAST(:headers AS jsonb), response_body = :body, response_sha256 = :sha,"
-                    " response_truncated = :truncated, merchant_claim = CAST(:claim AS jsonb),"
+                    f"UPDATE wallet_purchases SET response_status = CASE {_KEEP} THEN response_status ELSE :status END,"
+                    f" response_headers = CASE {_KEEP} THEN response_headers ELSE CAST(:headers AS jsonb) END,"
+                    f" response_body = CASE {_KEEP} THEN response_body ELSE :body END,"
+                    f" response_sha256 = CASE {_KEEP} THEN response_sha256 ELSE :sha END,"
+                    f" response_truncated = CASE {_KEEP} THEN response_truncated ELSE :truncated END,"
+                    " merchant_claim = COALESCE(merchant_claim, CAST(:claim AS jsonb)),"
                     " send_attempts = send_attempts + 1, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
                 ),
                 {

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.instance_config import get_value
+from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet.chain import ChainUnavailable
 from src.wallet.limits import ReservationSettings, month_bounds
 from src.wallet.merchants import check_payee, manifest_facts
@@ -155,6 +156,10 @@ def _retryable(status: int) -> bool:
     return status == 402 or status >= 500
 
 
+def _delivered(status: int | None) -> bool:
+    return status is not None and 200 <= status < 300
+
+
 def _refusal_of(row: dict[str, Any] | None) -> Refusal:
     try:
         return Refusal(row["refusal"]) if row else Refusal.purchase_in_flight
@@ -207,8 +212,6 @@ async def _send(client: httpx.AsyncClient, prepared: _Prepared, payment: tuple[s
 
 
 def _default_http_client(timeout: float) -> httpx.AsyncClient:
-    from src.net.ssrf_safe_client import build_async_client
-
     return build_async_client(https_only=True, follow_redirects=False, timeout=timeout)
 
 
@@ -318,7 +321,7 @@ class WalletService:
         async with self._http(_request_timeout()) as client:
             try:
                 first = await _send(client, prepared, None)
-            except httpx.TransportError as exc:
+            except (httpx.TransportError, SSRFRejected) as exc:
                 raise MerchantUnreachable(type(exc).__name__) from None
             if first.status != 402:
                 return PurchaseOutcome(
@@ -350,7 +353,7 @@ class WalletService:
                     "turn_id": turn_id,
                 },
             )
-            row = await asyncio.to_thread(
+            row, created = await asyncio.to_thread(
                 repo.reserve_purchase,
                 wallet_id=wallet["id"],
                 mandate_id=mandate["id"],
@@ -374,7 +377,7 @@ class WalletService:
                 now=self._clock(),
                 settings=_reservation_settings(),
             )
-            if row["state"] != "reserved":
+            if not created:
                 return await self._replay(repo, spender, row, prepared)
             signed = await self._sign(repo, row, requirement, network)
             if signed is None:
@@ -492,7 +495,7 @@ class WalletService:
             attempts += 1
             try:
                 last = await _send(client, prepared, header)
-            except httpx.TransportError:
+            except (httpx.TransportError, SSRFRejected):
                 last = _NO_RESPONSE
             await asyncio.to_thread(self._record, repo, row["id"], last)
             if last.status is not None and not _retryable(last.status):
@@ -532,7 +535,12 @@ class WalletService:
             raise WalletRefused(_refusal_of(row))
         merchant = {"id": row["merchant_id"], "origin": _origin(row["url"])}
         authorization = row["authorization"] or {}
-        if state == "signed" and row["valid_before"] is not None and self._clock() < row["valid_before"]:
+        if (
+            state == "signed"
+            and not _delivered(row["response_status"])
+            and row["valid_before"] is not None
+            and self._clock() < row["valid_before"]
+        ):
             header = (authorization["header_name"], authorization["header_value"])
             async with self._http(_request_timeout()) as client:
                 return await self._deliver(

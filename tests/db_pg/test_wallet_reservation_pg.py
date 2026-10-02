@@ -67,7 +67,7 @@ def _reserve(
     repo, wallet, mandate, merchant, *, amount=USD, key=None, sha=None, now=NOW, settings=SETTINGS, agent="a1"
 ):
     key = key or uuid.uuid4().hex
-    return repo.reserve_purchase(
+    row, _created = repo.reserve_purchase(
         wallet_id=wallet["id"],
         mandate_id=mandate["id"],
         merchant_id=merchant["id"],
@@ -85,6 +85,7 @@ def _reserve(
         now=now,
         settings=settings,
     )
+    return row
 
 
 def _sign(repo, purchase, now=NOW, signer=ADDR):
@@ -316,12 +317,12 @@ def test_record_send_keeps_state_and_drops_oversized_body(repo, wallet, merchant
     mandate = _setup(repo, wallet)
     purchase = _reserve(repo, wallet, mandate, merchant)
     assert _sign(repo, purchase) is True
-    repo.record_send(purchase["id"], 200, {"x": "1"}, b"ok", "h1", False, {"tx": "0xabc"})
+    repo.record_send(purchase["id"], 503, {"x": "1"}, b"ok", "h1", False, {"tx": "0xabc"})
     with repo._engine.connect() as conn:
         row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase["id"]}).one()
     assert (row.state, row.response_status, bytes(row.response_body), row.merchant_claim, row.send_attempts) == (
         "signed",
-        200,
+        503,
         b"ok",
         {"tx": "0xabc"},
         1,
@@ -515,3 +516,53 @@ def test_frozen_user_and_blocked_merchant_rechecked_under_lock(repo, wallet, mer
     )
     assert result is False
     assert tuple(_state(repo, purchase["id"])) == ("released", Refusal.user_frozen.value)
+
+
+def test_reserve_reports_whether_it_inserted(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    fields = {"method": "GET", "url": "https://m.example/data", "request_sha256": "same"}
+    args = {
+        "wallet_id": wallet["id"],
+        "mandate_id": mandate["id"],
+        "merchant_id": merchant["id"],
+        "funding_user_id": "u1",
+        "idempotency_key": "k-created",
+        "amount": USD,
+        "fields": fields,
+        "now": NOW,
+        "settings": SETTINGS,
+    }
+    first, created = repo.reserve_purchase(**args)
+    again, created_again = repo.reserve_purchase(**args)
+    assert created is True
+    assert created_again is False
+    assert again["id"] == first["id"]
+
+
+def test_record_send_keeps_delivered_response_and_claim(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    purchase = _reserve(repo, wallet, mandate, merchant)
+    assert _sign(repo, purchase)
+    repo.record_send(purchase["id"], 200, {"a": "1"}, b"deliverable", "sha", False, {"success": True})
+    repo.record_send(purchase["id"], 402, {"b": "2"}, b"nope", "sha2", False, None)
+    repo.record_send(purchase["id"], None, None, None, None, False, None)
+    with repo._engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase["id"]}).one()
+    assert row.response_status == 200
+    assert bytes(row.response_body) == b"deliverable"
+    assert row.response_headers == {"a": "1"}
+    assert row.merchant_claim == {"success": True}
+    assert row.send_attempts == 3
+
+
+def test_record_send_overwrites_failures_until_delivery(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    purchase = _reserve(repo, wallet, mandate, merchant)
+    assert _sign(repo, purchase)
+    repo.record_send(purchase["id"], 500, {"a": "1"}, b"boom", "sha", False, None)
+    repo.record_send(purchase["id"], 200, {"b": "2"}, b"ok", "sha2", False, {"success": True})
+    with repo._engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase["id"]}).one()
+    assert row.response_status == 200
+    assert bytes(row.response_body) == b"ok"
+    assert row.merchant_claim == {"success": True}
