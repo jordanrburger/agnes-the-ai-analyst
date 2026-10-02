@@ -79,6 +79,11 @@ def _resources() -> set[str]:
     return {s.resource for s in discovery.discover("", BASE_SEPOLIA, None, 100)}
 
 
+def _stored(repo) -> set[str]:
+    with repo._engine.connect() as conn:
+        return {r[0] for r in conn.exec_driver_sql("SELECT resource FROM x402_services").all()}
+
+
 def _sync(repo, at=NOW):
     return catalog.sync_catalog(repo, at)
 
@@ -130,16 +135,98 @@ def test_partial_failure_keeps_previous_rows_and_records_failure(repo, monkeypat
     _serve(monkeypatch, fake)
     report = _sync(repo, later)
     assert report.status == "failed"
-    assert _resources() == {
-        "https://a.example/x",
-        "https://b.example/x",
-        "https://c.example/x",
-        "https://d.example/x",
-    }
+    assert _resources() == {"https://a.example/x", "https://b.example/x"}
+    assert _stored(repo) == {"https://a.example/x", "https://b.example/x"}
     status = repo.x402_catalog_status()
     assert status["last_success_at"] == NOW
     assert status["last_failure_at"] == later
     assert "502" in status["last_error"]
+
+
+def test_a_run_that_fails_midway_never_shows_its_pages(repo, monkeypatch):
+    monkeypatch.setattr(catalog, "PAGE_SIZE", 1)
+    _serve(monkeypatch, FakeCatalog([[_item("https://a.example/x", "old", amount="5000")]]))
+    _sync(repo)
+    later = NOW + timedelta(hours=1)
+    seen_mid_run: list[set[str]] = []
+    original = repo.upsert_x402_services
+
+    def spy(rows, at):
+        stored = original(rows, at)
+        seen_mid_run.append({(s.resource, s.description) for s in discovery.discover("", BASE_SEPOLIA, None, 10)})
+        return stored
+
+    monkeypatch.setattr(repo, "upsert_x402_services", spy)
+    fake = FakeCatalog(
+        [[_item("https://a.example/x", "new", amount="1000")], [_item("https://b.example/x", "b")]], fail_at=2
+    )
+    fake.pages.append([_item("https://c.example/x", "c")])
+    _serve(monkeypatch, fake)
+    assert _sync(repo, later).status == "failed"
+    assert seen_mid_run == [{("https://a.example/x", "old")}] * 2
+    services = discovery.discover("", BASE_SEPOLIA, None, 10)
+    assert [(s.resource, s.description, s.price_usd) for s in services] == [("https://a.example/x", "old", "0.005")]
+    assert _stored(repo) == {"https://a.example/x"}
+    assert repo.x402_catalog_status()["last_success_at"] == NOW
+
+
+def test_a_successful_run_publishes_only_its_own_rows(repo, monkeypatch):
+    _serve(monkeypatch, FakeCatalog([[_item("https://a.example/x", "a"), _item("https://b.example/x", "b")]]))
+    _sync(repo)
+    _serve(monkeypatch, FakeCatalog([[_item("https://b.example/x", "b2"), _item("https://c.example/x", "c")]]))
+    report = _sync(repo, NOW + timedelta(hours=1))
+    assert report.status == "ok"
+    assert report.stored == 2
+    assert {(s.resource, s.description) for s in discovery.discover("", BASE_SEPOLIA, None, 10)} == {
+        ("https://b.example/x", "b2"),
+        ("https://c.example/x", "c"),
+    }
+    assert _stored(repo) == {"https://b.example/x", "https://c.example/x"}
+
+
+def test_duplicate_listings_on_one_page_keep_the_cheapest(repo, monkeypatch):
+    _serve(
+        monkeypatch,
+        FakeCatalog(
+            [
+                [
+                    _item("https://a.example/x", "dear", amount="5000"),
+                    _item("https://a.example/x", "cheap-old", amount="2000", updated="2026-01-01T00:00:00Z"),
+                    _item("https://a.example/x", "cheap-new", amount="2000", updated="2026-09-01T00:00:00Z"),
+                    _item("https://a.example/x", "cheap-undated", amount="2000", updated=""),
+                    _item("https://b.example/x", "b"),
+                    _item("https://b.example/x", "b"),
+                ]
+            ]
+        ),
+    )
+    report = _sync(repo)
+    assert report.status == "ok", report.error
+    services = {s.resource: (s.description, s.price_usd) for s in discovery.discover("", BASE_SEPOLIA, None, 10)}
+    assert services == {"https://a.example/x": ("cheap-new", "0.002"), "https://b.example/x": ("b", "0.003")}
+
+
+def test_rows_that_collide_after_sanitizing_are_deduplicated(repo):
+    good = catalog.catalog_rows(_item("https://a.example/x", "plain"))[0]
+    twin = {**good, "resource": "https://a.example/x\x00", "description": "twin", "amount_atomic": 100}
+    assert repo.upsert_x402_services([good, twin], NOW) == 1
+    repo.finish_x402_sync(NOW, NOW)
+    assert [(s.description, s.price_usd) for s in discovery.discover("", BASE_SEPOLIA, None, 10)] == [
+        ("twin", "0.0001")
+    ]
+
+
+def test_an_older_run_finishing_late_never_replaces_a_newer_catalog(repo):
+    old = catalog.catalog_rows(_item("https://old.example/x", "old"))
+    new = catalog.catalog_rows(_item("https://new.example/x", "new"))
+    later = NOW + timedelta(hours=1)
+    repo.upsert_x402_services(old, NOW)
+    repo.upsert_x402_services(new, later)
+    repo.finish_x402_sync(later, later)
+    assert repo.finish_x402_sync(NOW, later + timedelta(minutes=1)) == (0, 1)
+    assert _resources() == {"https://new.example/x"}
+    assert _stored(repo) == {"https://new.example/x"}
+    assert repo.x402_catalog_status()["last_success_at"] == later
 
 
 def test_empty_catalog_never_wipes_the_table(repo, monkeypatch):

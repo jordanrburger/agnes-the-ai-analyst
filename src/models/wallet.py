@@ -284,9 +284,10 @@ class X402Service(Base):
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("resource", "method", "network", name="uq_x402_services_resource_method_network"),
-        Index("ix_x402_services_network_amount", "network", "asset", "amount_atomic"),
-        Index("ix_x402_services_synced_at", "synced_at"),
+        UniqueConstraint(
+            "synced_at", "resource", "method", "network", name="uq_x402_services_run_resource_method_network"
+        ),
+        Index("ix_x402_services_run_network_amount", "synced_at", "network", "asset", "amount_atomic"),
     )
 
 
@@ -295,6 +296,7 @@ class X402CatalogSync(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     item_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

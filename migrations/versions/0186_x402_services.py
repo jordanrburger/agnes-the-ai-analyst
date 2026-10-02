@@ -31,14 +31,18 @@ def upgrade() -> None:
         ),
         sa.Column("synced_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("resource", "method", "network", name="uq_x402_services_resource_method_network"),
+        sa.UniqueConstraint(
+            "synced_at", "resource", "method", "network", name="uq_x402_services_run_resource_method_network"
+        ),
     )
-    op.create_index("ix_x402_services_network_amount", "x402_services", ["network", "asset", "amount_atomic"])
-    op.create_index("ix_x402_services_synced_at", "x402_services", ["synced_at"])
+    op.create_index(
+        "ix_x402_services_run_network_amount", "x402_services", ["synced_at", "network", "asset", "amount_atomic"]
+    )
     op.create_table(
         "x402_catalog_sync",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("last_success_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("published_synced_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_failure_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_error", sa.Text(), nullable=True),
         sa.Column("item_count", sa.Integer(), nullable=True),
@@ -49,6 +53,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("x402_catalog_sync")
-    op.drop_index("ix_x402_services_synced_at", table_name="x402_services")
-    op.drop_index("ix_x402_services_network_amount", table_name="x402_services")
+    op.drop_index("ix_x402_services_run_network_amount", table_name="x402_services")
     op.drop_table("x402_services")

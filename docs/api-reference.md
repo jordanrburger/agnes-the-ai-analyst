@@ -3176,11 +3176,13 @@ The copy is filled by the `wallet-catalog-sync` worker job (light lane), which
 the scheduler runs every hour on Postgres while the `wallet` switch is on. It
 pages through `wallet.discovery_url` (default
 `https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) 1000
-entries at a time (at most 50 pages, 20 s and 20 MB per page, HTTPS only, no
-redirects), keeps one row per service, method and network with its cheapest
-`exact` USDC price, and removes services the catalog no longer lists only after
-a run read the whole catalog. A failed or partial run keeps the previous copy
-and records the error.
+entries at a time (at most 200 pages, 20 s and 20 MB per page, 15 minutes per
+run, HTTPS only, no redirects) and keeps one row per service, method and network
+with its cheapest `exact` USDC price (on a tie, the most recently updated
+listing). Each run writes its own copy, which readers see only once the run has
+read the whole catalog: publishing it replaces the previous copy in one step. A
+failed or partial run discards what it wrote, keeps the previous copy and
+records the error.
 
 - /api/v1/wallet/services
 

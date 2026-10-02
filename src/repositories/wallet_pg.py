@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1295,7 +1295,9 @@ class WalletPgRepository:
     def upsert_x402_services(self, rows: Sequence[dict[str, Any]], synced_at: datetime) -> int:
         if not rows:
             return 0
-        params = [{**row, "synced_at": synced_at} for row in (_storable_service(r) for r in rows) if row is not None]
+        params = _cheapest_per_listing(
+            {**row, "synced_at": synced_at} for row in (_storable_service(r) for r in rows) if row is not None
+        )
         if not params:
             return 0
         with self._engine.begin() as conn:
@@ -1304,23 +1306,44 @@ class WalletPgRepository:
 
     def finish_x402_sync(self, started_at: datetime, finished_at: datetime) -> tuple[int, int]:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("INSERT INTO x402_catalog_sync (id) VALUES (:id) ON CONFLICT (id) DO NOTHING"),
+                {"id": _X402_SYNC_ID},
+            )
+            published = conn.execute(
+                sa.text("SELECT published_synced_at FROM x402_catalog_sync WHERE id = :id FOR UPDATE"),
+                {"id": _X402_SYNC_ID},
+            ).scalar_one()
+            if published is not None and published > started_at:
+                conn.execute(sa.text("DELETE FROM x402_services WHERE synced_at = :run"), {"run": started_at})
+                count = int(
+                    conn.execute(
+                        sa.text("SELECT count(*) FROM x402_services WHERE synced_at = :run"), {"run": published}
+                    ).scalar_one()
+                )
+                return 0, count
             removed = conn.execute(
-                sa.text("DELETE FROM x402_services WHERE synced_at < :started"), {"started": started_at}
+                sa.text("DELETE FROM x402_services WHERE synced_at <> :run"), {"run": started_at}
             ).rowcount
             count = int(conn.execute(sa.text("SELECT count(*) FROM x402_services")).scalar_one())
             conn.execute(
                 sa.text(
-                    "INSERT INTO x402_catalog_sync (id, last_success_at, item_count, last_error, updated_at)"
-                    " VALUES (:id, :at, :count, NULL, CURRENT_TIMESTAMP)"
-                    " ON CONFLICT (id) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,"
-                    " item_count = EXCLUDED.item_count, last_error = NULL, updated_at = CURRENT_TIMESTAMP"
+                    "UPDATE x402_catalog_sync SET last_success_at = :at, published_synced_at = :run,"
+                    " item_count = :count, last_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
                 ),
-                {"id": _X402_SYNC_ID, "at": finished_at, "count": count},
+                {"id": _X402_SYNC_ID, "at": finished_at, "run": started_at, "count": count},
             )
         return int(removed or 0), count
 
     def fail_x402_sync(self, failed_at: datetime, error: str) -> None:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "DELETE FROM x402_services WHERE synced_at = :run AND synced_at IS DISTINCT FROM"
+                    " (SELECT published_synced_at FROM x402_catalog_sync WHERE id = :id)"
+                ),
+                {"run": failed_at, "id": _X402_SYNC_ID},
+            )
             conn.execute(
                 sa.text(
                     "INSERT INTO x402_catalog_sync (id, last_failure_at, last_error, updated_at)"
@@ -1345,8 +1368,18 @@ class WalletPgRepository:
     def search_x402_services(
         self, network: str, asset: str, words: Sequence[str], max_amount_atomic: int | None, limit: int
     ) -> list[dict[str, Any]]:
-        clauses = ["network = :network", "lower(asset) = lower(:asset)", "scheme = 'exact'"]
-        params: dict[str, Any] = {"network": network, "asset": asset, "limit": max(limit, 0)}
+        clauses = [
+            "synced_at = (SELECT published_synced_at FROM x402_catalog_sync WHERE id = :sync_id)",
+            "network = :network",
+            "lower(asset) = lower(:asset)",
+            "scheme = 'exact'",
+        ]
+        params: dict[str, Any] = {
+            "sync_id": _X402_SYNC_ID,
+            "network": network,
+            "asset": asset,
+            "limit": max(limit, 0),
+        }
         if max_amount_atomic is not None:
             clauses.append("amount_atomic <= :max_amount")
             params["max_amount"] = max_amount_atomic
@@ -1369,12 +1402,31 @@ _UPSERT_X402_SERVICE = sa.text(
     "INSERT INTO x402_services (resource, method, network, description, asset, pay_to, scheme, amount_atomic,"
     " max_timeout_s, last_updated, raw, synced_at) VALUES (:resource, :method, :network, :description, :asset,"
     " :pay_to, :scheme, :amount_atomic, :max_timeout_s, :last_updated, CAST(:raw AS jsonb), :synced_at)"
-    " ON CONFLICT (resource, method, network) DO UPDATE SET description = EXCLUDED.description,"
+    " ON CONFLICT (synced_at, resource, method, network) DO UPDATE SET description = EXCLUDED.description,"
     " asset = EXCLUDED.asset, pay_to = EXCLUDED.pay_to, scheme = EXCLUDED.scheme,"
     " amount_atomic = EXCLUDED.amount_atomic, max_timeout_s = EXCLUDED.max_timeout_s,"
-    " last_updated = EXCLUDED.last_updated, raw = EXCLUDED.raw, synced_at = EXCLUDED.synced_at"
-    " WHERE x402_services.synced_at < EXCLUDED.synced_at OR EXCLUDED.amount_atomic < x402_services.amount_atomic"
+    " last_updated = EXCLUDED.last_updated, raw = EXCLUDED.raw"
+    " WHERE EXCLUDED.amount_atomic < x402_services.amount_atomic"
+    " OR (EXCLUDED.amount_atomic = x402_services.amount_atomic"
+    " AND EXCLUDED.last_updated > COALESCE(x402_services.last_updated, '-infinity'::timestamptz))"
 )
+
+
+def _preferred(candidate: dict[str, Any], current: dict[str, Any]) -> bool:
+    if candidate["amount_atomic"] != current["amount_atomic"]:
+        return bool(candidate["amount_atomic"] < current["amount_atomic"])
+    new, old = candidate.get("last_updated"), current.get("last_updated")
+    return new is not None and (old is None or new > old)
+
+
+def _cheapest_per_listing(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    best: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
+    for row in rows:
+        key = (row["resource"], row["method"], row["network"])
+        current = best.get(key)
+        if current is None or _preferred(row, current):
+            best[key] = row
+    return list(best.values())
 
 
 def _storable_service(row: dict[str, Any]) -> dict[str, Any] | None:
