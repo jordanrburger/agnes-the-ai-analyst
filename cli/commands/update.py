@@ -486,14 +486,15 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
         from cli.clients import _codex_workspace
 
         outcome = _codex_workspace.refresh_default_split(workspace, content)
-        report.append(
-            {
-                "stage": "workspace",
-                "status": outcome,
-                "detail": "codex instructions already current" if outcome == "ok" else "codex instructions updated",
-            }
-        )
-        return
+        if outcome != "unowned":
+            report.append(
+                {
+                    "stage": "workspace",
+                    "status": outcome,
+                    "detail": "codex instructions already current" if outcome == "ok" else "codex instructions updated",
+                }
+            )
+            return
     claude_md = workspace / "CLAUDE.md"
     if claude_md.exists():
         on_disk = claude_md.read_text(encoding="utf-8")

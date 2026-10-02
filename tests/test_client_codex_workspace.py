@@ -112,12 +112,15 @@ def test_instruction_budget(tmp_path):
     assert W.instruction_budget_left(tmp_path) == 32768 - 100
 
 
-def test_restore_undoes_the_split_and_drops_only_generated_agents_md(tmp_path):
-    (tmp_path / "AGENTS.md").write_text("# A\n\nbody\n\n")
-    (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n@.claude/CLAUDE.local.md\n")
+def test_restore_undoes_a_split_agnes_made_and_drops_only_generated_agents_md(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("# A\n\nbody\n\n@.claude/CLAUDE.local.md\n")
+    assert W._converge_instructions(tmp_path).state == "ok"
+    assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n@.claude/CLAUDE.local.md\n"
+    assert W.owns_split(tmp_path)
     W.restore_claude_md(tmp_path)
     assert (tmp_path / "CLAUDE.md").read_text() == "# A\n\nbody\n\n@.claude/CLAUDE.local.md\n"
     assert not (tmp_path / "AGENTS.md").exists()
+    assert not W.owns_split(tmp_path) and not (tmp_path / ".agnes").exists()
     (tmp_path / "AGENTS.md").write_text("mine\n")
     W.restore_claude_md(tmp_path)
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
@@ -223,6 +226,24 @@ def test_update_leaves_a_user_owned_agents_md_alone(tmp_path):
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
 
 
+def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("# my project guidance\n")
+    (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n\nextra for Claude\n")
+    row = W._converge_instructions(tmp_path)
+    assert row.state == "ok" and not W.owns_split(tmp_path)
+    assert W.restore_claude_md(tmp_path) == []
+    assert (tmp_path / "AGENTS.md").read_text() == "# my project guidance\n"
+    assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n\nextra for Claude\n"
+
+
+def test_default_refresh_does_not_overwrite_an_agents_md_agnes_did_not_write(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("mine\n")
+    (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n")
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "unowned"
+    assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+    assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+
+
 def test_default_refresh_keeps_the_split(tmp_path):
     assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "refreshed"
     assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "ok"
@@ -259,3 +280,61 @@ def test_add_client_to_an_initialized_workspace_needs_no_force(init_workspace_de
     again = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
     assert again.exit_code == 0, again.output
     assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+
+
+def test_grant_records_what_it_added_and_revoke_restores_the_file(tmp_path):
+    cfg = tmp_path / "config.toml"
+    original = (
+        'model = "x"\n\n[sandbox_workspace_write]\nwritable_roots = ["/mine"]\nnetwork_access = true\n'
+        '\n[features.network_proxy]\nenabled = true\ndomains = { "mine.example" = "allow" }\n'
+    )
+    cfg.write_text(original)
+    grant = W.grant_cli_access(cfg, "agnes.example.com")
+    assert grant == {
+        "host": "agnes.example.com",
+        "roots": W.WRITABLE_ROOTS,
+        "network_access": False,
+        "proxy_enabled": False,
+        "domain": True,
+    }
+    W.revoke_cli_access(cfg, grant)
+    assert tomllib.loads(cfg.read_text()) == tomllib.loads(original)
+
+
+def test_revoke_takes_back_network_access_it_turned_on(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('model = "x"\n')
+    grant = W.grant_cli_access(cfg, "agnes.example.com")
+    assert grant["network_access"] and grant["proxy_enabled"]
+    W.revoke_cli_access(cfg, grant)
+    data = tomllib.loads(cfg.read_text())
+    assert data == {"model": "x"}
+
+
+def test_update_refreshes_claude_md_the_usual_way_when_agents_md_is_not_agnes_made(tmp_path, monkeypatch):
+    from cli.commands import update as upd
+
+    (tmp_path / ".agnes").mkdir()
+    (tmp_path / ".agnes" / "workspace.json").write_text(
+        '{"schema_version": 1, "workspace_id": "x", "server": "https://a.example", '
+        '"clients": ["claude-code", "codex"], "created_by": "1.0"}'
+    )
+    (tmp_path / "AGENTS.md").write_text("mine\n")
+    (tmp_path / "CLAUDE.md").write_text("# OLD\n")
+
+    class _Resp:
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            return {"content": "# NEW\n"}
+
+    monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _Resp())
+    report: list[dict] = []
+    upd._refresh_default_claude_md(tmp_path, server_url="https://a.example", token="t", report=report)
+    assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+    assert (tmp_path / "CLAUDE.md").read_text() == "# NEW\n"

@@ -82,10 +82,15 @@ Code does not receive this plugin, so no hook runs twice.
 
 Both are remembered for later `agnes update` runs and apply to Codex only.
 
-- `--cli-access` (`--no-cli-access` undoes it) writes the CLI-access block
-  below into the **user** config (`$CODEX_HOME/config.toml`). It widens every
-  command Codex runs, in every folder, so it is opt-in. It is for people who
-  run `agnes …` commands from Codex outside the workspace.
+- `--cli-access` writes the CLI-access block below into the **user** config
+  (`$CODEX_HOME/config.toml`). It widens every command Codex runs, in every
+  folder, so it is opt-in. It is for people who run `agnes …` commands from
+  Codex outside the workspace. Agnes records exactly which values it added
+  (`codex_cli_access_grant` in its own config), and `--no-cli-access` or
+  `agnes global disable` take back those and nothing else — a writable root,
+  an allowed domain or `network_access` that was there before stays. After a
+  server change the old host is removed and the new one allowed.
+  `agnes global status` reports the grant and its drift.
 - `--mcp-required` (`--no-mcp-required` undoes it) marks the `agnes` MCP server
   `required`, so a Codex session fails to start when the server cannot start,
   instead of running without the data tools.
@@ -102,7 +107,10 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   `AGENTS.md` from it (the `@` imports dropped, a "generated from CLAUDE.md"
   header added) and regenerates it on every update; a template that ships its
   own `AGENTS.md` is left as it is. A workspace whose only client is Claude
-  Code is not touched.
+  Code is not touched. When Agnes makes the split it leaves an empty marker,
+  `.agnes/instructions-split`; a workspace where `CLAUDE.md` already imported
+  an `AGENTS.md` before Agnes came has no marker, and Agnes neither refreshes
+  nor removes those two files.
 - **`.agents/skills/<name>`**, a relative symlink to `../../.claude/skills/<name>`
   for every workspace skill, so skills live once. Dangling links are removed on
   update.
@@ -132,8 +140,8 @@ Adding Codex to an existing Claude workspace does not touch Claude's files:
 `agnes onboard --client codex` from that folder adds the Codex files to the
 workspace, runs `agnes global enable --client codex` and converges the rest.
 `agnes init --remove-client codex` removes exactly the files above
-(`CLAUDE.md` is restored from the `@AGENTS.md` split, generated `AGENTS.md` and
-the skill links are deleted, the CLI-access block is taken out).
+(`CLAUDE.md` is restored from an `@AGENTS.md` split Agnes made, generated
+`AGENTS.md` and the skill links are deleted, the CLI-access block is taken out).
 
 An exec-policy allow rule for `agnes` is deliberately not written: it runs the
 command fully unsandboxed. If you accept Codex's own escalation prompt, Codex
