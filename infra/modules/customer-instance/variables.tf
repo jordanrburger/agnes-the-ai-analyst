@@ -1175,9 +1175,9 @@ variable "artifacts_store_backend" {
     Written into instance.yaml as `artifacts.object_store.backend` on
     every boot of a VM that serves Artifacts, so the module owns it. The
     image must ship the `gcs` backend. Switching an existing instance
-    changes nothing in the bucket; its VM must be replaced for the new
-    startup script to run, and switching to "gcs" deletes the HMAC key
-    and both secrets in the same apply.
+    changes nothing in the bucket, replaces each VM that serves Artifacts
+    so its new startup script runs, and switching to "gcs" deletes the
+    HMAC key and both secrets in the same apply.
   EOT
   type        = string
   default     = "s3"

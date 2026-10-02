@@ -893,6 +893,11 @@ resource "google_compute_address" "ip" {
   })
 }
 
+resource "terraform_data" "artifacts_store_backend" {
+  for_each         = { for inst in local.all_instances : inst.name => inst }
+  triggers_replace = local.artifacts_host_by_vm[each.key] != "" ? var.artifacts_store_backend : ""
+}
+
 resource "google_compute_instance" "vm" {
   for_each = { for inst in local.all_instances : inst.name => inst }
 
@@ -1098,7 +1103,8 @@ resource "google_compute_instance" "vm" {
   # To propagate module changes, use:
   #   terraform apply -replace='module.agnes.google_compute_instance.vm["agnes-prod"]'
   lifecycle {
-    ignore_changes = [metadata_startup_script]
+    ignore_changes       = [metadata_startup_script]
+    replace_triggered_by = [terraform_data.artifacts_store_backend[each.key]]
 
     # Enabling the dispatcher without its module-wide config would boot a VM
     # whose startup script fails loudly halfway (missing secret name renders

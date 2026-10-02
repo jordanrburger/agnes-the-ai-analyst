@@ -218,3 +218,21 @@ run "s3_backend_writes_the_key_indirection_and_the_backend" {
     error_message = "the s3 backend must be written into instance.yaml"
   }
 }
+
+run "a_backend_switch_replaces_only_the_vms_that_serve_artifacts" {
+  command = plan
+
+  variables {
+    artifacts_store_backend = "gcs"
+  }
+
+  assert {
+    condition     = terraform_data.artifacts_store_backend["agnes-prod"].triggers_replace == "gcs" && terraform_data.artifacts_store_backend["agnes-dev"].triggers_replace == "gcs"
+    error_message = "a VM that serves Artifacts must key its replacement on the backend"
+  }
+
+  assert {
+    condition     = terraform_data.artifacts_store_backend["agnes-other"].triggers_replace == ""
+    error_message = "a VM that serves no Artifacts must not be replaced when the backend changes"
+  }
+}
