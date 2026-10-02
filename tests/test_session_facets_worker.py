@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.worker.kinds_session_facets import record_from_conversation, run_session_facets
+from src.session_analysis.record import PROMPT_VERSION
 
 _CONV = {
     "thread_id": "c1",
@@ -270,7 +271,7 @@ def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, _marks = _enable(monkeypatch, mod)
-    facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), 1)}
+    facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), PROMPT_VERSION)}
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     out = run_session_facets({})
     assert out["processed"] == 2
@@ -795,7 +796,6 @@ def test_the_watermark_name_is_scoped_to_the_prompt_version():
     watermark that does not exist yet, restarting the walk.
     """
     import app.worker.kinds_session_facets as mod
-    from src.session_analysis.record import PROMPT_VERSION
 
     assert mod.WATERMARK_NAME == f"session_facets:v{PROMPT_VERSION}"
 
