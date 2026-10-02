@@ -4,11 +4,21 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from src.wallet.limits import (
+    LimitCheck,
+    ReservationSettings,
+    Usage,
+    day_bounds,
+    first_violation,
+    month_bounds,
+)
+from src.wallet.refusals import Refusal, WalletRefused
 
 _CHAIN_IDS = {"base-sepolia": 84532}
 
@@ -26,6 +36,28 @@ _MANDATE_FIELDS = frozenset(
     }
 )
 _MANDATE_FILTERS = frozenset({"wallet_id", "funding_user_id", "agent_id", "session_id", "status"})
+
+
+_PURCHASE_FIELDS = frozenset(
+    {
+        "method",
+        "url",
+        "request_headers",
+        "request_body",
+        "request_sha256",
+        "purpose",
+        "expected_deliverable",
+        "agent_id",
+        "session_id",
+        "turn_id",
+        "wallet_id",
+    }
+)
+_REQUIRED_PURCHASE_FIELDS = frozenset({"method", "url", "request_sha256"})
+_USAGE_SCOPES = frozenset({"wallet_id", "mandate_id", "funding_user_id", "merchant_id"})
+_MAX_STORED_BODY = 1024 * 1024
+_STALE_RESERVATION = "reservation_lease_expired"
+_SIGNED_AUTHORIZATION_SET = '"authorization" = CAST(:authorization AS jsonb)'
 
 
 class UnbalancedJournal(ValueError):
@@ -48,6 +80,99 @@ def _new_id() -> str:
 
 def _row(row: Any) -> dict[str, Any] | None:
     return dict(row._mapping) if row is not None else None
+
+
+def _insert_journal(conn: Connection, entries: Sequence[JournalEntry]) -> str:
+    if sum(e.amount_atomic for e in entries) != 0:
+        raise UnbalancedJournal("journal entries must sum to zero")
+    group = _new_id()
+    for entry in entries:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_journal (id, entry_group, account, amount_atomic, purchase_id,"
+                " chain_event_id, kind, occurred_at) VALUES (:id, :grp, :account, :amount, :purchase,"
+                " :event, :kind, COALESCE(:occurred, CURRENT_TIMESTAMP))"
+            ),
+            {
+                "id": _new_id(),
+                "grp": group,
+                "account": entry.account,
+                "amount": entry.amount_atomic,
+                "purchase": entry.purchase_id,
+                "event": entry.chain_event_id,
+                "kind": entry.kind,
+                "occurred": entry.occurred_at,
+            },
+        )
+    return group
+
+
+def _usage(
+    conn: Connection, scope: dict[str, Any], since: datetime | None = None, until: datetime | None = None
+) -> Usage:
+    unknown = set(scope) - _USAGE_SCOPES
+    if unknown or not scope:
+        raise ValueError(f"invalid usage scope: {sorted(scope)}")
+    clauses = [f"{k} = :{k}" for k in scope]
+    params: dict[str, Any] = dict(scope)
+    if since is not None:
+        clauses.append("reserved_at >= :since")
+        params["since"] = since
+    if until is not None:
+        clauses.append("reserved_at < :until")
+        params["until"] = until
+    row = conn.execute(
+        sa.text(
+            "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'), 0) AS settled,"
+            " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
+            f" FROM wallet_purchases WHERE {' AND '.join(clauses)}"
+        ),
+        params,
+    ).one()
+    return Usage(settled=int(row.settled), outstanding=int(row.outstanding))
+
+
+def _lock(conn: Connection, table: str, column: str, value: Any) -> dict[str, Any] | None:
+    return _row(conn.execute(sa.text(f"SELECT * FROM {table} WHERE {column} = :v FOR UPDATE"), {"v": value}).first())
+
+
+def _lock_chain(
+    conn: Connection, wallet_id: str, funding_user_id: str, mandate_id: str, merchant_id: str | None
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    wallet = _lock(conn, "wallets", "id", wallet_id)
+    allowance = _lock(conn, "wallet_allowances", "user_id", funding_user_id)
+    mandate = _lock(conn, "spending_mandates", "id", mandate_id)
+    merchant = _lock(conn, "merchants", "id", merchant_id) if merchant_id is not None else None
+    return wallet, allowance, mandate, merchant
+
+
+def _authority_refusal(
+    wallet: dict[str, Any] | None,
+    allowance: dict[str, Any] | None,
+    mandate: dict[str, Any] | None,
+    merchant: dict[str, Any] | None,
+    merchant_id: str | None,
+    wallet_id: str,
+    funding_user_id: str,
+    now: datetime,
+) -> Refusal | None:
+    if wallet is None or wallet["status"] != "active":
+        return Refusal.wallet_frozen
+    if allowance is None:
+        return Refusal.allowance_missing
+    if allowance["frozen"]:
+        return Refusal.user_frozen
+    if (
+        mandate is None
+        or mandate["status"] != "active"
+        or mandate["expires_at"] <= now
+        or mandate["funding_user_id"] != funding_user_id
+        or mandate["wallet_id"] != wallet_id
+    ):
+        return Refusal.no_active_mandate
+    if merchant_id is not None and (merchant is None or merchant["status"] == "blocked"):
+        return Refusal.merchant_blocked
+    return None
 
 
 class WalletPgRepository:
@@ -233,29 +358,8 @@ class WalletPgRepository:
             )
 
     def append_journal(self, entries: Sequence[JournalEntry]) -> str:
-        if sum(e.amount_atomic for e in entries) != 0:
-            raise UnbalancedJournal("journal entries must sum to zero")
-        group = _new_id()
         with self._engine.begin() as conn:
-            for entry in entries:
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO wallet_journal (id, entry_group, account, amount_atomic, purchase_id,"
-                        " chain_event_id, kind, occurred_at) VALUES (:id, :grp, :account, :amount, :purchase,"
-                        " :event, :kind, COALESCE(:occurred, CURRENT_TIMESTAMP))"
-                    ),
-                    {
-                        "id": _new_id(),
-                        "grp": group,
-                        "account": entry.account,
-                        "amount": entry.amount_atomic,
-                        "purchase": entry.purchase_id,
-                        "event": entry.chain_event_id,
-                        "kind": entry.kind,
-                        "occurred": entry.occurred_at,
-                    },
-                )
-        return group
+            return _insert_journal(conn, entries)
 
     def enqueue_notice(self, dedupe_key: str, kind: str, recipients: list[str], payload: dict[str, Any]) -> bool:
         with self._engine.begin() as conn:
@@ -274,3 +378,326 @@ class WalletPgRepository:
                 },
             ).first()
         return row is not None
+
+    def usage_for(self, *, since: datetime | None = None, until: datetime | None = None, **scope: Any) -> Usage:
+        with self._engine.connect() as conn:
+            return _usage(conn, scope, since, until)
+
+    def reserve_purchase(
+        self,
+        *,
+        wallet_id: str,
+        mandate_id: str,
+        merchant_id: str | None,
+        funding_user_id: str,
+        idempotency_key: str,
+        amount: int,
+        fields: dict[str, Any],
+        now: datetime,
+        settings: ReservationSettings,
+    ) -> dict[str, Any]:
+        unknown = set(fields) - _PURCHASE_FIELDS
+        if unknown:
+            raise ValueError(f"unknown purchase fields: {sorted(unknown)}")
+        missing = _REQUIRED_PURCHASE_FIELDS - set(fields)
+        if missing:
+            raise ValueError(f"missing purchase fields: {sorted(missing)}")
+        if fields.get("wallet_id", wallet_id) != wallet_id:
+            raise ValueError("fields.wallet_id does not match wallet_id")
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        with self._engine.begin() as conn:
+            existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
+            if existing is not None:
+                return existing
+            wallet, allowance, mandate, merchant = _lock_chain(
+                conn, wallet_id, funding_user_id, mandate_id, merchant_id
+            )
+            refusal = _authority_refusal(
+                wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
+            )
+            if refusal is not None:
+                raise WalletRefused(refusal)
+            assert allowance is not None and mandate is not None
+            agent_id = fields.get("agent_id", mandate["agent_id"])
+            if agent_id != mandate["agent_id"]:
+                raise WalletRefused(Refusal.no_active_mandate)
+            in_flight = conn.execute(
+                sa.text("SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND state = 'reserved' LIMIT 1"),
+                {"m": mandate_id},
+            ).first()
+            if in_flight is not None:
+                raise WalletRefused(Refusal.purchase_in_flight)
+            duplicate = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND request_sha256 = :sha"
+                    " AND state IN ('reserved', 'signed', 'settled') AND reserved_at >= :since LIMIT 1"
+                ),
+                {
+                    "m": mandate_id,
+                    "sha": fields["request_sha256"],
+                    "since": now - timedelta(seconds=settings.duplicate_window_s),
+                },
+            ).first()
+            if duplicate is not None:
+                raise WalletRefused(Refusal.duplicate_intent)
+            checks = self._limit_checks(conn, allowance, mandate, merchant, funding_user_id, now, settings)
+            violation = first_violation(amount, checks)
+            if violation is not None:
+                raise WalletRefused(violation)
+            return self._insert_reserved(
+                conn,
+                {
+                    **fields,
+                    "wallet_id": wallet_id,
+                    "mandate_id": mandate_id,
+                    "merchant_id": merchant_id,
+                    "funding_user_id": funding_user_id,
+                    "agent_id": agent_id,
+                    "idempotency_key": idempotency_key,
+                    "amount_atomic": amount,
+                    "reserved_at": now,
+                },
+            )
+
+    def _existing_for_key(
+        self, conn: Connection, funding_user_id: str, idempotency_key: str, request_sha256: str
+    ) -> dict[str, Any] | None:
+        row = _row(
+            conn.execute(
+                sa.text("SELECT * FROM wallet_purchases WHERE funding_user_id = :u AND idempotency_key = :k"),
+                {"u": funding_user_id, "k": idempotency_key},
+            ).first()
+        )
+        if row is None:
+            return None
+        if row["request_sha256"] != request_sha256:
+            raise WalletRefused(Refusal.idempotency_conflict)
+        return row
+
+    def _limit_checks(
+        self,
+        conn: Connection,
+        allowance: dict[str, Any],
+        mandate: dict[str, Any],
+        merchant: dict[str, Any] | None,
+        funding_user_id: str,
+        now: datetime,
+        settings: ReservationSettings,
+    ) -> list[LimitCheck]:
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        mandate_scope = {"mandate_id": mandate["id"]}
+        if mandate["period"] == "monthly":
+            mandate_usage = _usage(conn, mandate_scope, month_start, month_end)
+        else:
+            mandate_usage = _usage(conn, mandate_scope)
+        user_scope = {"funding_user_id": funding_user_id}
+        checks = [
+            LimitCheck(Refusal.mandate_exhausted, mandate["amount_atomic"], mandate_usage),
+            LimitCheck(
+                Refusal.allowance_daily_exhausted,
+                allowance["daily_atomic"],
+                _usage(conn, user_scope, day_start, day_end),
+            ),
+            LimitCheck(
+                Refusal.allowance_monthly_exhausted,
+                allowance["monthly_atomic"],
+                _usage(conn, user_scope, month_start, month_end),
+            ),
+        ]
+        if merchant is not None and merchant["status"] == "promoted":
+            merchant_scope = {"merchant_id": merchant["id"]}
+            if merchant["daily_atomic"] is not None:
+                checks.append(
+                    LimitCheck(
+                        Refusal.merchant_budget_exhausted,
+                        merchant["daily_atomic"],
+                        _usage(conn, merchant_scope, day_start, day_end),
+                    )
+                )
+            if merchant["monthly_atomic"] is not None:
+                checks.append(
+                    LimitCheck(
+                        Refusal.merchant_budget_exhausted,
+                        merchant["monthly_atomic"],
+                        _usage(conn, merchant_scope, month_start, month_end),
+                    )
+                )
+        cap = mandate["per_purchase_cap_atomic"]
+        if cap is None and merchant is not None:
+            cap = merchant["published_max_atomic"]
+        if cap is not None:
+            checks.append(LimitCheck(Refusal.over_purchase_cap, cap, Usage(0, 0)))
+        checks.append(LimitCheck(Refusal.over_instance_ceiling, settings.max_purchase_atomic, Usage(0, 0)))
+        return checks
+
+    def _insert_reserved(self, conn: Connection, values: dict[str, Any]) -> dict[str, Any]:
+        params = {**values, "id": _new_id()}
+        headers = params.get("request_headers")
+        params["request_headers"] = json.dumps(headers) if headers is not None else None
+        columns = list(params)
+        placeholders = ["CAST(:request_headers AS jsonb)" if c == "request_headers" else f":{c}" for c in columns]
+        row = conn.execute(
+            sa.text(
+                f"INSERT INTO wallet_purchases ({', '.join(columns)}, state) VALUES ({', '.join(placeholders)},"
+                " 'reserved') ON CONFLICT (funding_user_id, idempotency_key) DO NOTHING RETURNING *"
+            ),
+            params,
+        ).first()
+        if row is None:
+            existing = self._existing_for_key(
+                conn, values["funding_user_id"], values["idempotency_key"], values["request_sha256"]
+            )
+            assert existing is not None
+            return existing
+        return dict(row._mapping)
+
+    def mark_signed(
+        self,
+        purchase_id: str,
+        signer_address: str,
+        authorization: dict[str, Any],
+        nonce: str,
+        valid_before: datetime,
+        *,
+        now: datetime | None = None,
+    ) -> bool:
+        now = now or datetime.now(UTC)
+        with self._engine.begin() as conn:
+            purchase = _row(
+                conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
+            )
+            if purchase is None or purchase["state"] != "reserved":
+                return False
+            wallet, allowance, mandate, merchant = _lock_chain(
+                conn,
+                purchase["wallet_id"],
+                purchase["funding_user_id"],
+                purchase["mandate_id"],
+                purchase["merchant_id"],
+            )
+            refusal = _authority_refusal(
+                wallet,
+                allowance,
+                mandate,
+                merchant,
+                purchase["merchant_id"],
+                purchase["wallet_id"],
+                purchase["funding_user_id"],
+                now,
+            )
+            if refusal is None and wallet is not None and wallet["address"].lower() != signer_address.lower():
+                refusal = Refusal.wallet_frozen
+            if refusal is not None:
+                self._transition(conn, purchase_id, ("reserved",), "released", refusal=refusal.value)
+                return False
+            return self._transition(
+                conn,
+                purchase_id,
+                ("reserved",),
+                "signed",
+                authorization=json.dumps(authorization),
+                nonce=nonce,
+                valid_before=valid_before,
+            )
+
+    def _transition(
+        self, conn: Connection, purchase_id: str, from_states: tuple[str, ...], to_state: str, **values: Any
+    ) -> bool:
+        sets = [_SIGNED_AUTHORIZATION_SET if k == "authorization" else f"{k} = :{k}" for k in values]
+        sets.append("state = :to_state")
+        sets.append("updated_at = CURRENT_TIMESTAMP")
+        if to_state in ("settled", "released", "refused"):
+            sets.append("resolved_at = CURRENT_TIMESTAMP")
+        result = conn.execute(
+            sa.text(
+                f"UPDATE wallet_purchases SET {', '.join(sets)} WHERE id = :id AND state IN :from_states"
+            ).bindparams(sa.bindparam("from_states", expanding=True)),
+            {**values, "to_state": to_state, "id": purchase_id, "from_states": list(from_states)},
+        )
+        return result.rowcount == 1
+
+    def record_send(
+        self,
+        purchase_id: str,
+        response_status: int | None,
+        response_headers: dict[str, Any] | None,
+        response_body: bytes | None,
+        response_sha256: str | None,
+        truncated: bool,
+        claim: dict[str, Any] | None,
+    ) -> None:
+        body = response_body if response_body is not None and len(response_body) <= _MAX_STORED_BODY else None
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE wallet_purchases SET response_status = :status,"
+                    " response_headers = CAST(:headers AS jsonb), response_body = :body, response_sha256 = :sha,"
+                    " response_truncated = :truncated, merchant_claim = CAST(:claim AS jsonb),"
+                    " send_attempts = send_attempts + 1, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
+                ),
+                {
+                    "status": response_status,
+                    "headers": json.dumps(response_headers) if response_headers is not None else None,
+                    "body": body,
+                    "sha": response_sha256,
+                    "truncated": truncated,
+                    "claim": json.dumps(claim) if claim is not None else None,
+                    "id": purchase_id,
+                },
+            )
+
+    def mark_settled(self, purchase_id: str, chain_event_id: str, tx_hash: str, block_number: int) -> bool:
+        with self._engine.begin() as conn:
+            purchase = _row(
+                conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
+            )
+            if purchase is None or purchase["state"] != "signed":
+                return False
+            _lock(conn, "wallets", "id", purchase["wallet_id"])
+            if not self._transition(
+                conn, purchase_id, ("signed",), "settled", tx_hash=tx_hash, block_number=block_number
+            ):
+                return False
+            amount = purchase["amount_atomic"]
+            _insert_journal(
+                conn,
+                [
+                    JournalEntry(f"wallet:{purchase['wallet_id']}", -amount, "purchase", purchase_id, chain_event_id),
+                    JournalEntry(
+                        f"merchant:{purchase['merchant_id']}", amount, "purchase", purchase_id, chain_event_id
+                    ),
+                ],
+            )
+        return True
+
+    def mark_released(self, purchase_id: str, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            return self._transition(conn, purchase_id, ("reserved", "signed"), "released", refusal=reason)
+
+    def mark_refused(self, purchase_id: str, refusal: Refusal | str) -> bool:
+        with self._engine.begin() as conn:
+            return self._transition(conn, purchase_id, ("reserved",), "refused", refusal=str(refusal))
+
+    def release_stale_reserved(self, now: datetime, lease_s: int) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallet_purchases SET state = 'released', refusal = :reason,"
+                    " resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE state = 'reserved' AND reserved_at < :cutoff"
+                ),
+                {"reason": _STALE_RESERVATION, "cutoff": now - timedelta(seconds=lease_s)},
+            )
+        return result.rowcount
+
+    def signed_purchases(self, wallet_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM wallet_purchases WHERE wallet_id = :w AND state = 'signed' ORDER BY reserved_at"
+                ),
+                {"w": wallet_id},
+            ).all()
+        return [dict(r._mapping) for r in rows]
