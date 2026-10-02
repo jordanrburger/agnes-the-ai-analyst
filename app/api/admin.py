@@ -51,6 +51,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
+from src.registry_view_name import view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -10300,6 +10301,7 @@ async def update_table(
                         table_name=merged.get("name") or table_id,
                         mapping_table_names=_mapping_table_names,
                         for_remote=(merged.get("query_mode") == "remote"),
+                        view_name=view_name_for_registry_row({**merged, "id": table_id}),
                     )
                 except PolicyValidationError as e:
                     raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -10649,7 +10651,7 @@ _POLICY_PREVIEW_KNOWN_VARIABLES = frozenset({"user_email", "user_id", "user_grou
 _POLICY_PREVIEW_SAMPLE_LIMIT = 20
 
 
-def _policy_preview_sample_is_redirectable(policy_sql: str, table_name: str) -> bool:
+def _policy_preview_sample_is_redirectable(policy_sql: str, table_names: tuple[str, ...]) -> bool:
     """True when a ``WITH "<table_name>" AS (<bounded sample>)`` prelude
     provably redirects EVERY read the policy makes of its own table.
 
@@ -10679,16 +10681,16 @@ def _policy_preview_sample_is_redirectable(policy_sql: str, table_name: str) -> 
     if statement is None:
         return False
 
-    lname = table_name.lower()
+    lnames = {n.lower() for n in table_names}
     for cte in statement.find_all(exp.CTE):
-        if (cte.alias_or_name or "").lower() == lname:
+        if (cte.alias_or_name or "").lower() in lnames:
             return False
 
     saw_bare_reference = False
     for table in statement.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             continue
-        if table.name.lower() != lname:
+        if table.name.lower() not in lnames:
             continue
         if table.args.get("db") or table.args.get("catalog"):
             return False
@@ -10696,7 +10698,30 @@ def _policy_preview_sample_is_redirectable(policy_sql: str, table_name: str) -> 
     return saw_bare_reference
 
 
-def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, params: dict):
+def _policy_preview_names(row: dict) -> tuple[str, tuple[str, ...]]:
+    view_name = view_name_for_registry_row(row)
+    registry_name = row.get("name") or ""
+    if not registry_name or registry_name.lower() == view_name.lower():
+        return view_name, ()
+    return view_name, (registry_name,)
+
+
+def _policy_preview_alias_prelude(alias_names: tuple[str, ...], source_sql: str) -> str:
+    from src.sql_ident import quote_ident
+
+    if not alias_names:
+        return ""
+    ctes = ", ".join(f"{quote_ident(n)} AS (SELECT * FROM {source_sql})" for n in alias_names)
+    return f"WITH {ctes} "
+
+
+def _policy_preview_samples(
+    analytics_conn,
+    table_name: str,
+    policy_sql: str,
+    params: dict,
+    alias_names: tuple[str, ...] = (),
+):
     """Both halves of the before/after preview over the SAME bounded rows.
 
     Returns ``(policied_sample, base_sample, comparable)``.
@@ -10733,7 +10758,7 @@ def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, pa
         names = [d[0] for d in cursor.description]
         return [dict(zip(names, r)) for r in cursor.fetchall()]
 
-    if _policy_preview_sample_is_redirectable(policy_sql, table_name):
+    if _policy_preview_sample_is_redirectable(policy_sql, (table_name, *alias_names)):
         # Unique per request: a temp table is connection-scoped, but the
         # DuckLake backend hands out cursors off one long-lived connection,
         # so a fixed name could collide between concurrent previews.
@@ -10749,8 +10774,9 @@ def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, pa
                 base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {tmp}"))
                 policied_sample = _rows(
                     analytics_conn.execute(
-                        f"WITH {quoted_table} AS (SELECT * FROM {tmp}) "
-                        f"SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+                        f"WITH {quoted_table} AS (SELECT * FROM {tmp})"
+                        + "".join(f", {quote_ident(a)} AS (SELECT * FROM {tmp})" for a in alias_names)
+                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
                         params,
                     )
                 )
@@ -10761,9 +10787,10 @@ def _policy_preview_samples(analytics_conn, table_name: str, policy_sql: str, pa
                 except Exception:
                     pass
 
+    fallback_prelude = _policy_preview_alias_prelude(alias_names, quoted_table)
     policied_sample = _rows(
         analytics_conn.execute(
-            f"SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
             params,
         )
     )
@@ -10973,6 +11000,7 @@ def _policy_preview_run_persona(
     table_name: str,
     referenced: set,
     *,
+    alias_names: tuple[str, ...] = (),
     persona_user_id: str | None,
     persona_user_email: str | None,
     persona_groups: list[str],
@@ -10996,8 +11024,11 @@ def _policy_preview_run_persona(
     if "user_groups" in referenced:
         params["user_groups"] = persona_groups
 
+    from src.sql_ident import quote_ident
+
+    count_prelude = _policy_preview_alias_prelude(alias_names, quote_ident(table_name))
     rows_visible = analytics_conn.execute(
-        f"SELECT COUNT(*) FROM ({policy_sql}) AS __agnes_policy_preview__",
+        f"{count_prelude}SELECT COUNT(*) FROM ({policy_sql}) AS __agnes_policy_preview__",
         params,
     ).fetchone()[0]
     # Slice 2 (§13.1 before/after): the policied slice AND the RAW sample
@@ -11007,7 +11038,7 @@ def _policy_preview_run_persona(
     # samples` arranges that (and says so via `comparable`) on ONE bounded
     # read.
     sample_rows, base_sample_rows, base_sample_comparable = _policy_preview_samples(
-        analytics_conn, table_name, policy_sql, params
+        analytics_conn, table_name, policy_sql, params, alias_names
     )
     return {
         "rows_visible": int(rows_visible),
@@ -11105,6 +11136,7 @@ def preview_table_policy(
                 table_name=row.get("name") or table_id,
                 mapping_table_names=mapping_table_names,
                 for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name_for_registry_row(row),
             )
         except PolicyValidationError as e:
             raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11264,12 +11296,14 @@ def preview_table_policy(
             )
 
         try:
-            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(row['name'])}").fetchone()[0]
+            view_name, alias_names = _policy_preview_names(row)
+            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
             persona_result = _policy_preview_run_persona(
                 analytics_conn,
                 policy_sql,
-                row["name"],
+                view_name,
                 referenced,
+                alias_names=alias_names,
                 persona_user_id=persona_user_id,
                 persona_user_email=persona_user_email,
                 persona_groups=persona_groups,
@@ -11395,6 +11429,7 @@ def preview_table_policy_all_groups(
             table_name=row.get("name") or table_id,
             mapping_table_names=mapping_table_names,
             for_remote=(row.get("query_mode") == "remote"),
+            view_name=view_name_for_registry_row(row),
         )
     except PolicyValidationError as e:
         raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11451,7 +11486,8 @@ def preview_table_policy_all_groups(
     analytics_conn = get_analytics_db_readonly()
     try:
         try:
-            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(row['name'])}").fetchone()[0]
+            view_name, alias_names = _policy_preview_names(row)
+            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
         except Exception as exc:
             raise HTTPException(status_code=422, detail=_policy_preview_failed_detail(exc, table_id=table_id)) from exc
 
@@ -11470,6 +11506,7 @@ def preview_table_policy_all_groups(
                 params["user_groups"] = [group_name]
             try:
                 rows_visible = analytics_conn.execute(
+                    f"{_policy_preview_alias_prelude(alias_names, quote_ident(view_name))}"
                     f"SELECT COUNT(*) FROM ({policy_sql}) AS __agnes_policy_preview__",
                     params,
                 ).fetchone()[0]
@@ -11726,6 +11763,7 @@ def preview_table_policy_matrix(
                 table_name=row.get("name") or table_id,
                 mapping_table_names=mapping_table_names,
                 for_remote=(row.get("query_mode") == "remote"),
+                view_name=view_name_for_registry_row(row),
             )
         except PolicyValidationError as e:
             raise HTTPException(status_code=422, detail=f"{e.reason}: {e.detail}") from e
@@ -11822,7 +11860,8 @@ def preview_table_policy_matrix(
             )
 
         try:
-            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(row['name'])}").fetchone()[0]
+            view_name, alias_names = _policy_preview_names(row)
+            rows_total = analytics_conn.execute(f"SELECT COUNT(*) FROM {quote_ident(view_name)}").fetchone()[0]
         except Exception as exc:
             raise HTTPException(status_code=422, detail=_policy_preview_failed_detail(exc, table_id=table_id)) from exc
 
@@ -11832,7 +11871,7 @@ def preview_table_policy_matrix(
         # per-request temp table) to happen to read the identical LIMIT
         # window every time.
         universe_cursor = analytics_conn.execute(
-            f"SELECT * FROM {quote_ident(row['name'])} LIMIT {_POLICY_PREVIEW_SAMPLE_LIMIT}"
+            f"SELECT * FROM {quote_ident(view_name)} LIMIT {_POLICY_PREVIEW_SAMPLE_LIMIT}"
         )
         universe_names = [d[0] for d in universe_cursor.description]
         universe_rows = [dict(zip(universe_names, r)) for r in universe_cursor.fetchall()]
@@ -11880,8 +11919,9 @@ def preview_table_policy_matrix(
                 result = _policy_preview_run_persona(
                     analytics_conn,
                     policy_sql,
-                    row["name"],
+                    view_name,
                     referenced,
+                    alias_names=alias_names,
                     persona_user_id=None,
                     persona_user_email=None,
                     persona_groups=persona["groups"],
@@ -12030,7 +12070,7 @@ def _policy_builder_schema_columns(
         pass
     except Exception as exc:
         logger.warning("policy builder: schema lookup failed for table %s: %s", table_id, exc)
-        fallback = _policy_builder_describe(row.get("name") or table_id)
+        fallback = _policy_builder_describe(view_name_for_registry_row(row) or table_id)
         if fallback:
             return [{"name": c[0], "type": c[1]} for c in fallback], None
         return [], (
@@ -12038,7 +12078,7 @@ def _policy_builder_schema_columns(
             "or the connection it depends on may be unavailable right now"
         )
 
-    fallback = _policy_builder_describe(row.get("name") or table_id)
+    fallback = _policy_builder_describe(view_name_for_registry_row(row) or table_id)
     if fallback:
         return [{"name": c[0], "type": c[1]} for c in fallback], None
     return [], "this table has not synced yet -- no data found to read a schema from"
