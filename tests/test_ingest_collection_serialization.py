@@ -49,7 +49,7 @@ def _run_concurrently(file_ids: list[str]) -> dict[str, str]:
         try:
             start.wait()
             results[file_id] = ingest_file(file_id)
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
     threads = [threading.Thread(target=worker, args=(fid,)) for fid in file_ids]
@@ -115,9 +115,8 @@ def test_ingests_of_different_collections_do_not_block_each_other(memory_coordin
 def test_lock_is_released_after_a_failing_ingest(memory_coordination):
     from src.ingest.collection_lock import collection_ingest_lock
 
-    with pytest.raises(ValueError):
-        with collection_ingest_lock("c1"):
-            raise ValueError("boom")
+    with pytest.raises(ValueError), collection_ingest_lock("c1"):
+        raise ValueError("boom")
 
     with collection_ingest_lock("c1"):
         assert memory_coordination.lease_owner("ingest:collection:c1") is not None
@@ -163,3 +162,36 @@ def test_failed_first_rebuild_is_retried_and_file_is_indexed(e2e_env, tmp_path, 
     assert len(calls) == 2
     row = corpus_files_repo().get(file_id)
     assert master_view_answers(row["processing_detail"]["derived_table_id"])
+
+
+def test_a_lock_timeout_leaves_the_file_for_review_not_rejected(monkeypatch, tmp_path, memory_coordination):
+    import src.ingest.collection_lock as lock_mod
+    import src.ingest.runner as runner_mod
+
+    monkeypatch.setattr(lock_mod, "MAX_WAIT_S", 0.0)
+    memory_coordination.lease_acquire(lock_mod._lock_name("c-busy"), "someone-else", ttl_s=60)
+    statuses: list[tuple[str, dict]] = []
+
+    class Repo:
+        def get(self, file_id):
+            return {
+                "id": file_id,
+                "corpus_id": "c-busy",
+                "storage_path": str(tmp_path / "a.csv"),
+                "file_type": "csv",
+                "filename": "a.csv",
+            }
+
+        def set_status(self, file_id, *, status, detail=None):
+            statuses.append((status, detail or {}))
+
+    (tmp_path / "a.csv").write_text("x\n1\n")
+    monkeypatch.setattr(runner_mod, "corpus_files_repo", lambda: Repo())
+    monkeypatch.setattr(runner_mod, "file_corpora_repo", lambda: type("C", (), {"get": lambda self, cid: {}})())
+    monkeypatch.setattr(
+        runner_mod, "ingest_tabular", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run"))
+    )
+
+    assert runner_mod.ingest_file("f-busy") == "needs_review"
+    assert statuses[-1][0] == "needs_review"
+    assert statuses[-1][1]["reason"].startswith("collection_ingest_busy")

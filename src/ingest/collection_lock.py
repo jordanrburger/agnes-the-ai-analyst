@@ -38,10 +38,7 @@ def _renew_until_stopped(name: str, holder: str, stop: threading.Event) -> None:
             logger.warning("collection ingest lock %s: coordination unavailable while renewing", name)
 
 
-@contextlib.contextmanager
-def collection_ingest_lock(corpus_id: str) -> Iterator[None]:
-    name = _lock_name(corpus_id)
-    holder = f"{default_holder_id()}:{uuid.uuid4().hex}"
+def _wait_for_lease(name: str, holder: str, corpus_id: str) -> bool:
     deadline = time.monotonic() + MAX_WAIT_S
     try:
         while not coordination().lease_acquire(name, holder, ttl_s=LOCK_TTL_S):
@@ -50,6 +47,15 @@ def collection_ingest_lock(corpus_id: str) -> Iterator[None]:
             time.sleep(POLL_INTERVAL_S)
     except CoordinationUnavailable:
         logger.warning("collection ingest lock %s: coordination unavailable, ingesting unserialized", name)
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def collection_ingest_lock(corpus_id: str) -> Iterator[None]:
+    name = _lock_name(corpus_id)
+    holder = f"{default_holder_id()}:{uuid.uuid4().hex}"
+    if not _wait_for_lease(name, holder, corpus_id):
         yield
         return
 
@@ -74,7 +80,7 @@ def master_view_answers(table_id: str) -> bool:
     try:
         conn.execute(f"SELECT 1 FROM {quote_ident(table_id)} LIMIT 0")
         return True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.info("master view %s does not answer yet: %s", table_id, exc)
         return False
     finally:
@@ -88,6 +94,6 @@ def ensure_master_view(corpus_id: str, table_id: str) -> bool:
         return True
     try:
         SyncOrchestrator().rebuild_source(f"collection_{corpus_id}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("retry rebuild_source for collection %s failed: %s", corpus_id, exc)
     return master_view_answers(table_id)

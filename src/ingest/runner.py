@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 
 from src.ingest.chunking import chunk_text
-from src.ingest.collection_lock import collection_ingest_lock, ensure_master_view
+from src.ingest.collection_lock import CollectionIngestBusy, collection_ingest_lock, ensure_master_view
 from src.ingest.tabular import EmptyExtraction, UnsupportedTabular, ingest_tabular
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
@@ -238,6 +238,13 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             file_id,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": str(exc)},
+        )
+        return "needs_review"
+    except CollectionIngestBusy as exc:
+        cf_repo.set_status(
+            file_id,
+            status="needs_review",
+            detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
         )
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
