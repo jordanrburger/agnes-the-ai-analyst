@@ -3211,14 +3211,11 @@ def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_
     def seed(**kw):
         _seed_ranking_audit(repo, conn, backend, **kw)
 
-    # alice: orders x3 (one failed), sessions x1
     for hours, result in ((1, "success"), (2, "success"), (3, "error.sql")):
         seed(user_id="alice", resource="table:orders", ts=start - timedelta(hours=hours), result=result)
     seed(user_id="alice", resource="table:sessions", ts=start - timedelta(hours=4))
-    # bob: sessions x2
     seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=5))
     seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=6), action="query.remote")
-    # outside the window on both sides, an adhoc row and a non-query action
     seed(user_id="alice", resource="table:late", ts=start + timedelta(minutes=1))
     seed(user_id="alice", resource="table:old", ts=start - timedelta(days=91))
     seed(user_id="alice", resource="adhoc", ts=start - timedelta(hours=1))
@@ -3229,6 +3226,5 @@ def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_
 
     everyone = repo.table_usage_ranking(since=since, until=until)
     assert [(r["table_id"], r["queries"]) for r in everyone] == [("sessions", 3), ("orders", 3)]
-    # Same attempts; `sessions` ranks first because all three succeeded.
 
     assert repo.table_usage_ranking(since=since, until=until, user_id="nobody") == []

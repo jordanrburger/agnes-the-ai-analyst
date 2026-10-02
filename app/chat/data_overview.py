@@ -20,7 +20,6 @@ from dataclasses import dataclass
 
 DATA_OVERVIEW_FILENAME = "agnes_data.md"
 
-#: The whole file. About 6 000 tokens against a context already past 85 000.
 MAX_CHARS = 24_000
 
 MAX_DETAILED_TABLES = 8
@@ -28,9 +27,6 @@ MAX_LISTED_TABLES = 60
 MAX_METRICS = 40
 MAX_METRIC_SQL_CHARS = 600
 
-# Per-section ceilings. With the header they sum to 23 500, leaving room for
-# the section headings and overflow lines, so a section that fills up can
-# never push another one out of the file.
 _HEADER_CHARS = 900
 _DETAILED_CHARS = 11_800
 _LISTED_CHARS = 4_900
@@ -57,8 +53,6 @@ class OverviewTable:
     query_mode: str
     sql_flavor: str
     description: str = ""
-    #: None when the schema would cost an external round trip — the agent
-    #: calls `schema` for it instead.
     columns: tuple[OverviewColumn, ...] | None = None
 
 
@@ -67,7 +61,6 @@ class OverviewMetric:
     id: str
     category: str
     description: str = ""
-    #: None when the SQL is too long, carries variants, or is absent.
     sql: str | None = None
 
 
@@ -80,8 +73,6 @@ class OverviewModel:
 @dataclass(frozen=True)
 class OverviewInputs:
     user_email: str
-    #: The session's `started_at`. Typed loosely: this module must not import
-    #: `datetime` to construct or compare one.
     as_of: object
     ranking: str
     detailed: tuple[OverviewTable, ...] = ()
@@ -191,9 +182,6 @@ def render_data_overview(inputs: OverviewInputs) -> str | None:
 
     parts: list[str] = [_header(inputs)[:_HEADER_CHARS]]
 
-    # Detailed tables. Each gets an equal share of the section, so one wide
-    # table cannot starve the seven after it; a table whose head alone does
-    # not fit its share is demoted to a one-line entry rather than dropped.
     detailed_text = ""
     demoted: list[OverviewTable] = []
     shown_detailed = inputs.detailed[:MAX_DETAILED_TABLES]
@@ -210,7 +198,6 @@ def render_data_overview(inputs: OverviewInputs) -> str | None:
         if demoted:
             parts.append(f"\n{len(demoted)} more of these did not fit and are shown as a one-line entry below.\n")
 
-    # Listed tables.
     listed = [*demoted, *inputs.listed]
     listed_text = ""
     shown = 0
@@ -226,7 +213,6 @@ def render_data_overview(inputs: OverviewInputs) -> str | None:
         if shown < len(listed):
             parts.append(f"- and {len(listed) - shown} more — call `catalog`\n")
 
-    # Metrics, grouped by category.
     metrics = list(inputs.metrics[:MAX_METRICS])
     metrics_text = ""
     shown_metrics = 0
@@ -245,7 +231,6 @@ def render_data_overview(inputs: OverviewInputs) -> str | None:
         if shown_metrics < len(inputs.metrics):
             parts.append(f"\n- and {len(inputs.metrics) - shown_metrics} more — call `metrics_list`\n")
 
-    # Semantic models.
     models_text = ""
     for model in inputs.models:
         text = _one_line(model.description, _MODEL_DESCRIPTION_CHARS).rstrip(".")

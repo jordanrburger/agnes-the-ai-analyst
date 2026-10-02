@@ -1274,8 +1274,6 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     # open with `agnes catalog`, which exits 127 and costs a whole round trip
     # to recover from — seen in real transcripts on a dev instance. The same
     # surface is reachable here as MCP tools of the same name.
-    # `data_overview`: the template may tell the agent to plan from
-    # `.claude/rules/agnes_data.md` only when this very archive carries it.
     rendered = render_sandbox_workspace_prompt(
         session.user_email,
         has_cli=False,
@@ -1517,8 +1515,6 @@ def _render_semantic_cache(rows: list[dict[str, Any]], *, generated_at: str) -> 
     return render_semantic_cache(rows, generated_at=generated_at)
 
 
-#: Where the semantic-model cache lands in the archive — the directory the
-#: shipped prompt has always named, and `agnes pull` writes on a laptop.
 _SEMANTIC_ARC_PREFIX = "semantic/"
 
 
@@ -1984,9 +1980,6 @@ def _build_workspace_archive(
         # pinned agent contributes instructions only, through the profile.
         agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
-    # Before the prompt: the template may tell the agent to plan from the
-    # overview only when the overview is really in this archive. A profiled
-    # or companion session keeps its persona and gets none.
     overview_members = {} if profile_members else _data_overview_members(session, conn, owner)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
@@ -2063,12 +2056,8 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
-    # Same rule for the data overview's name: server-managed, so a file an
-    # operator's override repo vendors under it is dropped, switch on or off.
     paths.pop(_data_overview_arcname(), None)
     if overview_members:
-        # `semantic/` becomes server-managed for this archive: a template
-        # file under it must not survive beside the rendered cache.
         paths = {k: v for k, v in paths.items() if not k.startswith(_SEMANTIC_ARC_PREFIX)}
     synthesized.update(overview_members)
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:

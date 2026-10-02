@@ -133,11 +133,6 @@ def test_the_prompt_is_told_only_when_the_file_really_shipped(monkeypatch):
     assert seen == [True, False]
 
 
-# ---------------------------------------------------------------------------
-# Through the whole archive builder
-# ---------------------------------------------------------------------------
-
-
 def _archive_members(session) -> dict[str, bytes]:
     import io
     import tarfile

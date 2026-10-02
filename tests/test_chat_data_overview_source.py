@@ -143,7 +143,7 @@ def test_a_table_only_ever_queried_unsuccessfully_is_not_one_you_use(world):
 
 
 def test_admin_sees_every_table(world):
-    world.state.allowed = None  # get_accessible_tables: None means all
+    world.state.allowed = None
     out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
     assert "secret" in [t.id for t in (*out.detailed, *out.listed)]
 
@@ -203,14 +203,6 @@ def test_models_are_passed_through(world):
     world.state.models = [{"slug": "finance", "description": "Finance model"}]
     out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
     assert [(m.slug, m.description) for m in out.models] == [("finance", "Finance model")]
-
-
-# ---------------------------------------------------------------------------
-# One pass through the real seams
-# ---------------------------------------------------------------------------
-# Everything above replaces the reads with stubs, which proves the ordering
-# logic and nothing about whether the real registry rows, the real ranking and
-# the real schema reader have the shapes this module assumes. This does.
 
 
 def test_the_real_registry_ranking_and_schema_feed_the_overview(tmp_path, monkeypatch):

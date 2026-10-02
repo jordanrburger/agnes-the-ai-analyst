@@ -1226,9 +1226,6 @@ class TestDocumentsCollectionsInventory:
         assert "and through the fact graph" in on
 
 
-# ---------------------------------------------------------------------------
-# data_overview — the engine archive carries `.claude/rules/agnes_data.md`
-# ---------------------------------------------------------------------------
 
 
 def _render(conn, **kw):

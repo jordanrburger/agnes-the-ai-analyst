@@ -463,9 +463,6 @@ def build_claude_md_context(
         "today": now.date().isoformat(),
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
-        # True only when the engine archive really carries
-        # `.claude/rules/agnes_data.md` for this render — the template may
-        # tell the agent to plan from the overview only then.
         "data_overview": {"shipped": bool(data_overview)},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so

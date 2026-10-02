@@ -28,10 +28,8 @@ from app.chat.data_overview import (
 logger = logging.getLogger(__name__)
 
 USAGE_WINDOW_DAYS = 90
-#: Fewer own ranked tables than this and the instance's ranking fills in.
 MIN_OWN_RANKED = 3
 
-#: Query modes whose schema is read from a file this server already holds.
 _LOCAL_SCHEMA_MODES = frozenset({"local", "materialized"})
 
 

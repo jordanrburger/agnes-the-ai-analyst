@@ -230,7 +230,6 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="chat_data_overview",
         config_keys=("features", "chat_data_overview"),
-        # No environment override — see `issue_reports` above.
         env_var="",
         kind="bool",
         default=False,

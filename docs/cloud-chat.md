@@ -429,6 +429,36 @@ intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
 never to run it, so "required" was inert on the surface most users are on.
 
+### Data overview
+
+Off by default (`features.chat_data_overview`, `/admin/server-config`), and
+`kai-agent` only. With the switch on, a plain solo session's archive also
+carries `.claude/rules/agnes_data.md` and `semantic/<slug>/…`, so the agent
+opens a conversation already holding the caller's data instead of spending
+its first calls on `catalog`, `schema` and `metrics_list`.
+
+The overview is rendered for the caller as of the session's `started_at`: up
+to eight tables in detail with their columns (ordered by the caller's own
+successful `query.*` audit rows of the previous 90 days, topped up from the
+instance when the caller has fewer than three), the rest as one line each,
+and the metrics with their SQL. `app/chat/data_overview_source.py` gathers it
+through `get_accessible_tables`, `build_schema` and the metrics gate, so it
+can show only what the tools would; `app/chat/data_overview.py` renders it
+within 24 000 characters and flattens every description to one line, since
+that text comes from whoever registered the table. Columns are read only for
+tables whose schema is a file on this server; a `remote` table is listed
+with "call `schema`".
+
+`semantic/<slug>/…` is the cache `agnes pull` writes on a laptop
+(`src/semantic/cache_render.py`), for the models the caller may read, stamped
+with the session's start instead of the pull time.
+
+A co-session, an agent that narrows its caller and a profiled session get
+neither. The prompt's rule text switches from "always re-discover" to "plan
+from the overview" only when the file is in the archive
+(`data_overview.shipped` in the render context); with the switch off the
+archive and the prompt are byte-for-byte what they were.
+
 ### Chat uploads
 
 `POST /api/chat/uploads` writes what the user attaches — the composer's
