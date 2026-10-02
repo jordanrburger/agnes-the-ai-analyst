@@ -128,9 +128,12 @@ user, and an agent can never raise its own.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent has two tools: `paid_fetch` and `wallet_status`.
+Inside a run, an agent has three tools: `paid_fetch`, `wallet_status` and
+`wallet_discover`.
 
 1. Check `wallet_status`: the task, what remains and what is outstanding.
+   If you do not know a service yet, search with `wallet_discover` (see
+   [Find services](#find-services)).
 2. Ask for a quote with `paid_fetch` and `quote_only`. The merchant's price,
    payee and network come back and nothing is paid. If the merchant offers a free
    preview, try it first.
@@ -168,6 +171,23 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
+| `discovery_unavailable` | Service discovery could not read the catalog. Nothing was paid; try again later or use a URL you already know. |
+
+## Find services
+
+`wallet_discover` (in a run) and `agnes wallet discover [QUERY] [--max-usd
+0.05] [--limit 20] [--json]` (from a terminal, with your own login or an agent
+token) search the public x402 Bazaar catalog for paid services the wallet can
+pay: on the wallet's network, in USDC, cheapest first. Every word of the query
+must appear in the service's description or address. Each result shows the
+address, HTTP method, price per call and payee.
+
+The catalog lists services others have paid; a listing is not an endorsement.
+Quote a service (`quote_only`, or `agnes wallet buy --quote`) before buying it,
+and check the price against what the answer is worth. Discovery itself is free,
+pays nothing and works even while the wallet is switched off. An admin can point
+it at another catalog with the `wallet.discovery_url` setting in
+[Server config](/admin/server-config).
 
 ## Desktop coding agents
 
