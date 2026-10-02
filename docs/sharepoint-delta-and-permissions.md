@@ -221,7 +221,7 @@ Every delta row below appeared on the first read (< 1 s after the write) unless 
 | E21 G5/G6 | M365 group visibility Private↔Public | Private→Public: nothing; Public→Private: **410** on drive+P (EEEU added to/removed from Members about 5 min later) | visibility change | MemberAdd/MemberDelete | |
 
 Reconcile:
-- For an SP group: `GET /_api/web/sitegroups(id)/users` (SP REST), then R1 of the SC items.
+- For an SP group: `GET /_api/web/sitegroups(id)/users` (SP REST), then R1 of the SC items. App-only (SharePoint-API Sites.Read.All) this works only for groups whose membership everyone may view: a group with `OnlyAllowMembersViewMembership = true` answers **403** app-only and needs delegated access (§10.6).
 - For an Entra/M365 group: `GET /groups/{id}/transitiveMembers` after `/groups/delta`. `/groups/delta` reports only DIRECT member changes per group; you must expand nesting yourself.
 - Graph `/permissions` shows the group as `grantedToV2.group` (`@odata.type: sharePointIdentity`, `id` = Entra object id) plus `siteUser` (loginName = claim). An M365 group grant appears as group "<name> Members" (claim `c:0o.c|…|<gid>`) or "<name> Owners" (`…_o`).
 
