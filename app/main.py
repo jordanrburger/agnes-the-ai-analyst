@@ -3774,6 +3774,10 @@ def create_app() -> FastAPI:
         accept = request.headers.get("accept", "")
         return "text/html" in accept
 
+    def _asks_for_json(request) -> bool:
+        accept = request.headers.get("accept", "")
+        return "application/json" in accept and "text/html" not in accept
+
     async def _resolve_error_user(request) -> dict | None:
         """Best-effort user resolution for the error page header.
 
@@ -4023,7 +4027,9 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+            request.url.path == "/admin/chat" and _asks_for_json(request)
+        )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's
