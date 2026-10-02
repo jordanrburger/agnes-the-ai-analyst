@@ -3407,6 +3407,47 @@ class TestAdminWalletSecrets:
             _reset_ephemeral_key_for_tests()
 
 
+class TestWalletMandates:
+    """Spending Allowances and Mandates. PG-only: the DuckDB side answers the typed 501."""
+
+    COVERED_ROUTES = {
+        "PUT /api/v1/wallet/allowances/{user_id}",
+        "GET /api/v1/wallet/allowances",
+        "POST /api/v1/wallet/mandates",
+        "GET /api/v1/wallet/mandates",
+        "DELETE /api/v1/wallet/mandates/{mandate_id}",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"daily_usd": "2", "monthly_usd": "10", "frozen": False}
+        put = c.put("/api/v1/wallet/allowances/admin1", json=body, headers=h)
+        listed = c.get("/api/v1/wallet/allowances", headers=h)
+        mandates = c.get("/api/v1/wallet/mandates", headers=h)
+        revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
+        create = c.post(
+            "/api/v1/wallet/mandates",
+            headers=h,
+            json={
+                "agent_id": "a",
+                "amount_usd": "1",
+                "period": "none",
+                "task": "t",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+            },
+        )
+        assert create.status_code == 404
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (put, listed, mandates, revoked):
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert put.status_code == 200, put.text
+        assert [a["user_id"] for a in listed.json()] == ["admin1"]
+        assert mandates.json() == []
+        assert revoked.status_code == 404
+
+
 KNOWN_UNTESTED = {
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —

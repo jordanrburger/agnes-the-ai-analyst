@@ -1414,6 +1414,68 @@
         "title": "AgentRunOut",
         "type": "object"
       },
+      "AllowanceBody": {
+        "properties": {
+          "daily_usd": {
+            "title": "Daily Usd",
+            "type": "string"
+          },
+          "frozen": {
+            "default": false,
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "daily_usd",
+          "monthly_usd"
+        ],
+        "title": "AllowanceBody",
+        "type": "object"
+      },
+      "AllowanceView": {
+        "properties": {
+          "daily_usd": {
+            "title": "Daily Usd",
+            "type": "string"
+          },
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "monthly_usd": {
+            "title": "Monthly Usd",
+            "type": "string"
+          },
+          "set_by": {
+            "title": "Set By",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "daily_usd",
+          "monthly_usd",
+          "frozen",
+          "set_by",
+          "updated_at"
+        ],
+        "title": "AllowanceView",
+        "type": "object"
+      },
       "AnalystInitialWorkspaceResponse": {
         "description": "PAT-authed analyst view; what ``agnes init`` consumes.",
         "properties": {
@@ -20042,6 +20104,157 @@
           "token"
         ],
         "title": "MagicLinkVerify",
+        "type": "object"
+      },
+      "MandateCreateBody": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "period": {
+            "default": "none",
+            "enum": [
+              "none",
+              "monthly"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "task",
+          "agent_id",
+          "expires_at"
+        ],
+        "title": "MandateCreateBody",
+        "type": "object"
+      },
+      "MandateView": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "funding_user_id": {
+            "title": "Funding User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "funding_user_id",
+          "agent_id",
+          "session_id",
+          "task",
+          "amount_usd",
+          "period",
+          "per_purchase_cap_usd",
+          "expires_at",
+          "status",
+          "revoked_by",
+          "created_at"
+        ],
+        "title": "MandateView",
         "type": "object"
       },
       "MarketplaceItem": {
@@ -100333,6 +100546,379 @@
         "summary": "Fire Trigger",
         "tags": [
           "agent-triggers"
+        ]
+      }
+    },
+    "/api/v1/wallet/allowances": {
+      "get": {
+        "description": "Every user's Spending Allowance.",
+        "operationId": "list_allowances_api_v1_wallet_allowances_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AllowanceView"
+                  },
+                  "title": "Response List Allowances Api V1 Wallet Allowances Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Allowances",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/allowances/{user_id}": {
+      "put": {
+        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.",
+        "operationId": "set_allowance_api_v1_wallet_allowances__user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowanceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllowanceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Allowance",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/mandates": {
+      "get": {
+        "description": "The caller's Spending Mandates, newest first.",
+        "operationId": "list_mandates_api_v1_wallet_mandates_get",
+        "parameters": [
+          {
+            "description": "Every user's mandates; needs the Agent Wallet grant",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Every user's mandates; needs the Agent Wallet grant",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MandateView"
+                  },
+                  "title": "Response List Mandates Api V1 Wallet Mandates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mandates",
+        "tags": [
+          "wallet-mandates"
+        ]
+      },
+      "post": {
+        "description": "Create a Spending Mandate: the caller authorizes one agent to spend up to an amount on a task.",
+        "operationId": "create_mandate_api_v1_wallet_mandates_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MandateCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/mandates/{mandate_id}": {
+      "delete": {
+        "description": "Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may.",
+        "operationId": "revoke_mandate_api_v1_wallet_mandates__mandate_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Mandate",
+        "tags": [
+          "wallet-mandates"
         ]
       }
     },

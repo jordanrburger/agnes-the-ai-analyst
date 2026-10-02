@@ -3037,6 +3037,21 @@ Never MCP-exposed. Answers `501 requires_postgres_backend` on DuckDB.
 - /api/admin/wallet/rpc-url
 - /api/admin/wallet/secrets
 
+### `/api/v1/wallet/allowances` and `/api/v1/wallet/mandates` - Spending Allowances and Mandates
+
+Finance (an admin or an Agent Wallet grant holder) sets each user's Spending
+Allowance; a user then gives one agent a Spending Mandate drawn from it.
+Amounts are decimal USD strings (at most 6 decimals). Writes need a human
+credential (an interactive session or your own full-surface PAT); an agent or
+stack-surface credential gets 403. Creating a mandate is off (404) while the
+`wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
+Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/v1/wallet/allowances
+- /api/v1/wallet/allowances/{user_id}
+- /api/v1/wallet/mandates
+- /api/v1/wallet/mandates/{mandate_id}
+
 ### `/api/admin/support-secrets` - support mirror secret management
 
 Admin-only, write-only vault for the support mirror's two shared secrets,

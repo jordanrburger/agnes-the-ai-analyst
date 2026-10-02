@@ -23205,6 +23205,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Allowances
+         * @description Every user's Spending Allowance.
+         */
+        get: operations["list_allowances_api_v1_wallet_allowances_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/allowances/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Allowance
+         * @description Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
+         */
+        put: operations["set_allowance_api_v1_wallet_allowances__user_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/mandates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mandates
+         * @description The caller's Spending Mandates, newest first.
+         */
+        get: operations["list_mandates_api_v1_wallet_mandates_get"];
+        put?: never;
+        /**
+         * Create Mandate
+         * @description Create a Spending Mandate: the caller authorizes one agent to spend up to an amount on a task.
+         */
+        post: operations["create_mandate_api_v1_wallet_mandates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/mandates/{mandate_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Mandate
+         * @description Revoke a Spending Mandate. The Funding User or an Agent Wallet manager may.
+         */
+        delete: operations["revoke_mandate_api_v1_wallet_mandates__mandate_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/catalog": {
         parameters: {
             query?: never;
@@ -27213,6 +27297,36 @@ export interface components {
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
             usage: components["schemas"]["RunUsageOut"];
+        };
+        /** AllowanceBody */
+        AllowanceBody: {
+            /** Daily Usd */
+            daily_usd: string;
+            /**
+             * Frozen
+             * @default false
+             */
+            frozen: boolean;
+            /** Monthly Usd */
+            monthly_usd: string;
+        };
+        /** AllowanceView */
+        AllowanceView: {
+            /** Daily Usd */
+            daily_usd: string;
+            /** Frozen */
+            frozen: boolean;
+            /** Monthly Usd */
+            monthly_usd: string;
+            /** Set By */
+            set_by: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** User Id */
+            user_id: string;
         };
         /**
          * AnalystInitialWorkspaceResponse
@@ -33421,6 +33535,63 @@ export interface components {
             email: string;
             /** Token */
             token: string;
+        };
+        /** MandateCreateBody */
+        MandateCreateBody: {
+            /** Agent Id */
+            agent_id: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /**
+             * Period
+             * @default none
+             * @enum {string}
+             */
+            period: "none" | "monthly";
+            /** Session Id */
+            session_id?: string | null;
+            /** Task */
+            task: string;
+        };
+        /** MandateView */
+        MandateView: {
+            /** Agent Id */
+            agent_id: string;
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Funding User Id */
+            funding_user_id: string;
+            /** Id */
+            id: string;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd: string | null;
+            /** Period */
+            period: string;
+            /** Revoked By */
+            revoked_by: string | null;
+            /** Session Id */
+            session_id: string | null;
+            /** Status */
+            status: string;
+            /** Task */
+            task: string;
         };
         /** MarketplaceItem */
         MarketplaceItem: {
@@ -82967,6 +83138,247 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TriggerFireResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_allowances_api_v1_wallet_allowances_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowanceView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_allowance_api_v1_wallet_allowances__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowanceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowanceView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mandates_api_v1_wallet_mandates_get: {
+        parameters: {
+            query?: {
+                /** @description Every user's mandates; needs the Agent Wallet grant */
+                all?: boolean;
+                agent_id?: string | null;
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_mandate_api_v1_wallet_mandates_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_mandate_api_v1_wallet_mandates__mandate_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                mandate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -1449,6 +1449,30 @@ _EXEMPT: dict[str, str] = {
         "credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md (the URL usually embeds a provider key)"
     ),
+    "/api/v1/wallet/allowances": (
+        "Spending Allowance list and set — CLI-reachable via `agnes admin "
+        "wallet allowance list|set`, never MCP-exposed: spending authority; "
+        "never MCP, per the standing 'spending-authority writes are "
+        "human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/allowances/{user_id}": (
+        "Spending Allowance write — CLI-reachable via `agnes admin wallet "
+        "allowance set`, never MCP-exposed: spending authority; never MCP, "
+        "per the standing 'spending-authority writes are human-only' "
+        "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/mandates": (
+        "Spending Mandate create and list — CLI-reachable via `agnes wallet "
+        "mandate create|list`, never MCP-exposed: spending authority; never "
+        "MCP, per the standing 'spending-authority writes are human-only' "
+        "exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/mandates/{mandate_id}": (
+        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
+        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
         "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "

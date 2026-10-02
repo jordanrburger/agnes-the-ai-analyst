@@ -175,6 +175,14 @@ def _authority_refusal(
     return None
 
 
+class StandingMandateExists(Exception):
+    pass
+
+
+class AllowanceMissing(Exception):
+    pass
+
+
 class WalletPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -271,6 +279,52 @@ class WalletPgRepository:
                 sa.text(f"INSERT INTO spending_mandates ({columns}) VALUES ({params}) RETURNING *"), values
             ).first()
         return dict(row._mapping)
+
+    def create_mandate_exclusive(self, now: datetime, **fields: Any) -> dict[str, Any]:
+        unknown = set(fields) - _MANDATE_FIELDS
+        if unknown:
+            raise ValueError(f"unknown mandate fields: {sorted(unknown)}")
+        values = {
+            "session_id": None,
+            "period": "none",
+            "per_purchase_cap_atomic": None,
+            **fields,
+            "id": _new_id(),
+        }
+        columns = ", ".join(values)
+        params = ", ".join(f":{k}" for k in values)
+        with self._engine.begin() as conn:
+            _lock(conn, "wallets", "id", values["wallet_id"])
+            if _lock(conn, "wallet_allowances", "user_id", values["funding_user_id"]) is None:
+                raise AllowanceMissing(values["funding_user_id"])
+            if values["session_id"] is None:
+                scope = {"agent": values["agent_id"], "user": values["funding_user_id"], "now": now}
+                conn.execute(
+                    sa.text(
+                        "UPDATE spending_mandates SET status = 'expired', updated_at = CURRENT_TIMESTAMP"
+                        " WHERE agent_id = :agent AND funding_user_id = :user AND session_id IS NULL"
+                        " AND status = 'active' AND expires_at <= :now"
+                    ),
+                    scope,
+                )
+                live = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM spending_mandates WHERE agent_id = :agent AND funding_user_id = :user"
+                        " AND session_id IS NULL AND status = 'active' FOR UPDATE"
+                    ),
+                    scope,
+                ).first()
+                if live is not None:
+                    raise StandingMandateExists(values["agent_id"])
+            row = conn.execute(
+                sa.text(f"INSERT INTO spending_mandates ({columns}) VALUES ({params}) RETURNING *"), values
+            ).first()
+        return dict(row._mapping)
+
+    def list_allowances(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM wallet_allowances ORDER BY user_id")).all()
+        return [dict(r._mapping) for r in rows]
 
     def get_mandate(self, mandate_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

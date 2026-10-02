@@ -1,3 +1,4 @@
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -78,3 +79,32 @@ def test_server_refusal_exits_nonzero():
     with patch("cli.commands.admin_wallet.api_get", return_value=_resp(403, {"detail": "nope"})):
         result = runner.invoke(app, ["admin", "wallet", "secrets"])
     assert result.exit_code == 1
+
+
+ALLOWANCE = {"user_id": "u1", "daily_usd": "2", "monthly_usd": "10", "frozen": False, "set_by": "a", "updated_at": "x"}
+
+
+def test_allowance_set_puts_body():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, ALLOWANCE)) as put:
+        result = runner.invoke(app, ["admin", "wallet", "allowance", "set", "u1", "--daily", "2", "--monthly", "10"])
+    assert result.exit_code == 0, result.output
+    put.assert_called_once_with(
+        "/api/v1/wallet/allowances/u1", json={"daily_usd": "2", "monthly_usd": "10", "frozen": False}
+    )
+    assert "daily=$2" in result.output
+
+
+def test_allowance_set_frozen_flag():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, {**ALLOWANCE, "frozen": True})) as put:
+        result = runner.invoke(
+            app, ["admin", "wallet", "allowance", "set", "u1", "--daily", "0", "--monthly", "0", "--frozen"]
+        )
+    assert result.exit_code == 0, result.output
+    assert put.call_args.kwargs["json"]["frozen"] is True
+
+
+def test_allowance_list_limit_and_json():
+    rows = [ALLOWANCE, {**ALLOWANCE, "user_id": "u2"}]
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, rows)):
+        result = runner.invoke(app, ["admin", "wallet", "allowance", "list", "--limit", "1", "--json"])
+    assert [r["user_id"] for r in json.loads(result.output)] == ["u1"]

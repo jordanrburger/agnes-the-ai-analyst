@@ -13,7 +13,9 @@ admin_wallet_app = typer.Typer(
 admin_wallet_key_app = typer.Typer(help="The wallet's operating private key", no_args_is_help=True)
 admin_wallet_rpc_app = typer.Typer(help="The chain RPC URL", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_key_app, name="key")
+admin_wallet_allowance_app = typer.Typer(help="Per-user Spending Allowances", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
+admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
 
 _API = "/api/admin/wallet"
 
@@ -84,3 +86,49 @@ def secrets(as_json: bool = typer.Option(False, "--json", help="Machine-readable
     typer.echo(f"key: {'set' if body['key'] else 'unset'}")
     typer.echo(f"rpc_url: {'set' if body['rpc_url'] else 'unset'}")
     typer.echo(f"address: {body['address'] or '-'}")
+
+
+@admin_wallet_allowance_app.command("set")
+def allowance_set(
+    user_id: str = typer.Argument(..., help="User id"),
+    daily: str = typer.Option(..., "--daily", help="Daily USD ceiling, e.g. 2 or 0.5"),
+    monthly: str = typer.Option(..., "--monthly", help="Monthly USD ceiling"),
+    frozen: bool = typer.Option(False, "--frozen", help="Freeze the user's spending"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Set a user's Spending Allowance (needs your interactive login or own full-surface PAT)."""
+    resp = api_put(
+        f"/api/v1/wallet/allowances/{user_id}", json={"daily_usd": daily, "monthly_usd": monthly, "frozen": frozen}
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(_allowance_line(body))
+
+
+@admin_wallet_allowance_app.command("list")
+def allowance_list(
+    limit: int = typer.Option(100, "--limit", min=1, help="Maximum rows"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List every user's Spending Allowance."""
+    resp = api_get("/api/v1/wallet/allowances")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json()[:limit]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo("No allowances.")
+        return
+    for row in rows:
+        typer.echo(_allowance_line(row))
+
+
+def _allowance_line(row: dict) -> str:
+    state = "frozen" if row["frozen"] else "active"
+    return f"{row['user_id']}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"

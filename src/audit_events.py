@@ -481,6 +481,17 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.secrets.read": AuditEvent(
         "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
     ),
+    "wallet.allowance.set": AuditEvent(
+        "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
+    ),
+    "wallet.allowance.read": AuditEvent(
+        "wallet.allowance.read", "read", "The Agent Wallet Spending Allowances were listed."
+    ),
+    "wallet.mandate.create": AuditEvent(
+        "wallet.mandate.create", "mutation", "A Spending Mandate was created for an agent."
+    ),
+    "wallet.mandate.read": AuditEvent("wallet.mandate.read", "read", "Spending Mandates were listed."),
+    "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
