@@ -245,7 +245,6 @@ def load_global_rails() -> str:
 
 
 def load_global_rails_codex() -> str:
-    """The Codex variant of the rails content (same splice, other text)."""
     template = Path(__file__).parent.parent / "templates" / "global_rails_codex.md"
     return template.read_text(encoding="utf-8")
 

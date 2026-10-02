@@ -330,8 +330,6 @@ def test_doctor_lists_enabled_codex_rows(codex_env, monkeypatch):
 
 
 def test_expected_version_comes_from_plugin_json_when_the_clone_has_it(codex_env):
-    """Codex reports the plugin.json version; a marketplace entry that lags
-    behind it must not make the plugin look stale on every run."""
     home, state, clone = codex_env
     (clone / "plugins" / "a" / ".claude-plugin").mkdir(parents=True)
     (clone / "plugins" / "a" / ".claude-plugin" / "plugin.json").write_text(
