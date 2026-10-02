@@ -2761,3 +2761,4 @@ studio:
 #   low_balance_usd: "10"
 #   unresolved_alert_minutes: 15
 #   intent_check_timeout_seconds: 15
+#   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources

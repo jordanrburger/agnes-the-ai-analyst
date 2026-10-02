@@ -3075,6 +3075,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 15,
             "hint": "Timeout for the intent-check model call.",
         },
+        "discovery_url": {
+            "kind": "string",
+            "default": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
+            "hint": "x402 discovery catalog read by `agnes wallet discover` and the wallet_discover tool (public, no credentials). Point it at an internal mirror to keep discovery inside your network.",
+        },
     },
     "graph": {
         "enabled": {

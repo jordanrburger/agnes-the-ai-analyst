@@ -230,3 +230,11 @@ def test_discovery_url_setting_is_used(catalog, monkeypatch):
 
 def test_default_url_is_the_public_bazaar():
     assert discovery.DEFAULT_DISCOVERY_URL == "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
+
+
+def test_discovery_url_is_an_editable_setting():
+    from app.api.admin import _KNOWN_FIELDS
+
+    field = _KNOWN_FIELDS["wallet"]["discovery_url"]
+    assert field["kind"] == "string"
+    assert field["default"] == discovery.DEFAULT_DISCOVERY_URL
