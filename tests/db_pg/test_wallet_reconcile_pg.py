@@ -40,6 +40,7 @@ def env(tmp_path, monkeypatch, pg_engine):
         expires_at=datetime.now(UTC) + timedelta(days=1),
     )
     merchant, _ = repo.upsert_merchant("https://merchant.example.com", PAY_TO, "base-sepolia", "a1")
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: True)
     sent: list[tuple[str, dict]] = []
     emails: list[tuple[str, str]] = []
     monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: sent.append((user, payload)))
@@ -573,7 +574,9 @@ def test_failed_publish_is_retried_on_the_next_run(env, monkeypatch):
     monkeypatch.setattr("app.notifications.publish_notification", broken)
     assert deliver_pending(repo) == (0, 1)
     assert env["emails"] == []
-    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: env["sent"].append((user, payload)))
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload: env["sent"].append((user, payload))
+    )
     assert deliver_pending(repo) == (1, 0)
     assert [user for user, payload in env["sent"] if payload["kind"] == "allowance.100"] == ["u1"]
     assert not _rows(env, "SELECT id FROM wallet_notices WHERE delivered_at IS NULL")
@@ -625,18 +628,63 @@ def test_one_failing_recipient_does_not_skip_the_others(env, monkeypatch):
     assert _rows(env, "SELECT attempts FROM wallet_notices")[0]["attempts"] == 1
 
 
-def test_email_failure_does_not_block_delivery(env, monkeypatch):
+def test_email_failure_is_retried_without_duplicating_in_app(env, monkeypatch):
     from src.wallet.notices import deliver_pending
 
     repo = env["repo"]
     repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
 
-    def broken_email(user, subject, text, html_body):
-        raise RuntimeError("smtp down")
+    state = {"fail": True}
 
-    monkeypatch.setattr("src.artifacts.share_notify.send_user_email", broken_email)
+    def flaky_email(user, subject, text, html_body):
+        if state["fail"]:
+            raise RuntimeError("smtp down")
+        env["emails"].append((user["id"], subject))
+        return True
+
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_email", flaky_email)
+    assert deliver_pending(repo) == (0, 1)
+    assert len(env["sent"]) == 1
+    state["fail"] = False
     assert deliver_pending(repo) == (1, 0)
-    assert not _rows(env, "SELECT id FROM wallet_notices WHERE delivered_at IS NULL")
+    assert len(env["sent"]) == 1
+    assert [user for user, _ in env["emails"]] == ["u1"]
+
+
+def test_crash_between_delivery_record_and_email_sends_only_the_missing_email(env, monkeypatch):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+    real_email = "src.artifacts.share_notify.send_user_email"
+
+    def crash(user, subject, text, html_body):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(real_email, crash)
+    with pytest.raises(KeyboardInterrupt):
+        deliver_pending(repo)
+    assert len(env["sent"]) == 1
+    assert env["emails"] == []
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_notices SET claimed_at = CURRENT_TIMESTAMP - INTERVAL '11 minutes'"))
+    monkeypatch.setattr(
+        real_email, lambda user, subject, text, html_body: env["emails"].append((user["id"], subject)) or True
+    )
+    assert deliver_pending(repo) == (1, 0)
+    assert len(env["sent"]) == 1
+    assert [user for user, _ in env["emails"]] == ["u1"]
+
+
+def test_notice_completes_on_in_app_alone_when_smtp_is_not_configured(env, monkeypatch):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+    assert deliver_pending(repo) == (1, 0)
+    assert len(env["sent"]) == 1
+    assert env["emails"] == []
 
 
 def test_a_leased_notice_is_not_sent_by_an_overlapping_run(env):
