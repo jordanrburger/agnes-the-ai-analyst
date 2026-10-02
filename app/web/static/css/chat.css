@@ -1755,11 +1755,6 @@ pre.code-block-wrap code .hljs-deletion {
   0%, 80%, 100% { transform: scale(0.7); opacity: 0.35; }
   40%           { transform: scale(1);   opacity: 1;    }
 }
-/* What the wait is for — one muted word beside the dots ("Thinking…", or the
-   headline of the tool call being written). Held invisible through its delay:
-   a short hop between frames shows only the dots, and the word fades in once
-   the wait is long enough to want an explanation. The delay runs from when
-   the placeholder is painted, so a word swapped in later is simply there. */
 .msg-thinking-label {
   margin-left: var(--space-2);
   font-size: var(--text-xs);

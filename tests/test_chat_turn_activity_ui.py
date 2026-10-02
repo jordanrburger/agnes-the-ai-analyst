@@ -614,18 +614,6 @@ def test_an_unrecoverable_socket_takes_the_signal_down():
     )
 
 
-# --------------------------------------------------------------------------
-# The wait says what it is for
-# --------------------------------------------------------------------------
-# On the engine provider a first answer takes a median of ~100 s, nearly all
-# of it the model generating: reasoning, then a tool call's arguments, then
-# the next. The dots said "alive" for the whole of it and nothing else. The
-# engine does announce a tool call the moment the model starts writing it
-# (`tool-input-start`, relayed as an `activity` frame), so the indicator can
-# name the wait — one muted word beside the dots that already exist, no new
-# row in the transcript, nothing left behind when the gap ends.
-
-
 def test_the_wait_names_itself_thinking_by_default():
     res = _node(
         """

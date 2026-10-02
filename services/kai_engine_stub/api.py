@@ -206,10 +206,6 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\n**CZ leads** with 1204 sessions, ahead of DE at 998."),
         {"type": "finish"},
     ],
-    # A call announced well before its arguments are complete — what a turn
-    # looks like while the model writes a long script. The gap is where the
-    # chat's wait indicator names the tool ("Running a command…") instead of
-    # leaving a caret blinking at the end of a finished sentence.
     "composing": [
         _text("I'll compute that with a short script. "),
         _tool_start("call_compose", "Bash"),
@@ -841,9 +837,6 @@ async def chat(request: Request, authorization: str | None = Header(default=None
             if event.get("type") == "tool-input-start":
                 announced.add(event["toolCallId"])
             elif event.get("type") == "tool-input-available" and event["toolCallId"] not in announced:
-                # The real engine announces every call the moment the model
-                # starts writing it (deduped per call), then sends the
-                # arguments once they are complete.
                 announced.add(event["toolCallId"])
                 yield _record(_tool_start(event["toolCallId"], event["toolName"]))
             if event.get("type") == "tool-approval-request":
