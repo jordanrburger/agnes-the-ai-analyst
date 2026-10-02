@@ -7,8 +7,8 @@ identity skill to carry the recipe.
 
 A note's text was written by a model and approved by a person, and here it
 becomes prompt text. Each note is therefore one line inside a fence the
-header names as data, with the fence's own tags stripped to a fixed point so
-a note cannot close it.
+header names as data, with `<` and `>` written as `&lt;` and `&gt;` in a
+single pass so no tag of any spelling can appear in a note.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import re
 
 USER_MEMORY_FILENAME = "agnes_memory.md"
 
-_FENCE_TAG = re.compile(r"<\s*/?\s*user_notes(?:\s[^>]*)?\s*/?\s*>", re.IGNORECASE)
 _UNSAFE_ID = re.compile(r"[^A-Za-z0-9_-]")
 
 _HEADER = (
@@ -49,11 +48,7 @@ _RECIPE = (
 
 def _one_line(text: str) -> str:
     flat = " ".join((text or "").split())
-    previous = None
-    while previous != flat:
-        previous = flat
-        flat = _FENCE_TAG.sub("", flat)
-    return " ".join(flat.split())
+    return flat.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def render_user_memory_rules(notes: list[dict]) -> str:
