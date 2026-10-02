@@ -28,8 +28,10 @@ function OriginBadge({ row }: { row: GroupGrantRow }) {
 
 function GroupName({ row }: { row: GroupGrantRow }) {
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      <KindGlyph kind="group" />
+    <span className="tw:flex tw:h-5 tw:items-center tw:gap-1.5">
+      <span className="tw:block tw:size-4 tw:shrink-0 tw:text-muted-foreground">
+        <KindGlyph kind="group" />
+      </span>
       {row.group.name}
       <OriginBadge row={row} />
     </span>
@@ -57,12 +59,14 @@ function mutatingColumn(
     id: 'allow_mutating',
     header: 'Can run mutating calls',
     cell: (row) => (
-      <Checkbox
-        checked={row.granted && row.allowMutating}
-        disabled={!row.granted || pendingIds.includes(row.group.id)}
-        aria-label={`Allow ${row.group.name} to run mutating calls`}
-        onCheckedChange={() => mutating.onToggle(row)}
-      />
+      <span className="tw:flex tw:h-5 tw:items-center">
+        <Checkbox
+          checked={row.granted && row.allowMutating}
+          disabled={!row.granted || pendingIds.includes(row.group.id)}
+          aria-label={`Allow ${row.group.name} to run mutating calls`}
+          onCheckedChange={() => mutating.onToggle(row)}
+        />
+      </span>
     ),
   }
 }
@@ -79,12 +83,14 @@ export function groupGrantColumns(
       className: 'num',
       col: { width: '40px' },
       cell: (row) => (
-        <Checkbox
-          checked={row.granted}
-          disabled={pendingIds.includes(row.group.id)}
-          aria-label={`Grant ${row.group.name}`}
-          onCheckedChange={() => onToggle(row)}
-        />
+        <span className="tw:flex tw:h-5 tw:items-center">
+          <Checkbox
+            checked={row.granted}
+            disabled={pendingIds.includes(row.group.id)}
+            aria-label={`Grant ${row.group.name}`}
+            onCheckedChange={() => onToggle(row)}
+          />
+        </span>
       ),
     },
     {
