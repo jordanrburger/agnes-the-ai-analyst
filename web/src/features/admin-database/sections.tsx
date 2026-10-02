@@ -1,39 +1,35 @@
-import { Button } from '@keboola/design'
-import type { ReactNode } from 'react'
-import type { DetailSection } from '../../patterns'
+import { Badge, Button, ButtonGroup } from '@keboola/design'
+import { FactList, type DetailSection, type Fact } from '../../patterns'
 import { JobPanel } from './JobPanel'
-import { backendAccent, friendlyBackend, isNotYetSupported, transitionLabel } from './transitions'
+import {
+  backendBadgeColor,
+  friendlyBackend,
+  isNotYetSupported,
+  transitionLabel,
+} from './transitions'
 import type { DbJobStatus, DbState } from './types'
 
-function Fact({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="apd-fact">
-      <span className="apd-fact__k">{label}</span>
-      <span className="apd-fact__v">{value}</span>
-    </div>
-  )
+function statusFacts(state: DbState): Fact[] {
+  const facts: Fact[] = [
+    {
+      label: 'Backend',
+      value: (
+        <Badge color={backendBadgeColor(state.backend)}>{friendlyBackend(state.backend)}</Badge>
+      ),
+    },
+    { label: 'URL', value: state.url_redacted || '— (DuckDB file on the VM, no URL)' },
+  ]
+  if (state.applier_last_tick_age_s != null) {
+    facts.push({ label: 'Host applier', value: `last tick ${state.applier_last_tick_age_s}s ago` })
+  }
+  return facts
 }
 
 export function statusSection(state: DbState): DetailSection {
   return {
     id: 'db-status',
     title: 'Current state',
-    body: (
-      <>
-        <Fact
-          label="Backend"
-          value={
-            <span className={'badge badge--' + backendAccent(state.backend)}>
-              {friendlyBackend(state.backend)}
-            </span>
-          }
-        />
-        <Fact label="URL" value={state.url_redacted || '— (DuckDB file on the VM, no URL)'} />
-        {state.applier_last_tick_age_s != null && (
-          <Fact label="Host applier" value={`last tick ${state.applier_last_tick_age_s}s ago`} />
-        )}
-      </>
-    ),
+    body: <FactList facts={statusFacts(state)} />,
   }
 }
 
@@ -59,14 +55,14 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
       ctx.job ? (
         <JobPanel job={ctx.job} cancelling={ctx.cancelling} onCancel={ctx.onCancel} />
       ) : (
-        <p className="db-no-actions">Loading migration status…</p>
+        <p>Loading migration status…</p>
       )
     ) : !hasTransitions ? (
-      <p className="db-no-actions">
+      <p>
         No transitions available from <code>{state.backend}</code> — this is a terminal state.
       </p>
     ) : (
-      <div className="db-actions">
+      <ButtonGroup space="small">
         {state.allowed_transitions.map((target) => (
           <Button
             key={target}
@@ -83,7 +79,7 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
             {transitionLabel(state.backend, target)}
           </Button>
         ))}
-      </div>
+      </ButtonGroup>
     ),
   }
 }
@@ -93,7 +89,7 @@ export function rulesSection(): DetailSection {
     id: 'db-rules',
     title: 'Allowed transitions',
     body: (
-      <ul className="db-rules-list">
+      <ul>
         <li>
           <code>duckdb → side-car</code> — first cutover to in-container Postgres.
         </li>

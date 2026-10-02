@@ -10,10 +10,10 @@ export function friendlyBackend(id: string): string {
   return FRIENDLY_BACKEND[id] ?? id
 }
 
-export function backendAccent(id: string): 'warn' | 'info' | 'success' {
-  if (id === 'cloud') return 'success'
-  if (id === 'side_car') return 'info'
-  return 'warn'
+export function backendBadgeColor(id: string): 'green-inverse' | 'blue-inverse' | 'amber-inverse' {
+  if (id === 'cloud') return 'green-inverse'
+  if (id === 'side_car') return 'blue-inverse'
+  return 'amber-inverse'
 }
 
 export function isNotYetSupported(target: string): boolean {

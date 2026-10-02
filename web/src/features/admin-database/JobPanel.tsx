@@ -1,4 +1,5 @@
-import { Button, Progress } from '@keboola/design'
+import { Button, ButtonGroup, Progress } from '@keboola/design'
+import { Note, StateView } from '../../patterns'
 import type { DbJobStatus } from './types'
 
 function stepLabel(job: DbJobStatus): string {
@@ -24,29 +25,23 @@ export interface JobPanelProps {
 
 export function JobPanel({ job, cancelling, onCancel }: JobPanelProps) {
   if (job.status === 'failed') {
-    return (
-      <div className="state-panel state-panel--danger" role="alert">
-        Migration failed: {errorMessage(job)}
-      </div>
-    )
+    return <StateView state="failed" message={`Migration failed: ${errorMessage(job)}`} />
   }
   if (job.status === 'cancelled') {
-    return (
-      <div className="state-panel state-panel--warn">
-        Migration cancelled — the backend reverted to its source.
-      </div>
-    )
+    return <Note tone="warn">Migration cancelled — the backend reverted to its source.</Note>
   }
   if (job.status === 'success') {
-    return <div className="state-panel state-panel--neutral">Migration complete.</div>
+    return <Note tone="neutral">Migration complete.</Note>
   }
   return (
-    <div className="db-job-panel">
+    <>
       <Progress value={job.progress_pct ?? 0} size="lg" />
-      <p className="db-job-panel__step">{stepLabel(job)}</p>
-      <Button type="button" variant="outline" disabled={cancelling} onClick={onCancel}>
-        {cancelling ? 'Cancelling…' : 'Cancel migration'}
-      </Button>
-    </div>
+      <p>{stepLabel(job)}</p>
+      <ButtonGroup>
+        <Button type="button" variant="outline" disabled={cancelling} onClick={onCancel}>
+          {cancelling ? 'Cancelling…' : 'Cancel migration'}
+        </Button>
+      </ButtonGroup>
+    </>
   )
 }

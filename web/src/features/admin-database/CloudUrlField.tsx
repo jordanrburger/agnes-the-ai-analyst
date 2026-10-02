@@ -1,4 +1,4 @@
-import { TextInput } from '@keboola/design'
+import { FormGroup, Label } from '@keboola/design'
 
 export interface CloudUrlFieldProps {
   id: string
@@ -8,14 +8,15 @@ export interface CloudUrlFieldProps {
 
 export function CloudUrlField({ id, value, onChange }: CloudUrlFieldProps) {
   return (
-    <div className="db-migrate-url-field">
-      <label htmlFor={id}>Cloud Postgres connection URL</label>
-      <TextInput
+    <FormGroup>
+      <Label htmlFor={id}>Cloud Postgres connection URL</Label>
+      <FormGroup.TextInput
         id={id}
         value={value}
         onValueChange={onChange}
+        autoComplete="off"
         placeholder="postgresql://user:password@host:5432/dbname"
       />
-    </div>
+    </FormGroup>
   )
 }
