@@ -3448,6 +3448,50 @@ class TestWalletMandates:
         assert revoked.status_code == 404
 
 
+class TestWalletPurchases:
+    """Sandbox-only Wallet Purchase routes: 403 without an agent session, typed 501 on DuckDB."""
+
+    COVERED_ROUTES = {
+        "POST /api/v1/wallet/purchases",
+        "GET /api/v1/wallet/status",
+    }
+
+    def test_agent_session_required_or_typed_501(self, seeded_app_both):
+        from app.auth.jwt import create_access_token
+        from app.chat.types import Surface
+        from src.repositories import agents_repo, chat_session_repo
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {
+            "url": "https://merchant.example.com/data",
+            "max_amount_usd": "1",
+            "purpose": "p",
+            "expected_deliverable": "d",
+            "idempotency_key": "k",
+        }
+        assert c.post("/api/v1/wallet/purchases", headers=h, json=body).status_code == 403
+        assert c.get("/api/v1/wallet/status", headers=h).status_code == 403
+        agents_repo().create(id="ag_smoke", owner_user_id="admin1", name="Smoke", slug="smoke")
+        session = chat_session_repo().create_session(
+            user_email="admin@test.com", surface=Surface.API, agent_id="ag_smoke"
+        )
+        token = create_access_token(
+            "admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": session.id}
+        )
+        sh = {"Authorization": f"Bearer {token}"}
+        purchase = c.post("/api/v1/wallet/purchases", headers=sh, json=body)
+        status = c.get("/api/v1/wallet/status", headers=sh)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (purchase, status):
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert purchase.status_code == 402
+        assert purchase.json()["error"] == "wallet_disabled"
+        assert status.status_code == 200
+        assert status.json()["mandate_id"] is None
+
+
 KNOWN_UNTESTED = {
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —

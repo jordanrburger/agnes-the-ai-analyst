@@ -1473,6 +1473,21 @@ _EXEMPT: dict[str, str] = {
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/purchases": (
+        "Wallet Purchase — sandbox-internal RPC, reachable only by a live "
+        "agent turn's own in-process `paid_fetch` tool (app/chat/runner.py's "
+        "`_wallet_mcp_server`) under that turn's own session-scoped identity, "
+        "same class as /api/v1/agents/{slug}/delegate. It spends under the "
+        "session's Spending Mandate, so a CLI or Agnes MCP tool holding a "
+        "durable credential would be a second spending path outside the run "
+        "the mandate was given to"
+    ),
+    "/api/v1/wallet/status": (
+        "Spending Mandate status for the calling agent session — "
+        "sandbox-internal RPC read by the in-process `wallet_status` tool, "
+        "same class as /api/v1/agents/{slug}/delegate; it has no meaning "
+        "outside a live agent session, which is what it resolves from"
+    ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
         "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "

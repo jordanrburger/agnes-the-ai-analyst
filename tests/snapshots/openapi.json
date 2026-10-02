@@ -24536,6 +24536,177 @@
         "title": "PullConfirmTypeReport",
         "type": "object"
       },
+      "PurchaseBody": {
+        "properties": {
+          "body_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Base64"
+          },
+          "expected_deliverable": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Expected Deliverable",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "max_amount_usd": {
+            "title": "Max Amount Usd",
+            "type": "string"
+          },
+          "method": {
+            "default": "GET",
+            "title": "Method",
+            "type": "string"
+          },
+          "purpose": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "max_amount_usd",
+          "purpose",
+          "expected_deliverable",
+          "idempotency_key"
+        ],
+        "title": "PurchaseBody",
+        "type": "object"
+      },
+      "PurchaseOutcomeView": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "body_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body Base64"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "boolean"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Headers",
+            "type": "object"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant"
+          },
+          "paid": {
+            "title": "Paid",
+            "type": "boolean"
+          },
+          "purchase_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Id"
+          },
+          "response_available": {
+            "title": "Response Available",
+            "type": "boolean"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paid",
+          "purchase_id",
+          "amount_usd",
+          "merchant",
+          "status",
+          "headers",
+          "body_base64",
+          "truncated",
+          "state",
+          "response_available",
+          "delivered"
+        ],
+        "title": "PurchaseOutcomeView",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
           "limit": {
@@ -34564,6 +34735,30 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "WalletError": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "WalletError",
+        "type": "object"
+      },
       "WalletKeyBody": {
         "properties": {
           "private_key": {
@@ -34593,6 +34788,63 @@
           "network"
         ],
         "title": "WalletKeyResponse",
+        "type": "object"
+      },
+      "WalletPurchaseSummary": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "merchant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Id"
+          },
+          "purchase_id": {
+            "title": "Purchase Id",
+            "type": "string"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchase_id",
+          "state",
+          "amount_usd",
+          "url",
+          "merchant_id",
+          "reserved_at",
+          "refusal"
+        ],
+        "title": "WalletPurchaseSummary",
         "type": "object"
       },
       "WalletRpcBody": {
@@ -34636,6 +34888,56 @@
           "address"
         ],
         "title": "WalletSecretsStatus",
+        "type": "object"
+      },
+      "WalletStatusView": {
+        "properties": {
+          "mandate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mandate Id"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPurchaseSummary"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "remaining_usd": {
+            "title": "Remaining Usd",
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "mandate_id",
+          "task",
+          "remaining_usd",
+          "outstanding_usd",
+          "recent"
+        ],
+        "title": "WalletStatusView",
         "type": "object"
       },
       "WatchChannel": {
@@ -100958,6 +101260,158 @@
         "summary": "Revoke Mandate",
         "tags": [
           "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/purchases": {
+      "post": {
+        "description": "Make a Wallet Purchase for the calling agent session: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the session's Spending Mandate.\n\nSandbox-only: reached by the in-sandbox `paid_fetch` tool through the chat relay. A refusal is a 402\nwhose `error` names the reason. Request and response bodies travel base64-encoded.",
+        "operationId": "create_purchase_api_v1_wallet_purchases_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOutcomeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The purchase was refused; `error` names the reason."
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The request is malformed."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The merchant could not be reached."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "The chain or the signer is unavailable."
+          }
+        },
+        "summary": "Create Purchase",
+        "tags": [
+          "wallet-purchases"
+        ]
+      }
+    },
+    "/api/v1/wallet/status": {
+      "get": {
+        "description": "The calling agent session's Spending Mandate: task, remaining and outstanding USD, and recent\nWallet Purchases. Sandbox-only, read by the in-sandbox `wallet_status` tool.",
+        "operationId": "wallet_status_api_v1_wallet_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletStatusView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Status",
+        "tags": [
+          "wallet-purchases"
         ]
       }
     },

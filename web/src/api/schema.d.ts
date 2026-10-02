@@ -23289,6 +23289,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Purchase
+         * @description Make a Wallet Purchase for the calling agent session: fetch the URL and, when the merchant answers
+         *     402 with x402 terms, pay it from the Agent Wallet within the session's Spending Mandate.
+         *
+         *     Sandbox-only: reached by the in-sandbox `paid_fetch` tool through the chat relay. A refusal is a 402
+         *     whose `error` names the reason. Request and response bodies travel base64-encoded.
+         */
+        post: operations["create_purchase_api_v1_wallet_purchases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Status
+         * @description The calling agent session's Spending Mandate: task, remaining and outstanding USD, and recent
+         *     Wallet Purchases. Sandbox-only, read by the in-sandbox `wallet_status` tool.
+         */
+        get: operations["wallet_status_api_v1_wallet_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/catalog": {
         parameters: {
             query?: never;
@@ -35255,6 +35300,59 @@ export interface components {
              */
             updated: number;
         };
+        /** PurchaseBody */
+        PurchaseBody: {
+            /** Body Base64 */
+            body_base64?: string | null;
+            /** Expected Deliverable */
+            expected_deliverable: string;
+            /** Headers */
+            headers?: {
+                [key: string]: string;
+            };
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Max Amount Usd */
+            max_amount_usd: string;
+            /**
+             * Method
+             * @default GET
+             */
+            method: string;
+            /** Purpose */
+            purpose: string;
+            /** Url */
+            url: string;
+        };
+        /** PurchaseOutcomeView */
+        PurchaseOutcomeView: {
+            /** Amount Usd */
+            amount_usd: string | null;
+            /** Body Base64 */
+            body_base64: string | null;
+            /** Delivered */
+            delivered: boolean;
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            /** Merchant */
+            merchant: {
+                [key: string]: unknown;
+            } | null;
+            /** Paid */
+            paid: boolean;
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Response Available */
+            response_available: boolean;
+            /** State */
+            state: string | null;
+            /** Status */
+            status: number | null;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** QueryRequest */
         QueryRequest: {
             /**
@@ -38628,6 +38726,13 @@ export interface components {
             /** Vote */
             vote: number;
         };
+        /** WalletError */
+        WalletError: {
+            /** Detail */
+            detail?: string | null;
+            /** Error */
+            error: string;
+        };
         /** WalletKeyBody */
         WalletKeyBody: {
             /** Private Key */
@@ -38639,6 +38744,23 @@ export interface components {
             address: string;
             /** Network */
             network: string;
+        };
+        /** WalletPurchaseSummary */
+        WalletPurchaseSummary: {
+            /** Amount Usd */
+            amount_usd: string;
+            /** Merchant Id */
+            merchant_id: string | null;
+            /** Purchase Id */
+            purchase_id: string;
+            /** Refusal */
+            refusal: string | null;
+            /** Reserved At */
+            reserved_at: string;
+            /** State */
+            state: string;
+            /** Url */
+            url: string;
         };
         /** WalletRpcBody */
         WalletRpcBody: {
@@ -38653,6 +38775,19 @@ export interface components {
             key: boolean;
             /** Rpc Url */
             rpc_url: boolean;
+        };
+        /** WalletStatusView */
+        WalletStatusView: {
+            /** Mandate Id */
+            mandate_id: string | null;
+            /** Outstanding Usd */
+            outstanding_usd: string;
+            /** Recent */
+            recent: components["schemas"]["WalletPurchaseSummary"][];
+            /** Remaining Usd */
+            remaining_usd: string;
+            /** Task */
+            task: string | null;
         };
         /**
          * WatchChannel
@@ -83375,6 +83510,127 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_purchase_api_v1_wallet_purchases_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurchaseBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseOutcomeView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The purchase was refused; `error` names the reason. */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The merchant could not be reached. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The chain or the signer is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    wallet_status_api_v1_wallet_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletStatusView"];
+                };
             };
             /** @description Not authenticated */
             401: {

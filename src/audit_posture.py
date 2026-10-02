@@ -319,6 +319,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/wallet/allowances/{user_id}": "wallet.allowance.set",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
+    "POST /api/v1/wallet/purchases": "wallet.purchase",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
@@ -1241,6 +1242,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
+    "GET /api/v1/wallet/status": "wallet.status.read",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --

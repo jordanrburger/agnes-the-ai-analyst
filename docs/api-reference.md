@@ -3052,6 +3052,28 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
 
+### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agent sandbox only)
+
+Reached only by an agent run's in-sandbox `paid_fetch` and `wallet_status`
+tools through the chat relay, under that run's own session identity; a
+credential with no agent chat session gets `403 wallet_requires_agent_session`.
+`POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
+purpose, expected_deliverable, idempotency_key}`; the server fetches the HTTPS
+URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
+Wallet within the session's Spending Mandate, then returns `{paid, delivered,
+state, purchase_id, amount_usd, merchant, status, headers, body_base64,
+truncated, response_available}`. Repeating an `idempotency_key` with the same
+request returns the stored result instead of paying again. Every refusal is
+`402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
+`no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed
+input is `422 invalid_request`, an unreachable merchant `502
+merchant_unreachable`, an unreachable chain `503 chain_unavailable`. `GET
+/status` returns the session's mandate task, remaining and outstanding USD and
+recent purchases. Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/v1/wallet/purchases
+- /api/v1/wallet/status
+
 ### `/api/admin/support-secrets` - support mirror secret management
 
 Admin-only, write-only vault for the support mirror's two shared secrets,

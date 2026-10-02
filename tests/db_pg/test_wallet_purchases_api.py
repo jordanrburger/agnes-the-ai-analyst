@@ -1,0 +1,351 @@
+from __future__ import annotations
+
+import base64
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from eth_account import Account
+
+from app.auth.jwt import create_access_token
+from tests.wallet.fake_chain import FakeChain
+from tests.wallet.fake_merchant import MERCHANT_ORIGIN, MERCHANT_PAY_TO, FakeMerchant
+
+USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+PAID_TOOLS = ("mcp__agnes-wallet__paid_fetch", "mcp__agnes-wallet__wallet_status")
+
+
+class NoIntent:
+    def __call__(self, *args, **kwargs):
+        return None
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, pg_engine):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import (
+        agents_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+        wallet_repo,
+    )
+
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)["id"]
+    user_group_members_repo().add_member("owner1", everyone, source="system_seed")
+    resource_grants_repo().create(everyone, "chat", "chat", assigned_by="test")
+    agents_repo().create(id="ag_buyer", owner_user_id="owner1", name="Buyer", slug="buyer")
+    agents_repo().create(id="ag_narrow", owner_user_id="owner1", name="Narrow", slug="narrow", tables_mode="selected")
+    account = Account.create()
+    wallet = wallet_repo().create_wallet(account.address, "base-sepolia", USDC)
+    wallet_repo().upsert_allowance("owner1", 2_000_000, 10_000_000, False, "admin1")
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
+    merchant = FakeMerchant()
+    chain = FakeChain()
+
+    def service():
+        from src.wallet.service import WalletService
+        from src.wallet.signer import OperatingSigner
+
+        return WalletService(
+            http_client_factory=merchant.client,
+            chain=chain,
+            signer=OperatingSigner(account.key.hex()),
+            manifest_fetcher=merchant.fetch_manifest,
+            intent_check=NoIntent(),
+            turn_reader=lambda session_id: None,
+        )
+
+    monkeypatch.setattr("app.api.wallet_purchases.wallet_service", service)
+    sent: list = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: sent.append((user, payload)))
+    monkeypatch.setattr(
+        "src.artifacts.share_notify.send_user_email",
+        lambda user, subject, text, html_body: True,
+    )
+    return {
+        "client": client,
+        "engine": pg_engine,
+        "admin": {"Authorization": f"Bearer {admin_token}"},
+        "merchant": merchant,
+        "chain": chain,
+        "wallet": wallet,
+        "service": service,
+    }
+
+
+def _session(agent_id: str | None = "ag_buyer") -> str:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    return chat_session_repo().create_session(user_email="owner@test.com", surface=Surface.API, agent_id=agent_id).id
+
+
+def _mandate(agent_id: str, session_id: str, amount: str = "1") -> dict:
+    from src.repositories import users_repo
+    from src.wallet.mandates import MandateSpec, create_mandate_for
+
+    return create_mandate_for(
+        users_repo().get_by_id("owner1"),
+        MandateSpec(amount_usd=amount, task="buy one dataset"),
+        agent_id,
+        session_id,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+
+def _chat_headers(session_id: str) -> dict:
+    token = create_access_token(
+        user_id="owner1",
+        email="owner@test.com",
+        extra_claims={"scope": "chat", "chat_session_id": session_id},
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _sandbox_headers(session_id: str) -> dict:
+    from app.api.broker import _mint_identity_jwt
+
+    return {"Authorization": f"Bearer {_mint_identity_jwt(session_id)}"}
+
+
+def _body(**over) -> dict:
+    body = {
+        "url": f"{MERCHANT_ORIGIN}/data?n={uuid.uuid4().hex}",
+        "method": "GET",
+        "headers": {"accept": "application/json"},
+        "max_amount_usd": "1",
+        "purpose": "buy a dataset",
+        "expected_deliverable": "json data",
+        "idempotency_key": uuid.uuid4().hex,
+    }
+    body.update(over)
+    return body
+
+
+def _purchase_rows(env) -> list[dict]:
+    with env["engine"].connect() as conn:
+        return [dict(r._mapping) for r in conn.execute(sa.text("SELECT * FROM wallet_purchases")).all()]
+
+
+def _audit(env, action: str) -> list[dict]:
+    with env["engine"].connect() as conn:
+        rows = conn.execute(sa.text("SELECT * FROM audit_log WHERE action = :a"), {"a": action}).all()
+    return [dict(r._mapping) for r in rows]
+
+
+def test_purchase_route_resolves_spender_and_funding_user(env):
+    session_id = _session()
+    mandate = _mandate("ag_buyer", session_id)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["paid"] is True and out["state"] == "signed" and out["delivered"] is True
+    assert out["amount_usd"] == "0.25"
+    assert base64.b64decode(out["body_base64"]) == b'{"answer": 42}'
+    row = _purchase_rows(env)[0]
+    assert row["agent_id"] == "ag_buyer"
+    assert row["session_id"] == session_id
+    assert row["funding_user_id"] == "owner1"
+    assert row["mandate_id"] == mandate["id"]
+    audit = _audit(env, "wallet.purchase")
+    assert len(audit) == 1
+    params = audit[0]["params"] if isinstance(audit[0]["params"], dict) else json.loads(audit[0]["params"])
+    assert params["purchase_id"] == row["id"] and params["state"] == "signed"
+    assert params["amount_usd"] == "0.25" and params["merchant"] == MERCHANT_ORIGIN
+    assert "body" not in json.dumps(params) and "accept" not in json.dumps(params)
+
+
+def test_agent_principal_spends_its_own_mandate(env):
+    session_id = _session("ag_narrow")
+    _mandate("ag_narrow", session_id)
+    headers = _sandbox_headers(session_id)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
+    assert r.status_code == 200, r.text
+    assert _purchase_rows(env)[0]["agent_id"] == "ag_narrow"
+    status = env["client"].get("/api/v1/wallet/status", headers=headers)
+    assert status.status_code == 200, status.text
+    assert status.json()["remaining_usd"] == "0.75"
+    assert status.json()["recent"][0]["state"] == "signed"
+
+
+def test_plain_session_principal_is_403(env):
+    no_agent = _session(agent_id=None)
+    for headers in (env["admin"], _chat_headers(no_agent)):
+        r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
+        assert r.status_code == 403, r.text
+        assert env["client"].get("/api/v1/wallet/status", headers=headers).status_code == 403
+    assert _purchase_rows(env) == []
+
+
+def test_refusal_is_402_with_code(env):
+    session_id = _session()
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 402
+    assert r.json()["error"] == "no_active_mandate"
+    _mandate("ag_buyer", session_id)
+    r = env["client"].post(
+        "/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body(max_amount_usd="0.1")
+    )
+    assert r.status_code == 402
+    assert r.json() == {"error": "over_max_amount", "detail": "the merchant asks 0.25 USD"}
+    audit = _audit(env, "wallet.purchase")
+    params = audit[-1]["params"] if isinstance(audit[-1]["params"], dict) else json.loads(audit[-1]["params"])
+    assert params["refusal"] == "over_max_amount"
+
+
+def test_switch_off_refuses_with_wallet_disabled(env, monkeypatch):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 402
+    assert r.json()["error"] == "wallet_disabled"
+    assert env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id)).status_code == 200
+
+
+def test_bad_input_and_upstream_failures_are_typed(env, monkeypatch):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    headers = _chat_headers(session_id)
+    c = env["client"]
+    r = c.post("/api/v1/wallet/purchases", headers=headers, json=_body(url="http://merchant.test/data"))
+    assert r.status_code == 422 and r.json()["error"] == "invalid_request"
+    r = c.post("/api/v1/wallet/purchases", headers=headers, json=_body(max_amount_usd="abc"))
+    assert r.status_code == 422 and r.json()["error"] == "invalid_request"
+    r = c.post("/api/v1/wallet/purchases", headers=headers, json=_body(body_base64="!!not base64!!"))
+    assert r.status_code == 422 and r.json()["error"] == "invalid_request"
+
+    def unreachable(timeout):
+        def boom(request):
+            raise httpx.ConnectError("refused")
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(boom))
+
+    monkeypatch.setattr(env["merchant"], "client", unreachable)
+    r = c.post("/api/v1/wallet/purchases", headers=headers, json=_body())
+    assert r.status_code == 502 and r.json()["error"] == "merchant_unreachable"
+
+
+def test_chain_unavailable_is_503_without_detail(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    env["chain"].unavailable = True
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 503
+    assert r.json() == {"error": "chain_unavailable"}
+
+
+def test_undelivered_purchase_is_signed_but_not_delivered(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    env["merchant"].paid_script.extend(["error500", "error500", "error500"])
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["paid"] is True and out["state"] == "signed"
+    assert out["status"] == 500 and out["delivered"] is False
+
+
+def test_headless_run_can_purchase(env, monkeypatch, tmp_path):
+    from app.api import agent_runtime
+    from app.chat import runner
+    from src.repositories import wallet_repo
+    from src.wallet.reconcile import reconcile_once
+
+    app = env["client"].app
+    chain = env["chain"]
+    reconcile_once(datetime.now(UTC), chain)
+    hook = tmp_path / "pre_tool_use.py"
+    hook.write_text("import json\nprint(json.dumps({'permissionDecision': 'allow'}))\n")
+
+    class SandboxClient(httpx.AsyncClient):
+        session_id = ""
+
+        def __init__(self, *args, **kwargs):
+            if "transport" not in kwargs:
+                kwargs["transport"] = httpx.ASGITransport(app=app)
+                kwargs["headers"] = _sandbox_headers(SandboxClient.session_id)
+            super().__init__(*args, **kwargs)
+
+    class Manager:
+        def __init__(self):
+            self.frames: list[dict] = []
+            self.tool_results: list[dict] = []
+
+        async def create_session(self, *, user_email, surface, agent_id=None, profile=None):
+            from src.repositories import chat_session_repo
+
+            return chat_session_repo().create_session(user_email=user_email, surface=surface, agent_id=agent_id)
+
+        async def attach(self, chat_id, sink, is_primary=True):
+            self.sink = sink
+
+        async def send_user_message(self, chat_id, prompt, sender_email=None):
+            gate = runner.ApprovalGate(self.frames.append, hook)
+            for name in PAID_TOOLS:
+                assert await gate.check({"tool_name": name, "tool_input": {}}, "t1", {}) == {}
+            SandboxClient.session_id = chat_id
+            monkeypatch.setattr(httpx, "AsyncClient", SandboxClient)
+            monkeypatch.setenv("AGNES_SERVER", "http://testserver")
+            result = await runner._paid_fetch(
+                {
+                    "url": f"{MERCHANT_ORIGIN}/data",
+                    "method": "GET",
+                    "max_amount_usd": "1",
+                    "purpose": "buy a dataset",
+                    "expected_deliverable": "json data",
+                }
+            )
+            self.tool_results.append(result)
+            await self.sink.send_json({"type": "assistant_message", "content": "bought"})
+            await self.sink.send_json({"type": "done"})
+
+        async def detach_sink(self, chat_id, sink):
+            return None
+
+        async def kill(self, chat_id, *, reason, revoke_preview_tokens=True):
+            return None
+
+        def list_live(self):
+            return []
+
+    manager = Manager()
+    monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: manager)
+    owner = {"Authorization": f"Bearer {create_access_token('owner1', 'owner@test.com')}"}
+    r = env["client"].post(
+        "/api/v1/agents/buyer/responses",
+        headers=owner,
+        json={"input": "buy it", "mandate": {"amount_usd": "1", "task": "buy one dataset"}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["answer"] == "bought"
+    assert manager.frames == []
+    result = manager.tool_results[0]
+    assert result["delivered"] is True and result["state"] == "signed"
+    assert result["body"] == '{"answer": 42}'
+    assert result["idempotency_key"]
+
+    purchase = wallet_repo().get_purchase(result["purchase_id"])
+    assert purchase["state"] == "signed"
+    tx = "0x" + "77" * 32
+    chain.emit("authorization_used", 5, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", 5, tx, 1, counterparty=MERCHANT_PAY_TO, amount=purchase["amount_atomic"])
+    reconcile_once(datetime.now(UTC), chain)
+    assert wallet_repo().get_purchase(purchase["id"])["state"] == "settled"
+
+
+def test_status_route_reports_mandate(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id, amount="2")
+    r = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id))
+    assert r.status_code == 200, r.text
+    assert r.json()["remaining_usd"] == "2" and r.json()["task"] == "buy one dataset"
