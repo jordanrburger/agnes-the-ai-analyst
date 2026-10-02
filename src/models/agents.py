@@ -242,6 +242,9 @@ class AgentMemory(Base):
     #: frozen DuckDB backend has no matching columns and drops both values.
     source_turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
     source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    replaces_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
