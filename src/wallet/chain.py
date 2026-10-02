@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 from eth_abi import decode, encode
+from eth_abi.exceptions import DecodingError
 from eth_utils import keccak
 
 from src.net.ssrf_safe_client import build_client
@@ -60,17 +61,35 @@ def _topic_address(topic: str) -> str:
     return "0x" + topic[-40:]
 
 
+_MALFORMED = (KeyError, IndexError, TypeError, ValueError, AttributeError, DecodingError)
+
+
 def _hex_bytes(value: str) -> bytes:
     return bytes.fromhex(value.removeprefix("0x"))
 
 
+def _hex_int(value: Any) -> int:
+    if not isinstance(value, str):
+        raise TypeError("expected a hex string")
+    return int(value, 16)
+
+
+def _text(value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError("expected a string")
+    return value
+
+
 def _block(raw: dict[str, Any]) -> Block:
-    return Block(
-        number=int(raw["number"], 16),
-        hash=raw["hash"],
-        parent_hash=raw["parentHash"],
-        timestamp=int(raw["timestamp"], 16),
-    )
+    try:
+        return Block(
+            number=_hex_int(raw["number"]),
+            hash=_text(raw["hash"]),
+            parent_hash=_text(raw["parentHash"]),
+            timestamp=_hex_int(raw["timestamp"]),
+        )
+    except _MALFORMED:
+        raise ChainUnavailable("block malformed") from None
 
 
 class ChainClient:
@@ -126,7 +145,11 @@ class ChainClient:
             raise ChainUnavailable("balance undecodable") from exc
 
     def chain_id(self) -> int:
-        return int(self._call("eth_chainId", []), 16)
+        result = self._call("eth_chainId", [])
+        try:
+            return _hex_int(result)
+        except _MALFORMED:
+            raise ChainUnavailable("eth_chainId: malformed result") from None
 
     def _block_by(self, tag: str) -> Block:
         raw = self._call("eth_getBlockByNumber", [tag, False])
@@ -155,28 +178,41 @@ class ChainClient:
         found: dict[tuple[str, int], ChainEvent] = {}
         transfer_logs = self._logs(asset, [TRANSFER_TOPIC, None, padded], from_block, to_block)
         transfer_logs += self._logs(asset, [TRANSFER_TOPIC, padded], from_block, to_block)
-        for raw in transfer_logs:
-            sender = _topic_address(raw["topics"][1])
-            recipient = _topic_address(raw["topics"][2])
-            outgoing = sender.lower() == wanted
-            event = self._event(
-                raw,
-                "transfer_out" if outgoing else "transfer_in",
-                counterparty=recipient if outgoing else sender,
-                amount=decode(["uint256"], _hex_bytes(raw["data"]))[0],
-            )
-            found[(event.tx_hash, event.log_index)] = event
         auth_logs = self._logs(
             asset,
             [[AUTHORIZATION_USED_TOPIC, AUTHORIZATION_CANCELED_TOPIC], padded],
             from_block,
             to_block,
         )
-        for raw in auth_logs:
-            kind = "authorization_used" if raw["topics"][0] == AUTHORIZATION_USED_TOPIC else "authorization_canceled"
-            event = self._event(raw, kind, nonce=raw["topics"][2])
-            found[(event.tx_hash, event.log_index)] = event
+        try:
+            for raw in transfer_logs:
+                event = self._transfer_event(raw, wanted)
+                found[(event.tx_hash, event.log_index)] = event
+            for raw in auth_logs:
+                event = self._auth_event(raw)
+                found[(event.tx_hash, event.log_index)] = event
+        except _MALFORMED:
+            raise ChainUnavailable("eth_getLogs: malformed log") from None
         return sorted(found.values(), key=lambda e: (e.block_number, e.log_index))
+
+    @classmethod
+    def _transfer_event(cls, raw: dict[str, Any], wanted: str) -> ChainEvent:
+        sender = _topic_address(_text(raw["topics"][1]))
+        recipient = _topic_address(_text(raw["topics"][2]))
+        outgoing = sender.lower() == wanted
+        return cls._event(
+            raw,
+            "transfer_out" if outgoing else "transfer_in",
+            counterparty=recipient if outgoing else sender,
+            amount=decode(["uint256"], _hex_bytes(_text(raw["data"])))[0],
+        )
+
+    @classmethod
+    def _auth_event(cls, raw: dict[str, Any]) -> ChainEvent:
+        used = _text(raw["topics"][0]).lower() == AUTHORIZATION_USED_TOPIC
+        return cls._event(
+            raw, "authorization_used" if used else "authorization_canceled", nonce=_text(raw["topics"][2])
+        )
 
     @staticmethod
     def _event(raw, kind, counterparty=None, amount=None, nonce=None) -> ChainEvent:
@@ -185,15 +221,20 @@ class ChainClient:
             counterparty=counterparty,
             amount_atomic=amount,
             nonce=nonce,
-            tx_hash=raw["transactionHash"],
-            log_index=int(raw["logIndex"], 16),
-            block_number=int(raw["blockNumber"], 16),
-            block_hash=raw["blockHash"],
+            tx_hash=_text(raw["transactionHash"]),
+            log_index=_hex_int(raw["logIndex"]),
+            block_number=_hex_int(raw["blockNumber"]),
+            block_hash=_text(raw["blockHash"]),
         )
 
     def receipt_ok(self, tx_hash: str) -> bool:
         receipt = self._call("eth_getTransactionReceipt", [tx_hash])
-        return isinstance(receipt, dict) and int(receipt.get("status", "0x0"), 16) == 1
+        if not isinstance(receipt, dict):
+            return False
+        try:
+            return _hex_int(receipt.get("status", "0x0")) == 1
+        except _MALFORMED:
+            raise ChainUnavailable("eth_getTransactionReceipt: malformed status") from None
 
 
 def chain_client() -> ChainClient:

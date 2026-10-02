@@ -196,3 +196,84 @@ def test_http_error_does_not_leak_rpc_url():
     assert exc.value.__cause__ is None
     assert exc.value.__suppress_context__ is True
     assert "SECRETKEY" not in repr(client)
+
+
+def _unavailable(fn):
+    with pytest.raises(ChainUnavailable) as exc:
+        fn()
+    assert "rpc.example" not in str(exc.value)
+    return exc.value
+
+
+@pytest.mark.parametrize("result", [None, "zz", 7, {"a": 1}])
+def test_malformed_chain_id_is_chain_unavailable(result):
+    _unavailable(lambda: rpc_client(lambda m, p: result).chain_id())
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"number": hex(10)},
+        {**block_json(), "timestamp": None},
+        {**block_json(), "number": "not hex"},
+        {**block_json(), "hash": 5},
+    ],
+)
+def test_malformed_block_is_chain_unavailable(raw):
+    _unavailable(lambda: rpc_client(lambda m, p: raw).finalized_block())
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not a log",
+        {"topics": []},
+        {"topics": [topic("Transfer(address,address,uint256)"), pad(OTHER)], "data": "0x"},
+        {
+            "topics": [topic("Transfer(address,address,uint256)"), pad(OTHER), pad(ME)],
+            "data": "0xzz",
+            "transactionHash": TX,
+            "logIndex": hex(1),
+            "blockNumber": hex(10),
+            "blockHash": BLOCK_HASH,
+        },
+        {
+            "topics": [topic("Transfer(address,address,uint256)"), pad(OTHER), pad(ME)],
+            "data": "0x" + encode(["uint256"], [1]).hex(),
+            "transactionHash": TX,
+            "blockNumber": hex(10),
+            "blockHash": BLOCK_HASH,
+        },
+    ],
+)
+def test_malformed_logs_are_chain_unavailable(bad):
+    def handler(method, params):
+        topics = params[0]["topics"]
+        return [bad] if topics[0] == topic("Transfer(address,address,uint256)") and topics[1] is None else []
+
+    _unavailable(lambda: rpc_client(handler).events(USDC, ME, 1, 20))
+
+
+def test_malformed_auth_log_is_chain_unavailable():
+    def handler(method, params):
+        if isinstance(params[0]["topics"][0], list):
+            return [log([topic("AuthorizationUsed(address,bytes32)"), pad(ME)], "0x", 3)]
+        return []
+
+    _unavailable(lambda: rpc_client(handler).events(USDC, ME, 1, 20))
+
+
+def test_malformed_receipt_status_is_chain_unavailable():
+    _unavailable(lambda: rpc_client(lambda m, p: {"status": "garbage"}).receipt_ok(TX))
+
+
+def test_authorization_topic_comparison_is_case_insensitive():
+    used = "0x" + keccak(text="AuthorizationUsed(address,bytes32)").hex().upper()
+
+    def handler(method, params):
+        if isinstance(params[0]["topics"][0], list):
+            return [log([used, pad(ME), NONCE], "0x", 3)]
+        return []
+
+    events = rpc_client(handler).events(USDC, ME, 1, 20)
+    assert [e.kind for e in events] == ["authorization_used"]
