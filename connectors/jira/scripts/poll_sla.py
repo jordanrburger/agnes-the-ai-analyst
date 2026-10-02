@@ -50,6 +50,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.logging_config import setup_logging
+from connectors.jira import config as jira_config
 from connectors.jira.file_lock import issue_json_lock
 from connectors.jira.incremental_transform import transform_issues
 from connectors.jira.scripts.backfill_sla import (
@@ -276,7 +277,7 @@ def run(dry_run: bool = False, verbose: bool = False) -> dict:
 
     config = load_config()
     raw_dir = config["data_dir"]
-    parquet_dir = Path(os.environ.get("JIRA_PARQUET_DIR", "/data/src_data/parquet/jira"))
+    parquet_dir = jira_config.parquet_dir()
     base_url = config["base_url"]
     auth = (config["email"], config["api_token"])
 

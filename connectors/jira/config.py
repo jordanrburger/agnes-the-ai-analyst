@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,7 @@ SETTING_ENV_NAMES: dict[str, str] = {
     "cloud_id": "JIRA_CLOUD_ID",
     "refresh_fields": "JIRA_REFRESH_FIELDS",
     "org_detail_fields": "JIRA_ORG_DETAIL_FIELDS",
+    "project": "JIRA_PROJECT",
 }
 
 SECRET_ENV_NAMES: dict[str, str] = {
@@ -139,3 +141,10 @@ def not_configured_message(settings: JiraSettings) -> str:
         "in /admin/server-config and the api_token secret with `agnes admin jira-secret set api_token` "
         "(the legacy JIRA_* environment variables are still read as a fallback)."
     )
+
+
+def parquet_dir() -> Path:
+    override = (os.environ.get("JIRA_PARQUET_DIR") or "").strip()
+    if override:
+        return Path(override)
+    return Path(os.environ.get("DATA_DIR", "/data")) / "extracts" / "jira" / "data"

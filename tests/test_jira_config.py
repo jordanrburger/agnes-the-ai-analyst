@@ -186,3 +186,21 @@ def test_scripts_refuse_when_unconfigured(instance_yaml):
 
     with pytest.raises(ValueError, match="jira.domain, jira.email, jira/api_token"):
         backfill_sla.load_config()
+
+
+def test_parquet_dir_defaults_to_the_served_extract_layout(monkeypatch, tmp_path):
+    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    assert jira_config.parquet_dir() == tmp_path / "extracts" / "jira" / "data"
+
+
+def test_parquet_dir_keeps_an_explicit_override(monkeypatch, tmp_path):
+    monkeypatch.setenv("JIRA_PARQUET_DIR", str(tmp_path / "legacy"))
+    assert jira_config.parquet_dir() == tmp_path / "legacy"
+
+
+def test_project_reads_instance_yaml_before_env(instance_yaml, monkeypatch):
+    monkeypatch.setenv("JIRA_PROJECT", "ENVPROJ")
+    assert jira_config.resolve_setting("project") == ("ENVPROJ", "env")
+    instance_yaml["jira"] = {"project": "SUPPORT"}
+    assert jira_config.resolve_setting("project") == ("SUPPORT", "config")
