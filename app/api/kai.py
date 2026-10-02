@@ -1216,7 +1216,7 @@ def _editor_prompt_overrides_a_git_template() -> bool:
         return False
 
 
-def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str | None:
+def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_overview: bool = False) -> str | None:
     """This session's rendered Workspace Prompt, or ``None`` to ship the
     template's static ``CLAUDE.md`` unchanged.
 
@@ -1274,8 +1274,13 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str
     # open with `agnes catalog`, which exits 127 and costs a whole round trip
     # to recover from — seen in real transcripts on a dev instance. The same
     # surface is reachable here as MCP tools of the same name.
+    # `data_overview`: the template may tell the agent to plan from
+    # `.claude/rules/agnes_data.md` only when this very archive carries it.
     rendered = render_sandbox_workspace_prompt(
-        session.user_email, has_cli=False, now=getattr(session, "started_at", None)
+        session.user_email,
+        has_cli=False,
+        now=getattr(session, "started_at", None),
+        data_overview=data_overview,
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
@@ -1471,6 +1476,87 @@ def _memory_rule_members(
         now=getattr(session, "started_at", None),
     )
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+
+
+def _data_overview_arcname() -> str:
+    """``.claude/rules/agnes_data.md`` — the rules directory, beside the
+    memory rules. Server-managed, like their ``km_*`` namespace."""
+    from app.chat.data_overview import DATA_OVERVIEW_FILENAME
+
+    return f"{RULES_SUBDIR}/{DATA_OVERVIEW_FILENAME}"
+
+
+def _data_overview_enabled() -> bool:
+    """Read on every call: the switch is live."""
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_data_overview"))
+
+
+def _overview_user(user_email: str, conn: Any) -> dict[str, Any] | None:
+    from app.chat.workspace_prompt import resolve_prompt_user
+
+    return resolve_prompt_user(user_email, conn)
+
+
+def _gather_overview_inputs(user: dict[str, Any], conn: Any, *, as_of: Any) -> Any:
+    from app.chat.data_overview_source import gather_overview_inputs
+
+    return gather_overview_inputs(user, conn, as_of=as_of)
+
+
+def _data_overview_members(
+    session: Any,
+    conn: Any = None,
+    owner: dict[str, Any] | None = None,
+) -> dict[str, bytes]:
+    """The caller's data overview for this session's tarball —
+    ``.claude/rules/agnes_data.md`` — or nothing.
+
+    Only a plain solo session gets one. The overview is built for the
+    caller's whole table access, so a session whose identity NARROWS the
+    caller (a scoped agent) or has no single caller (a co-session) ships
+    none rather than a wider picture than its tools would give — the same
+    fail-closed rule as :func:`_memory_rule_members`.
+
+    Pinned to the session's start like the prompt render and the memory
+    rules: the usage ranking and the "as of" line must not move while the
+    conversation runs, or every SDK respawn would rewrite the sandbox tree.
+
+    Best-effort: any failure ships nothing and is logged once.
+    """
+    if not _data_overview_enabled():
+        return {}
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    user_email = getattr(session, "user_email", None)
+    started_at = getattr(session, "started_at", None)
+    if not user_email or started_at is None:
+        return {}
+    if getattr(session, "agent_id", None):
+        if owner is None:
+            return {}
+        from app.chat.session_identity import content_principal, narrows_the_caller
+
+        principal = content_principal(session, owner)
+        if principal is None or narrows_the_caller(principal, owner):
+            return {}
+    try:
+        user = _overview_user(user_email, conn)
+        if user is None:
+            return {}
+        inputs = _gather_overview_inputs(user, conn, as_of=started_at)
+        if inputs is None:
+            return {}
+        from app.chat.data_overview import render_data_overview
+
+        text = render_data_overview(inputs)
+    except Exception:
+        logger.exception("kai workspace: data overview failed")
+        return {}
+    if not text:
+        return {}
+    return {_data_overview_arcname(): text.encode("utf-8")}
 
 
 def _uploads_dir_for(session: Any) -> Path | None:
@@ -1857,9 +1943,15 @@ def _build_workspace_archive(
         # pinned agent contributes instructions only, through the profile.
         agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
+    # Before the prompt: the template may tell the agent to plan from the
+    # overview only when the overview is really in this archive. A profiled
+    # or companion session keeps its persona and gets none.
+    overview_members = {} if profile_members else _data_overview_members(session, conn, owner)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
-        claude_md = _workspace_prompt_for(session, override_active=override_active)
+        claude_md = _workspace_prompt_for(
+            session, override_active=override_active, data_overview=bool(overview_members)
+        )
 
     paths: dict[str, Path] = {}
     for path in sorted(root.rglob("*")):
@@ -1930,6 +2022,10 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    # Same rule for the data overview's name: server-managed, so a file an
+    # operator's override repo vendors under it is dropped, switch on or off.
+    paths.pop(_data_overview_arcname(), None)
+    synthesized.update(overview_members)
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file
         # shipped verbatim in override mode — it must ask for the ```sources

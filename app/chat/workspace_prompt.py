@@ -94,6 +94,7 @@ def render_sandbox_workspace_prompt(
     conn: Optional[Any] = None,
     has_cli: bool = True,
     now: Optional[datetime] = None,
+    data_overview: bool = False,
 ) -> Optional[str]:
     """Render the analyst CLAUDE.md (admin Workspace Prompt override or shipped
     default), RBAC-filtered for this user — the same content ``agnes init``
@@ -125,6 +126,10 @@ def render_sandbox_workspace_prompt(
     existed. The same tools are reachable there as MCP tools of the same name,
     which is what the template says instead when this is ``False``.
 
+    ``data_overview`` says the caller's archive carries
+    ``.claude/rules/agnes_data.md``; only then may the template tell the agent
+    to plan from it (``data_overview.shipped`` in the render context).
+
     ``now`` pins the rendered clock. Leave it unset for a document written once
     at workspace init. Pin it when the SAME bytes must come out for the same
     inputs: the shipped template ends with "generated {{ today }}", so an
@@ -145,7 +150,15 @@ def render_sandbox_workspace_prompt(
         # This is a chat sandbox — its filesystem is ephemeral and not the
         # analyst's own machine, so the rendered prompt must use the sandbox
         # wording (e.g. the Charts section's inline-SVG-only rule).
-        return render_claude_md(conn, user=u, server_url=effective_url, is_sandbox=True, has_cli=has_cli, now=now)
+        return render_claude_md(
+            conn,
+            user=u,
+            server_url=effective_url,
+            is_sandbox=True,
+            has_cli=has_cli,
+            data_overview=data_overview,
+            now=now,
+        )
     except Exception:
         logger.exception("render workspace prompt failed for %s", user_email)
         return None
