@@ -327,10 +327,14 @@ def test_record_send_keeps_state_and_drops_oversized_body(repo, wallet, merchant
         {"tx": "0xabc"},
         1,
     )
-    repo.record_send(purchase["id"], 200, {}, b"x" * (1024 * 1024 + 1), "h2", False, None)
+    repo.record_send(purchase["id"], 502, {}, b"x" * (10 * 1024 * 1024 + 1), "h2", False, None)
     with repo._engine.connect() as conn:
         row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase["id"]}).one()
     assert (row.response_body, row.response_sha256, row.send_attempts) == (None, "h2", 2)
+    repo.record_send(purchase["id"], 200, {}, b"x" * (2 * 1024 * 1024), "h3", False, None)
+    with repo._engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase["id"]}).one()
+    assert (len(bytes(row.response_body)), row.response_sha256, row.send_attempts) == (2 * 1024 * 1024, "h3", 3)
 
 
 def test_stale_reserved_is_fenced(repo, wallet, merchant):
