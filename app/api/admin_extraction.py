@@ -18,11 +18,7 @@ confirmed. What they DO share, they share by import rather than by copy:
 ``_scope_out`` for the per-scope rows, so the config drawer, the wizard's
 step-3 preview and the source card cannot drift (design §6.2).
 
-Surface (all gated by ``Depends(require_admin)``; the fleet listing is also
-gated by the ``sharepoint`` switch, answering ``409 feature_disabled`` to an
-admin while it is off, whereas the per-connection routes and the run cancel stay
-reachable so a run left over from before the connector was disabled can still
-be seen and stopped):
+Surface (all gated by ``Depends(require_admin)``):
 
   GET /api/admin/sharepoint/connections/{id}/extraction/status
       A1 — live run state + the last completed run's summary, for the

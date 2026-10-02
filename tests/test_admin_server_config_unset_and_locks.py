@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -235,3 +236,71 @@ def test_sharepoint_fleet_runs_still_require_admin_while_the_switch_is_off(seede
     )
     assert anonymous.status_code == 401
     assert analyst.status_code == 403
+
+
+class TestUnsetAgainstTheStaticBase:
+    @pytest.fixture
+    def static_base(self, monkeypatch):
+        from app.instance_config import reset_cache
+        from config import loader
+
+        monkeypatch.setattr(
+            loader,
+            "load_instance_config",
+            lambda *a, **k: {
+                "instance": {"name": "Static Name"},
+                "data_source": {
+                    "snowflake": {
+                        "account": "acme-prod123",
+                        "user": "AGNES_SVC",
+                        "database": "PROD",
+                        "warehouse": "ANALYTICS_WH",
+                        "auth_type": "key_pair",
+                    }
+                },
+            },
+        )
+        reset_cache()
+        yield
+        reset_cache()
+
+    def test_unsetting_a_key_only_the_static_file_sets_records_no_change(self, seeded_app, static_base):
+        from src.repositories import audit_repo
+
+        c = seeded_app["client"]
+        r = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": None}}},
+            headers=_auth(seeded_app),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["diff_count"] == 0
+        rows, _ = audit_repo().query(action="instance_config.update")
+        params = rows[0]["params"]
+        if isinstance(params, str):
+            params = json.loads(params)
+        assert params["diff"] == []
+        sections = c.get("/api/admin/server-config", headers=_auth(seeded_app)).json()["sections"]
+        assert sections["instance"]["name"] == "Static Name"
+
+    def test_unsetting_an_identity_leaf_back_to_its_static_value_is_not_a_repoint(self, seeded_app, static_base):
+        from src.repositories import table_registry_repo
+
+        repo = table_registry_repo()
+        repo.register(
+            id="unset_guard_orders",
+            name="unset_guard_orders",
+            source_type="snowflake",
+            bucket="GOLD",
+            source_table="ORDERS",
+            query_mode="remote",
+        )
+        try:
+            r = seeded_app["client"].post(
+                "/api/admin/server-config",
+                json={"sections": {"data_source": {"snowflake": {"account": None}}}},
+                headers=_auth(seeded_app),
+            )
+            assert r.status_code == 200, r.text
+        finally:
+            repo.unregister("unset_guard_orders")

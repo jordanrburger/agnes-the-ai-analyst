@@ -4856,14 +4856,7 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
-    """Merge `patch` into `base` recursively, returning a new dict.
-
-    Patch values overwrite base values. Dict-into-dict recurses; lists and
-    scalars are replaced wholesale — admin sets ``email: {smtp_port: 465}``
-    and we don't try to re-merge nested ports. A ``None`` leaf means "unset":
-    it removes the key rather than storing a null, and a parent dict left
-    empty by that removal is removed with it.
-    """
+    """Merge `patch` into `base` recursively, returning a new dict."""
     out = dict(base)
     for key, value in patch.items():
         if value is None:
@@ -5115,10 +5108,35 @@ def _load_raw_overlay() -> dict:
 _REPOINT_SAMPLE_SIZE = 5
 
 
+def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
+    import yaml
+
+    from app.config_env_refs import resolve_overlay_env_refs
+
+    try:
+        from config.loader import load_instance_config as _load_static
+
+        base = _load_static() or {}
+    except Exception:  # noqa: BLE001
+        base = {}
+    overlay: dict = {}
+    if config_path.exists():
+        try:
+            overlay = yaml.safe_load(config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            overlay = {}
+    if not isinstance(overlay, dict):
+        overlay = {}
+    patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
+    return _deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+
+
 def _guard_connection_repoint(
     before: dict,
     sections: dict[str, dict[str, Any]],
     confirmed: bool,
+    *,
+    prospective: dict | None = None,
 ) -> None:
     """Refuse an unconfirmed change to *which upstream* a data source points at.
 
@@ -5142,6 +5160,7 @@ def _guard_connection_repoint(
 
     before_ds = before.get("data_source")
     before_ds = before_ds if isinstance(before_ds, dict) else {}
+    prospective_ds = (prospective or {}).get("data_source") if prospective is not None else None
 
     from app.connection_identity import identity_changes
     from src.repositories import table_registry_repo
@@ -5150,7 +5169,13 @@ def _guard_connection_repoint(
         if not isinstance(source_patch, dict):
             continue
         before_block = before_ds.get(source)
-        changes = identity_changes(source, before_block if isinstance(before_block, dict) else {}, source_patch)
+        before_block = before_block if isinstance(before_block, dict) else {}
+        if isinstance(prospective_ds, dict):
+            after_block = prospective_ds.get(source)
+            after_block = after_block if isinstance(after_block, dict) else {}
+            changes = identity_changes(source, before_block, after_block, replace_semantics=True)
+        else:
+            changes = identity_changes(source, before_block, source_patch)
         if not changes:
             continue
 
@@ -5945,23 +5970,18 @@ async def update_server_config(
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
         # operator confirmed against is the one that actually applies.
-        _guard_connection_repoint(before, scrubbed_sections, request.confirm_connection_change)
-
-        # Deep merge — section-by-section so we never accidentally delete a
-        # sibling section the patch didn't touch. Use the redaction-scrubbed
-        # patch so a round-tripped GET payload can't overwrite real secrets
-        # with the `***` placeholder.
-        after = dict(before)
         for section, patch in scrubbed_sections.items():
             if not isinstance(patch, dict):
                 raise HTTPException(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
-            if isinstance(after.get(section), dict):
-                after[section] = _deep_merge(after[section], patch)
-            else:
-                after[section] = _deep_merge({}, patch)
+        _guard_connection_repoint(
+            before,
+            scrubbed_sections,
+            request.confirm_connection_change,
+            prospective=_effective_config_after(config_path, scrubbed_sections),
+        )
 
         # Write only the sections the user actually patched in this request.
         # Two reasons:
@@ -5987,6 +6007,7 @@ async def update_server_config(
         # change. Hot-reload of running modules (auth providers, SMTP client)
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
+        after = _load_current_instance_yaml()
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
