@@ -1,6 +1,6 @@
 # "Your data" in the chat workspace — design
 
-Date: 2026-09-30
+Date: 2026-09-30 (revised 2026-10-02 after review)
 Status: proposed, not built
 
 ## Problem
@@ -65,9 +65,25 @@ whole context, which is where most of a turn's cost sits.
 - Replacing `metric_get`, `schema` or `catalog`. They remain the authority
   for anything the overview does not show or that has changed since it was
   rendered.
-- Instance-wide popularity ranking.
+- Showing anyone what another person queried. The instance-wide fallback in
+  §3 is a count per table, restricted to tables the caller can already see.
 
 ## Design
+
+### 0. Behind a feature switch, off at first
+
+Everything below is gated by one `Switch` in `app/switches.py`,
+`features.chat_data_overview`, runtime-editable in `/admin/server-config`,
+default **off** — the repository's convention for a new feature, and here
+also the instrument for the measurement. Off: the archive and the rules are
+byte-for-byte today's. On: the rule file (§1–§3), the semantic files (§5)
+and the engine-branch rule text (§4) all apply together; the template reads
+the switch through its render context, so the rule can never be told to an
+agent that was not given the overview.
+
+Rollout: turn it on for one instance, run the before/after from the
+acceptance list on that instance, then make on the default in a later
+release. The switch stays afterwards as the way to turn it off.
 
 ### 1. A generated rule file, not more template
 
@@ -84,8 +100,9 @@ server-managed file rather than a template section, because:
 - the archive builder already treats server-managed names in that directory
   as its own namespace and drops a vendored file that collides.
 
-The file is built only for the engine archive (`has_cli=False`), in the same
-thread as the rest of `_build_workspace_archive`.
+The file is built only for the engine archive (`has_cli=False`), only while
+the switch in §0 is on, in the same thread as the rest of
+`_build_workspace_archive`.
 
 ### 2. What the file contains
 
@@ -140,12 +157,18 @@ actions, **in the 90 days before the session's `started_at`**, grouped by
   table of a join is under-counted. Accepted for a ranking; if it turns out
   to matter, `resolve_table_dependencies` (`app/api/query.py`) can supply all
   of them at write time.
-- A user with no history gets the tables in alphabetical order, all as
-  one-line entries. Nothing is inferred from other users.
+- A caller with fewer than three ranked tables of their own is topped up
+  from the instance: the same aggregate without the `user_id` filter,
+  restricted to tables the caller can access, their own tables first. The
+  section is then headed "Tables most used here" instead of "Tables you
+  use". It reveals which of the caller's accessible tables are popular and
+  nothing about who asked what. An instance with no query history at all
+  falls back to alphabetical one-line entries.
 
 ### 4. The rule changes for the engine branch only
 
-In `config/claude_md_template.txt`, inside `{% if not has_cli %}`:
+In `config/claude_md_template.txt`, inside `{% if not has_cli %}` and only
+when the render context says the overview was shipped (§0):
 
 - "For the canonical table list: the `catalog` tool" becomes: the overview in
   `.claude/rules/agnes_data.md` was rendered from the live server when this
@@ -200,7 +223,10 @@ archive — a workspace without the overview is today's workspace.
   `docs/semantic-layer.md` (the files now reach the engine too).
 - A `changelog.d/` fragment.
 
-No REST route, CLI command, MCP tool, schema or configuration key is added.
+- `app/switches.py` (the switch) and `docs/feature-flags.md`.
+
+No REST route, CLI command, MCP tool or schema change is added. The one new
+configuration value is the switch.
 
 ## Testing
 
@@ -213,8 +239,12 @@ No REST route, CLI command, MCP tool, schema or configuration key is added.
   for the engine, neither for the CLI-bearing providers; a caller with no
   access to a model gets none of its files; a vendored file of the same name
   in an override repo is dropped.
-- The template: the engine branch carries the new rule, the CLI branch is
-  byte-identical to today.
+- The template: with the switch on, the engine branch carries the new rule;
+  with it off, and for the CLI branch always, the render is byte-identical
+  to today.
+- The instance fallback: a caller with no history sees only tables they can
+  access, ordered by instance usage; no other user's id or query text can
+  reach the file.
 - Live, before and after, on a dev instance with the real engine: the ten
   questions and the two medians from the acceptance list. A prompt change is
   only proven by running it.
@@ -231,12 +261,15 @@ No REST route, CLI command, MCP tool, schema or configuration key is added.
 
 ## Order of work
 
+0. The switch, off.
 1. The render module with its tests.
-2. The ranking query.
+2. The ranking query, with the instance fallback.
 3. Archive wiring for the rule file; measure the workspace fetch.
 4. The semantic files in the archive and the template's missing branch.
 5. The rule change in the template.
-6. Live before/after on a dev instance.
+6. Live before/after on a dev instance, then on one production instance
+   with the switch on.
+7. In a later release, once the numbers hold: on by default.
 
 Steps 1–4 change what the agent has; step 5 changes what it is told. Landing
 5 last means the overview can be inspected on a live workspace before any
