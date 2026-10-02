@@ -367,7 +367,10 @@ def run_llm_review(
                 # Only promote when the entity is actually in a
                 # serve-able state. Archive / hidden-by-admin paths
                 # leave alone.
-                if current_visibility == "approved":
+                from app.api.store import is_own_unflagged_private
+
+                owner_id = ent_row.get("owner_user_id") or ""
+                if current_visibility == "approved" or (bool(owner_id) and is_own_unflagged_private(ent_row, owner_id)):
                     # v48 (#329): attribution lookup is live — the next
                     # UsageProcessor tick preloads the approved entity by
                     # name against marketplace_plugins / store_entities;
