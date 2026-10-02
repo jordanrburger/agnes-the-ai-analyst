@@ -123,13 +123,24 @@ def test_corpus_total_stays_small():
     assert sum(e["bytes"] for e in ENTRIES) < 2 * 1024 * 1024
 
 
-class _RecordingMetricRepo:
-    def __init__(self) -> None:
-        self.rows: list[dict] = []
+def _recording_metric_repo():
+    from src.repositories._orchestration_mixins import MetricYamlMixin
 
-    def create(self, **kwargs) -> dict:
-        self.rows.append(kwargs)
-        return kwargs
+    class _RecordingMetricRepo(MetricYamlMixin):
+        def __init__(self) -> None:
+            self.rows: list[dict] = []
+
+        def list(self, category: str | None = None) -> list[dict]:
+            return []
+
+        def create(self, **kwargs) -> dict:
+            self.rows.append(kwargs)
+            return kwargs
+
+        def delete(self, metric_id: str) -> None:
+            raise AssertionError(f"an upload import must not delete {metric_id}")
+
+    return _RecordingMetricRepo()
 
 
 def _import_via_server(monkeypatch, path: Path) -> list[dict]:
@@ -137,11 +148,24 @@ def _import_via_server(monkeypatch, path: Path) -> list[dict]:
 
     import app.api.metrics as metrics_api
 
-    repo = _RecordingMetricRepo()
+    repo = _recording_metric_repo()
     monkeypatch.setattr(metrics_api, "metric_repo", lambda: repo)
     upload = UploadFile(file=io.BytesIO(path.read_bytes()), filename=path.name)
-    result = asyncio.run(metrics_api.import_metrics(file=upload, user={"id": "u"}, conn=None))
-    assert result == {"status": "imported", "count": len(repo.rows)}
+    result = asyncio.run(
+        metrics_api.import_metrics(
+            file=[upload],
+            mode="upload",
+            dry_run=False,
+            prune=False,
+            source_ref=None,
+            user={"id": "u"},
+            conn=None,
+        )
+    )
+    assert result["status"] == "imported"
+    assert result["count"] == len(repo.rows)
+    assert result["unreadable"] == []
+    assert result["skipped"] == []
     return repo.rows
 
 
@@ -157,7 +181,7 @@ def test_metric_imports_through_server_parser(monkeypatch, entry):
     assert row["table_name"] == entry["table"]
     assert row["source"] == "web_upload"
     assert sorted(row["sql_variants"] or {}) == sorted(entry["variants"])
-    MetricCreate(**row)
+    MetricCreate(**{k: v for k, v in row.items() if k not in ("source", "source_ref")})
 
 
 @pytest.mark.parametrize("entry", _of("metric"), ids=_ids(_of("metric")))
