@@ -227,9 +227,9 @@ def test_quote_returns_terms_without_signing_or_reserving(repo, world, account, 
 
     assert isinstance(quote, PurchaseQuote)
     assert quote.amount_usd == "0.25"
-    assert quote.pay_to == MERCHANT_PAY_TO
+    assert quote.pay_to == MERCHANT_PAY_TO.lower()
     assert quote.network == "eip155:84532"
-    assert quote.asset == "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+    assert quote.asset == "0x036CbD53842c5426634e7929541eC2318f3dCF7e".lower()
     assert quote.merchant["origin"] == MERCHANT_ORIGIN
     assert quote.resource
     assert signer.calls == 0
@@ -667,3 +667,26 @@ def test_ssrf_rejection_on_paid_send_keeps_purchase_signed(repo, world, account)
     assert row["state"] == "signed"
     assert row["send_attempts"] == 3
     assert row["response_status"] is None
+
+
+def test_case_variant_payee_of_a_blocked_merchant_is_refused(repo, world, account):
+    row, _ = repo.upsert_merchant(MERCHANT_ORIGIN, MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    merchant = FakeMerchant(pay_to=MERCHANT_PAY_TO.upper().replace("0X", "0x"))
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.merchant_blocked
+    assert signer.calls == 0
+    assert _count(repo, "wallet_purchases") == 0
+    assert _count(repo, "merchants") == 1
+
+
+def test_new_payee_on_a_blocked_origin_is_refused(repo, world, account):
+    row, _ = repo.upsert_merchant(MERCHANT_ORIGIN, MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    merchant = FakeMerchant(pay_to="0x" + "77" * 20)
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.merchant_blocked
+    assert signer.calls == 0
+    assert _count(repo, "wallet_purchases") == 0

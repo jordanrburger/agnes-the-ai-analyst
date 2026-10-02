@@ -566,3 +566,16 @@ def test_record_send_overwrites_failures_until_delivery(repo, wallet, merchant):
     assert row.response_status == 200
     assert bytes(row.response_body) == b"ok"
     assert row.merchant_claim == {"success": True}
+
+
+def test_blocked_origin_refuses_every_payee_under_lock(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    sibling, _ = repo.upsert_merchant("https://m.example", "0x" + "77" * 20, "base-sepolia", "a1")
+    pending = _reserve(repo, wallet, mandate, sibling)
+    repo.update_merchant(merchant["id"], "blocked", "scam", None, None)
+    assert _sign(repo, pending) is False
+    assert tuple(_state(repo, pending["id"])) == ("released", Refusal.merchant_blocked.value)
+    session = _setup(repo, wallet, session_id="s2")
+    assert _refused(lambda: _reserve(repo, wallet, session, sibling)) is Refusal.merchant_blocked
+    elsewhere, _ = repo.upsert_merchant("https://other.example", "0x" + "77" * 20, "base-sepolia", "a1")
+    assert _reserve(repo, wallet, session, elsewhere)["state"] == "reserved"

@@ -172,8 +172,8 @@ def test_quote_returns_terms_without_paying_or_purchase_audit(env):
     out = r.json()
     assert out["quoted"] is True
     assert out["amount_usd"] == "0.25"
-    assert out["pay_to"] == MERCHANT_PAY_TO
-    assert out["network"] == "eip155:84532" and out["asset"] == USDC
+    assert out["pay_to"] == MERCHANT_PAY_TO.lower()
+    assert out["network"] == "eip155:84532" and out["asset"] == USDC.lower()
     assert out["merchant"]["origin"] == MERCHANT_ORIGIN and out["resource"]
     assert env["merchant"].paid == []
     assert _purchase_rows(env) == []

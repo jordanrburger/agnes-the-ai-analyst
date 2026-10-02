@@ -177,7 +177,17 @@ def _lock_chain(
     wallet = _lock(conn, "wallets", "id", wallet_id)
     allowance = _lock(conn, "wallet_allowances", "user_id", funding_user_id)
     mandate = _lock(conn, "spending_mandates", "id", mandate_id)
-    merchant = _lock(conn, "merchants", "id", merchant_id) if merchant_id is not None else None
+    if merchant_id is None:
+        return wallet, allowance, mandate, None
+    rows = conn.execute(
+        sa.text(
+            "SELECT * FROM merchants WHERE origin = (SELECT origin FROM merchants WHERE id = :v) ORDER BY id FOR UPDATE"
+        ),
+        {"v": merchant_id},
+    ).all()
+    merchant = next((dict(r._mapping) for r in rows if r.id == merchant_id), None)
+    if merchant is not None and any(r.status == "blocked" for r in rows):
+        merchant["status"] = "blocked"
     return wallet, allowance, mandate, merchant
 
 
@@ -471,6 +481,13 @@ class WalletPgRepository:
                 {"by": by, "id": mandate_id},
             )
         return result.rowcount == 1
+
+    def origin_blocked(self, origin: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT 1 FROM merchants WHERE origin = :o AND status = 'blocked' LIMIT 1"), {"o": origin}
+            ).first()
+        return row is not None
 
     def upsert_merchant(self, origin: str, pay_to: str, network: str, agent_id: str) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:

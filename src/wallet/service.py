@@ -458,7 +458,7 @@ class WalletService:
                     "agent_id": spender.agent_id,
                 },
             )
-        if merchant["status"] == "blocked":
+        if merchant["status"] == "blocked" or await asyncio.to_thread(repo.origin_blocked, origin):
             raise WalletRefused(Refusal.merchant_blocked)
         fetched_at = merchant.get("manifest_fetched_at")
         if new or fetched_at is None or fetched_at < now - MANIFEST_MAX_AGE:

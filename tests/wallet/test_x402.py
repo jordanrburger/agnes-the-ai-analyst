@@ -87,7 +87,7 @@ def test_parses_v2_header_and_v1_body():
     assert len(v2) == 1
     r = v2[0]
     assert (r.version, r.scheme, r.network, r.amount) == (2, "exact", "eip155:84532", 10000)
-    assert r.pay_to == PAY_TO and r.max_timeout_s == 60
+    assert r.pay_to == PAY_TO.lower() and r.max_timeout_s == 60
     assert r.resource == "https://m.example/api"
     assert r.extra == {"name": "USDC", "version": "2"}
     v1 = parse_payment_required({}, json.dumps(V1).encode())
@@ -227,3 +227,12 @@ def test_max_uint256_amount_is_accepted():
     body = json.loads(json.dumps(V2))
     body["accepts"][0]["amount"] = str(2**256 - 1)
     assert parse_payment_required({"PAYMENT-REQUIRED": b64(body)}, b"")[0].amount == 2**256 - 1
+
+
+def test_payee_and_asset_are_lowercased_at_parse_time():
+    doc = json.loads(json.dumps(V2))
+    doc["accepts"][0]["asset"] = USDC.upper().replace("0X", "0x")
+    r = parse_payment_required({"Payment-Required": b64(doc)}, b"")[0]
+    assert r.pay_to == PAY_TO.lower()
+    assert r.asset == USDC.lower()
+    assert r.raw["payTo"] == PAY_TO
