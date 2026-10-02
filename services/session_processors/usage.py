@@ -12,6 +12,8 @@ import duckdb
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from services.session_processors.usage_lib import (
+    PROCESSOR_SURFACE,
+    TOKEN_COLUMNS,
     USAGE_PROCESSOR_VERSION,
     MarketplaceItemLookup,
     compute_summary,
@@ -37,13 +39,11 @@ _logged_turns_unavailable = False
 #: here would mint a second, differently-keyed copy of every one of them.
 _CHAT_SESSION_PREFIX = "chat-"
 
-_PROCESSOR_SURFACE = "claude_code"
-
 
 def turn_surface(turns: list[dict]) -> str:
     if any(isinstance(turn, dict) and turn.get("client") == "codex" for turn in turns):
         return "codex"
-    return _PROCESSOR_SURFACE
+    return PROCESSOR_SURFACE
 
 
 class UsageProcessor:
@@ -228,7 +228,19 @@ class UsageProcessor:
                 rows,
                 surface=surface,
                 processor_version=USAGE_PROCESSOR_VERSION,
+                user_id=user_id,
             )
+            elsewhere = set(written["elsewhere"])
+            if elsewhere:
+                for row in rows:
+                    if row["turn_uuid"] in elsewhere:
+                        for column in TOKEN_COLUMNS:
+                            summary[column] -= row[column]
+                logger.info(
+                    "usage processor: %d turns of session %s are recorded under another session of the user",
+                    len(elsewhere),
+                    session_key,
+                )
             if written["removed"]:
                 logger.info(
                     "usage processor: removed %d turn rows an older processor version wrote for %s",

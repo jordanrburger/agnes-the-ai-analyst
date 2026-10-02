@@ -214,7 +214,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "turn_uuid": (
                 "Unique id of the turn within its session file (idempotency key with session_file). "
                 "A Claude Code message written over several transcript lines is one turn, "
-                "keyed by the uuid of its first line."
+                "keyed by the uuid of its first line. A message copied into a forked session "
+                "is recorded once, under the session file that was recorded first."
             ),
             "parent_uuid": "UUID of the parent transcript event, when known.",
             "model": "Model that served this turn.",
