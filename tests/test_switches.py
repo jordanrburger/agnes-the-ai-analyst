@@ -510,3 +510,22 @@ def test_artifacts_switch_is_locked_and_restart_effect():
     assert s.env_var == "AGNES_ARTIFACTS_ENABLED"
     assert s.default is False and s.kind == "bool" and s.effect == "restart"
     assert s.editable is False and "artifacts.host" in s.lock_reason
+
+
+class TestChatDataOverviewSwitch:
+    def test_is_registered_off_by_default_and_live(self):
+        from app.switches import get_switch
+
+        sw = get_switch("chat_data_overview")
+        assert sw.config_keys == ("features", "chat_data_overview")
+        assert sw.default is False
+        assert sw.kind == "bool"
+        assert sw.effect == "live"
+        assert sw.editable is True
+
+    def test_has_no_environment_override(self):
+        """A new knob is changed by an admin on the running instance; an env
+        var would let a fleet-wide export outrank that."""
+        from app.switches import get_switch
+
+        assert get_switch("chat_data_overview").env_var == ""
