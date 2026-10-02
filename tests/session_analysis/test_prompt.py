@@ -9,6 +9,7 @@ from src.session_analysis.prompt import (
     MAX_TRANSCRIPT_CHARS,
     SYSTEM_PROMPT,
     build_prompt,
+    render_transcript,
 )
 from src.session_analysis.record import (
     OUTCOME_TYPES,
@@ -188,3 +189,22 @@ def test_a_long_prompt_still_carries_the_conversation_s_ending():
     prompt = build_prompt(rec, compute_deterministic(rec))
     assert "CLOSING-MARKER" in prompt
     assert "OPENING-MARKER" in prompt
+
+
+def test_render_transcript_numbers_turns_by_their_position_in_the_record():
+    messages = (
+        Message("user", "how many active customers"),
+        Message("assistant", ""),
+        Message("user", "active means an order in 90 days"),
+    )
+    assert render_transcript(messages) == (
+        "[t0] user: how many active customers\n[t2] user: active means an order in 90 days"
+    )
+
+
+def test_render_transcript_keeps_markers_when_clipped():
+    messages = tuple(Message("user", "x" * 500) for _ in range(40))
+    rendered = render_transcript(messages)
+    assert len(rendered) <= MAX_TRANSCRIPT_CHARS
+    assert rendered.startswith("[t0] user: ")
+    assert "[t39] user: " in rendered

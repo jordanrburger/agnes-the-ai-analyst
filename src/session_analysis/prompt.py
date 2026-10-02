@@ -10,6 +10,8 @@ the model must obey is ever placed where that text can sit beside it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from src.session_analysis.deterministic import DeterministicFacets
 from src.session_analysis.record import (
     FAILURE_TYPES,
@@ -17,6 +19,7 @@ from src.session_analysis.record import (
     SENTIMENTS,
     TASK_CATEGORIES,
     ConversationRecord,
+    Message,
 )
 
 #: Hard cap on transcript characters. Drivers truncate too; this is the
@@ -59,6 +62,12 @@ def clip_transcript(text: str, limit: int = MAX_TRANSCRIPT_CHARS) -> str:
     head = int(budget * _HEAD_FRACTION)
     tail = budget - head
     return text[:head] + _ELISION + (text[-tail:] if tail else "")
+
+
+def render_transcript(messages: Sequence[Message], limit: int = MAX_TRANSCRIPT_CHARS) -> str:
+    lines = [f"[t{index}] {m.role}: {m.content}" for index, m in enumerate(messages) if m.content]
+    return clip_transcript("\n".join(lines), limit)
+
 
 SYSTEM_PROMPT = """You classify conversations between a user and an AI data assistant.
 

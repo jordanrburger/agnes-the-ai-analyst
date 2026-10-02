@@ -30,7 +30,7 @@ from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import ConversationRecord, Message, already_extracted
 
 logger = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
+def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
     """Map parsed session JSONL onto the shared input contract."""
     from datetime import datetime
 
@@ -184,7 +184,8 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                 tool_errors += 1
 
-    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
+    message_tuple = tuple(messages)
+    transcript = render_transcript(message_tuple)
 
     return ConversationRecord(
         source="analyst",
@@ -192,7 +193,7 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
         conversation_start=min(timestamps) if timestamps else None,
         conversation_end=max(timestamps) if timestamps else None,
         transcript=transcript,
-        messages=tuple(messages),
+        messages=message_tuple,
         turn_count=user_turns,
         message_count=len(messages),
         tool_call_count=len(tool_names),
@@ -211,6 +212,7 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
         # No agent run behind a laptop session, so nothing can report what
         # became of its work.
         external_outcome_rating=None,
+        user_id=user_id,
     )
 
 
@@ -297,7 +299,7 @@ class FacetsProcessor:
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
             return ProcessorResult(items_count=0)
 
-        record = record_from_turns(turns, thread_id=thread_id)
+        record = record_from_turns(turns, thread_id=thread_id, user_id=str(kwargs.get("user_id") or username))
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a

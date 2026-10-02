@@ -64,7 +64,7 @@ from src.repositories import chat_message_feedback_repo, export_watermarks_repo,
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import FacetExtractionError, extract_facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.prompt import render_transcript
 from src.session_analysis.reconcile import reconcile_recorded_feedback
 from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
 
@@ -338,7 +338,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         for m in raw_messages
         if isinstance(m, dict)
     )
-    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
+    transcript = render_transcript(messages)
 
     # ``tool_name``, not ``name`` — the exported ``tool_calls_json`` entry
     # shape (``src/conversation_export.py::_tool_calls_from_parts``) is
@@ -420,6 +420,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         total_cost=conv.get("total_cost"),
         primary_model=conv.get("primary_model"),
         external_outcome_rating=_external_outcome_rating(conv.get("feedback_json")),
+        user_id=str(conv["user_id"]) if conv.get("user_id") else None,
     )
 
 
