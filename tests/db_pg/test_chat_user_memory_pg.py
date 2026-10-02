@@ -53,6 +53,18 @@ def test_memory_off_round_trips_on_postgres_and_defaults_to_false(migrated):
     assert repo.get_session(quiet.id).memory_off is True
 
 
+def _grant_chat(user_id: str) -> None:
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP) or user_groups_repo().create(
+        SYSTEM_EVERYONE_GROUP, is_system=True
+    )
+    everyone_gid = everyone["id"]
+    user_group_members_repo().add_member(user_id, everyone_gid, source="system_seed")
+    resource_grants_repo().create(everyone_gid, "chat", "chat", assigned_by="test")
+
+
 def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, monkeypatch, tmp_path):
     import app.api.kai as kai_mod
     import app.chat.user_memory as um
@@ -66,6 +78,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
 
     users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
+    _grant_chat("u1")
     owner = users_repo().get_by_email("analyst@example.com")
     agent = agents_repo().get_or_create_default("u1")
 
@@ -125,6 +138,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(migrated, monkeypatc
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
 
     users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
+    _grant_chat("u1")
     agent = agents_repo().get_or_create_default("u1")
     agents_repo().update(agent["id"], memory_write_mode="auto")
     agent = agents_repo().get_or_create_default("u1")

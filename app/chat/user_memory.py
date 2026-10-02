@@ -28,15 +28,34 @@ def chat_user_memory_available() -> bool:
 
 def _token_claims(authorization: str) -> dict[str, Any]:
     from app.auth.jwt import verify_token
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.auth.session_principal import PRINCIPAL_TYPES
 
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not token:
         return {}
     try:
-        return verify_token(token) or {}
+        claims = verify_token(token) or {}
+        user, _reason = resolve_token_to_user(None, token)
     except Exception:
         logger.exception("chat user memory: token could not be verified")
         return {}
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES):
+        return {}
+    if str(user.get("id")) != str(claims.get("sub")):
+        return {}
+    return claims
+
+
+def _may_chat(user_id: str) -> bool:
+    try:
+        from app.auth.access import can_access
+        from app.resource_types import ResourceType
+
+        return bool(can_access(user_id, ResourceType.CHAT.value, "chat", None))
+    except Exception:
+        logger.exception("chat user memory: chat grant could not be resolved; refusing")
+        return False
 
 
 def _session(session_id: str) -> Any:
@@ -84,7 +103,7 @@ def remember_from_chat(
         return refused("memory_unavailable")
     claims = _token_claims(authorization)
     session_id, subject = claims.get("chat_session_id"), claims.get("sub")
-    if not session_id or not subject or claims.get("typ") == "agent_session":
+    if not session_id or not subject or claims.get("typ") not in (None, "session"):
         return refused("not_a_chat_session")
     session = _session(str(session_id))
     if session is None or getattr(session, "is_co_session", False):
@@ -98,6 +117,8 @@ def remember_from_chat(
         or str(agent.get("owner_user_id")) != str(subject)
     ):
         return refused("not_your_notebook")
+    if not _may_chat(str(subject)):
+        return refused("chat_not_granted")
     if getattr(session, "memory_off", False):
         return refused("memory_off_for_session")
     try:

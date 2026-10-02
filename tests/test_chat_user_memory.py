@@ -49,6 +49,7 @@ def chat(monkeypatch):
         session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False),
         agent={"id": "a1", "owner_user_id": "u1", "is_default": True, "deleted_at": None, "memory_write_mode": "propose"},
         written=[],
+        may_chat=True,
     )
 
     def write(**kw):
@@ -59,6 +60,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(um, "_token_claims", lambda authorization: state.claims)
     monkeypatch.setattr(um, "_session", lambda session_id: state.session if session_id == "s1" else None)
     monkeypatch.setattr(um, "_agent", lambda agent_id: state.agent if agent_id == "a1" else None)
+    monkeypatch.setattr(um, "_may_chat", lambda user_id: state.may_chat)
     monkeypatch.setattr(um, "_write", write)
     return state
 
@@ -90,6 +92,8 @@ def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
         (lambda s: s.agent.update(owner_user_id="someone-else"), "not_your_notebook"),
         (lambda s: s.agent.update(is_default=False), "not_your_notebook"),
         (lambda s: s.agent.update(deleted_at="2026-01-01"), "not_your_notebook"),
+        (lambda s: s.claims.update(typ="co_session"), "not_a_chat_session"),
+        (lambda s: setattr(s, "may_chat", False), "chat_not_granted"),
         (lambda s: setattr(s.session, "memory_off", True), "memory_off_for_session"),
     ],
 )
@@ -112,3 +116,78 @@ def test_a_refusal_from_the_write_function_passes_its_code_through(chat, monkeyp
 def test_an_unverifiable_token_is_not_a_chat_session(chat, monkeypatch):
     monkeypatch.setattr(um, "_token_claims", lambda authorization: {})
     assert um.remember_from_chat("Bearer forged", content="x") == {"ok": False, "code": "not_a_chat_session"}
+
+
+@pytest.fixture
+def real_claims(monkeypatch):
+    import app.auth.jwt as jwt_mod
+    import app.auth.pat_resolver as resolver_mod
+
+    state = SimpleNamespace(
+        claims={"sub": "u1", "chat_session_id": "s1"},
+        resolved=({"id": "u1", "email": "a@example.com"}, None),
+        verified=[],
+        resolve_calls=[],
+        verify_error=None,
+    )
+
+    def verify(token):
+        state.verified.append(token)
+        if state.verify_error:
+            raise state.verify_error
+        return state.claims
+
+    def resolve(conn, token, *args, **kwargs):
+        state.resolve_calls.append((conn, token))
+        return state.resolved
+
+    monkeypatch.setattr(jwt_mod, "verify_token", verify)
+    monkeypatch.setattr(resolver_mod, "resolve_token_to_user", resolve)
+    return state
+
+
+@pytest.mark.parametrize("authorization", ["", "Bearer ", "Bearer    "])
+def test_real_claims_are_empty_without_a_token(real_claims, authorization):
+    assert um._token_claims(authorization) == {}
+    assert real_claims.verified == []
+
+
+def test_real_claims_are_empty_when_verification_raises(real_claims):
+    real_claims.verify_error = RuntimeError("boom")
+    assert um._token_claims("Bearer t") == {}
+
+
+def test_real_claims_are_empty_when_the_user_is_not_resolved(real_claims):
+    real_claims.resolved = (None, "user_inactive")
+    assert um._token_claims("Bearer t") == {}
+
+
+def test_real_claims_are_empty_for_a_restricted_principal(real_claims):
+    from app.auth.session_principal import SessionPrincipal
+
+    real_claims.resolved = (
+        SessionPrincipal(session_id="s1", participant_user_ids=[], participant_emails=[], intersection={}),
+        None,
+    )
+    assert um._token_claims("Bearer t") == {}
+
+
+def test_real_claims_are_empty_when_the_resolved_user_is_not_the_subject(real_claims):
+    real_claims.resolved = ({"id": "u2", "email": "b@example.com"}, None)
+    assert um._token_claims("Bearer t") == {}
+
+
+def test_real_claims_are_returned_for_the_matching_user_and_the_prefix_is_stripped(real_claims):
+    assert um._token_claims("Bearer tok") == {"sub": "u1", "chat_session_id": "s1"}
+    assert real_claims.verified == ["tok"]
+    assert real_claims.resolve_calls == [(None, "tok")]
+
+
+def test_real_claims_are_empty_when_the_resolver_raises(real_claims, monkeypatch):
+    import app.auth.pat_resolver as resolver_mod
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(resolver_mod, "resolve_token_to_user", explode)
+    assert um._token_claims("Bearer t") == {}

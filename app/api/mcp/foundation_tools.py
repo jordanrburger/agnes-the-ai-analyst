@@ -4933,10 +4933,10 @@ def register_foundation_tools(
 
         Returns ``{"ok": true, "id", "status", "replaces", "agent_id"}`` or
         ``{"ok": false, "code"}``. It works only inside a chat conversation
-        on an instance where user memory is turned on: ``memory_unavailable``
-        and ``not_a_chat_session`` mean it cannot be used here, and
-        ``memory_off_for_session`` means the user started this conversation
-        without memory — do not retry any of the three.
+        on an instance where user memory is turned on: ``memory_unavailable``,
+        ``not_a_chat_session`` and ``chat_not_granted`` mean it cannot be used
+        here, and ``memory_off_for_session`` means the user started this
+        conversation without memory — do not retry any of the four.
 
         The conversation is taken from the caller's own session token, never
         from an argument. Mirrors ``POST /api/v1/sessions/{id}/memories``.

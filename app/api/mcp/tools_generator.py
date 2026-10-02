@@ -461,11 +461,8 @@ def _chat_session_hidden_tool_names(caller_session_fn: Optional[Callable[[], Opt
     """Tools that exist only inside a chat conversation, hidden from every
     other caller and while their feature is unavailable. Fail-closed: a
     session that cannot be resolved hides them."""
-    try:
-        from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
-    except Exception:
-        logger.exception("chat-session tools/list filtering unavailable")
-        return set()
+    from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
+
     try:
         from app.chat import user_memory
 
