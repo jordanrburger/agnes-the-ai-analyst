@@ -1512,8 +1512,13 @@ class _LogOnce(logging.Filter):
     def __init__(self) -> None:
         super().__init__()
         self._seen: set[tuple[int, str]] = set()
+        self._thread = threading.get_ident()
 
     def filter(self, record: logging.LogRecord) -> bool:
+        # Pool workers log through this same logger while a reconcile runs;
+        # only the thread that built the rows is subject to the dedup.
+        if record.thread != self._thread:
+            return True
         key = (record.levelno, record.getMessage())
         if key in self._seen:
             return False

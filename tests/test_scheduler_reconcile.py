@@ -24,7 +24,7 @@ def _row(name="support-sync", schedule="every 15m", body=None):
 @pytest.fixture(autouse=True)
 def _no_disk(monkeypatch):
     """New rows are seeded from the durable file; keep the tests off the disk."""
-    monkeypatch.setattr(sched, "_load_last_run", lambda names: {n: None for n in names})
+    monkeypatch.setattr(sched, "_load_last_run", lambda names, keep_others=False: {n: None for n in names})
 
 
 def _reconcile(jobs, fresh, misses=None, last_run=None):
@@ -147,3 +147,68 @@ def test_repeated_warnings_from_build_jobs_are_logged_once(monkeypatch, caplog):
 
 def test_reconcile_interval_is_one_minute():
     assert sched.RECONCILE_INTERVAL_SECONDS == 60
+
+
+def test_log_dedup_only_affects_the_thread_that_attached_it(caplog):
+    """Pool workers log through the same logger while a reconcile runs."""
+    import threading
+
+    state = sched._ReconcileState()
+    sched.logger.addFilter(state.log_once)
+    try:
+        done = threading.Event()
+        with caplog.at_level(logging.WARNING, logger=sched.logger.name):
+            sched.logger.warning("same line")  # this thread: recorded, passes once
+
+        def worker():
+            sched.logger.warning("same line")  # another thread: never filtered
+            done.set()
+
+        with caplog.at_level(logging.WARNING, logger=sched.logger.name):
+            t = threading.Thread(target=worker)
+            t.start()
+            t.join()
+    finally:
+        sched.logger.removeFilter(state.log_once)
+    assert sum(r.getMessage() == "same line" for r in caplog.records) == 2
+
+
+def test_run_loop_picks_up_a_row_enabled_after_start(monkeypatch):
+    """The wiring: ``run()`` itself reconciles and then fires the new row."""
+    enabled = {"on": False}
+    base = _row("base", "every 1h", body={})
+
+    def fake_build_jobs():
+        return [base, _row()] if enabled["on"] else [base]
+
+    fired: list[str] = []
+    ticks = {"n": 0}
+
+    def fake_sleep(_):
+        ticks["n"] += 1
+        if ticks["n"] == 1:
+            enabled["on"] = True  # an admin enables the mirror while the loop runs
+        if ticks["n"] >= 4:
+            monkeypatch.setattr(sched, "_running", False)
+
+    monkeypatch.setattr(sched, "_running", True)
+    monkeypatch.setattr(sched, "build_jobs", fake_build_jobs)
+    monkeypatch.setattr(sched, "RECONCILE_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(sched, "resolved_tick_seconds", lambda: 0)
+    monkeypatch.setattr(sched, "resolved_startup_grace_seconds", lambda: 0)
+    monkeypatch.setattr(sched, "resolved_bq_metadata_initial_offset_seconds", lambda: 0)
+    monkeypatch.setattr(sched, "_restart_baseline", lambda: None)
+    monkeypatch.setattr(sched, "_check_restart", lambda baseline: (baseline, False))
+    monkeypatch.setattr(sched, "_persist_last_run", lambda last_run: None)
+    monkeypatch.setattr(sched, "is_table_due", lambda schedule, last: last is None)
+    monkeypatch.setattr(
+        sched,
+        "_call_api",
+        lambda endpoint, method, timeout, json_body=None: fired.append((json_body or {}).get("kind", "base")),
+    )
+    monkeypatch.setattr(sched.time, "sleep", fake_sleep)
+    monkeypatch.setattr(sched.signal, "signal", lambda *a, **k: None)
+
+    sched.run()
+
+    assert "support-sync" in fired
