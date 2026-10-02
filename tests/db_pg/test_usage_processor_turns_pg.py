@@ -330,6 +330,207 @@ def test_reprocessing_one_session_leaves_other_sessions_and_surfaces_alone(pg_in
     assert {r["turn_uuid"] for r in _turns("u1/split.jsonl")} == {"a-1-thinking", "a-2", "live-1"}
 
 
+_ORIGINAL_SESSION_ID = "11111111-aaaa-4aaa-8aaa-111111111111"
+_FORKED_SESSION_ID = "22222222-bbbb-4bbb-8bbb-222222222222"
+
+_MESSAGE_USAGE = {
+    "msg_1": {
+        "input_tokens": 10,
+        "output_tokens": 40,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 900,
+    },
+    "msg_2": {
+        "input_tokens": 10,
+        "output_tokens": 31,
+        "cache_read_input_tokens": 900,
+        "cache_creation_input_tokens": 86,
+    },
+    "msg_3": {
+        "input_tokens": 10,
+        "output_tokens": 30,
+        "cache_read_input_tokens": 986,
+        "cache_creation_input_tokens": 77,
+    },
+}
+
+_ONCE_PER_MESSAGE = {
+    "input_tokens": 30,
+    "output_tokens": 101,
+    "cache_read_tokens": 1886,
+    "cache_creation_tokens": 1063,
+}
+
+
+def _api_message(session_id: str, message_id: str, uuid: str, parent: str | None, ts: str) -> dict:
+    line = _assistant(uuid, parent, ts, "claude-haiku-4-5", dict(_MESSAGE_USAGE[message_id]))
+    line["sessionId"] = session_id
+    line["requestId"] = f"req_{message_id}"
+    line["message"]["id"] = message_id
+    return line
+
+
+def _history(session_id: str) -> list[dict]:
+    return [
+        _api_message(session_id, "msg_1", "a-1", None, "2026-10-02T17:41:53.000Z"),
+        _api_message(session_id, "msg_2", "a-2", "a-1", "2026-10-02T17:44:46.000Z"),
+    ]
+
+
+def _original_session() -> list[dict]:
+    return _history(_ORIGINAL_SESSION_ID)
+
+
+def _forked_session() -> list[dict]:
+    return [
+        *_history(_FORKED_SESSION_ID),
+        _api_message(_FORKED_SESSION_ID, "msg_3", "a-3", "a-2", "2026-10-02T17:47:10.000Z"),
+    ]
+
+
+def _process_original_and_fork(tmp_path: Path, order: tuple[str, ...]) -> None:
+    sessions = {"original": _original_session(), "fork": _forked_session()}
+    for name in order:
+        filename = f"{name}.jsonl"
+        path = _write(tmp_path / "user_sessions" / "u1", filename, sessions[name])
+        _process(path, f"u1/{filename}")
+
+
+@pytest.mark.parametrize("order", [("original", "fork"), ("fork", "original")])
+def test_history_copied_into_a_forked_session_counts_once_for_the_user(pg_instance, tmp_path, order):
+    from app.services.usage_stats import token_totals
+    from src.repositories import usage_turns_repo
+
+    _process_original_and_fork(tmp_path, order)
+
+    ledger = usage_turns_repo().totals_for_user("u1", None)
+    assert {column: ledger[column] for column in _ONCE_PER_MESSAGE} == _ONCE_PER_MESSAGE
+    assert ledger["turns"] == 3
+    totals = token_totals("u1")
+    assert {
+        "input_tokens": totals["input"],
+        "output_tokens": totals["output"],
+        "cache_read_tokens": totals["cache_read"],
+        "cache_creation_tokens": totals["cache_creation"],
+    } == _ONCE_PER_MESSAGE
+    assert totals["tokens_source"] == "turns"
+
+
+_TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+
+def _summary_tokens(engine, session_file: str) -> dict[str, int]:
+    summary = _summary(engine, session_file)
+    return {column: summary[column] for column in _TOKEN_COLUMNS}
+
+
+def _usage_of(*message_ids: str) -> dict[str, int]:
+    return {
+        "input_tokens": sum(_MESSAGE_USAGE[m]["input_tokens"] for m in message_ids),
+        "output_tokens": sum(_MESSAGE_USAGE[m]["output_tokens"] for m in message_ids),
+        "cache_read_tokens": sum(_MESSAGE_USAGE[m]["cache_read_input_tokens"] for m in message_ids),
+        "cache_creation_tokens": sum(_MESSAGE_USAGE[m]["cache_creation_input_tokens"] for m in message_ids),
+    }
+
+
+def _assert_turns_sum_to_the_summary(engine, session_file: str) -> None:
+    rows = _turns(session_file)
+    assert {column: sum(r[column] for r in rows) for column in _TOKEN_COLUMNS} == _summary_tokens(engine, session_file)
+
+
+def test_a_forked_session_reports_only_the_calls_it_made_itself(pg_instance, tmp_path):
+    _process_original_and_fork(tmp_path, ("original", "fork"))
+
+    assert [r["turn_uuid"] for r in _turns("u1/original.jsonl")] == ["a-1", "a-2"]
+    assert [r["turn_uuid"] for r in _turns("u1/fork.jsonl")] == ["a-3"]
+    assert _summary_tokens(pg_instance, "u1/original.jsonl") == _usage_of("msg_1", "msg_2")
+    assert _summary_tokens(pg_instance, "u1/fork.jsonl") == _usage_of("msg_3")
+    _assert_turns_sum_to_the_summary(pg_instance, "u1/original.jsonl")
+    _assert_turns_sum_to_the_summary(pg_instance, "u1/fork.jsonl")
+
+
+def test_the_session_recorded_first_keeps_the_history_whichever_it_is(pg_instance, tmp_path):
+    _process_original_and_fork(tmp_path, ("fork", "original"))
+
+    assert [r["turn_uuid"] for r in _turns("u1/fork.jsonl")] == ["a-1", "a-2", "a-3"]
+    assert _turns("u1/original.jsonl") == []
+    assert _summary_tokens(pg_instance, "u1/fork.jsonl") == _ONCE_PER_MESSAGE
+    assert _summary_tokens(pg_instance, "u1/original.jsonl") == _usage_of()
+    _assert_turns_sum_to_the_summary(pg_instance, "u1/original.jsonl")
+    _assert_turns_sum_to_the_summary(pg_instance, "u1/fork.jsonl")
+
+
+@pytest.mark.parametrize("again", [("original", "fork"), ("fork", "original"), ("fork", "fork", "original")])
+def test_reprocessing_in_any_order_keeps_each_message_where_it_was_recorded(pg_instance, tmp_path, again):
+    _process_original_and_fork(tmp_path, ("original", "fork"))
+
+    _process_original_and_fork(tmp_path, again)
+
+    assert [r["turn_uuid"] for r in _turns("u1/original.jsonl")] == ["a-1", "a-2"]
+    assert [r["turn_uuid"] for r in _turns("u1/fork.jsonl")] == ["a-3"]
+    assert _summary_tokens(pg_instance, "u1/original.jsonl") == _usage_of("msg_1", "msg_2")
+    assert _summary_tokens(pg_instance, "u1/fork.jsonl") == _usage_of("msg_3")
+
+
+def _rows_recorded_before_copies_were_attributed(session_file: str, session_id: str, uuids: tuple[str, ...]):
+    return [
+        {
+            "session_file": session_file,
+            "session_id": session_id,
+            "user_id": "u1",
+            "surface": "claude_code",
+            "turn_uuid": uuid,
+            "model": "claude-haiku-4-5",
+            "input_tokens": 10,
+            "output_tokens": 40,
+            "occurred_at": "2026-10-02T17:41:53.000Z",
+            "processor_version": 12,
+        }
+        for uuid in uuids
+    ]
+
+
+@pytest.mark.parametrize("order", [("original", "fork"), ("fork", "original")])
+def test_copies_both_sessions_already_hold_end_up_in_one_of_them(pg_instance, tmp_path, order):
+    from src.repositories import usage_turns_repo
+
+    usage_turns_repo().insert_batch(
+        [
+            *_rows_recorded_before_copies_were_attributed("u1/original.jsonl", _ORIGINAL_SESSION_ID, ("a-1", "a-2")),
+            *_rows_recorded_before_copies_were_attributed("u1/fork.jsonl", _FORKED_SESSION_ID, ("a-1", "a-2", "a-3")),
+        ]
+    )
+
+    _process_original_and_fork(tmp_path, order)
+
+    assert [r["turn_uuid"] for r in _turns("u1/fork.jsonl")] == ["a-1", "a-2", "a-3"]
+    assert _turns("u1/original.jsonl") == []
+    assert _summary_tokens(pg_instance, "u1/original.jsonl") == _usage_of()
+    assert usage_turns_repo().totals_for_user("u1", None)["turns"] == 3
+
+
+def test_a_fork_that_was_never_continued_reports_no_tokens(pg_instance, tmp_path):
+    original = _write(tmp_path / "user_sessions" / "u1", "original.jsonl", _original_session())
+    _process(original, "u1/original.jsonl")
+    untouched_fork = _write(tmp_path / "user_sessions" / "u1", "fork.jsonl", _history(_FORKED_SESSION_ID))
+
+    _process(untouched_fork, "u1/fork.jsonl")
+
+    assert _turns("u1/fork.jsonl") == []
+    assert _summary_tokens(pg_instance, "u1/fork.jsonl") == _usage_of()
+
+
+def test_the_same_message_in_another_users_session_is_counted_for_both(pg_instance, tmp_path):
+    mine = _write(tmp_path / "user_sessions" / "u1", "original.jsonl", _original_session())
+    theirs = _write(tmp_path / "user_sessions" / "u2", "copy.jsonl", _history(_FORKED_SESSION_ID))
+
+    _process(mine, "u1/original.jsonl", user_id="u1")
+    _process(theirs, "u2/copy.jsonl", user_id="u2")
+
+    assert _summary_tokens(pg_instance, "u1/original.jsonl") == _usage_of("msg_1", "msg_2")
+    assert _summary_tokens(pg_instance, "u2/copy.jsonl") == _usage_of("msg_1", "msg_2")
+
+
 # ---------------------------------------------------------------------------
 # Chat exports — turns are written live, not by this processor
 # ---------------------------------------------------------------------------
