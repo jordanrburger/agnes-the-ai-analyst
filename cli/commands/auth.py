@@ -719,7 +719,7 @@ def set_name(
 
         typer.echo(_json.dumps({"name": saved}))
     else:
-        typer.echo(f'Display name set to "{saved}"')
+        typer.echo(f"Display name set to: {saved}")
 
 
 @auth_app.command("import-token")

@@ -1399,7 +1399,7 @@ def set_name(
     if as_json:
         typer.echo(json.dumps({"id": saved.get("id"), "email": saved.get("email"), "name": saved.get("name")}))
     else:
-        typer.echo(f'Display name of {saved.get("email") or user_ref} set to "{saved.get("name")}"')
+        typer.echo(f"Display name of {saved.get('email') or user_ref} set to: {saved.get('name')}")
 
 
 @admin_app.command("reset-password")
