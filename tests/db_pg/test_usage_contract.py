@@ -3181,3 +3181,54 @@ def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
     unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
 
     assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1
+
+
+def _seed_query_audit(repo, conn, backend, *, user_id, resource, ts, result="success", action="query.local"):
+    import uuid as _uuid
+
+    row_id = str(_uuid.uuid4())
+    if backend == "duckdb":
+        conn.execute(
+            "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) VALUES (?, ?, ?, ?, ?, ?)",
+            [row_id, ts, user_id, action, resource, result],
+        )
+    else:
+        with repo._engine.begin() as c:
+            c.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) "
+                    "VALUES (:id, :ts, :uid, :action, :resource, :result)"
+                ),
+                {"id": row_id, "ts": ts, "uid": user_id, "action": action, "resource": resource, "result": result},
+            )
+
+
+def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+
+    def seed(**kw):
+        _seed_query_audit(repo, conn, backend, **kw)
+
+    # alice: orders x3 (one failed), sessions x1
+    for hours, result in ((1, "success"), (2, "success"), (3, "error.sql")):
+        seed(user_id="alice", resource="table:orders", ts=start - timedelta(hours=hours), result=result)
+    seed(user_id="alice", resource="table:sessions", ts=start - timedelta(hours=4))
+    # bob: sessions x2
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=5))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=6), action="query.remote")
+    # outside the window on both sides, an adhoc row and a non-query action
+    seed(user_id="alice", resource="table:late", ts=start + timedelta(minutes=1))
+    seed(user_id="alice", resource="table:old", ts=start - timedelta(days=91))
+    seed(user_id="alice", resource="adhoc", ts=start - timedelta(hours=1))
+    seed(user_id="alice", resource="table:snap", ts=start - timedelta(hours=1), action="snapshot.create")
+
+    mine = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+    assert [(r["table_id"], r["queries"], r["failed"]) for r in mine] == [("orders", 3, 1), ("sessions", 1, 0)]
+
+    everyone = repo.table_usage_ranking(since=since, until=until)
+    assert [(r["table_id"], r["queries"]) for r in everyone] == [("sessions", 3), ("orders", 3)]
+    # Same attempts; `sessions` ranks first because all three succeeded.
+
+    assert repo.table_usage_ranking(since=since, until=until, user_id="nobody") == []

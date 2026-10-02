@@ -323,6 +323,49 @@ class UsageRepository:
             "snapshot_creates": int(totals[3] or 0),
         }
 
+    def table_usage_ranking(self, *, since: datetime, until: datetime, user_id: str | None = None) -> list[dict]:
+        """Tables ranked by query volume inside ``[since, until)``, for one
+        caller or (``user_id=None``) for everyone.
+
+        The same fold onto registry ids as :meth:`summary_query_telemetry`,
+        over ``query.remote`` / ``query.local`` rows only — a snapshot is not
+        a query somebody asked. Unranked by ``limit``: the caller filters by
+        what the reader may access before it cuts.
+        """
+        table_id_expr = "lower(split_part(substr(resource, 7), ':as:', 1))"
+        failed_expr = "SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END)"
+        identity_keys = _registry_identity_keys(
+            [
+                {"id": r[0], "name": r[1], "source_type": r[2], "bucket": r[3], "source_table": r[4], "bq_fqn": r[5]}
+                for r in self.conn.execute(
+                    """SELECT id, name, source_type, bucket, source_table, bq_fqn
+                       FROM table_registry
+                       ORDER BY registered_at, id"""
+                ).fetchall()
+            ],
+            _configured_bq_data_project(),
+        )
+        where = (
+            "timestamp >= ? AND timestamp < ? AND action IN ('query.remote', 'query.local') AND resource LIKE 'table:%'"
+        )
+        args: list = [since, until]
+        if user_id is not None:
+            where += " AND user_id = ?"
+            args.append(user_id)
+        rows = self.conn.execute(
+            f"""SELECT {table_id_expr} AS table_id,
+                       COUNT(*) AS queries,
+                       {failed_expr} AS failed,
+                       0 AS scan_bytes,
+                       SUM(CASE WHEN action = 'query.remote' THEN 1 ELSE 0 END) AS remote,
+                       SUM(CASE WHEN action = 'query.local'  THEN 1 ELSE 0 END) AS local
+                FROM audit_log
+                WHERE {where}
+                GROUP BY table_id""",
+            args,
+        ).fetchall()
+        return _merge_top_tables(rows, identity_keys, 0)
+
     def telemetry_facets(self, since: datetime) -> dict:
         users = self.conn.execute(
             "SELECT username, COUNT(*) AS n FROM usage_events WHERE occurred_at >= ? "
