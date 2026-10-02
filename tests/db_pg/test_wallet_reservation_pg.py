@@ -63,7 +63,9 @@ def _setup(repo, wallet, *, mandate_atomic=10 * USD, daily=10 * USD, monthly=100
     return repo.create_mandate(**fields)
 
 
-def _reserve(repo, wallet, mandate, merchant, *, amount=USD, key=None, sha=None, now=NOW, settings=SETTINGS):
+def _reserve(
+    repo, wallet, mandate, merchant, *, amount=USD, key=None, sha=None, now=NOW, settings=SETTINGS, agent="a1"
+):
     key = key or uuid.uuid4().hex
     return repo.reserve_purchase(
         wallet_id=wallet["id"],
@@ -78,7 +80,7 @@ def _reserve(repo, wallet, mandate, merchant, *, amount=USD, key=None, sha=None,
             "request_headers": {"accept": "application/json"},
             "request_sha256": sha or uuid.uuid4().hex,
             "purpose": "test",
-            "agent_id": "a1",
+            "agent_id": agent,
         },
         now=now,
         settings=settings,
@@ -108,21 +110,21 @@ def _refused(fn) -> Refusal:
     return exc.value.code
 
 
-def _race_reservations(repo, wallet, mandate, merchant, n: int) -> list[object]:
-    barrier = threading.Barrier(n)
+def _race_calls(calls) -> list[object]:
+    barrier = threading.Barrier(len(calls))
     results: list[object] = []
     lock = threading.Lock()
 
-    def worker() -> None:
+    def worker(call) -> None:
         barrier.wait()
         try:
-            out: object = _reserve(repo, wallet, mandate, merchant)
+            out: object = call()
         except WalletRefused as exc:
             out = exc.code
         with lock:
             results.append(out)
 
-    threads = [threading.Thread(target=worker) for _ in range(n)]
+    threads = [threading.Thread(target=worker, args=(call,)) for call in calls]
     for t in threads:
         t.start()
     for t in threads:
@@ -134,7 +136,7 @@ def test_concurrent_reservations_never_exceed_limits(repo, wallet, merchant):
     mandate = _setup(repo, wallet, mandate_atomic=5 * USD, daily=3 * USD)
     settled = 0
     for _round in range(6):
-        results = _race_reservations(repo, wallet, mandate, merchant, 20)
+        results = _race_calls([lambda: _reserve(repo, wallet, mandate, merchant)] * 20)
         assert len(results) == 20
         winners = [r for r in results if isinstance(r, dict)]
         refusals = {r for r in results if not isinstance(r, dict)}
@@ -153,6 +155,72 @@ def test_concurrent_reservations_never_exceed_limits(repo, wallet, merchant):
         settled += USD
     assert settled == 3 * USD
     assert repo.usage_for(funding_user_id="u1") == Usage(settled=3 * USD, outstanding=0)
+
+
+def test_concurrent_mandates_never_exceed_one_users_allowance(repo, wallet, merchant):
+    agents = ["a1", "a2", "a3", "a4"]
+    mandates = [_setup(repo, wallet, mandate_atomic=5 * USD, daily=3 * USD, agent_id=a) for a in agents]
+    settled = 0
+    for _round in range(6):
+        calls = [
+            (lambda m=m, a=a: _reserve(repo, wallet, m, merchant, agent=a))
+            for m, a in zip(mandates, agents, strict=True)
+            for _ in range(3)
+        ]
+        results = _race_calls(calls)
+        assert len(results) == 12
+        usage = repo.usage_for(funding_user_id="u1")
+        assert usage.settled + usage.outstanding <= 3 * USD
+        winners = [r for r in results if isinstance(r, dict)]
+        refusals = {r for r in results if not isinstance(r, dict)}
+        assert refusals <= {Refusal.purchase_in_flight, Refusal.allowance_daily_exhausted}
+        assert len({w["mandate_id"] for w in winners}) == len(winners)
+        if not winners:
+            assert refusals == {Refusal.allowance_daily_exhausted}
+            break
+        for winner in winners:
+            assert _sign(repo, winner) is True
+            assert _settle(repo, winner) is True
+            settled += USD
+        usage = repo.usage_for(funding_user_id="u1")
+        assert usage.settled + usage.outstanding <= 3 * USD
+    assert settled == 3 * USD
+    assert repo.usage_for(funding_user_id="u1") == Usage(settled=3 * USD, outstanding=0)
+
+
+def test_concurrent_same_idempotency_key_returns_one_row(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    results = _race_calls([lambda: _reserve(repo, wallet, mandate, merchant, key="same", sha="s1")] * 8)
+    assert all(isinstance(r, dict) for r in results), results
+    assert len({r["id"] for r in results}) == 1
+    with repo._engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM wallet_purchases")).scalar_one() == 1
+
+
+def test_reserve_requires_merchant(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    with pytest.raises(ValueError):
+        _reserve(repo, wallet, mandate, {"id": None})
+    with repo._engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM wallet_purchases")).scalar_one() == 0
+
+
+def test_mark_settled_refuses_purchase_without_merchant(repo, wallet):
+    mandate = _setup(repo, wallet)
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                " idempotency_key, method, url, request_sha256, amount_atomic, state)"
+                " VALUES ('p1', :w, :m, 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
+            ),
+            {"w": wallet["id"], "m": mandate["id"]},
+        )
+    with pytest.raises(ValueError):
+        repo.mark_settled("p1", "ev1", "0xt1", 1)
+    assert _state(repo, "p1").state == "signed"
+    with repo._engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM wallet_journal")).scalar_one() == 0
 
 
 def test_idempotency_key_returns_existing_row(repo, wallet, merchant):

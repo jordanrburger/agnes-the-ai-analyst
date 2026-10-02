@@ -170,7 +170,7 @@ def _authority_refusal(
         or mandate["wallet_id"] != wallet_id
     ):
         return Refusal.no_active_mandate
-    if merchant_id is not None and (merchant is None or merchant["status"] == "blocked"):
+    if merchant_id is None or merchant is None or merchant["status"] == "blocked":
         return Refusal.merchant_blocked
     return None
 
@@ -388,7 +388,7 @@ class WalletPgRepository:
         *,
         wallet_id: str,
         mandate_id: str,
-        merchant_id: str | None,
+        merchant_id: str,
         funding_user_id: str,
         idempotency_key: str,
         amount: int,
@@ -406,6 +406,8 @@ class WalletPgRepository:
             raise ValueError("fields.wallet_id does not match wallet_id")
         if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
             raise ValueError("amount must be a positive integer")
+        if not merchant_id:
+            raise ValueError("merchant_id is required")
         with self._engine.begin() as conn:
             existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
             if existing is not None:
@@ -413,6 +415,9 @@ class WalletPgRepository:
             wallet, allowance, mandate, merchant = _lock_chain(
                 conn, wallet_id, funding_user_id, mandate_id, merchant_id
             )
+            existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
+            if existing is not None:
+                return existing
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
@@ -655,6 +660,8 @@ class WalletPgRepository:
             )
             if purchase is None or purchase["state"] != "signed":
                 return False
+            if not purchase["merchant_id"]:
+                raise ValueError("purchase has no merchant")
             _lock(conn, "wallets", "id", purchase["wallet_id"])
             if not self._transition(
                 conn, purchase_id, ("signed",), "settled", tx_hash=tx_hash, block_number=block_number
