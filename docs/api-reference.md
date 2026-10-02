@@ -3110,8 +3110,8 @@ Two callers reach these routes, both agents. An agent run's in-sandbox
 `paid_fetch` and `wallet_status` tools call them through the chat relay under
 that run's own session identity, and spend the session's Spending Mandate (or
 the standing one the session's user gave the agent). An agent PAT (`agnes
-wallet buy`, `agnes wallet status`) may call exactly `POST /purchases` and
-`GET /status` and nothing else under `/api/v1/wallet`; it spends the standing
+wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
+`GET /status` and `GET /discover` and nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session) gets `403 wallet_requires_agent`.
@@ -3137,6 +3137,27 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
+
+### `/api/v1/wallet/discover` - x402 service discovery
+
+`GET /discover?query=&max_price_usd=&limit=` searches the public x402 Bazaar
+discovery catalog (`wallet.discovery_url`, default
+`https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) for
+services the Agent Wallet can pay: an `exact` accept on the active wallet's
+network (or `wallet.network` when no wallet exists yet) in its USDC, priced at
+or below `max_price_usd`, with every word of `query` in the description or URL
+(case-insensitive). Returns `{network, services: [{resource, description,
+method, price_usd, pay_to, network, scheme}]}`, cheapest first, at most `limit`
+(1-100, default 20). Read-only: nothing is reserved, signed or paid, and the
+`wallet` switch does not gate it. Any signed-in caller may use it: a person, an
+agent run's in-sandbox `wallet_discover` tool, or an agent PAT (`agnes wallet
+discover`). The server reads at most 5 pages of 100 entries and caches them for
+10 minutes per process. A listing is not an endorsement; quote before buying. A
+malformed `max_price_usd` is `422 invalid_request`; an unreachable or malformed
+catalog is `503 discovery_unavailable`. Answers `501 requires_postgres_backend`
+on DuckDB.
+
+- /api/v1/wallet/discover
 
 ### `/api/admin/support-secrets` - support mirror secret management
 

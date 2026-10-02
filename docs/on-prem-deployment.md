@@ -1100,6 +1100,7 @@ cannot work for them. Templates are in
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
 | Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | Self-hosted node, or leave the wallet off (`wallet` switch, off by default). |
 | x402 merchants | Agent Wallet only: HTTPS services an agent chooses, contacted from the API server | Leave the wallet off. Not restrictable per merchant beyond blocking one. |
+| x402 discovery catalog | Agent Wallet discovery only: `GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` (public, no credentials), from the API server, only when someone runs `agnes wallet discover` or an agent calls `wallet_discover`; at most 5 requests per 10 minutes per process | Point `wallet.discovery_url` at an internal mirror, or block the host: discovery then answers `503 discovery_unavailable` and nothing else is affected. |
 | Model provider (intent check) | Agent Wallet only, once per purchase | Set `wallet.intent_check_enabled: false`, or point the `ai:` block at an internal provider. |
 
 **No telemetry, no phone-home, no licence check.** The application ships no
