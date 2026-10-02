@@ -5,7 +5,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -103,6 +103,7 @@ class PurchaseOutcome:
     truncated: bool
     state: str | None
     response_available: bool = True
+    refusal: Refusal | None = None
 
 
 @dataclass(frozen=True)
@@ -325,17 +326,17 @@ class WalletService:
 
     async def purchase(self, spender: Spender, req: PurchaseRequest) -> PurchaseOutcome | PurchaseQuote:
         started = self._clock()
-        if not self._spending_enabled():
-            raise WalletRefused(Refusal.wallet_disabled)
         prepared = _prepare(req)
         repo = self._repo()
-        wallet = await asyncio.to_thread(repo.get_active_wallet)
-        if wallet is None:
-            raise WalletRefused(Refusal.wallet_not_configured)
         if not req.quote_only:
             existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
             if existing is not None:
                 return await self._replay(repo, spender, existing, prepared)
+        if not self._spending_enabled():
+            raise WalletRefused(Refusal.wallet_disabled)
+        wallet = await asyncio.to_thread(repo.get_active_wallet)
+        if wallet is None:
+            raise WalletRefused(Refusal.wallet_not_configured)
         if wallet["status"] != "active":
             raise WalletRefused(Refusal.wallet_frozen)
         mandate = await asyncio.to_thread(
@@ -582,12 +583,28 @@ class WalletService:
             and row["valid_before"] is not None
             and self._clock() < row["valid_before"]
         ):
+            halted = await asyncio.to_thread(self._resend_halted, repo, row)
+            if halted is not None:
+                return replace(self._stored_outcome(row, merchant), refusal=halted)
             header = (authorization["header_name"], authorization["header_value"])
             async with self._http(_request_timeout()) as client:
                 return await self._deliver(
                     repo, client, row, _stored_request(row), header, row["valid_before"], merchant
                 )
         return self._stored_outcome(row, merchant)
+
+    def _resend_halted(self, repo: Any, row: dict[str, Any]) -> Refusal | None:
+        if not self._spending_enabled():
+            return Refusal.wallet_disabled
+        wallet = repo.get_wallet(row["wallet_id"])
+        if wallet is None or wallet["status"] != "active":
+            return Refusal.wallet_frozen
+        allowance = repo.get_allowance(row["funding_user_id"])
+        if allowance is None:
+            return Refusal.allowance_missing
+        if allowance["frozen"]:
+            return Refusal.user_frozen
+        return None
 
     @staticmethod
     def _stored_outcome(row: dict[str, Any], merchant: dict[str, Any]) -> PurchaseOutcome:

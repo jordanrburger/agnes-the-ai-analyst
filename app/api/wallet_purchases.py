@@ -69,6 +69,7 @@ class PurchaseOutcomeView(BaseModel):
     state: str | None
     response_available: bool
     delivered: bool
+    refusal: str | None = None
 
 
 class WalletPurchaseSummary(BaseModel):
@@ -181,6 +182,7 @@ def _view(outcome: PurchaseOutcome) -> dict[str, Any]:
         "state": outcome.state,
         "response_available": outcome.response_available,
         "delivered": outcome.status is not None and 200 <= outcome.status < 300,
+        "refusal": outcome.refusal.value if outcome.refusal is not None else None,
     }
 
 
@@ -290,6 +292,7 @@ async def create_purchase(
             "state": outcome.state,
             "status": outcome.status,
             "delivered": view["delivered"],
+            "refusal": view["refusal"],
         },
         action,
     )

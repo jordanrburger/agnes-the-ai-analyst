@@ -53,8 +53,11 @@ surface can never set a key, an allowance or a limit.
    them, `merchant block <id> --reason ...` refuses a merchant, `merchant
    promote <id> --daily-usd ... --monthly-usd ...` sets ceilings for it, and
    `merchant unblock <id>` undoes a block.
-7. **Freeze.** `agnes admin wallet freeze` stops all new spending at once;
-   `unfreeze` resumes it. Purchases already signed still run to their outcome.
+7. **Freeze.** `agnes admin wallet freeze` stops all new spending at once,
+   and signed payments are no longer re-sent to the merchant when an agent
+   retries; `unfreeze` resumes both. Turning the `wallet` switch off does the
+   same. A payment the merchant already received can still settle on the
+   chain, and one that never settles is released when it expires.
 
 The same actions are available over the API (see the
 [API reference](/documentation/api)) for admins and holders of the Agent
@@ -114,7 +117,11 @@ Inside a run, an agent has two tools: `paid_fetch` and `wallet_status`.
 
 Every purchase carries an idempotency key. If a call fails or its answer is
 lost, retry with the **same** key: the stored result comes back and nothing is
-paid twice. A new key is a new purchase.
+paid twice. A new key is a new purchase. While the wallet is frozen or switched
+off, or your allowance is frozen, a retry of a signed purchase is not sent to
+the merchant again: it comes back as `signed` with `response_available: false`
+(or the stored response, if there is one) and `refusal` names why
+(`wallet_frozen`, `wallet_disabled`, `user_frozen`).
 
 A purchase moves through these states: **reserved** (the amount is held against
 every limit), **signed** (the payment authorization was created and sent),

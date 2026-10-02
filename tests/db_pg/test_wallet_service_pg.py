@@ -804,3 +804,70 @@ def test_signed_authorization_carries_the_raw_payto(repo, world, account):
     decoded = json.loads(base64.b64decode(merchant.paid[0].header_value))
     assert decoded["payload"]["authorization"]["to"] == MERCHANT_PAY_TO
     assert _row(repo, outcome.purchase_id)["authorization"]["to"] == MERCHANT_PAY_TO
+
+
+def _unsent_signed(repo, account, merchant):
+    signer = CountingSigner(account)
+    req = _request()
+    first = _purchase(_service(repo, merchant, account, signer=signer), req)
+    assert first.state == "signed"
+    assert first.status is None
+    return req, first, signer
+
+
+@pytest.mark.parametrize("halt", ["frozen", "retired", "switch_off", "user_frozen"])
+def test_halted_wallet_never_resends_a_signed_authorization(repo, world, account, halt):
+    merchant = FakeMerchant(paid_script=["timeout", "timeout", "timeout", "ok"])
+    req, first, signer = _unsent_signed(repo, account, merchant)
+    seen = len(merchant.requests)
+    expected = {
+        "frozen": Refusal.wallet_frozen,
+        "retired": Refusal.wallet_frozen,
+        "switch_off": Refusal.wallet_disabled,
+        "user_frozen": Refusal.user_frozen,
+    }[halt]
+    if halt == "frozen":
+        repo.set_wallet_status(world["wallet"]["id"], "frozen")
+    elif halt == "retired":
+        repo.retire_live_wallet()
+    elif halt == "user_frozen":
+        repo.upsert_allowance("u1", 10 * USD, 100 * USD, True, "admin")
+
+    again = _purchase(_service(repo, merchant, account, signer=signer, enabled=halt != "switch_off"), req)
+
+    assert len(merchant.requests) == seen
+    assert again.purchase_id == first.purchase_id
+    assert again.state == "signed"
+    assert again.response_available is False
+    assert again.refusal == expected
+    assert signer.calls == 1
+    assert _row(repo, first.purchase_id)["send_attempts"] == 3
+
+
+def test_unfrozen_wallet_resends_the_signed_authorization_again(repo, world, account):
+    merchant = FakeMerchant(paid_script=["timeout", "timeout", "timeout", "ok"])
+    req, first, signer = _unsent_signed(repo, account, merchant)
+    service = _service(repo, merchant, account, signer=signer)
+    repo.set_wallet_status(world["wallet"]["id"], "frozen")
+    assert _purchase(service, req).refusal == Refusal.wallet_frozen
+    repo.set_wallet_status(world["wallet"]["id"], "active")
+
+    again = _purchase(service, req)
+
+    assert again.status == 200
+    assert again.refusal is None
+    assert signer.calls == 1
+
+
+def test_delivered_purchase_replays_with_the_switch_off(repo, world, account):
+    merchant = FakeMerchant()
+    req = _request()
+    first = _purchase(_service(repo, merchant, account), req)
+    seen = len(merchant.requests)
+
+    again = _purchase(_service(repo, merchant, account, enabled=False), req)
+
+    assert again.purchase_id == first.purchase_id
+    assert again.body == merchant.body
+    assert again.refusal is None
+    assert len(merchant.requests) == seen

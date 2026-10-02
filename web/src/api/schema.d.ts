@@ -35611,6 +35611,8 @@ export interface components {
             paid: boolean;
             /** Purchase Id */
             purchase_id: string | null;
+            /** Refusal */
+            refusal?: string | null;
             /** Response Available */
             response_available: boolean;
             /** State */

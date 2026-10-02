@@ -291,6 +291,11 @@ class WalletPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    def get_wallet(self, wallet_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT * FROM wallets WHERE id = :id"), {"id": wallet_id}).first()
+        return _row(row)
+
     def get_active_wallet(self) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(

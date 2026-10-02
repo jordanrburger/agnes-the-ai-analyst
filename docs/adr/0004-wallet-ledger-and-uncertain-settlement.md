@@ -55,6 +55,13 @@ key retirement that wins the race leaves nothing signed. A retry carries
 the purchase's idempotency key, is bound to the original request
 fingerprint, and re-sends the stored request; a finished purchase returns
 its stored response or says it is unavailable, and is never re-executed.
+A signed authorization is re-sent only while the wallet is active, the
+`wallet` switch is on and the funding user is not frozen. A freeze, a key
+retirement or the switch turned off stops every re-send: a retry returns
+the stored response if there is one, or `signed` with no response, and
+names why (`wallet_frozen`, `wallet_disabled`, `user_frozen`). The
+reconciler still settles or releases such a purchase from the chain, so a
+freeze can never leave money held for good.
 
 ## Considered Options
 

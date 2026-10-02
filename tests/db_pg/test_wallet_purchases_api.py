@@ -451,3 +451,30 @@ def test_unreachable_outcomes_are_audited_with_their_code(env, monkeypatch, quot
     assert len(rows) == 1
     assert _params(rows[0])["refusal"] == code
     assert _audit(env, other) == []
+
+
+@pytest.mark.parametrize(("halt", "code"), [("frozen", "wallet_frozen"), ("switch_off", "wallet_disabled")])
+def test_halted_wallet_replays_a_signed_purchase_without_resending(env, monkeypatch, halt, code):
+    from src.repositories import wallet_repo
+
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    env["merchant"].paid_script.extend(["timeout", "timeout", "timeout"])
+    body = _body()
+    first = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["state"] == "signed" and first.json()["refusal"] is None
+    seen = len(env["merchant"].requests)
+    if halt == "frozen":
+        wallet_repo().set_wallet_status(env["wallet"]["id"], "frozen")
+    else:
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+
+    again = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+
+    assert again.status_code == 200, again.text
+    out = again.json()
+    assert out["state"] == "signed"
+    assert out["response_available"] is False
+    assert out["refusal"] == code
+    assert len(env["merchant"].requests) == seen

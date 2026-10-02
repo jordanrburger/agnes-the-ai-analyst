@@ -330,3 +330,18 @@ def test_buy_json_prints_the_key_on_stderr_and_keeps_stdout_json():
     assert result.exit_code == 0, result.output
     assert "idempotency key: k9" in result.stderr
     assert json.loads(result.stdout)["idempotency_key"] == "k9"
+
+
+def test_buy_reports_a_halted_resend():
+    halted = {
+        **OUTCOME,
+        "status": None,
+        "body_base64": None,
+        "response_available": False,
+        "delivered": False,
+        "refusal": "wallet_frozen",
+    }
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, halted)):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 1
+    assert "not re-sent: wallet_frozen" in result.stderr

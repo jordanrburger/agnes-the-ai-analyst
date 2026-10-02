@@ -239,6 +239,8 @@ def wallet_buy(
             + (" (body truncated)" if outcome.get("truncated") else ""),
             err=True,
         )
+        if outcome.get("refusal"):
+            typer.echo(f"not re-sent: {outcome['refusal']}", err=True)
         if outcome.get("body_base64"):
             typer.echo(base64.b64decode(outcome["body_base64"]), nl=False)
     if not outcome.get("delivered"):

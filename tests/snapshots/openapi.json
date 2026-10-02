@@ -25034,6 +25034,17 @@
             ],
             "title": "Purchase Id"
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
           "response_available": {
             "title": "Response Available",
             "type": "boolean"

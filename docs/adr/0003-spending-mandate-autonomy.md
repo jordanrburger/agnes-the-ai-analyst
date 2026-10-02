@@ -25,7 +25,10 @@ user, so one shared agent can hold mandates from several users without
 ever spending one user's money on another user's run. There is at most one
 active standing mandate per agent and funding user. Revoking a mandate
 stops future authorizations; an authorization already signed runs to its
-chain outcome.
+chain outcome. A wallet freeze, a user freeze or the `wallet` switch going
+off goes further: Agnes stops re-sending signed authorizations to the
+merchant as well, and only the chain decides whether one already delivered
+settles.
 
 ## Considered Options
 
