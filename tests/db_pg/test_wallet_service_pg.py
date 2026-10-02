@@ -415,9 +415,7 @@ def test_crash_boundaries(repo, world, account):
     assert _refusal(lambda: _purchase(healthy, after_reserve)) == Refusal.purchase_in_flight
     assert signer.calls == 0
     assert repo.release_stale_reserved(datetime.now(UTC) + timedelta(seconds=120), 60) == 1
-    fenced = _purchase(healthy, after_reserve)
-    assert fenced.state == "released"
-    assert fenced.response_available is False
+    assert _refusal(lambda: _purchase(healthy, after_reserve)) == Refusal.purchase_released
     assert signer.calls == 0
 
     merchant.paid_script = ["crash"]
@@ -690,3 +688,36 @@ def test_new_payee_on_a_blocked_origin_is_refused(repo, world, account):
     assert _refusal(lambda: _purchase(service, _request())) == Refusal.merchant_blocked
     assert signer.calls == 0
     assert _count(repo, "wallet_purchases") == 0
+
+
+def test_purchase_fenced_before_signing_is_released_not_in_flight(repo, world, account):
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    class FencedBeforeSigning(WalletPgRepository):
+        def mark_signed(self, *args, **kwargs):
+            self.release_stale_reserved(datetime.now(UTC) + timedelta(hours=1), 60)
+            return super().mark_signed(*args, **kwargs)
+
+    merchant = FakeMerchant()
+    service = _service(FencedBeforeSigning(repo._engine), merchant, account)
+    req = _request()
+    assert _refusal(lambda: _purchase(service, req)) == Refusal.purchase_released
+    assert _refusal(lambda: _purchase(_service(repo, merchant, account), req)) == Refusal.purchase_released
+    assert merchant.paid == []
+
+
+def test_purchase_released_by_a_lost_authority_replays_as_released(repo, world, account):
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    class RevokedBeforeSigning(WalletPgRepository):
+        def mark_signed(self, purchase_id, *args, **kwargs):
+            self.revoke_mandate(world["mandate"]["id"], "u1")
+            return super().mark_signed(purchase_id, *args, **kwargs)
+
+    merchant = FakeMerchant()
+    req = _request()
+    first = _service(RevokedBeforeSigning(repo._engine), merchant, account)
+    assert _refusal(lambda: _purchase(first, req)) == Refusal.no_active_mandate
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET status = 'active'"))
+    assert _refusal(lambda: _purchase(_service(repo, merchant, account), req)) == Refusal.purchase_released

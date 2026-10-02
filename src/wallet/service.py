@@ -185,10 +185,20 @@ def _delivered(status: int | None) -> bool:
 
 
 def _refusal_of(row: dict[str, Any] | None) -> Refusal:
-    try:
-        return Refusal(row["refusal"]) if row else Refusal.purchase_in_flight
-    except ValueError:
+    if row is None:
         return Refusal.purchase_in_flight
+    try:
+        return Refusal(row["refusal"])
+    except ValueError:
+        return Refusal.purchase_released if row["state"] == "released" else Refusal.purchase_in_flight
+
+
+def _released_unsigned(row: dict[str, Any]) -> WalletRefused:
+    reason = f" ({row['refusal']})" if row.get("refusal") else ""
+    return WalletRefused(
+        Refusal.purchase_released,
+        f"this purchase was released before payment{reason}; retry with a new idempotency key",
+    )
 
 
 def _merchant_view(merchant: dict[str, Any]) -> dict[str, Any]:
@@ -418,7 +428,10 @@ class WalletService:
                 current = await asyncio.to_thread(repo.get_purchase, row["id"])
                 if current is not None and current["state"] == "signed":
                     return await self._replay(repo, spender, current, prepared)
-                raise WalletRefused(_refusal_of(current))
+                refusal = _refusal_of(current)
+                if current is not None and refusal is Refusal.purchase_released:
+                    raise _released_unsigned(current)
+                raise WalletRefused(refusal)
             header, valid_before = signed
             return await self._deliver(repo, client, row, prepared, header, valid_before, _merchant_view(merchant))
 
@@ -567,6 +580,8 @@ class WalletService:
             raise WalletRefused(Refusal.purchase_in_flight)
         if state == "refused":
             raise WalletRefused(_refusal_of(row))
+        if state == "released" and row["authorization"] is None:
+            raise _released_unsigned(row)
         merchant = {"id": row["merchant_id"], "origin": _origin(row["url"])}
         authorization = row["authorization"] or {}
         if (

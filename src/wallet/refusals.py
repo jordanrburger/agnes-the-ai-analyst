@@ -19,6 +19,7 @@ class Refusal(StrEnum):
     unsupported_terms = "unsupported_terms"
     payee_mismatch = "payee_mismatch"
     purchase_in_flight = "purchase_in_flight"
+    purchase_released = "purchase_released"
     duplicate_intent = "duplicate_intent"
     intent_rejected = "intent_rejected"
     intent_check_unavailable = "intent_check_unavailable"
