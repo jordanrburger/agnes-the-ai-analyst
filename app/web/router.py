@@ -6773,6 +6773,8 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    if not _artifacts_nav_enabled():
+        return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 

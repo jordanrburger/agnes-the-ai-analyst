@@ -151,6 +151,7 @@ READ = {"artifact": frozenset({ART, "art-by-agent"})}
 def api(monkeypatch):
     from app.api import artifact_comments, artifacts
 
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     # The person behind every principal owns and manages everything, so any
     # pass below can only come from the principal's own authority.
     monkeypatch.setattr(access, "_group_ids", lambda uid: ["g-1"])
