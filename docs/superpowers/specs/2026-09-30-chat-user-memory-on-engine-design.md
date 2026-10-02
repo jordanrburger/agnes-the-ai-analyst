@@ -79,7 +79,10 @@ Success, measured on a live instance:
 | Conversation | each person, before the first message | this one conversation neither uses the notes nor proposes new ones |
 
 **Instance.** A `Switch` in `app/switches.py`, `chat_user_memory`
-(`chat.user_memory.enabled`), runtime-editable, no restart. Off means: the
+(`features.chat_user_memory`), runtime-editable, no restart. The feature is
+available only with the switch on, the Postgres app-state backend (its
+columns are Postgres-only) and agent profiles enabled; on the frozen DuckDB
+backend the switch does nothing. Off or unavailable means: the
 tool in §3 is hidden and refuses, the prompt recipe is not rendered, the chat
 draws no line, the page is not linked and answers 404, and a default agent's
 notes are not materialized into a web session's workspace. Saved notes are
@@ -399,13 +402,18 @@ Per the sync-map in `CONTRIBUTING.md`:
 
 Three pull requests, each working on its own:
 
-1. **Server.** The switch, the migration, the shared service function, the
-   repository additions, the `remember` tool, the rule file with the notes
-   and the recipe, `memory_off` on session create. After this a note
-   approved through the existing API is honoured in the next conversation.
-2. **Chat.** The line under the answer, the composer control, the header
+1. **Server.** The switch, the migration, the shared write function, the
+   repository attributes and the replacing approval, the `remember` tool,
+   the rule file with the notes and the recipe, `memory_off` on session
+   create. After this a note approved through the existing API is honoured
+   in the next conversation. Plan:
+   `docs/superpowers/plans/2026-10-02-chat-user-memory-server.md`.
+2. **Chat.** The line under the answer (with editing a note before saving,
+   which adds `content` to the PATCH), the composer control, the header
    label, the stub scenarios.
-3. **Page.** `/me/memories` and the user documentation page.
+3. **Page.** `/me/memories`, the `restore` action and the owner's own note,
+   typed responses on the memory routes, the notebook icons, and the user
+   documentation page.
 
 Then one live check on a dev instance with the real engine.
 
