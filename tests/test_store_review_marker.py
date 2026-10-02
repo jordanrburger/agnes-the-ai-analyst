@@ -123,3 +123,11 @@ def test_the_reaper_clears_whichever_attempt_holds_the_marker():
     reap_stuck_llm_reviews(grace_seconds=60, subs_repo=Subs(), audit=Audit())
     assert review_marker.is_in_flight("s1") is False
     assert review_marker.mark_scheduled("s1")
+
+
+def test_a_verdict_is_not_dropped_because_coordination_is_down(monkeypatch):
+    from src.store_guardrails.runner import _verdict_allowed
+
+    monkeypatch.setattr(review_marker, "coordination", lambda: _Unavailable())
+    assert _verdict_allowed("s1", None) is True
+    assert _verdict_allowed("s1", "some-token") is True

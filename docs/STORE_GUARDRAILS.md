@@ -298,7 +298,10 @@ Action buttons:
   Every attempt holds the marker under its own token: a late attempt can
   release only its own marker, and it writes a verdict only while the row
   is still `pending_llm` and no newer attempt holds the marker, so a
-  review that finishes late cannot overwrite a newer one.
+  review that finishes late cannot overwrite a newer one. While the
+  coordination backend is unreachable no new attempt can be claimed, so a
+  finishing review writes its verdict on the row's own compare-and-set
+  rather than being dropped.
 - **Download bundle** (any submission with a live, un-purged bundle) —
   Streams the on-disk bundle as a fresh ZIP for forensic inspection.
   Audit-logged.

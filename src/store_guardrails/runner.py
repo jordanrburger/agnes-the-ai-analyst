@@ -58,7 +58,8 @@ def _verdict_allowed(submission_id: str, review_token: str | None) -> bool:
     try:
         return review_marker.may_write_verdict(submission_id, review_token)
     except CoordinationUnavailable:
-        return False
+        logger.warning("store review %s: coordination unavailable, verdict written on the row's own CAS", submission_id)
+        return True
 
 
 @dataclass
