@@ -1473,6 +1473,78 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
+def _user_memory_arcname() -> str:
+    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
+
+    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _agent_row(agent_id: str) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(agent_id)
+
+
+def _active_notes_in_budget(agent_id: str) -> list[dict[str, Any]]:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from src.repositories import agent_memories_repo
+
+    in_budget, _shadowed = select_in_budget(agent_memories_repo().list_active(agent_id), _MEMORY_BUDGET_CHARS)
+    return in_budget
+
+
+def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The default agent whose notebook is this session's user memory.
+
+    A plain solo session of a user's own default agent, while chat user
+    memory is available. Anything else — a co-session, a configured agent,
+    an agent the session user does not own, a deleted one — has no user
+    memory here and keeps the agent overlay it had.
+    """
+    if not _chat_user_memory_available():
+        return None
+    if session is None or getattr(session, "is_co_session", False) or owner is None:
+        return None
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return None
+    try:
+        agent = _agent_row(agent_id)
+    except Exception:
+        logger.exception("kai workspace: user memory agent lookup failed")
+        return None
+    if not agent or agent.get("deleted_at") is not None or not agent.get("is_default"):
+        return None
+    if str(agent.get("owner_user_id")) != str(owner.get("id")):
+        return None
+    return agent
+
+
+def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
+    """``.claude/rules/agnes_memory.md`` for this session, or nothing.
+
+    Nothing when the user turned memory off (the default agent's write mode
+    is ``off``) or started this conversation without it. Best-effort: a
+    failure ships nothing and is logged.
+    """
+    if getattr(session, "memory_off", False) or (agent.get("memory_write_mode") or "propose") == "off":
+        return {}
+    try:
+        from app.chat.user_memory_rules import render_user_memory_rules
+
+        text = render_user_memory_rules(_active_notes_in_budget(agent["id"]))
+    except Exception:
+        logger.exception("kai workspace: user memory rule file failed")
+        return {}
+    return {_user_memory_arcname(): text.encode("utf-8")}
+
+
 def _uploads_dir_for(session: Any) -> Path | None:
     """Where this session's chat uploads live, or ``None`` for a session that
     has none. They are packed at ``uploads/<name>``, the path the composer's
@@ -1857,6 +1929,9 @@ def _build_workspace_archive(
         # pinned agent contributes instructions only, through the profile.
         agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
+    memory_agent = None if profile_members else _user_memory_agent(session, owner)
+    if memory_agent is not None:
+        agent_members.pop(_AGENT_MEMORY_ARCNAME, None)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(session, override_active=override_active)
@@ -1930,6 +2005,9 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    paths.pop(_user_memory_arcname(), None)
+    if memory_agent is not None:
+        synthesized.update(_user_memory_members(session, memory_agent))
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file
         # shipped verbatim in override mode — it must ask for the ```sources
