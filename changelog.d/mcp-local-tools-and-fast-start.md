@@ -11,7 +11,17 @@
   of CLI commands when an MCP client asks.
 - Two switches, both off by default: `features.claude_http_mcp` and
   `features.mcp_fast_start_windows`, advertised to the CLI in the
-  `X-Agnes-Accepts` header. Nothing reads the first one yet.
+  `X-Agnes-Accepts` header; `agnes update` stores what the server advertises.
+  Nothing reads the first one yet.
+
+### Fixed
+- Overwriting a snapshot (`agnes snapshot create --force`, `agnes snapshot
+  refresh`) no longer truncates the existing file before the new one is
+  complete: a failed or interrupted write leaves the previous snapshot intact,
+  and a query running meanwhile never reads a partial file.
+- `agnes snapshot drop` and `agnes snapshot refresh` refuse a name that is not
+  a snapshot identifier, so a crafted name can no longer reach a file outside
+  the snapshot folder.
 
 ### Internal
 - `tests/test_instruction_surface_parity.py` fails when the instructions tell

@@ -8,54 +8,6 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
 
-def _fast_path_allowed() -> bool:
-    if sys.platform != "win32":
-        return True
-    import os
-
-    try:
-        import yaml
-
-        path = os.path.join(os.environ.get("AGNES_CONFIG_DIR", os.path.expanduser("~/.config/agnes")), "config.yaml")
-        with open(path, encoding="utf-8") as handle:
-            features = yaml.safe_load(handle).get("server_features")
-        return "mcp-fast-start-windows" in features
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _stdio_server_fast_path() -> bool:
-    """Start the stdio MCP server without importing the whole CLI.
-
-    An MCP host launches `agnes mcp` on every session and some hosts do not
-    wait for a slow server before the first turn (Codex gives an optional
-    server under a second). Importing every command group below costs about
-    half of a cold `initialize`, and none of it is needed to serve stdio, so
-    the two spellings that mean "serve" (`agnes mcp`, `agnes mcp serve`)
-    branch off here before `typer` and the command modules load. Any other
-    invocation — `agnes mcp connect`, `agnes mcp --help` — takes the normal
-    path. Returns True when it served (and the process should exit).
-    """
-    if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
-        return False
-    import os
-
-    if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
-        return False
-    if not _fast_path_allowed():
-        return False
-    try:
-        from cli.mcp.server import run
-    except ImportError:
-        return False
-    run()
-    return True
-
-
-if _stdio_server_fast_path():
-    sys.exit(0)
-
-
 def _prefer_http_proxy_over_unusable_socks() -> None:
     import importlib.util
     import os
@@ -69,6 +21,38 @@ def _prefer_http_proxy_over_unusable_socks() -> None:
         if os.environ.get(name, "").lower().startswith("socks"):
             del os.environ[name]
 
+
+def _fast_path_allowed() -> bool:
+    if sys.platform != "win32":
+        return True
+    try:
+        from cli.lib.server_features import MCP_FAST_START_WINDOWS, cached_server_features
+
+        return MCP_FAST_START_WINDOWS in cached_server_features()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _stdio_server_fast_path() -> bool:
+    if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
+        return False
+    import os
+
+    if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
+        return False
+    if not _fast_path_allowed():
+        return False
+    try:
+        from cli.mcp.server import run
+    except ImportError:
+        return False
+    _prefer_http_proxy_over_unusable_socks()
+    run()
+    return True
+
+
+if _stdio_server_fast_path():
+    sys.exit(0)
 
 _prefer_http_proxy_over_unusable_socks()
 
@@ -223,7 +207,7 @@ _MAINTENANCE_COMMANDS = frozenset(
 # 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
 # the session start. The detached SessionStart `agnes update` already covers
 # version drift.
-_NO_PROBE_COMMANDS = frozenset({"statusline"})
+_NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
 def _first_command() -> str | None:

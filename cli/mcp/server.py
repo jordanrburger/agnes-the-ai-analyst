@@ -104,8 +104,6 @@ def _require_workspace() -> Path:
 
 
 def _post_query(sql: str, *, limit: int) -> dict:
-    """Server-side execution (``POST /api/query``) with the stdio tool's
-    error rendering and output cap."""
     try:
         result = api_post_json("/api/query", {"sql": sql, "limit": limit})
     except V2ClientError as exc:
@@ -114,9 +112,6 @@ def _post_query(sql: str, *, limit: int) -> dict:
 
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
-    """Run ``sql`` on the local DuckDB. Raises ``FileNotFoundError`` when the
-    DB is missing, ``LocalTableMiss`` for an unresolvable table (the caller
-    decides whether that falls back to the server), anything else unchanged."""
     from src.duckdb_conn import _open_duckdb
     from src.remote_engines import strip_one_trailing_semicolon
     from src.sql_masking import terminate_subquery_body

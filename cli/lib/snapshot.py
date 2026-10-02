@@ -1,23 +1,3 @@
-"""Typer-free snapshot core, shared by ``agnes snapshot`` and the stdio MCP
-snapshot tools.
-
-The body of ``create_snapshot_core`` is what ``cli/commands/snapshot.py::
-_create_snapshot`` used to be, with its three I/O channels made explicit so
-the CLI's observable behaviour (messages, stream, exit code, ordering) is
-unchanged:
-
-* progress/notes go through ``emit(text, err)`` — the CLI wires that to
-  ``typer.echo``, the MCP tool collects the lines as ``warnings``;
-* failures raise :class:`SnapshotError` carrying the exact CLI message, the
-  CLI exit code and a next-step ``hint``;
-* the two server calls are injected (``post_json`` / ``post_arrow``), so each
-  caller resolves them at call time from its own namespace.
-
-Enforcement already happened server-side by the time rows reach this code:
-``/api/v2/scan`` applies any table access policy before it returns, and this
-module only writes that already-filtered result to a LOCAL parquet.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -49,9 +29,6 @@ Emit = Callable[[str, bool], None]
 
 
 class SnapshotError(Exception):
-    """A snapshot operation failed. ``message`` is the CLI's exact text,
-    ``exit_code`` the CLI's exit status, ``hint`` the next step."""
-
     def __init__(self, message: str, *, code: str = "snapshot_error", exit_code: int = 1, hint: str = ""):
         super().__init__(message)
         self.message = message
@@ -122,16 +99,6 @@ def fetch_shape_warnings(
     limit: int | None,
     from_query: str | None,
 ) -> list[str]:
-    """Advisory warnings for a wasteful remote fetch shape (spec Phase 1a/1b:
-    `docs/superpowers/specs/2026-07-25-analysis-output-verification-design.md`).
-
-    WARN-only — the caller surfaces these and proceeds. Never blocks a
-    fetch. Pure so it is unit-testable offline.
-
-    `--from-query` is exempt: it carries its own projection, and it is the path
-    the internal `agnes query --remote --auto-snapshot` caller uses, so exempting
-    it also keeps that machine-generated fetch quiet.
-    """
     if from_query is not None:
         return []
 
@@ -161,6 +128,13 @@ def snapshot_dir(workspace: Path) -> Path:
     return workspace / "user" / "snapshots"
 
 
+_SAFE_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]{0,63}")
+
+
+def is_safe_name(name: str) -> bool:
+    return isinstance(name, str) and _SAFE_NAME.fullmatch(name) is not None
+
+
 def create_snapshot_core(
     *,
     table_id: str,
@@ -181,9 +155,9 @@ def create_snapshot_core(
     quiet: bool = False,
     open_db: Callable[..., Any] | None = None,
 ) -> SnapshotResult:
-    """Create-snapshot implementation. ``quiet=True`` routes the final
-    ``Fetched … rows`` success line to stderr instead of stdout."""
     import pyarrow.parquet as pq
+
+    from src.parquet_publish import atomic_publish
 
     if open_db is None:
         from src.duckdb_conn import _open_duckdb as open_db
@@ -209,7 +183,7 @@ def create_snapshot_core(
                 exit_code=2,
                 hint="Use a duration like 7d, 24h, or 90m, or 'none'.",
             )
-    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$", name):
+    if not is_safe_name(name):
         raise SnapshotError(
             f"Error: snapshot name {name!r} is not a safe identifier. "
             f"Use letters, digits, and underscores; must start with a letter "
@@ -310,7 +284,8 @@ def create_snapshot_core(
                 exit_code=6,
                 hint=f"Use another `as_name`, or `snapshot_drop` {name!r} first.",
             )
-        pq.write_table(table, parquet_path)
+        with atomic_publish(parquet_path) as staged:
+            pq.write_table(table, staged)
         local_db.parent.mkdir(parents=True, exist_ok=True)
         conn = open_db(str(local_db))
         try:
@@ -379,10 +354,6 @@ def create_snapshot(
     estimate: bool = False,
     workspace: Path,
 ) -> SnapshotResult:
-    """Programmatic create (stdio MCP ``snapshot_create``): same core as the
-    CLI, server calls resolved from ``cli.v2_client`` at call time, the
-    stderr-class notes collected into ``SnapshotResult.warnings``. Raises
-    :class:`SnapshotError`."""
     from cli import v2_client
 
     lines: list[str] = []
@@ -409,7 +380,6 @@ def create_snapshot(
 
 
 def list_snapshots(workspace: Path) -> list[dict]:
-    """Local snapshots as plain dicts, sorted by name."""
     return [
         {
             "name": m.name,
@@ -425,12 +395,11 @@ def list_snapshots(workspace: Path) -> list[dict]:
 
 
 def drop_snapshot(workspace: Path, name: str, *, open_db: Callable[..., Any] | None = None) -> bool:
-    """Delete a snapshot and its local view. False when it does not exist."""
     if open_db is None:
         from src.duckdb_conn import _open_duckdb as open_db
 
     snap_dir = snapshot_dir(workspace)
-    if read_meta(snap_dir, name) is None:
+    if not is_safe_name(name) or read_meta(snap_dir, name) is None:
         return False
     with snapshot_lock(snap_dir):
         delete_snapshot(snap_dir, name)
@@ -445,7 +414,6 @@ def drop_snapshot(workspace: Path, name: str, *, open_db: Callable[..., Any] | N
 
 
 def disk_info(workspace: Path, *, quota_gb: int) -> dict:
-    """Snapshot directory usage — the numbers ``agnes disk-info --json`` prints."""
     snap_dir = snapshot_dir(workspace)
     used = sum(p.stat().st_size for p in snap_dir.rglob("*") if p.is_file()) if snap_dir.exists() else 0
     count = len(list(snap_dir.glob("*.parquet"))) if snap_dir.exists() else 0
