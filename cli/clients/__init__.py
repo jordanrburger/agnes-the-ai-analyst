@@ -1,10 +1,3 @@
-"""Client-adapter registry.
-
-``get(id)`` returns the adapter for a client defined in ``src.clients``.
-Adapters are imported lazily (``cli.clients.<module>``); until a client's
-module exists a placeholder stands in for it.
-"""
-
 from __future__ import annotations
 
 import importlib
@@ -24,8 +17,6 @@ _ADAPTERS: dict[str, tuple[str, str]] = {
 
 
 class _Placeholder:
-    """Stands in for an adapter whose module has not landed yet."""
-
     def __init__(self, definition: ClientDef) -> None:
         self.definition = definition
 
@@ -44,7 +35,6 @@ _instances: dict[str, Client] = {}
 
 
 def get(client_id: str) -> Client:
-    """The adapter for ``client_id``; ``KeyError`` on an unknown id."""
     definition = client(client_id)
     if client_id not in _instances:
         module_name, class_name = _ADAPTERS[client_id]
@@ -63,12 +53,10 @@ def all_clients() -> list[Client]:
 
 
 def detect_all() -> list[str]:
-    """Ids of the clients installed on this machine."""
     return [c.definition.id for c in all_clients() if c.detect() is not None]
 
 
 def enabled_clients() -> list[str]:
-    """Clients the user enabled in the CLI config; ``["claude-code"]`` when unset."""
     from cli.config import load_config
 
     value = load_config().get("clients")
@@ -80,6 +68,8 @@ def enabled_clients() -> list[str]:
 
 
 def set_enabled_clients(ids: list[str]) -> None:
+    if not ids:
+        raise ValueError("at least one client must stay enabled")
     unknown = [i for i in ids if i not in client_ids()]
     if unknown:
         raise ValueError(f"unknown client id(s): {', '.join(unknown)}")
@@ -89,11 +79,6 @@ def set_enabled_clients(ids: list[str]) -> None:
 
 
 def workspace_clients(workspace: Path) -> list[str]:
-    """Clients a workspace is set up for, from ``.agnes/workspace.json``.
-
-    A legacy workspace (``.claude/init-complete`` but no manifest) is Claude
-    Code's; with neither marker the answer is empty.
-    """
     manifest = Path(workspace) / ".agnes" / "workspace.json"
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
