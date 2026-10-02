@@ -449,6 +449,21 @@ def _non_empty_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _is_first_line_of_its_message(turn: dict, msg: Any, counted: set[tuple[str, str]]) -> bool:
+    message_id = _non_empty_str(msg.get("id")) if isinstance(msg, dict) else None
+    line_uuid = _non_empty_str(turn.get("uuid"))
+    if message_id is not None:
+        message_key = ("message_id", message_id)
+    elif line_uuid is not None:
+        message_key = ("line_uuid", line_uuid)
+    else:
+        return True
+    if message_key in counted:
+        return False
+    counted.add(message_key)
+    return True
+
+
 def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
     counted: set[tuple[str, str]] = set()
     for turn in turns:
@@ -458,20 +473,10 @@ def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
         counts = _token_counts(msg)
         if counts is None:
             continue
-        line_uuid = _non_empty_str(turn.get("uuid"))
-        message_id = _non_empty_str(msg.get("id"))
-        if message_id is not None:
-            message_key: tuple[str, str] | None = ("message_id", message_id)
-        elif line_uuid is not None:
-            message_key = ("line_uuid", line_uuid)
-        else:
-            message_key = None
-        if message_key is not None:
-            if message_key in counted:
-                continue
-            counted.add(message_key)
+        if not _is_first_line_of_its_message(turn, msg, counted):
+            continue
         yield MessageUsage(
-            turn_uuid=line_uuid,
+            turn_uuid=_non_empty_str(turn.get("uuid")),
             parent_uuid=turn.get("parentUuid"),
             model=msg.get("model"),
             occurred_at=_parse_ts(turn.get("timestamp")),
@@ -530,6 +535,7 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
     user_messages = 0
     assistant_messages = 0
     model_counter: Counter = Counter()
+    counted_messages: set[tuple[str, str]] = set()
 
     for t in turns:
         ts = _parse_ts(t.get("timestamp"))
@@ -539,8 +545,10 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
         if turn_type == "user":
             user_messages += 1
         elif turn_type == "assistant":
-            assistant_messages += 1
             msg = t.get("message", {}) or {}
+            if not _is_first_line_of_its_message(t, msg, counted_messages):
+                continue
+            assistant_messages += 1
             m = msg.get("model")
             if m:
                 model_counter[m] += 1

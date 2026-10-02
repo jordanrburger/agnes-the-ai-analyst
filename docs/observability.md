@@ -114,7 +114,10 @@ that usage once per `message.id` (falling back to the line's own `uuid` when a
 line carries no id), through one helper
 (`services/session_processors/usage_lib.py::iter_message_usage`) that the
 session summary, the `usage_turns` rows and the transcript viewer's header all
-read, so the three cannot disagree. The row's `turn_uuid` is the `uuid` of the
+read, so the three cannot disagree. The summary's `assistant_messages` and
+`primary_model` follow the same rule: a message split over three lines is one
+assistant message, and the primary model is the one that wrote the most
+messages, not the most lines. The row's `turn_uuid` is the `uuid` of the
 message's **first** line: a transcript is append-only, so that line is already
 there when a session is uploaded mid-message and the key
 `(session_file, turn_uuid)` does not move when the rest of the message arrives.
