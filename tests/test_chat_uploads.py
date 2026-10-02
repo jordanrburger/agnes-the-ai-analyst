@@ -1153,7 +1153,7 @@ def _uploaded_files(data_dir: Path) -> list[str]:
     from app.chat.workdir import _safe_email_dir
 
     uploads = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads"
-    return sorted(p.name for p in uploads.iterdir()) if uploads.exists() else []
+    return sorted(p.name for p in uploads.rglob("*") if p.is_file()) if uploads.exists() else []
 
 
 def _post_register(client: TestClient, name: str, content: bytes, content_type: str):
