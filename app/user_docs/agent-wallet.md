@@ -164,9 +164,11 @@ another token.
 Keep the agent token in its own configuration directory, so it does not replace
 your own login, and import it:
 
+`import-token` asks for the token without echoing it, so it never lands in shell history.
+
 ```bash
 export AGNES_CONFIG_DIR=~/.config/agnes-<agent>
-agnes auth import-token --token <agent-token> --server {{ server_url }} --skip-verify
+agnes auth import-token --server {{ server_url }} --skip-verify
 agnes wallet status
 agnes wallet buy https://merchant.example/report --max-usd 0.25 \
   --purpose "needed for the churn analysis" --expect "a CSV of churn by month" --quote

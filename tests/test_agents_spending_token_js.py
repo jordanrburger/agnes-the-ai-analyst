@@ -113,7 +113,10 @@ def test_create_posts_name_and_expiry_and_shows_the_token_once_with_next_command
     html = out["html"]
     assert "eyJ&lt;tok&gt;" in html and "eyJ<tok>" not in html
     assert (
-        "agnes auth import-token --token eyJ&lt;tok&gt; --server https://agnes.example.com --skip-verify" in html
+        "agnes auth import-token --server https://agnes.example.com --skip-verify" in html
+    )
+    assert (
+        "import-token --token" not in html
     )
     assert "agnes wallet status" in html
     assert "AGNES_CONFIG_DIR=~/.config/agnes-res&lt;b&gt;" in html

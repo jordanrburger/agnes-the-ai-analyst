@@ -106,7 +106,7 @@ replaces the person's login, e.g.
 
   export AGNES_CONFIG_DIR=~/.config/agnes-<agent>
 
-  agnes auth import-token --token <agent-pat> --server https://<host> --skip-verify
+  agnes auth import-token --server https://<host> --skip-verify
 
 (--skip-verify because an agent PAT can only reach the wallet and agent routes, not the catalog the import
 verifies against). The agent buys from the standing Spending Mandate its owner gave it

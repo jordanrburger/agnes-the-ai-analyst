@@ -185,7 +185,7 @@
     var server = window.location.origin;
     var dir = '~/.config/agnes-' + (S.agent.slug || S.agent.id);
     var commands = 'export AGNES_CONFIG_DIR=' + dir + '\n' +
-      'agnes auth import-token --token ' + issued.token + ' --server ' + server + ' --skip-verify\n' +
+      'agnes auth import-token --server ' + server + ' --skip-verify\n' +
       'agnes wallet status';
     return '<div class="ag-note ag-note--warn">Copy the token now. It is shown once and cannot be retrieved again.</div>' +
       '<pre class="aa-pre">' + esc(issued.token) + '</pre>' +
