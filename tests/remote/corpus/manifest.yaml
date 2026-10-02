@@ -213,8 +213,8 @@ documents:
   lang: en
   title: Audit events, September 2026
   kind: records
-  bytes: 288783
-  sha256: bf934677d3118d60413c56e1b8d73ef2ddd17bcfe2f650e41e507ada336589e1
+  bytes: 288793
+  sha256: 1fb61ace31fb182c435bf13d09e45cd7237e3f23585f3e976167dc4e18c0a8e7
   planted:
   - token: KESTREL-6486
     text: 'Audit note KESTREL-6486: the retention job purged 3,112 expired export archives.'
@@ -558,11 +558,11 @@ documents:
   lang: en
   title: Hopper ingest worker log, 14 September 2026
   kind: log
-  bytes: 310346
-  sha256: 4ac9fe84b99d48cdb99e0c4844ed84789a0e77795c4a6ece4789ebae9bdd8d5c
+  bytes: 310333
+  sha256: aa8c0348379786808680296e59389a80694037c89a2b18ff8354ffa56e2d99ce
   planted:
   - token: KESTREL-7340
-    text: 'Log note KESTREL-7340: worker ingest-07 restarted at 03:12 UTC after the memory limit of 6 GiB was reached.'
+    text: 'Log note KESTREL-7340: worker ingest-07 restarted after the memory limit of 6 GiB was reached.'
     where: body
   - token: KESTREL-7289
     text: 'Log note KESTREL-7289: the backfill for Bluefin Grocers finished with 1,284,090 rows.'

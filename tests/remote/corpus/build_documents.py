@@ -3040,7 +3040,7 @@ def build_renewal_eml() -> None:
 def build_logs_txt() -> None:
     facts = [
         Fact(
-            "Log note {t}: worker ingest-07 restarted at 03:12 UTC after the memory limit of 6 GiB was reached.",
+            "Log note {t}: worker ingest-07 restarted after the memory limit of 6 GiB was reached.",
             "What memory limit did worker ingest-07 reach?",
             "6 GiB",
         ),
@@ -3251,14 +3251,16 @@ def build_audit_jsonl() -> None:
     lines = []
     denied = 0
     planted = {612: facts[0].text, 1333: facts[1].text}
+    planted_actors = {612: "retention-job", 1333: "mara.lindqvist@example.com"}
     for index in range(1500):
         ts = datetime(2026, 9, 1, tzinfo=UTC) + timedelta(seconds=index * 1700 + rng.randint(0, 900))
         outcome = "denied" if rng.random() < 0.06 else "allowed"
         detail = planted.get(index) if index in planted else (None if rng.random() < 0.7 else prose_detail(rng))
+        actor = rng.choice(actors)
         record = {
             "event_id": f"evt-{index + 1:06d}",
             "ts": ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "actor": rng.choice(actors),
+            "actor": planted_actors.get(index, actor),
             "action": "retention.purge" if index == 612 else "role.grant" if index == 1333 else rng.choice(actions),
             "target": rng.choice(
                 ["ledger/orders", "ledger/customers", "pulse/weekly-report", "atlas/catalog", "exports/northwind"]
