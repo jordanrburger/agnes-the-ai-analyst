@@ -1523,6 +1523,9 @@ def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[
     laptop, for the models this caller may read. The shipped prompt has long
     told the engine's agent to read them; nothing shipped them.
 
+    Gated like ``get_semantic_context`` and the pull bundle: by the model,
+    not by the tables it describes.
+
     Stamped with the session start so the bytes are stable across refetches.
     A relpath that is absolute or climbs out of its directory is dropped
     here: the engine rejects the whole payload on one.

@@ -1,8 +1,10 @@
 """Gather the data overview's inputs for one caller.
 
 Everything goes through the access functions the tools themselves use —
-never raw registry rows — so the overview can only ever show what a call to
-`catalog`, `schema` or `metrics_list` would have shown this caller anyway.
+never raw registry rows — so the tables, columns and metrics in the overview
+are what a call to `catalog`, `schema` or `metrics_list` would have shown
+this caller anyway. Semantic models are listed by the gate their own tool
+applies (may the caller read the model).
 
 Each part degrades on its own: a failed ranking falls back to alphabetical,
 a failed schema lookup costs one table its columns, failed metrics or models

@@ -451,7 +451,20 @@ with "call `schema`".
 
 `semantic/<slug>/…` is the cache `agnes pull` writes on a laptop
 (`src/semantic/cache_render.py`), for the models the caller may read, stamped
-with the session's start instead of the pull time.
+with the session's start instead of the pull time. Its gate is the one
+`get_semantic_context` and `agnes pull` apply — may the caller read the model
+— so, exactly as through those, a readable model can name a dataset or field
+over a table the caller cannot query; the files add nothing the tool would
+not return.
+
+Two things to know when operating it. The order of a caller's tables can be
+shaped by other people's queries: someone with little history of their own
+sees the instance's most-used tables first, among those they can access; no
+counts, users or times are shown. And the files are a snapshot: the archive
+is rebuilt with live access on every refetch, but a grant removed in the
+middle of a conversation leaves the files already in that sandbox until its
+next respawn, while every tool call is refused live — the same lag the
+memory rules have.
 
 A co-session, an agent that narrows its caller and a profiled session get
 neither. The prompt's rule text switches from "always re-discover" to "plan
