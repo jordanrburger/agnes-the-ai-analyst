@@ -91,20 +91,28 @@ def _candidates(codex_home: Path) -> list[Path]:
     return sorted(p for p in found if p.is_file() and is_session_path(p, codex_home))
 
 
-def _classify(workspace: Path, codex_home: Path) -> list[tuple[Path, str]]:
-    out: list[tuple[Path, str]] = []
+def _classify(workspace: Path, codex_home: Path) -> list[tuple[Rollout, str]]:
+    out: list[tuple[Rollout, str]] = []
     for p in _candidates(codex_home):
         r = read_rollout_meta(p)
         if r is None:
             continue
         ok, reason = belongs_to(r, workspace)
-        out.append((p, "" if ok else reason))
+        out.append((r, "" if ok else reason))
     return out
 
 
+def scan(workspace: Path, codex_home: Path) -> tuple[list[Rollout], list[tuple[Rollout, str]]]:
+    classified = _classify(workspace, codex_home)
+    return (
+        [r for r, reason in classified if not reason],
+        [(r, reason) for r, reason in classified if reason == "resumed_elsewhere"],
+    )
+
+
 def session_files(workspace: Path, codex_home: Path) -> list[Path]:
-    return [p for p, reason in _classify(workspace, codex_home) if not reason]
+    return [r.path for r in scan(workspace, codex_home)[0]]
 
 
 def skipped(workspace: Path, codex_home: Path) -> list[tuple[Path, str]]:
-    return [(p, reason) for p, reason in _classify(workspace, codex_home) if reason == "resumed_elsewhere"]
+    return [(r.path, reason) for r, reason in scan(workspace, codex_home)[1]]

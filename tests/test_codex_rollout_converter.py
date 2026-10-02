@@ -150,3 +150,35 @@ def test_a_rollout_the_converter_cannot_handle_is_read_as_no_records(monkeypatch
 
     monkeypatch.setattr(codex_rollout, "convert", boom)
     assert parse_jsonl_text('{"type": "session_meta", "payload": {"id": "s1"}}\n') == []
+
+
+def test_a_turn_that_measured_tokens_but_produced_no_reply_keeps_its_usage():
+    def count(inp, out):
+        info = {"total_token_usage": {"input_tokens": inp, "cached_input_tokens": 0, "output_tokens": out}}
+        return {"type": "event_msg", "payload": {"type": "token_count", "info": info}}
+
+    records = [
+        {"type": "session_meta", "payload": {"id": "s1", "cwd": "/w"}},
+        {"type": "turn_context", "ordinal": 1, "timestamp": "2026-10-02T10:00:00Z", "payload": {"model": "m"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": "go"}},
+        count(100, 10),
+        {"type": "turn_context", "ordinal": 4, "timestamp": "2026-10-02T10:01:00Z", "payload": {"model": "m"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": "done"}},
+        count(150, 30),
+        {"type": "turn_context", "ordinal": 7, "timestamp": "2026-10-02T10:02:00Z", "payload": {"model": "m"}},
+        count(170, 31),
+    ]
+    out = C.convert(records)
+    turns = list(iter_turn_usage(out))
+    assert [(t["input_tokens"], t["output_tokens"]) for t in turns] == [(100, 10), (50, 20), (20, 1)]
+    assert len({t["turn_uuid"] for t in turns}) == 3
+    assert len({r["uuid"] for r in out}) == len(out)
+    assert out == C.convert(records)
+
+
+def test_the_usage_surface_follows_the_client_of_the_converted_records():
+    from services.session_processors.usage import turn_surface
+
+    assert turn_surface(C.convert(_records())) == "codex"
+    assert turn_surface([{"type": "assistant", "uuid": "a", "message": {"role": "assistant"}}]) == "claude_code"
+    assert turn_surface([]) == "claude_code"

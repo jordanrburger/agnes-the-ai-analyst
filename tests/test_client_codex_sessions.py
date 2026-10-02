@@ -187,3 +187,22 @@ def test_a_session_id_that_is_not_an_id_never_reaches_the_ledgers(push_env, tmp_
     assert _names(uploads) == []
     log = private_skipped_log_path(ws)
     assert not log.exists() or log.read_text() == ""
+
+
+def test_a_push_reads_each_rollout_once(push_env, tmp_path, monkeypatch):
+    ws, uploads = push_env
+    _write(tmp_path / ".codex/sessions/2026/09/30/rollout-o.jsonl", str(ws), [str(ws)], "o")
+    _write(tmp_path / ".codex/sessions/2026/09/30/rollout-p.jsonl", str(ws), [str(ws), str(tmp_path)], "p")
+    scans: list[int] = []
+    real = S._classify
+
+    def counting(workspace, codex_home):
+        scans.append(1)
+        return real(workspace, codex_home)
+
+    monkeypatch.setattr(S, "_classify", counting)
+    r = runner.invoke(push_app, ["--quiet", "--client", "codex"])
+    assert r.exit_code == 0, r.output
+    assert _names(uploads) == ["codex-o.jsonl"]
+    assert len(scans) == 1
+    assert private_skipped_log_path(ws).read_text().count("reason=resumed_elsewhere") == 1
