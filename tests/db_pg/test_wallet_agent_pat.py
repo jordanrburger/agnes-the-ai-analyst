@@ -313,9 +313,43 @@ def test_delegated_payment_agent_pays_from_the_callers_mandate_on_it(env):
 
 
 def test_delegated_payment_agent_without_a_mandate_on_it_is_refused(env):
+    from src.repositories import wallet_repo
+
     _standing("caller_c", "ag_a", amount="2")
+    for owner, agent in (("owner_p", "ag_p"), ("owner_a", "ag_a")):
+        wallet_repo().upsert_allowance(owner, 2_000_000, 10_000_000, False, "admin1")
+        _standing(owner, agent)
     _parent, child = _delegated_child("caller@test.com", "ag_a", "ag_p")
     r = env["client"].post("/api/v1/wallet/purchases", headers=_broker_headers(child), json=_body())
     assert r.status_code == 402, r.text
     assert r.json()["error"] == "no_active_mandate"
+    assert _purchase_rows(env) == []
+
+
+@pytest.mark.parametrize("change", ["deactivated", "deleted"])
+def test_agent_pat_of_an_inactive_or_deleted_owner_is_refused(env, change):
+    from src.repositories import users_repo
+
+    _standing("owner1", "ag_buyer")
+    token, _ = _pat(sub="caller_c", email="caller@test.com")
+    if change == "deactivated":
+        users_repo().update("owner1", active=False)
+    else:
+        users_repo().delete("owner1")
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_headers(token), json=_body())
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "wallet_requires_agent"
+    assert _purchase_rows(env) == []
+
+
+def test_in_run_purchase_of_a_deactivated_funding_user_is_refused(env):
+    from src.repositories import users_repo
+
+    _standing("caller_c", "ag_a", amount="2")
+    _standing("caller_c", "ag_p")
+    _parent, child = _delegated_child("caller@test.com", "ag_a", "ag_p")
+    users_repo().update("caller_c", active=False)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_broker_headers(child), json=_body())
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "wallet_requires_agent"
     assert _purchase_rows(env) == []

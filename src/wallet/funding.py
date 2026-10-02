@@ -12,8 +12,8 @@ def funding_user_for_session(session_id: str) -> dict:
     if session is None:
         raise UnknownSession(f"chat session {session_id} does not exist")
     user = users_repo().get_by_email_ci(session.user_email)
-    if user is None:
-        raise UnknownSession(f"chat session {session_id} belongs to no known user")
+    if user is None or not bool(user.get("active", True)):
+        raise UnknownSession(f"chat session {session_id} belongs to no active user")
     return user
 
 

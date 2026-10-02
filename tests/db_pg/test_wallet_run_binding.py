@@ -300,3 +300,19 @@ def test_funding_user_for_unknown_session_raises(env):
 
     with pytest.raises(UnknownSession):
         funding_user_id_for_session("nope")
+
+
+@pytest.mark.parametrize("change", ["deactivated", "deleted"])
+def test_funding_user_for_an_inactive_or_deleted_user_raises(env, change):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, users_repo
+    from src.wallet.funding import UnknownSession, funding_user_for_session
+
+    session = chat_session_repo().create_session(user_email="other@test.com", surface=Surface.WEB)
+    assert funding_user_for_session(session.id)["id"] == "other1"
+    if change == "deactivated":
+        users_repo().update("other1", active=False)
+    else:
+        users_repo().delete("other1")
+    with pytest.raises(UnknownSession):
+        funding_user_for_session(session.id)
