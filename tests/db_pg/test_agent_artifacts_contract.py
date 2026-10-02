@@ -222,7 +222,7 @@ def test_page_for_session_walks_the_keyset_on_both_backends(repo):
 
 # ---------------------------------------------------------------------------
 # turn_id — PG-only column on this frozen pre-A3 pair (migration
-# 0180_agent_artifacts_turn_id): which chat turn produced the file, so a
+# 0184_agent_artifacts_turn_id): which chat turn produced the file, so a
 # reload can re-attach a file chip to the message that produced it. Unlike
 # `agent_schedules.response_format`, an unsupported value here is accepted
 # and dropped rather than refused — a background harvest must not fail an

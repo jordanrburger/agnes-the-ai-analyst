@@ -127,6 +127,7 @@ from typing import Any, Dict, List, Optional
 
 from app.resource_types import ResourceType
 from connectors.sharepoint import graph_client
+from connectors.sharepoint.drive_paths import scope_kind
 from connectors.sharepoint.graph_client import SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from src.audit_helpers import log_safe
@@ -195,17 +196,6 @@ def direct_group_name(source_scope_id: str) -> str:
     a scope's direct (non-group) user role assignments — one group per
     scope, not one per user, so grant counts stay O(principal-classes)."""
     return f"sp-direct:{source_scope_id}"
-
-
-def scope_rel_root(display_path: str) -> str:
-    """Drive-relative prefix of a scope root, derived from the wizard
-    breadcrumb: segments are
-    slash-split and stripped; segment[0] is the site, segment[1] the
-    document library (both absent from drive-relative paths). ``"Site"`` or
-    ``"Site/Documents"`` -> ``""``; ``"Site/Documents/Team/Sub"`` ->
-    ``"Team/Sub"``."""
-    segments = [s.strip() for s in (display_path or "").split("/") if s.strip()]
-    return "/".join(segments[2:])
 
 
 @dataclass
@@ -1501,7 +1491,6 @@ async def _sweep_scope(
     source_scope_id = scope.get("source_scope_id")
     drive_id = scope.get("drive_id")
     root_path = scope.get("display_path") or source_scope_id or ""
-    rel_root = scope_rel_root(scope.get("display_path") or "")
 
     base: Dict[str, Any] = {
         "source_scope_id": source_scope_id,
@@ -1520,6 +1509,11 @@ async def _sweep_scope(
         return {**base, "error": "missing_drive_id"}
 
     try:
+        rel_root = (
+            await graph_client.get_item_rel_path(token, drive_id, source_scope_id)
+            if scope_kind(source_scope_id) == "folder"
+            else ""
+        )
         walk = await _walk_subtree_sweep(
             token,
             drive_id,

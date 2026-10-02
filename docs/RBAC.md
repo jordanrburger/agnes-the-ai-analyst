@@ -548,6 +548,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ```bash
 agnes admin add-user alice@example.com --name "Alice" --invite
 agnes admin reset-password alice@example.com   # setup link for an existing account
+agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
 agnes admin group list
 agnes admin group create Engineering --description "Eng team"

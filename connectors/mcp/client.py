@@ -172,7 +172,7 @@ def _to_call_result(
 
 #: Where a forwarded credential came from — recorded on the
 #: ``mcp.passthrough_call`` audit row (never the value itself).
-CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "none")
+CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "preview", "none")
 
 
 def _lookup_secret_for_source(
@@ -229,6 +229,10 @@ def resolve_source_credential(
     """
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
+
+    transient = source.get("_preview_secret")
+    if transient:
+        return transient, "preview"
 
     if source_id and caller_agent_id:
         # Fails closed: a credential the agent holds but that cannot be read
@@ -871,6 +875,9 @@ async def _open_session(
         url = source.get("url")
         if not url:
             raise ValueError(f"{transport!r} transport requires 'url'")
+        from app.api.mcp_policy import enforce_source_url_runtime_policy
+
+        enforce_source_url_runtime_policy(source)
         headers = await _resolve_http_headers_async(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )

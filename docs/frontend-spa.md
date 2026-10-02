@@ -11,8 +11,10 @@ Agnes serves two kinds of HTML page from the same FastAPI process:
   owned by the server: `web/spa-routes.json`.
 
 The rule that makes gradual migration safe: **a flipped page keeps its Jinja
-twin at `/_legacy<path>`**, permanently, so the two renders can be compared
-side by side. The gates that diff them are already in the repo —
+twin at `/_legacy<path>`** until its Jinja template is deleted, so the two
+renders can be compared side by side. `web/mirrors.json` lists every page in
+that state (see *Mirrors* below). A brand-new page has no twin and declares
+`"legacy": false`. The gates that diff them are already in the repo —
 `web/gates/parity.spec.ts` (pixels) and `web/gates/a11y.spec.ts` (axe
 violations) walk every `spa: true` entry against its `/_legacy` twin, so the
 flip is what turns them on for a page.
@@ -21,7 +23,7 @@ flip is what turns them on for a page.
 
 | Path | What lives there |
 |---|---|
-| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path). Read by `app/web/spa.py` at import. |
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
@@ -31,19 +33,48 @@ flip is what turns them on for a page.
 
 ## Adding a page (or flipping an existing Jinja page)
 
+Steps 3, 5, 6 and 7 are the *migration* path: they exist because the page
+already renders from Jinja. **A brand-new page has no Jinja twin**, so it takes
+a shorter route: step 2 declares `"spa": true, "legacy": false` straight away,
+it has no template CSS to leave behind (step 3), nothing is registered under `/_legacy` and no page test is
+re-pointed at it (steps 5 and 6), and there is no second head to mirror
+(step 7). What remains is: type the API (1), add the route entry (2), write
+the page (4), add a shell test and run the gates (the tail of 6).
+
+A new page also owes one step a flip never does: it is a **new route**, and
+both the parity selftest and the a11y gate iterate `web/gates/pages.json`. Run
+`.venv/bin/python scripts/list_web_routes.py --write` and commit the manifest,
+or the page is in neither run — `tests/test_web_pages_manifest.py` fails the
+PR rather than letting it land ungated.
+
 1. **Type the API it needs.** Every route the page calls must have a
    `response_model`. Run `make update-openapi-snapshot`, then
    `pnpm --dir web gen:api`; commit both generated files.
 2. **Add the route entry** to `web/spa-routes.json` with `"spa": false`, the
    page's `<title>` text, `chrome`, the flag-guard name (a key in
-   `app/web/spa.py`'s `GUARDS`) and the page stylesheets it needs.
-3. **Extract the page's `<style>` block** (if any) to
-   `app/web/static/css/<page>.css`, link it from the Jinja template and list
-   it in `stylesheets`. Run `tests/test_design_system_contract.py` — the
-   extracted CSS is now subject to the raw-hex guard.
+   `app/web/spa.py`'s `GUARDS`), and no `stylesheets`.
+3. **Leave the page's CSS with the Jinja template.** The React page is styled
+   by `@keboola/design` components and `web/src/patterns`, never by the
+   template's extracted `<style>` block: a card is DS `Card`, a select is
+   `field.SelectField`, a button is `Button`, a table is `Table` or the
+   `IndexBody` pattern. Two guards hold this, both fed by
+   `web/design-system-baseline.json`: ESLint refuses a native `<select>`,
+   `<input>`, `<button>`, `<table>` or `<textarea>` and any `.css` import in
+   `web/src/routes/` and `web/src/features/`, and
+   `web/src/design-system-baseline.test.ts` refuses a `stylesheets` entry the
+   baseline does not already hold and a native element beyond the count the
+   baseline records for its file. The baseline lists only the pages that
+   predate the guard and only shrinks; when you migrate one, lower or drop its
+   entries and the totals in the test. A look the DS and the patterns cannot
+   produce is a pattern change (`.claude/rules/frontend-patterns.md`) and is
+   reported to #3131, not hand-styled in the feature.
 4. **Compose the route from an archetype** in `web/src/patterns/`
    (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
    one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
+   `IndexPage` and `DetailPage` come from the `patterns` barrel; `FormPage` is
+   imported from `patterns/FormPage`, so the DS form runtime it carries stays
+   in the form page's own lazy chunk instead of the shared `patterns-*.js`
+   chunk every flipped page loads (see *Bundle budget* below).
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
@@ -70,6 +101,13 @@ flip is what turns them on for a page.
    an `ENTITIES` lookup in `app/web/spa.py` (existence check + the 404 detail
    the Jinja twin already gives); and a `seed` plus a template `path` entry in
    `web/gates/pages.json` so the gates have a concrete id to render against.
+7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
+   and every file the two share with a note saying what the dependency is.
+   `heads.jinja` lists the template first, then every page script only the
+   Jinja head loads (`filter_toolbar.js`, a page's own `admin_x.js`), so editing
+   one of those hands you the notice too. `tests/test_frontend_mirrors.py` fails
+   the PR if the entry is missing or a script the template loads is unlisted. A new
+   page with no Jinja twin skips this and declares `"legacy": false` instead.
 
 ## `IndexPage`: sections and facets
 
@@ -302,10 +340,13 @@ vocabulary itself:
   ~10 kB gzip in the shared `patterns-*.js` chunk (see budget below) for a
   single, conditionally-rendered banner — not worth the bundle cost for the
   lowest-traffic archetype part.
-- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it is
-  tightly coupled to `filter_toolbar.css`'s dense pill chrome and bespoke
-  submenu-positioning math; DS `Button` has no equivalent density token, so
-  swapping would fight the library rather than use it.
+- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it
+  keeps the dense pill chrome and bespoke submenu-positioning math of the
+  Jinja filter toolbar; DS `Button` has no equivalent density token, so
+  swapping would fight the library rather than use it. The pattern ships
+  those `.fbar-*` rules itself in `patterns.css`, so a flipped page renders
+  the toolbar, menu, category popovers and chips without a `stylesheets`
+  entry for `css/filter_toolbar.css`.
 - **`PageHeader`** is untouched — its breadcrumb/action-cap/overflow contract
   has no matching DS component.
 - **`Modal`** (the DS component, not `ConfirmAction`'s bespoke markup) was
@@ -337,6 +378,20 @@ effectively no headroom left in this budget. Anyone adding another DS
 component to `web/src/patterns/` should rebuild and re-measure `patterns-*.js`
 before assuming the budget still holds, and should read `patterns-*.js` into
 the "SPA entry gzip" figure rather than the three-chunk formula alone.
+
+**`FormPage` stays out of the barrel (2026-09-30, #3131).** Re-exporting it
+from `web/src/patterns/index.ts` pulled the DS form runtime (TanStack Form,
+the field bindings, `Select`) into `patterns-*.js`, which grew from 43.35 to
+89.74 kB gzip for every flipped page, whether or not it has a form. The
+`@keboola/design` dist is split per component, so importing `FormPage` from
+its own module keeps that cost in the importing route's chunk: after the
+change `patterns-*.js` is 46.23 kB, `main` 45.88 kB, and `/me/memory-mining`
+pays 32.32 kB in its own lazy chunk plus a 14.50 kB `Select` chunk. The
+archetype guard accepts `patterns/FormPage` for that reason. Note that the
+`main` + `styles` + `patterns` baseline on `main` was already ~159 kB gzip
+before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
+the 150 KB guard is exceeded independently of `FormPage` and the figures above
+are out of date.
 
 ## Gotchas
 
@@ -388,3 +443,66 @@ the "SPA entry gzip" figure rather than the three-chunk formula alone.
   child combinator (`.fbar__search > input`), since `SearchInput` nests its
   input one level deeper and a plain descendant selector also matches (and
   fights) its internals.
+
+## Mirrors: a flipped page has two heads until its template is deleted
+
+Flipping a page does not delete the Jinja one. Until its template is removed,
+the page is rendered two ways from one set of shared assets — the page CSS, the
+legacy JS modules that bind to its DOM, and the `:root` design tokens. The
+pilot shipped defects from exactly that shape: row-action buttons that stacked
+because only one head kept the wrapper markup, a missing pinned-column shadow
+because the React mount never registered with `table_scroll_cue.js`, and a
+filter input that lost its border because a design-system token shadowed a
+legacy `:root` name (see *Gotchas*).
+
+`web/mirrors.json` lists every page in that state, both heads, and each shared
+file with a note saying what the dependency is. The shared files are
+**page-level** only: the page's own CSS and legacy JS, and every stylesheet its
+`web/spa-routes.json` entry declares. Assets every page inherits — the
+design-system tokens, `base_ds.html`, the SPA shell and the global JS it loads
+— are not listed per entry: a change there touches every page on both heads,
+and is verified by running the gates across all of them, not by the notice.
+Two things read it:
+
+- `scripts/frontend_mirror_notice.py`, a `PostToolUse` hook in
+  `.claude/settings.json`, hands the agent the twin as additional context when
+  it edits any file an entry names. Advisory — it never blocks. Run it by hand
+  with a path to see the same notice on stderr.
+- `tests/test_frontend_mirrors.py` keeps the registry in step with
+  `web/spa-routes.json`, `web/gates/pages.json` and the served `/_legacy`
+  routes.
+
+**Flipping a page adds an entry** (step 7 of *Adding a page*). **Deleting the
+Jinja template removes it**, in the same commit — which makes the file the
+migration's burn-down list. A React page that never had a Jinja head is not a
+mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
+
+## Building a new feature while the migration is running
+
+The migration takes long enough that ordinary product work happens inside it.
+Without a rule, each feature becomes an argument about which stack it belongs
+in, and the migration order ends up set by the feature backlog.
+
+| The work | Build it | Its gate |
+|---|---|---|
+| A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | the parity gate's **selftest** (it must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparisons are skipped — they diff a React head against a Jinja one, and this page has no Jinja head |
+| A change to an already-flipped page | Both heads, one change | structural parity + a11y twin audit + the mirror notice |
+| A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
+| A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gates; the feature carries the new-page gates |
+
+Two rules make the table hold:
+
+- **Add no new legacy contract.** New work does not add a global file under
+  `app/web/static/css/` or `app/web/static/js/` that a future React head would
+  have to mirror. New styling belongs in the React feature or the design
+  system; new behaviour belongs in the component. Every mirror defect so far
+  came from a shared file of exactly that kind.
+- **Type new endpoints on the first commit** (`response_model` + the typing
+  ratchet), so a new page never owes an API migration later.
+
+Migration order lives in the roadmap
+([`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md)
+§16) and in the tracking issues (#3131 for the missing patterns, #3132 for the
+pages that compose from today's patterns), not in whoever files the next
+request. Pulling a page forward is a decision recorded there, not a side effect
+of a feature PR.

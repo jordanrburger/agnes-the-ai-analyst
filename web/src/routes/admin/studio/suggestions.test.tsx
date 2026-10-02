@@ -114,7 +114,7 @@ describe('StudioSuggestionsPage', () => {
   it('loads the pending tab by default and renders one row per suggestion', async () => {
     mount()
     await screen.findByText('mcp')
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText(/ada@example\.com/)).toBeInTheDocument()
     expect(screen.getByText(/"name": "Local tools"/)).toBeInTheDocument()
     expect(within(rowOf('mcp')).getByRole('button', { name: 'Approve' })).toBeInTheDocument()
@@ -124,9 +124,9 @@ describe('StudioSuggestionsPage', () => {
   it('switches tabs and refetches by status', async () => {
     mount()
     await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('tab', { name: 'Approved' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
     await screen.findByText('corporate-memory')
-    expect(screen.getByRole('tab', { name: 'Approved' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText('approved by admin@example.com')).toBeInTheDocument()
     expect(
       calls.some((c) => c.method === 'GET' && c.path === '/api/admin/authoring-suggestions'),
@@ -136,7 +136,7 @@ describe('StudioSuggestionsPage', () => {
   it('shows the legacy empty-tab text for a status with no rows', async () => {
     mount()
     await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('tab', { name: 'Rejected' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Rejected' }))
     await screen.findByText('No rejected suggestions.')
   })
 
@@ -204,7 +204,7 @@ describe('StudioSuggestionsPage', () => {
   it('runs memory mining, reports the result and resets to the pending tab', async () => {
     mount()
     await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('tab', { name: 'Approved' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
     await screen.findByText('corporate-memory')
     handlers.set('POST /api/admin/memory-mining/run', () =>
       json({ created: ['s3'], skipped_pii: 1, skipped_existing: 0, authors: 2 }),
@@ -215,7 +215,7 @@ describe('StudioSuggestionsPage', () => {
       msg: 'Mining run: 1 candidate(s), 1 skipped (PII)',
       kind: 'success',
     })
-    expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('switches to the cards view with the same actions and remembers it', async () => {

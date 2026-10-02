@@ -49,6 +49,8 @@ Once something is in your stack, it follows you:
   Type `/` in the chat composer to see the skills and commands your chat
   has — the built-in ones plus, where your instance delivers them to chat,
   the ones in your stack — and pick one directly.
+  A plugin arrives there whole: a helper script or command-line tool it
+  ships beside its skills is available to the chat agent too.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date
@@ -57,6 +59,23 @@ Once something is in your stack, it follows you:
   it without restarting.
 - **Your agents.** An agent uses only the plugins and skills you enable under
   **Capabilities** at [Agents](/agents).
+
+## Connections to other systems
+
+The [Library](/library) also lists the **connections** your agents can use:
+other systems your admins have linked to {{ brand }}, such as a ticket
+tracker or a document store. Each connection brings a set of tools, and
+opening its row shows them and marks the ones that can change data in that
+system. A tool marked **Writes not allowed** is one your agents cannot call
+until an admin allows writes for one of your groups.
+
+You do not add or remove connections yourself. An admin decides which ones
+your groups get, so if one you expected is missing, ask your admin.
+
+Some connections run on a sign-in shared by your whole workspace. Others run
+on your own: the row says **Sign in needed** until you sign in at
+[My connections](/me/connections), and your agents cannot use that
+connection before you do.
 
 ## Building your own
 
@@ -87,6 +106,13 @@ examples of good submissions are at [Submission examples](/store/examples).
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
 
+A skill with supporting files — a `SKILL.md` and, say, a `reference/` folder
+beside it — is also uploaded as a `.zip`, because the Builder's skill flow
+takes one Markdown file. Zip the folder that holds `SKILL.md`, open
+[/store/new](/store/new) and keep the type on **Skill**. The supporting files
+ship with the skill, and it needs no `plugin.json` — that file belongs to
+plugins only.
+
 ### Updating what you published
 
 A skill, agent template or plugin you published can be updated in place:
@@ -104,6 +130,7 @@ agnes library list --filter kind=skill   # the skills in your Library
 agnes library add skill <id>             # add one to your stack
 agnes marketplace search -q "pdf"        # search curated and community items
 agnes store publish-md my-skill ./SKILL.md --type skill   # publish from one Markdown file
+agnes store upload skill ./my-skill.zip  # publish a skill folder with supporting files
 agnes store status <id> --wait           # follow the review
 agnes store mine                         # download a copy of what you have published
 ```
@@ -119,7 +146,8 @@ agnes store mine                         # download a copy of what you have publ
   one or two sentences.
 - **Keep the body lean.** Give the steps, the rules and one good example.
   Very long skills are flagged by the review; move background material into
-  a separate reference file inside a plugin.
+  reference files beside `SKILL.md` and upload the folder as a `.zip` (see
+  *Building your own* above).
 - **Be concrete about your data.** Name the tables, metrics and definitions
   to use, and the ones to avoid. Point at the organization's metric
   definitions rather than restating formulas that may drift.

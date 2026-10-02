@@ -100,6 +100,11 @@ def _patch_cli_to_testclient(monkeypatch, modules: List[str], client, token: str
         kwargs["headers"] = _normalize(kwargs["headers"])
         return client.delete(path, **kwargs)
 
+    def _patch(path: str, *, timeout: float = 30.0, **kwargs):
+        kwargs.setdefault("headers", {})
+        kwargs["headers"] = _normalize(kwargs["headers"])
+        return client.patch(path, **kwargs)
+
     # The `cli.v2_client` family (`api_*_json`) is a second, JSON-shaped
     # generation of the same helpers: they return parsed JSON and raise
     # V2ClientError instead of handing back a Response. Commands built on
@@ -150,6 +155,7 @@ def _patch_cli_to_testclient(monkeypatch, modules: List[str], client, token: str
             ("api_get", _get),
             ("api_post", _post),
             ("api_put", _put),
+            ("api_patch", _patch),
             ("api_delete", _delete_json if v2_style else _delete),
             ("api_get_json", _get_json),
             ("api_post_json", _post_json),
@@ -361,6 +367,7 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_support",
             "cli.commands.mcp",
             "cli.commands.collections",
+            "cli.commands.auth",
         ],
         client=client,
         token=admin_token,
@@ -2114,7 +2121,12 @@ class TestMcpToolGrantParity:
             headers=_auth(parity_env["admin_token"]),
         )
         assert r.status_code == 200, r.text
-        assert r.json()["allow_mutating"] is True
+        assert r.json() == {
+            "granted": True,
+            "tool_id": "tg.parity",
+            "group_id": gid,
+            "allow_mutating": True,
+        }
         conn = get_system_db()
         delta_api = self._grants_snapshot(conn)
         conn.execute("DELETE FROM tool_grants WHERE tool_id = 'tg.parity'")
@@ -2277,3 +2289,59 @@ class TestMarketplacePluginDisableParity:
         state, grants, _ = delta_api
         assert state == [(False,)]
         assert grants != [], "enable must NOT touch grants"
+
+
+class TestDisplayNameParity:
+    def _snapshot(self, conn, user_id: str, audit_prefix: str) -> tuple:
+        name = conn.execute("SELECT name FROM users WHERE id = ?", [user_id]).fetchone()[0]
+        return (name, _snapshot_audit_actions(conn, prefix=audit_prefix))
+
+    def _reset(self, user_id: str, name: str) -> None:
+        conn = get_system_db()
+        conn.execute("UPDATE users SET name = ? WHERE id = ?", [name, user_id])
+        _reset_audit_log(conn)
+        conn.close()
+
+    def test_admin_set_name_parity(self, parity_env):
+        self._reset("analyst1", "Analyst")
+        r = parity_env["client"].patch(
+            "/api/users/analyst1",
+            json={"name": "  Alex Doe "},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        conn = get_system_db()
+        delta_api = self._snapshot(conn, "analyst1", "user.update")
+        conn.close()
+
+        self._reset("analyst1", "Analyst")
+        parity_env["run_cli"](["admin", "set-name", "analyst@test.com", "  Alex Doe "])
+        conn = get_system_db()
+        delta_cli = self._snapshot(conn, "analyst1", "user.update")
+        conn.close()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == "Alex Doe"
+        assert len(delta_api[1]) == 1
+
+    def test_auth_set_name_parity(self, parity_env):
+        self._reset("admin1", "Admin")
+        r = parity_env["client"].patch(
+            "/api/me/display-name",
+            json={"name": "  Alex Doe "},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        conn = get_system_db()
+        delta_api = self._snapshot(conn, "admin1", "user_display_name_updated")
+        conn.close()
+
+        self._reset("admin1", "Admin")
+        parity_env["run_cli"](["auth", "set-name", "  Alex Doe "])
+        conn = get_system_db()
+        delta_cli = self._snapshot(conn, "admin1", "user_display_name_updated")
+        conn.close()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] == "Alex Doe"
+        assert len(delta_api[1]) == 1

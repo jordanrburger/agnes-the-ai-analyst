@@ -369,3 +369,22 @@ def test_write_agnes_env_chmod_failure_does_not_abort(workspace: Path, monkeypat
     # `.env.tmp…`, so the equality check below is exact.
     siblings = sorted(p.name for p in env_path.parent.iterdir() if p.name.startswith(".env"))
     assert siblings == [".env"], f"orphan temp files: {siblings}"
+
+
+def test_write_agnes_env_403_returns_none_and_keeps_existing_env(workspace: Path):
+    env_path = workspace / ".claude" / "agnes" / ".env"
+    env_path.parent.mkdir(parents=True)
+    env_path.write_text("AGNES_GWS_CLIENT_ID=kept\n")
+    patchers = _patch_api_get(payload={"detail": "forbidden"}, status=403)
+    for p in patchers:
+        p.start()
+    try:
+        from cli.lib.initial_workspace import write_agnes_env
+
+        result = write_agnes_env(workspace, "https://srv", "tok")
+    finally:
+        for p in patchers:
+            p.stop()
+
+    assert result is None
+    assert env_path.read_text() == "AGNES_GWS_CLIENT_ID=kept\n"

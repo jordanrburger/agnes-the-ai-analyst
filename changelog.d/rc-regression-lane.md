@@ -1,0 +1,2 @@
+### Internal
+- Add `tests/remote`, a release regression suite that runs against a deployed instance by URL and admin token. It informs and never blocks the release. It is deselected by default, seeds and removes its own users, groups and data (`python -m tests.remote._purge` removes a seed kept for a manual run), and marks known findings as non-strict xfail. `scripts/rc/scan_secrets.py` and `scripts/rc/summarize_junit.py` scan and summarize its reports, and the `agnes-rc-regression` skill covers the exploratory pass a person runs before a release.

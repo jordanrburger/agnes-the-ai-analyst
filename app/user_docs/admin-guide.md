@@ -47,12 +47,17 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, scoped per folder |
-| Jira | Real-time updates via webhooks, configured on the server |
+| Jira | Real-time updates via webhooks, configured in [Server config](/admin/server-config) |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
+
+When you edit a Keboola table on [Tables](/admin/tables), **Test connection**
+checks the Keboola project selected in that window, using the token stored for
+that project. Only the **Instance-level Keboola (legacy)** choice checks the
+instance-wide token.
 
 ## 2. Register the tables you want
 

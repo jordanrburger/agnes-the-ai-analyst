@@ -1067,6 +1067,7 @@ def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypat
     assert out is None
     assert [f["type"] for f in ws.sent] == ["error", "user_message_nack"]
     assert ws.sent[0]["kind"] == "companion_access"
+    assert ws.sent[0]["reason"] == "artifact_not_found"
     assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s3", "reason": "companion_access"}
 
 
@@ -2356,6 +2357,7 @@ def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provide
         frame = ws.receive_json()
         assert frame["type"] == "error" and frame["kind"] == "companion_access"
         assert frame["message"]
+        assert frame["reason"] == "artifact_chat_disabled"
         ws.receive_json()
     assert excinfo.value.code == 4409
     assert excinfo.value.reason == "companion_access_revoked"
@@ -2386,7 +2388,7 @@ def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
         frames = [ws.receive_json(), ws.receive_json()]
         kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
-        assert ("error", "companion_access", None) in kinds
+        assert ("error", "companion_access", "companion_pin_changed") in kinds
         assert ("user_message_nack", None, "companion_access") in kinds
         assert not any(f.get("kind") == "delivery_failed" for f in frames)
         nack = next(f for f in frames if f["type"] == "user_message_nack")

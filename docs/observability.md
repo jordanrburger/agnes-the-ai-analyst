@@ -224,10 +224,15 @@ treat a gap between them as a gap in one of the two *recordings*, not as two
 prices for one thing; `chat-cost`'s `cache_accounting` marker is usually
 what explains it.
 
-Each session is priced on its own `primary_model`, and the window's cost is
-the sum of per-model groups (`sessions_token_totals_by_model`) — never the
-window's pooled tokens charged at one rate, which would misprice any window
-that mixes models. A session whose counters are all absent shows a dash, not
+On Postgres, a session whose recorded turns reconcile with its summary —
+the `usage_turns` rows for it sum to exactly the summary's four counters —
+is priced per `(session, model)` pair from those turns. Every other session,
+and every session on the frozen DuckDB app-state backend (which has no
+`usage_turns`), is priced on its own `primary_model`. The window's cost is
+the sum of those per-model groups (`sessions_priced_token_groups`), and each
+trend bucket is priced from the same groups, so the trend still sums to the
+headline — never the window's pooled tokens charged at one rate, which would
+misprice any window that mixes models. A session whose counters are all absent shows a dash, not
 `$0.00`: the processor may simply not have summed that file yet, and that is
 not a measurement of zero spend.
 
@@ -235,14 +240,19 @@ Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
 are about the same field, `cost_basis`, from different angles: what a
 session's rate card IS, and which one was available.
 
-- **What `primary_model` means.** A summary row pools the whole
-  transcript's tokens into four counters and keeps one model — the one that
-  wrote the most assistant messages — so a session that switched models
-  mid-run is charged entirely at that model's rates. Exact for a
-  single-model session, an approximation for a mixed one, and the summary
-  carries nothing that would distinguish them. Pricing each `(session,
-  model)` pair exactly needs the per-turn `usage_turns` rows, which exist
-  only on Postgres.
+- **What `primary_model` means.** It is the fallback, used only for a
+  session with no reconciling `usage_turns` split: on DuckDB, before the
+  turns were recorded, or when they do not add up. A summary row pools the
+  whole transcript's tokens into four counters and keeps one model — the
+  one that wrote the most assistant messages — so such a session, if it
+  switched models mid-run, is charged entirely at that model's rates: exact
+  for a single-model session, an approximation for a mixed one, and the
+  summary alone carries nothing that would distinguish them. A split that
+  does not add up to the summary is ignored rather than trusted. A chat
+  session's live turns (keyed `chat-<id>.jsonl`) are matched to its export
+  by basename, and only when exactly one summary row has that basename;
+  two exports of the same chat both fall back, on every page and in every
+  window.
 - **`session_coverage`** is `complete`, `partial` or `none`, with
   `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
   `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
@@ -251,15 +261,21 @@ session's rate card IS, and which one was available.
   is named for what it counts: every session was measured, never that each
   one's four counters are complete — that is the next marker's question.
 - **`cost_basis`** says which rate card produced the figure. On a ROW it is
-  `primary_model` when the price table recognized that session's model and
-  `default_rate` when it did not — a missing or unrecognized model is charged
-  at `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
-  that stops sooner), not a measured rate. On the KPI it summarises the
-  window's groups with the same vocabulary plus one more value: `mixed`, when
-  some of the window priced at the fallback and some did not. Rows also carry
-  **`priced_as`**, the price-table key the figure came from, `null` exactly in
-  the fallback case; the KPI carries **`default_priced_sessions`**, counted
-  over measured sessions only, which sizes the `mixed` case. The page marks
+  `per_model` when the session was priced from its reconciled turns,
+  `primary_model` when it was priced at its primary model and the price
+  table recognized that model, and `default_rate` when any model it was
+  charged at is missing or unrecognized — such a model is charged at
+  `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
+  that stops sooner), not a measured rate. A `per_model` row also carries
+  **`cost_models`**, one entry per model with its own `priced_as`, tokens and
+  cost. On the KPI it summarises the window: `per_model` only when every
+  measured session was priced from its turns, `primary_model` when at least
+  one was not, and `mixed` when some of the window priced at the fallback and
+  some did not. **`per_model_sessions`** counts the sessions priced from their
+  turns (always 0 on DuckDB). Rows also carry **`priced_as`**, the
+  price-table key(s) the figure came from, `null` exactly when a fallback
+  rate was used; the KPI carries **`default_priced_sessions`**, counted over
+  measured sessions only, which sizes the `mixed` case. The page marks
   such a row `~$0.42` and the CLI prefixes it the same way, so a guardrail
   guess is never read as spend.
 - **`cache_accounting`** is `unknown`, and it is why every figure here is a

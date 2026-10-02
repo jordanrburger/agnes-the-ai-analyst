@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Optional
+
+CHAT_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def validate_chat_session_id(value: object) -> str:
+    if not isinstance(value, str) or CHAT_SESSION_ID_RE.fullmatch(value) is None:
+        raise ValueError("invalid chat session id")
+    return value
+
 
 # Relay protocol version the in-sandbox loopback relay speaks (chat sandbox
 # secret broker, ticket_push stdin contract — see app.chat.manager). Bumped
