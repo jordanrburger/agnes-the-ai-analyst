@@ -224,3 +224,30 @@ def test_the_sweep_names_the_stores_it_could_not_purge(monkeypatch):
     result = audit_retention.prune_trail("session_transcripts", retention_days=30)
 
     assert result == {"pruned": 3, "failed": ["session_facets"], "skipped": False}
+
+
+def test_a_chat_export_ages_from_its_last_message_not_from_when_it_was_written(duckdb_store):
+    import os
+
+    exported_yesterday = _write_transcript(duckdb_store, "u-1", "chat-old.jsonl", "old")
+    exported_yesterday.with_name("chat-old.jsonl.watermark").write_text(
+        json.dumps({"last_message_at": (NOW - timedelta(days=100)).isoformat(), "messages": 2})
+    )
+    still_active = _write_transcript(duckdb_store, "u-1", "chat-live.jsonl", "live")
+    still_active.with_name("chat-live.jsonl.watermark").write_text(
+        json.dumps({"last_message_at": (NOW - timedelta(days=3)).isoformat(), "messages": 2})
+    )
+    legacy_sidecar = _write_transcript(duckdb_store, "u-1", "chat-legacy.jsonl", "legacy")
+    legacy_sidecar.with_name("chat-legacy.jsonl.watermark").write_text((NOW - timedelta(days=100)).isoformat())
+    unreadable_sidecar = _write_transcript(duckdb_store, "u-1", "chat-odd.jsonl", "odd")
+    unreadable_sidecar.with_name("chat-odd.jsonl.watermark").write_text("not a timestamp")
+    yesterday = (NOW - timedelta(days=1)).timestamp()
+    for path in (exported_yesterday, still_active, legacy_sidecar, unreadable_sidecar):
+        os.utime(path, (yesterday, yesterday))
+
+    session_purge.purge_expired_transcripts(30, now=NOW)
+
+    assert not exported_yesterday.exists()
+    assert not legacy_sidecar.exists()
+    assert still_active.exists()
+    assert unreadable_sidecar.exists()

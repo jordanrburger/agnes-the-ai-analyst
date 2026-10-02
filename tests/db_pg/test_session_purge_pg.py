@@ -437,6 +437,16 @@ def test_a_transcript_naming_someone_elses_session_id_cannot_delete_their_analys
     assert session_facets_repo().get("analyst", "cc-victim") is not None
 
 
+def test_a_chat_named_transcript_never_deletes_analysis_by_what_it_says_inside(store):
+    _seed_facet("analyst", "cc-victim-without-summary")
+    planted = _write_transcript(store, OWNER, "chat-c1.jsonl", "cc-victim-without-summary")
+
+    session_purge.purge_chat_sessions(["c1"], owner_user_id=OWNER)
+
+    assert not planted.exists()
+    assert session_facets_repo().get("analyst", "cc-victim-without-summary") is not None
+
+
 def test_deleting_more_threads_than_one_statement_can_bind(store):
     _seed_facet("analyst", "t-7")
     keys = [("analyst", f"t-{n}") for n in range(40_000)]

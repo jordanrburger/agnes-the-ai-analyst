@@ -587,7 +587,7 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         logger.warning("chat session export: write failed for %s", chat_id, exc_info=True)
         return None
 
-    if _deleted_while_exporting(chat_id):
+    if not _session_still_exists(chat_id):
         target.unlink(missing_ok=True)
         _watermark_path(target).unlink(missing_ok=True)
         return None
@@ -602,11 +602,11 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
     return target
 
 
-def _deleted_while_exporting(chat_id: str) -> bool:
+def _session_still_exists(chat_id: str) -> bool:
     from src.repositories import chat_session_repo
 
     try:
-        return chat_session_repo().get_session(chat_id) is None
+        return chat_session_repo().get_session(chat_id) is not None
     except Exception:
         logger.warning("chat session export: could not confirm %s still exists", chat_id, exc_info=True)
         return False

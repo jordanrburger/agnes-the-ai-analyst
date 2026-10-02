@@ -109,6 +109,28 @@ def test_an_export_that_loses_the_race_with_a_delete_removes_what_it_wrote(chat_
     assert list(chat_api["dir"].iterdir()) == []
 
 
+def test_an_export_that_cannot_confirm_the_chat_still_exists_keeps_nothing(chat_api, monkeypatch):
+    import src.repositories as repositories
+
+    chat_id = _chat_with_messages(chat_api["repo"])
+    session_repo = repositories.chat_session_repo
+    write_watermark = session_export._write_export_watermark
+
+    def break_the_session_store_after_the_write(target, watermark):
+        write_watermark(target, watermark)
+
+        def unavailable():
+            raise RuntimeError("session store unavailable")
+
+        monkeypatch.setattr(repositories, "chat_session_repo", unavailable)
+
+    monkeypatch.setattr(session_export, "_write_export_watermark", break_the_session_store_after_the_write)
+
+    assert export_chat_session_jsonl(chat_id) is None
+    monkeypatch.setattr(repositories, "chat_session_repo", session_repo)
+    assert list(chat_api["dir"].iterdir()) == []
+
+
 def test_a_chat_past_the_retention_window_is_not_exported_again(chat_api, monkeypatch):
     chat_id = _chat_with_messages(chat_api["repo"])
     _let_days_pass(monkeypatch, 45)

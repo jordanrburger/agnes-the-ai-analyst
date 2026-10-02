@@ -187,6 +187,8 @@ def _unshared_thread_ids(report: PurgeReport, keys: list[str]) -> list[str]:
 def _content_thread_ids(session_file: str) -> list[str]:
     from src.repositories import usage_repo
 
+    if _is_chat_transcript(session_file):
+        return []
     thread_ids = []
     try:
         summary = usage_repo().get_session_summary(session_file)
@@ -205,10 +207,37 @@ def _newest_copy_by_key() -> dict[str, float]:
     newest: dict[str, float] = {}
     for root in session_roots():
         for path in _transcripts_under(root):
-            modified = _modified_at(path)
-            if modified is not None:
-                newest[_key(path)] = max(modified, newest.get(_key(path), modified))
+            active = _last_activity(path)
+            if active is not None:
+                newest[_key(path)] = max(active, newest.get(_key(path), active))
     return newest
+
+
+def _last_activity(path: Path) -> float | None:
+    modified = _modified_at(path)
+    if modified is None or not path.name.startswith(CHAT_TRANSCRIPT_PREFIX):
+        return modified
+    last_message = _exported_last_message_at(path)
+    return modified if last_message is None else min(modified, last_message)
+
+
+def _exported_last_message_at(transcript: Path) -> float | None:
+    try:
+        text = transcript.with_name(transcript.name + WATERMARK_SUFFIX).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        payload = text
+    recorded = payload.get("last_message_at") if isinstance(payload, dict) else payload
+    if not isinstance(recorded, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(recorded)
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)).timestamp()
 
 
 def _modified_at(path: Path) -> float | None:
@@ -253,6 +282,10 @@ def _split_key(session_file: str) -> tuple[str, str] | None:
 
 def _key(path: Path) -> str:
     return f"{path.parent.name}/{path.name}"
+
+
+def _is_chat_transcript(session_file: str) -> bool:
+    return session_file.rsplit("/", 1)[-1].startswith(CHAT_TRANSCRIPT_PREFIX)
 
 
 def _dir_of(session_file: str) -> str | None:
