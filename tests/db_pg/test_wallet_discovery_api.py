@@ -86,7 +86,7 @@ def _agent_pat() -> dict:
 
 def test_person_discovers_services_on_the_wallet_network(env):
     _with_wallet()
-    r = env["client"].get("/api/v1/wallet/discover", headers=env["admin"], params={"query": "weather"})
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params={"query": "weather"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["network"] == BASE_SEPOLIA.caip2
@@ -107,21 +107,21 @@ def test_person_discovers_services_on_the_wallet_network(env):
 
 
 def test_without_a_wallet_uses_the_configured_network(env):
-    r = env["client"].get("/api/v1/wallet/discover", headers=env["admin"])
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
     assert r.status_code == 200, r.text
     assert r.json()["network"] == BASE_SEPOLIA.caip2
     assert len(r.json()["services"]) == 3
 
 
 def test_max_price_and_limit(env):
-    r = env["client"].get("/api/v1/wallet/discover", headers=env["admin"], params={"max_price_usd": "0.1", "limit": 1})
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params={"max_price_usd": "0.1", "limit": 1})
     assert r.status_code == 200, r.text
     assert [s["resource"] for s in r.json()["services"]] == ["https://stocks.example/quote"]
 
 
 @pytest.mark.parametrize("params", [{"max_price_usd": "cheap"}, {"max_price_usd": "-1"}, {"limit": 0}])
 def test_bad_parameters_are_422(env, params):
-    r = env["client"].get("/api/v1/wallet/discover", headers=env["admin"], params=params)
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params=params)
     assert r.status_code == 422, r.text
 
 
@@ -130,13 +130,13 @@ def test_catalog_failure_is_503_discovery_unavailable(env, monkeypatch):
         raise WalletRefused(Refusal.discovery_unavailable, "catalog answered 500")
 
     monkeypatch.setattr("src.wallet.discovery._catalog", down)
-    r = env["client"].get("/api/v1/wallet/discover", headers=env["admin"])
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
     assert r.status_code == 503
     assert r.json()["error"] == "discovery_unavailable"
 
 
 def test_agent_pat_may_discover(env):
-    r = env["client"].get("/api/v1/wallet/discover", headers=_agent_pat(), params={"query": "stock"})
+    r = env["client"].get("/api/v1/wallet/services", headers=_agent_pat(), params={"query": "stock"})
     assert r.status_code == 200, r.text
     assert [s["resource"] for s in r.json()["services"]] == ["https://stocks.example/quote"]
 
@@ -148,9 +148,9 @@ def test_agent_pat_is_admitted_only_for_get(env):
 
     token = _agent_pat()["Authorization"].split(" ", 1)[1]
     for method, path, ok in (
-        ("GET", "/api/v1/wallet/discover", True),
-        ("POST", "/api/v1/wallet/discover", False),
-        ("GET", "/api/v1/wallet/discover/x", False),
+        ("GET", "/api/v1/wallet/services", True),
+        ("POST", "/api/v1/wallet/services", False),
+        ("GET", "/api/v1/wallet/services/x", False),
     ):
         request = Request({"type": "http", "method": method, "path": path, "headers": [], "query_string": b""})
         _user, reason = resolve_token_to_user(None, token, request)
@@ -165,16 +165,16 @@ def test_agent_chat_session_may_discover(env):
     token = create_access_token(
         "owner1", "owner@test.com", extra_claims={"scope": "chat", "chat_session_id": session.id}
     )
-    r = env["client"].get("/api/v1/wallet/discover", headers={"Authorization": f"Bearer {token}"})
+    r = env["client"].get("/api/v1/wallet/services", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200, r.text
 
 
 def test_discover_is_audited_as_a_read(env):
     from src.audit_posture import READ_POSTURE
 
-    assert READ_POSTURE["GET /api/v1/wallet/discover"] == "wallet.discover.read"
+    assert READ_POSTURE["GET /api/v1/wallet/services"] == "wallet.discover.read"
 
 
 def test_unauthenticated_is_refused(env):
-    assert env["client"].get("/api/v1/wallet/discover").status_code == 401
+    assert env["client"].get("/api/v1/wallet/services").status_code == 401
     assert env["calls"] == []

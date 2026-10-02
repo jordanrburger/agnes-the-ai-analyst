@@ -368,7 +368,7 @@ def test_discover_passes_query_price_and_limit():
     with patch("cli.commands.wallet.api_get", return_value=_resp(200, DISCOVERED)) as get:
         result = runner.invoke(app, ["wallet", "discover", "weather now", "--max-usd", "0.05", "--limit", "5"])
     assert result.exit_code == 0, result.output
-    assert get.call_args.args[0] == f"{_API}/discover"
+    assert get.call_args.args[0] == f"{_API}/services"
     assert get.call_args.kwargs["params"] == {"query": "weather now", "max_price_usd": "0.05", "limit": 5}
     assert "https://weather.example/now" in result.output and "$0.002" in result.output
     assert "not an endorsement" in result.output

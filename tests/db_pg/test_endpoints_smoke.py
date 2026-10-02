@@ -3449,7 +3449,7 @@ class TestWalletPurchases:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "POST /api/v1/wallet/purchases",
         "GET /api/v1/wallet/status",
-        "GET /api/v1/wallet/discover",
+        "GET /api/v1/wallet/services",
     }
 
     def test_agent_session_required_or_typed_501(self, seeded_app_both):
@@ -3490,7 +3490,7 @@ class TestWalletPurchases:
     def test_discover_or_typed_501(self, seeded_app_both, monkeypatch):
         monkeypatch.setattr("src.wallet.discovery._catalog", lambda: [])
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        r = c.get("/api/v1/wallet/discover", headers=h, params={"query": "weather"})
+        r = c.get("/api/v1/wallet/services", headers=h, params={"query": "weather"})
         if seeded_app_both["backend"] == "duckdb":
             assert r.status_code == 501
             assert r.json()["error"] == "requires_postgres_backend"

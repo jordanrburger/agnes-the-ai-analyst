@@ -335,7 +335,7 @@ def _discovery_network() -> Network:
 
 
 @router.get(
-    "/discover",
+    "/services",
     response_model=DiscoveryView,
     responses={
         422: {"model": WalletError, "description": "A parameter is malformed."},

@@ -76,7 +76,7 @@ ResolutionReason = Literal[
 # refusal to 401, never 403), same as any other unlisted route.
 _AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/")
 _AGENT_PAT_ALLOWED_EXACT = frozenset(
-    {("POST", "/api/v1/wallet/purchases"), ("GET", "/api/v1/wallet/status"), ("GET", "/api/v1/wallet/discover")}
+    {("POST", "/api/v1/wallet/purchases"), ("GET", "/api/v1/wallet/status"), ("GET", "/api/v1/wallet/services")}
 )
 
 # JWT `typ` values that live in `personal_access_tokens` and must run the

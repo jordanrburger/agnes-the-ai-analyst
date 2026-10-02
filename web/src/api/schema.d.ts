@@ -23451,6 +23451,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Discover Services
+         * @description Find x402 services the Agent Wallet can pay: a read of the public x402 Bazaar discovery catalog,
+         *     filtered to the wallet's network, USDC and the `exact` scheme, cheapest first.
+         *
+         *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
+         *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
+         *     the in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`).
+         */
+        get: operations["discover_services_api_v1_wallet_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/status": {
         parameters: {
             query?: never;
@@ -31837,6 +31862,30 @@ export interface components {
              * @default false
              */
             revoke_grants: boolean;
+        };
+        /** DiscoveredService */
+        DiscoveredService: {
+            /** Description */
+            description: string;
+            /** Method */
+            method: string;
+            /** Network */
+            network: string;
+            /** Pay To */
+            pay_to: string;
+            /** Price Usd */
+            price_usd: string;
+            /** Resource */
+            resource: string;
+            /** Scheme */
+            scheme: string;
+        };
+        /** DiscoveryView */
+        DiscoveryView: {
+            /** Network */
+            network: string;
+            /** Services */
+            services: components["schemas"]["DiscoveredService"][];
         };
         /** DismissResponse */
         DismissResponse: {
@@ -84172,6 +84221,67 @@ export interface operations {
                 };
             };
             /** @description The chain or the signer is unavailable, or the purchase failed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+        };
+    };
+    discover_services_api_v1_wallet_services_get: {
+        parameters: {
+            query?: {
+                /** @description Words that must all appear in the description or URL */
+                query?: string;
+                /** @description Highest price per call in USD, e.g. 0.05 */
+                max_price_usd?: string | null;
+                /** @description Maximum services returned */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A parameter is malformed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description The discovery catalog could not be read. */
             503: {
                 headers: {
                     [name: string]: unknown;

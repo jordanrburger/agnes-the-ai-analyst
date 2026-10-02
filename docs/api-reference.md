@@ -3111,7 +3111,7 @@ Two callers reach these routes, both agents. An agent run's in-sandbox
 that run's own session identity, and spend the session's Spending Mandate (or
 the standing one the session's user gave the agent). An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
-`GET /status` and `GET /discover` and nothing else under `/api/v1/wallet`; it spends the standing
+`GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
 person's own PAT, a browser session) gets `403 wallet_requires_agent`.
@@ -3138,9 +3138,9 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
 
-### `/api/v1/wallet/discover` - x402 service discovery
+### `/api/v1/wallet/services` - x402 service discovery
 
-`GET /discover?query=&max_price_usd=&limit=` searches the public x402 Bazaar
+`GET /services?query=&max_price_usd=&limit=` searches the public x402 Bazaar
 discovery catalog (`wallet.discovery_url`, default
 `https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) for
 services the Agent Wallet can pay: an `exact` accept on the active wallet's
@@ -3157,7 +3157,7 @@ malformed `max_price_usd` is `422 invalid_request`; an unreachable or malformed
 catalog is `503 discovery_unavailable`. Answers `501 requires_postgres_backend`
 on DuckDB.
 
-- /api/v1/wallet/discover
+- /api/v1/wallet/services
 
 ### `/api/admin/support-secrets` - support mirror secret management
 

@@ -310,7 +310,7 @@ def test_wallet_discover_reads_the_catalog_route(monkeypatch):
     _transport(monkeypatch, handler)
     out = asyncio.run(runner._wallet_discover({"query": "weather now", "max_price_usd": "0.05"}))
     assert seen[0].method == "GET"
-    assert seen[0].url.path.endswith("/api/v1/wallet/discover")
+    assert seen[0].url.path.endswith("/api/v1/wallet/services")
     assert seen[0].url.params["query"] == "weather now"
     assert seen[0].url.params["max_price_usd"] == "0.05"
     assert out["services"][0]["resource"] == "https://a.example/x"

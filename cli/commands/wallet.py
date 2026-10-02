@@ -280,7 +280,7 @@ def wallet_discover(
     if max_usd:
         params["max_price_usd"] = max_usd
     params["limit"] = limit
-    resp = api_get(f"{_API}/discover", params=params)
+    resp = api_get(f"{_API}/services", params=params)
     if resp.status_code != 200:
         _fail(resp)
     found = resp.json()

@@ -2276,7 +2276,7 @@ async def _wallet_discover(args: dict) -> dict:
     max_price = str(args.get("max_price_usd") or "").strip()
     if max_price:
         params["max_price_usd"] = max_price
-    status, data = await _wallet_request("GET", f"/api/v1/wallet/discover?{urlencode(params)}")
+    status, data = await _wallet_request("GET", f"/api/v1/wallet/services?{urlencode(params)}")
     if status != 200:
         return _wallet_error(status, data)
     return {**data, "note": _WALLET_DISCOVER_NOTE}
