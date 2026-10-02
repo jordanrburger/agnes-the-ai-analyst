@@ -675,7 +675,7 @@ EXEMPT: frozenset[str] = frozenset(
         # the ALREADY-POLICY-FILTERED result to a local parquet and
         # registers a LOCAL DuckDB view over it. Enforcement already
         # happened server-side by the time this code runs.
-        "cli/commands/snapshot.py::_create_snapshot",
+        "cli/lib/snapshot.py::create_snapshot_core",
         # `agnes pull` -- client-side CLI, same "already enforced server-side"
         # shape as the snapshot command above: these three functions rebuild
         # LOCAL DuckDB views over parquets `agnes pull` already downloaded

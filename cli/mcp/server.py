@@ -25,6 +25,12 @@ is a conscious edit, not a drift. What lives here is what genuinely needs a
 local process: filesystem-touching (``pull``, ``query_local``,
 ``chat_upload_file``) and the in-chat data-app authoring/preview loop.
 
+**Cold start.** Hosts such as Codex start the first turn before this process
+has finished importing, so ``initialize`` must answer fast: nothing heavy
+(``duckdb``, ``pyarrow``, ``cli.lib.pull``, ``src.*`` helpers) is imported at
+module scope — each tool imports what it needs in its body, and
+``tests/test_mcp_stdio_startup.py`` pins the top-level import set.
+
 All tools have full network access to the Agnes server — unlike the Bash
 tool sandbox, which blocks outbound HTTP. Credentials are read from
 ~/.config/agnes/config.yaml (server URL) and ~/.config/agnes/token.json (PAT).
@@ -32,6 +38,7 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -41,17 +48,20 @@ from mcp.server.fastmcp import FastMCP
 from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
-from cli.query_hints import missing_table, remote_table_hint
+from cli.lib.query_scope import (
+    LocalTableMiss,
+    classify_local_failure,
+    decide_scope,
+    table_miss_note,
+)
+from cli.query_hints import remote_table_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_patch_json, api_post_json, api_put_json
-from src.duckdb_conn import _open_duckdb
 from src.mcp_tooling import (
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
     progressive_tool,
 )
-from src.remote_engines import strip_one_trailing_semicolon
-from src.sql_masking import terminate_subquery_body
 
 mcp = FastMCP(
     "Agnes",
@@ -75,6 +85,68 @@ tool = progressive_tool(mcp, TOOL_DOCS)
 def _mcp_error(context: str, exc: V2ClientError) -> str:
     """Turn a V2ClientError into a user-readable MCP error string."""
     return f"{context} failed (HTTP {exc.status_code}): {exc}"
+
+
+_NO_WORKSPACE = (
+    "No Agnes workspace found (checked AGNES_LOCAL_DIR, the current "
+    "directory, and the anchored workspace_root). Run `agnes init` "
+    "on this machine first."
+)
+
+
+def _require_workspace() -> Path:
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    workspace = resolve_data_workspace()
+    if workspace is None:
+        raise FileNotFoundError(_NO_WORKSPACE)
+    return workspace
+
+
+def _post_query(sql: str, *, limit: int) -> dict:
+    """Server-side execution (``POST /api/query``) with the stdio tool's
+    error rendering and output cap."""
+    try:
+        result = api_post_json("/api/query", {"sql": sql, "limit": limit})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("query", exc)) from exc
+    return ensure_query_output_size(result)
+
+
+def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
+    """Run ``sql`` on the local DuckDB. Raises ``FileNotFoundError`` when the
+    DB is missing, ``LocalTableMiss`` for an unresolvable table (the caller
+    decides whether that falls back to the server), anything else unchanged."""
+    from src.duckdb_conn import _open_duckdb
+    from src.remote_engines import strip_one_trailing_semicolon
+    from src.sql_masking import terminate_subquery_body
+
+    db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
+    if not db_path.exists():
+        raise FileNotFoundError(f"Local DuckDB not found at {db_path}. Run pull() first to sync data.")
+
+    with _open_duckdb(str(db_path), read_only=True) as conn:
+        body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
+        try:
+            result = conn.execute(wrapped)
+            columns = [d[0] for d in result.description]
+            rows = result.fetchall()
+        except Exception as exc:
+            miss = classify_local_failure(exc)
+            if miss is not None:
+                raise miss from exc
+            raise
+
+    return ensure_output_size(
+        {
+            "columns": columns,
+            "rows": [list(r) for r in rows],
+            "row_count": len(rows),
+            "truncated": len(rows) == limit,
+        },
+        tool_name,
+    )
 
 
 # ── tools ──────────────────────────────────────────────────────────────────
@@ -128,7 +200,7 @@ def catalog() -> dict:
     Always call this first so you know what data is available.
     """
     try:
-        return api_get_json("/api/v2/catalog")
+        return api_get_json("/api/v2/catalog", surface="mcp")
     except V2ClientError as exc:
         raise ValueError(_mcp_error("catalog", exc)) from exc
 
@@ -484,23 +556,29 @@ def describe(table_id: str, rows: int = 5) -> dict:
 
 
 @tool(read_only=True)
-def query(sql: str, limit: int = 1000) -> dict:
+def query(sql: str, limit: int = 1000, scope: Literal["auto", "local", "server"] = "server") -> dict:
     """Execute a SQL query against Agnes data.
 
-    For ``query_mode=local`` and ``materialized`` tables the query runs
-    against the server-side DuckDB view.  For ``query_mode=remote``
-    (BigQuery) it passes through to BigQuery.
+    ``scope="server"`` (default) always runs server-side. ``scope="auto"``
+    runs on the local DuckDB when the tables are synced and falls back to
+    server-side execution when there is no local data yet or a table has no
+    local view (``remote`` / ``server_only``) — the result says which one ran
+    in ``scope`` and, on a fallback, why in ``note``. ``scope="local"`` never
+    contacts the server.
 
-    Routes local/materialized vs remote tables automatically server-side;
-    prefer this tool unless you specifically need offline access.
+    Server-side, ``query_mode=local`` and ``materialized`` tables run against
+    the server's DuckDB view and ``query_mode=remote`` (BigQuery) passes
+    through to BigQuery; the server routes them automatically.
 
     Args:
         sql:   SQL statement to execute.  Use DuckDB dialect for local /
                materialized tables; BigQuery dialect for remote tables
                (check ``sql_flavor`` in the catalog entry).
         limit: Maximum rows to return (default 1000).
+        scope: ``auto`` | ``local`` | ``server`` (default ``server``).
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
+    "scope": "local" | "server", "note": str (only on a fallback),
     "row_scope": {"policied_tables": [...], "note": str} | None,
     "semantic_validation": {...} | None}``.
     ``row_scope`` is present when a table this query touched has an access
@@ -523,15 +601,36 @@ def query(sql: str, limit: int = 1000) -> dict:
     - Prefer filtered queries over ``SELECT *`` — remote tables can be
       very large.
     """
-    try:
-        result = api_post_json("/api/query", {"sql": sql, "limit": limit})
-    except V2ClientError as exc:
-        raise ValueError(_mcp_error("query", exc)) from exc
-    # Advisory-aware cap: `semantic_validation` is shortened, then dropped,
-    # before the rows are — an advisory must never fail a query that would
-    # otherwise have returned. Same helper the HTTP foundation tool uses, so
-    # a borderline result behaves identically on both transports.
-    return ensure_query_output_size(result)
+    if scope not in ("auto", "local", "server"):
+        raise ValueError(f"scope must be one of auto, local, server — got {scope!r}")
+    chosen = "server"
+    note: str | None = None
+    if scope == "local":
+        workspace = _require_workspace()
+        try:
+            result = _run_local_query(sql, limit, workspace, "query")
+        except LocalTableMiss as miss:
+            raise ValueError(f"query failed: {miss.original}\n{remote_table_hint(miss.table, surface='mcp')}") from miss
+        result["scope"] = "local"
+        return result
+    if scope == "auto":
+        from cli.lib.workspace_resolve import resolve_data_workspace
+
+        workspace = resolve_data_workspace()
+        chosen, note = decide_scope(sql, workspace)
+        if chosen == "local":
+            try:
+                result = _run_local_query(sql, limit, workspace, "query")
+            except LocalTableMiss as miss:
+                chosen, note = "server", table_miss_note(miss.table)
+            else:
+                result["scope"] = "local"
+                return result
+    result = _post_query(sql, limit=limit)
+    result["scope"] = chosen
+    if note:
+        result["note"] = note
+    return result
 
 
 @tool(read_only=True)
@@ -557,59 +656,146 @@ def query_local(sql: str, limit: int = 1000) -> dict:
     ``agnes init`` — so this works regardless of where the MCP client
     spawned the process.
     """
-    from cli.lib.workspace_resolve import resolve_data_workspace
+    workspace = _require_workspace()
+    try:
+        return _run_local_query(sql, limit, workspace, "query_local")
+    except LocalTableMiss as miss:
+        raise ValueError(
+            f"query_local failed: {miss.original}\n{remote_table_hint(miss.table, surface='mcp')}"
+        ) from miss
 
-    workspace = resolve_data_workspace()
-    if workspace is None:
-        raise FileNotFoundError(
-            "No Agnes workspace found (checked AGNES_LOCAL_DIR, the current "
-            "directory, and the anchored workspace_root). Run `agnes init` "
-            "on this machine first."
+
+def _snapshot_error(exc) -> ValueError:
+    text = exc.message.removeprefix("Error: ")
+    return ValueError(f"{text} {exc.hint}".strip())
+
+
+@tool(read_only=False)
+def snapshot_create(
+    table_id: str,
+    select: list[str] | None = None,
+    where: str | None = None,
+    limit: int | None = None,
+    as_name: str | None = None,
+    ttl: str | None = None,
+    estimate: bool = False,
+) -> dict:
+    """Fetch a filtered subset of a table into a local snapshot you can query offline.
+
+    Use it for ``query_mode=remote`` and ``server_only`` tables (there is no
+    local copy of those) and whenever you will ask several questions of the
+    same slice. The server applies your access policy before anything is
+    stored, so a snapshot of a policied table holds YOUR slice.
+
+    Always pass ``select`` (specific columns) and a ``where`` (or ``limit``),
+    and run with ``estimate=True`` first when the table is large or
+    partitioned: it returns ``estimated_scan_bytes`` and fetches nothing.
+
+    Args:
+        table_id: Table id from ``catalog``.
+        select: Column names to fetch (default: all — avoid).
+        where: Predicate in the SOURCE's SQL flavor (BigQuery for remote
+            BigQuery tables).
+        limit: Max rows.
+        as_name: Local name, letters/digits/underscore (default: the table id).
+        ttl: ``7d`` / ``24h`` / ``90m`` / ``none``. Defaults to 4h for a
+            policied table, no expiry otherwise.
+        estimate: Dry run only — do not fetch.
+
+    Returns ``{"name", "rows", "bytes_local", "estimated_scan_bytes",
+    "created", "warnings": [...]}``. Query the snapshot with ``query_local``
+    (or ``query``) by its ``name``. Mirrors ``agnes snapshot create``.
+    """
+    from cli.lib.snapshot import SnapshotError, create_snapshot
+
+    workspace = _require_workspace()
+    try:
+        res = create_snapshot(
+            table_id,
+            select=select,
+            where=where,
+            limit=limit,
+            as_name=as_name,
+            ttl=ttl,
+            estimate=estimate,
+            workspace=workspace,
         )
-    db_path = workspace / "user" / "duckdb" / "analytics.duckdb"
-    if not db_path.exists():
-        raise FileNotFoundError(f"Local DuckDB not found at {db_path}. Run pull() first to sync data.")
+    except SnapshotError as exc:
+        raise _snapshot_error(exc) from exc
+    return {
+        "name": res.name,
+        "rows": res.rows,
+        "bytes_local": res.bytes_local,
+        "estimated_scan_bytes": res.estimated_scan_bytes,
+        "created": res.created,
+        "expires_at": res.expires_at,
+        "warnings": res.warnings,
+    }
 
-    with _open_duckdb(str(db_path), read_only=True) as conn:
-        # Apply LIMIT at the DuckDB level to protect against accidental
-        # full-table scans on large cached parquets.
-        # A trailing `;` is legal at the top level and fatal inside this wrap.
-        # Same one-character rule the four server-side embed sites apply; the
-        # shared helper is why this one no longer drifts from them.
-        # `terminate_subquery_body` guards a trailing line comment (left
-        # behind once the `;` is stripped) from swallowing the closing paren.
-        # Known gap, deliberately left as-is: this path runs on the analyst's
-        # laptop with no comment-aware SELECT-only validator in front of it,
-        # so `SELECT 1; -- generated;` still has its inert comment `;`
-        # stripped and its real terminator embedded — DuckDB then raises a
-        # ParserException, loudly, rather than running anything unintended.
-        # Closing it needs a DuckDB-dialect comment masker that a CLI-only
-        # install can import; the one that exists is the security guard's
-        # lexer in `app/api/query.py`, a server module (FastAPI et al.) the
-        # analyst's install does not carry. Lifting that lexer into
-        # `src/sql_masking.py` is the fix, and it is a move of
-        # security-critical code that belongs in its own change.
-        body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
-        try:
-            result = conn.execute(wrapped)
-            columns = [d[0] for d in result.description]
-            rows = result.fetchall()
-        except Exception as exc:
-            table = missing_table(str(exc))
-            if table:
-                raise ValueError(f"query_local failed: {exc}\n{remote_table_hint(table, surface='mcp')}") from exc
-            raise
 
-    return ensure_output_size(
-        {
-            "columns": columns,
-            "rows": [list(r) for r in rows],
-            "row_count": len(rows),
-            "truncated": len(rows) == limit,
-        },
-        "query_local",
+@tool(read_only=True)
+def snapshot_list() -> dict:
+    """List the local snapshots in this workspace.
+
+    Returns ``{"snapshots": [{"name", "table_id", "rows", "bytes",
+    "created_at", "expires_at", "where"}, ...]}``. Check it before fetching —
+    an existing snapshot may already cover your question. Mirrors
+    ``agnes snapshot list``.
+    """
+    from cli.lib.snapshot import list_snapshots
+
+    return {"snapshots": list_snapshots(_require_workspace())}
+
+
+@tool(read_only=False, destructive=True, idempotent=True)
+def snapshot_drop(name: str) -> dict:
+    """Delete a local snapshot and its view.
+
+    Returns ``{"name", "dropped": bool}`` — ``dropped`` is false when no such
+    snapshot exists. Mirrors ``agnes snapshot drop``.
+    """
+    from cli.lib.snapshot import drop_snapshot
+
+    return {"name": name, "dropped": drop_snapshot(_require_workspace(), name)}
+
+
+@tool(read_only=True)
+def disk_info() -> dict:
+    """Show how much disk the local snapshots use.
+
+    Returns ``{"snapshots_dir", "used_bytes", "snapshot_count", "free_bytes",
+    "quota_gb"}``. Mirrors ``agnes disk-info --json``.
+    """
+    import os
+
+    from cli.lib.snapshot import disk_info as _disk_info
+
+    return _disk_info(
+        _require_workspace(),
+        quota_gb=int(os.environ.get("AGNES_SNAPSHOT_QUOTA_GB", "10")),
     )
+
+
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9-]+$")
+
+
+@tool(read_only=True)
+def skills_show(name: str) -> dict:
+    """Read one of the skill documents bundled with the Agnes CLI.
+
+    ``name`` is the file stem, e.g. ``agnes-data-querying`` (querying rules
+    and the snapshot workflow), ``agnes-table-registration``, ``connectors``,
+    ``corporate-memory``, ``troubleshoot``. Returns ``{"name", "text"}``;
+    raises on an unknown name.
+    """
+    if not isinstance(name, str) or not _SKILL_NAME_RE.fullmatch(name):
+        raise ValueError(f"invalid skill name {name!r}: use lowercase letters, digits and hyphens")
+    root = (Path(__file__).resolve().parent.parent / "skills").resolve()
+    path = (root / f"{name}.md").resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        available = sorted(p.stem for p in root.glob("*.md"))
+        raise ValueError(f"unknown skill {name!r}. Available: {', '.join(available)}")
+    return {"name": name, "text": path.read_text(encoding="utf-8")}
 
 
 @tool(read_only=False)
