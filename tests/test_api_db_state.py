@@ -1374,8 +1374,6 @@ def test_get_db_state_applier_tick_none_when_missing(seeded_app, monkeypatch):
 
 
 def test_get_db_state_response_model_matches_untyped_dict(seeded_app, monkeypatch):
-    """A representative GET /state row round-trips through DbStateResponse
-    with the exact same keys and values the untyped handler used to return."""
     from app.api.db_state import DbStateResponse
 
     data_dir = seeded_app["env"]["data_dir"]
@@ -1427,8 +1425,6 @@ def test_post_migrate_response_model_matches_untyped_dict(seeded_app, monkeypatc
 
 
 def test_get_job_response_model_matches_untyped_dict(seeded_app, monkeypatch):
-    """A representative job row (schema_version 1, terminal success)
-    round-trips through DbJobStatus unchanged."""
     from app.api.db_state import DbJobStatus
 
     data_dir = seeded_app["env"]["data_dir"]
@@ -1461,10 +1457,6 @@ def test_get_job_response_model_matches_untyped_dict(seeded_app, monkeypatch):
 
 
 def test_get_job_redacts_pinned_ip_url_fields(seeded_app, monkeypatch):
-    """A pending job's *_pinned_ip fields carry the same live credentials
-    as target_url/source_url and must be redacted the same way — closing
-    the gap where GET /job exposed them verbatim during the queued window
-    before the migrator's write_initial() drops them from the file."""
     data_dir = seeded_app["env"]["data_dir"]
     _patch_state_paths(monkeypatch, data_dir)
 
