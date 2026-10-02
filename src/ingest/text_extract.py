@@ -334,7 +334,7 @@ def _rtf_to_text(raw: str) -> str:
                 elif word == "u" and number:
                     code = int(number)
                     code = code + 65536 if code < 0 else code
-                    out.append(chr(code) if 0 < code < 0x110000 else "")
+                    out.append(chr(code) if 0 < code < 0x110000 and not 0xD800 <= code <= 0xDFFF else "")
                     unicode_skip = 1
             else:
                 i += 1
@@ -365,8 +365,7 @@ def _read_email(path: str) -> tuple[str, list[str]]:
     Headers worth searching (who/when/subject) are kept above the body; the
     text/plain part is preferred and HTML is stripped when that is all there
     is. Attachments are skipped: their bytes are not this file's text, and a
-    file's own attachments arrive as their own uploads; their file names are
-    returned beside the text so the caller can say what was skipped.
+    file's own attachments arrive as their own uploads.
     """
     import email
     import email.policy
@@ -512,9 +511,7 @@ def _try_epub(path: str) -> str | None:
 
 
 def _try_pdf(path: str) -> str | None:
-    """Extract PDF text with pypdf. ``None`` only when pypdf is not importable;
-    ``""`` when the PDF carries no text layer; a PDF pypdf cannot parse raises
-    :class:`UnsupportedDocument` naming that cause."""
+    """Extract PDF text with pypdf if importable; None when unavailable."""
     try:
         from pypdf import PdfReader  # type: ignore
     except Exception:

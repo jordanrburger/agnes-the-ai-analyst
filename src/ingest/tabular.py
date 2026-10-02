@@ -122,12 +122,7 @@ def ingest_tabular(
     table_suffix: str = "",
     rebuild: bool = True,
 ) -> str:
-    """Convert a tabular file to a registered DuckDB table. Returns its table id.
-
-    ``sheet`` selects one worksheet of an xlsx (default: the first);
-    ``table_suffix`` is put between the file's name and its id suffix so
-    several sheets of one file land in distinct tables.
-    """
+    """Convert a tabular file to a registered DuckDB table. Returns its table id."""
     ext = (file_type or "").lower().lstrip(".")
     if not ext and "." in storage_path:
         ext = storage_path.rsplit(".", 1)[-1].lower()
@@ -249,9 +244,6 @@ def ingest_tabular_detailed(
     filename: str = "",
     registered_by: str = "ingest",
 ) -> TabularIngest:
-    """Like :func:`ingest_tabular`, but an xlsx workbook with several sheets
-    becomes one table per sheet and a sheet that could not be loaded is
-    reported in ``skipped`` instead of being dropped silently."""
     ext = (file_type or "").lower().lstrip(".")
     if not ext and "." in storage_path:
         ext = storage_path.rsplit(".", 1)[-1].lower()

@@ -150,7 +150,8 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
 def extract_image_text(path: str, *, ext: str) -> Optional[str]:
     """OCR/transcribe an image via a multimodal model. None when unavailable.
 
-    Never raises: callers that need to tell "not configured" from "the call
-    failed" use :func:`transcribe_image`.
+    Returning None (never raising) keeps the ingest path resilient: no key, no
+    SDK, an unsupported media type, or an API error all degrade to "leave it
+    pending" rather than failing the file.
     """
     return transcribe_image(path, ext=ext).text

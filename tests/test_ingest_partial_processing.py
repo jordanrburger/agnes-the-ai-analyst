@@ -411,3 +411,11 @@ def test_eml_upload_names_the_attachments_it_skipped(e2e_env, tmp_path, no_docli
     assert ingest_file(file_id) == "indexed"
     note = _detail(file_id)["note"]
     assert "Skipped 1 attachment(s): report.pdf" in note
+
+
+def test_rtf_unicode_escape_never_emits_a_lone_surrogate():
+    from src.ingest.text_extract import _rtf_to_text
+
+    text = _rtf_to_text("{\\rtf1 a\\u-10240?b\\u55296?c}")
+    assert text == "abc"
+    text.encode("utf-8")
