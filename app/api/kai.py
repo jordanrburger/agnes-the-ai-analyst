@@ -1505,6 +1505,42 @@ def _gather_overview_inputs(user: dict[str, Any], conn: Any, *, as_of: Any) -> A
     return gather_overview_inputs(user, conn, as_of=as_of)
 
 
+def _semantic_rows_for(user: dict[str, Any], conn: Any) -> list[dict[str, Any]]:
+    from app.api.semantic_models import _accessible_valid_rows
+
+    return _accessible_valid_rows(user, conn)
+
+
+def _render_semantic_cache(rows: list[dict[str, Any]], *, generated_at: str) -> dict[str, str]:
+    from src.semantic.cache_render import render_semantic_cache
+
+    return render_semantic_cache(rows, generated_at=generated_at)
+
+
+#: Where the semantic-model cache lands in the archive — the directory the
+#: shipped prompt has always named, and `agnes pull` writes on a laptop.
+_SEMANTIC_ARC_PREFIX = "semantic/"
+
+
+def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[str, bytes]:
+    """``semantic/<slug>/…`` — the same files ``agnes pull`` writes on a
+    laptop, for the models this caller may read. The shipped prompt has long
+    told the engine's agent to read them; nothing shipped them.
+
+    Stamped with the session start so the bytes are stable across refetches.
+    A relpath that is absolute or climbs out of its directory is dropped
+    here: the engine rejects the whole payload on one.
+    """
+    stamp = started_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out: dict[str, bytes] = {}
+    for relpath, text in _render_semantic_cache(_semantic_rows_for(user, conn), generated_at=stamp).items():
+        if relpath.startswith("/") or any(part in ("", ".", "..") for part in relpath.split("/")):
+            logger.warning("kai workspace: dropped a semantic cache path that escapes its directory")
+            continue
+        out[f"{_SEMANTIC_ARC_PREFIX}{relpath}"] = text.encode("utf-8")
+    return out
+
+
 def _data_overview_members(
     session: Any,
     conn: Any = None,
@@ -1556,7 +1592,12 @@ def _data_overview_members(
         return {}
     if not text:
         return {}
-    return {_data_overview_arcname(): text.encode("utf-8")}
+    members = {_data_overview_arcname(): text.encode("utf-8")}
+    try:
+        members.update(_semantic_members(user, conn, started_at))
+    except Exception:
+        logger.exception("kai workspace: semantic cache files failed")
+    return members
 
 
 def _uploads_dir_for(session: Any) -> Path | None:
@@ -2025,6 +2066,10 @@ def _build_workspace_archive(
     # Same rule for the data overview's name: server-managed, so a file an
     # operator's override repo vendors under it is dropped, switch on or off.
     paths.pop(_data_overview_arcname(), None)
+    if overview_members:
+        # `semantic/` becomes server-managed for this archive: a template
+        # file under it must not survive beside the rendered cache.
+        paths = {k: v for k, v in paths.items() if not k.startswith(_SEMANTIC_ARC_PREFIX)}
     synthesized.update(overview_members)
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file

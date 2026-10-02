@@ -177,3 +177,59 @@ def test_the_built_archive_carries_the_overview_only_with_the_switch_on(seeded_a
     members = _archive_members(session)
     assert b"- `orders` (materialized)" in members[ARCNAME]
     assert "CLAUDE.md" in members, "the prompt still ships beside it"
+
+
+def test_semantic_files_ride_along_with_the_overview(overview_on, monkeypatch):
+    seen = {}
+
+    def rows(user, conn):
+        return [{"slug": "finance", "content_hash": "h1", "document_json": {"semantic_model": [{"name": "finance"}]}}]
+
+    def render(model_rows, *, generated_at, **kw):
+        seen["generated_at"] = generated_at
+        return {"finance/_brief.md": "# finance\n", "finance/tables/orders.yml": "name: orders\n"}
+
+    monkeypatch.setattr(kai_mod, "_semantic_rows_for", rows)
+    monkeypatch.setattr(kai_mod, "_render_semantic_cache", render)
+    members = kai_mod._data_overview_members(_session())
+    assert members["semantic/finance/_brief.md"] == b"# finance\n"
+    assert members["semantic/finance/tables/orders.yml"] == b"name: orders\n"
+    assert seen["generated_at"] == "2026-09-30T08:00:00Z", "stamped with the session start, never the render time"
+
+
+def test_a_failing_semantic_render_keeps_the_overview(overview_on, monkeypatch):
+    def boom(user, conn):
+        raise RuntimeError("semantic_models unavailable")
+
+    monkeypatch.setattr(kai_mod, "_semantic_rows_for", boom)
+    members = kai_mod._data_overview_members(_session())
+    assert list(members) == [ARCNAME]
+
+
+def test_a_relpath_that_escapes_its_directory_is_dropped(overview_on, monkeypatch):
+    monkeypatch.setattr(kai_mod, "_semantic_rows_for", lambda user, conn: [{"slug": "x"}])
+    monkeypatch.setattr(
+        kai_mod,
+        "_render_semantic_cache",
+        lambda rows, *, generated_at, **kw: {"../outside.md": "x", "/abs.md": "x", "ok/_brief.md": "fine"},
+    )
+    members = kai_mod._data_overview_members(_session())
+    assert "semantic/ok/_brief.md" in members
+    assert not any(".." in name or name.startswith("semantic//") for name in members)
+    assert len([n for n in members if n.startswith("semantic/")]) == 1
+
+
+def test_the_real_cache_renderer_roots_every_path_at_the_slug_and_takes_the_stamp():
+    """The stubs above stand in for this call; pin the two things they assume."""
+    rows = [
+        {
+            "slug": "finance",
+            "content_hash": "h1",
+            "document_json": {
+                "semantic_model": [{"name": "finance", "datasets": [{"name": "orders", "source": "orders"}]}]
+            },
+        }
+    ]
+    out = kai_mod._render_semantic_cache(rows, generated_at="2026-09-30T08:00:00Z")
+    assert out and all(path.startswith("finance/") for path in out)
+    assert all("generated_at: 2026-09-30T08:00:00Z" in text for text in out.values())
