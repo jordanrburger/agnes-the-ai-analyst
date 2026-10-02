@@ -127,8 +127,8 @@ class UsageTurnsPgRepository:
         with self._engine.begin() as conn:
             return self._insert(conn, materialized)
 
-    def replace_for_session_file(
-        self, session_file: str, rows: Iterable[dict[str, Any]], *, surface: str
+    def supersede_for_session_file(
+        self, session_file: str, rows: Iterable[dict[str, Any]], *, surface: str, processor_version: int
     ) -> dict[str, int]:
         materialized = [dict(r) for r in rows]
         for row in materialized:
@@ -140,11 +140,13 @@ class UsageTurnsPgRepository:
             removed = conn.execute(
                 sa.text(
                     "DELETE FROM usage_turns WHERE session_file = :session_file AND surface = :surface "
+                    "AND processor_version < :processor_version "
                     "AND turn_uuid <> ALL(CAST(:keep AS text[])) RETURNING 1"
                 ),
                 {
                     "session_file": session_file,
                     "surface": surface,
+                    "processor_version": processor_version,
                     "keep": [row["turn_uuid"] for row in materialized],
                 },
             ).fetchall()

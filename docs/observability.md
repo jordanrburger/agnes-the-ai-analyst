@@ -121,12 +121,15 @@ messages, not the most lines. The row's `turn_uuid` is the `uuid` of the
 message's **first** line: a transcript is append-only, so that line is already
 there when a session is uploaded mid-message and the key
 `(session_file, turn_uuid)` does not move when the rest of the message arrives.
-`parent_uuid` and `occurred_at` come from the same line. Each time a session is
-processed, its `claude_code` turn rows are reconciled with what the file yields
-now — rows for a `turn_uuid` the file no longer yields are deleted in the same
-transaction that inserts the new ones — so a change in how turns are keyed
-cleans up after itself as sessions are reprocessed, and chat-surface rows
-(written live, under a different key) are never touched. Processor versions
+`parent_uuid` and `occurred_at` come from the same line. (A message whose first
+line carries no `uuid` is keyed by its first line that has one.) Each time a
+session is processed, the turn rows an **earlier processor version** wrote for
+it on the `claude_code` surface, and that the current version no longer yields,
+are deleted in the same transaction that inserts the new ones. Rows written by
+the current version are never deleted: two passes over one session can overlap
+(the upload's one-shot and the scheduled sweep), and a pass that read an older
+copy of the file must not remove what a newer pass just recorded. Chat-surface
+rows (written live, under a different key) are never touched. Processor versions
 before 12 counted every line; their rows and summaries are corrected as the
 version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old

@@ -92,55 +92,84 @@ def test_an_empty_batch_is_a_no_op(repo):
     assert repo.insert_batch([]) == 0
 
 
-def test_replace_for_session_file_drops_turns_the_session_no_longer_has(repo):
-    repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t1-line-2"), _turn(turn_uuid="t1-line-3")])
+def test_supersede_drops_rows_an_older_processor_version_wrote_that_the_session_no_longer_yields(repo):
+    repo.insert_batch(
+        [
+            _turn(turn_uuid="t1", processor_version=11),
+            _turn(turn_uuid="t1-line-2", processor_version=11),
+            _turn(turn_uuid="t1-line-3", processor_version=11),
+        ]
+    )
 
-    result = repo.replace_for_session_file(
-        "u1/s1.jsonl", [_turn(turn_uuid="t1"), _turn(turn_uuid="t2")], surface="claude_code"
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl",
+        [_turn(turn_uuid="t1", processor_version=12), _turn(turn_uuid="t2", processor_version=12)],
+        surface="claude_code",
+        processor_version=12,
     )
 
     assert result == {"inserted": 1, "removed": 2}
     assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "t2"}
 
 
-def test_replace_for_session_file_keeps_the_rows_it_already_has(repo):
-    repo.insert_batch([_turn(turn_uuid="t1")])
+def test_supersede_from_an_older_snapshot_keeps_turns_the_same_version_already_wrote(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=12), _turn(turn_uuid="t2", processor_version=12)])
+
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl", [_turn(turn_uuid="t1", processor_version=12)], surface="claude_code", processor_version=12
+    )
+
+    assert result == {"inserted": 0, "removed": 0}
+    assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "t2"}
+
+
+def test_supersede_keeps_the_rows_it_already_has(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=11)])
     (before,) = repo.list_for_session_file("u1/s1.jsonl")
 
-    result = repo.replace_for_session_file("u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code")
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl", [_turn(turn_uuid="t1", processor_version=12)], surface="claude_code", processor_version=12
+    )
 
     assert result == {"inserted": 0, "removed": 0}
     (after,) = repo.list_for_session_file("u1/s1.jsonl")
     assert (after["id"], after["extracted_at"]) == (before["id"], before["extracted_at"])
 
 
-def test_replace_for_session_file_is_scoped_to_one_session_and_one_surface(repo):
+def test_supersede_is_scoped_to_one_session_and_one_surface(repo):
     repo.insert_batch(
         [
-            _turn(turn_uuid="stale"),
-            _turn(turn_uuid="live", surface="web"),
-            _turn(session_file="u1/s2.jsonl", session_id="s2", turn_uuid="elsewhere"),
+            _turn(turn_uuid="stale", processor_version=11),
+            _turn(turn_uuid="live", surface="web", processor_version=0),
+            _turn(session_file="u1/s2.jsonl", session_id="s2", turn_uuid="elsewhere", processor_version=11),
         ]
     )
 
-    result = repo.replace_for_session_file("u1/s1.jsonl", [_turn(turn_uuid="t1")], surface="claude_code")
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl", [_turn(turn_uuid="t1", processor_version=12)], surface="claude_code", processor_version=12
+    )
 
     assert result == {"inserted": 1, "removed": 1}
     assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "live"}
     assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s2.jsonl")] == ["elsewhere"]
 
 
-def test_replace_for_session_file_with_no_turns_empties_the_session(repo):
-    repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t2")])
+def test_supersede_with_no_turns_removes_only_what_older_versions_wrote(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=11), _turn(turn_uuid="t2", processor_version=12)])
 
-    assert repo.replace_for_session_file("u1/s1.jsonl", [], surface="claude_code") == {"inserted": 0, "removed": 2}
-    assert repo.list_for_session_file("u1/s1.jsonl") == []
+    result = repo.supersede_for_session_file("u1/s1.jsonl", [], surface="claude_code", processor_version=12)
+
+    assert result == {"inserted": 0, "removed": 1}
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")] == ["t2"]
 
 
-def test_replace_for_session_file_refuses_rows_of_another_session(repo):
+def test_supersede_refuses_rows_of_another_session(repo):
     with pytest.raises(ValueError):
-        repo.replace_for_session_file(
-            "u1/s1.jsonl", [_turn(session_file="u1/s2.jsonl", turn_uuid="t1")], surface="claude_code"
+        repo.supersede_for_session_file(
+            "u1/s1.jsonl",
+            [_turn(session_file="u1/s2.jsonl", turn_uuid="t1")],
+            surface="claude_code",
+            processor_version=12,
         )
 
 

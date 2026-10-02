@@ -216,10 +216,15 @@ class UsageProcessor:
                 }
                 for turn in iter_turn_usage(turns)
             ]
-            written = repo.replace_for_session_file(session_key, rows, surface=_PROCESSOR_SURFACE)
+            written = repo.supersede_for_session_file(
+                session_key,
+                rows,
+                surface=_PROCESSOR_SURFACE,
+                processor_version=USAGE_PROCESSOR_VERSION,
+            )
             if written["removed"]:
                 logger.info(
-                    "usage processor: removed %d turn rows session %s no longer yields",
+                    "usage processor: removed %d turn rows an older processor version wrote for %s",
                     written["removed"],
                     session_key,
                 )

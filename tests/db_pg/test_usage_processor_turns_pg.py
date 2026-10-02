@@ -302,6 +302,17 @@ def test_reprocessing_removes_the_rows_written_once_per_line(pg_instance, tmp_pa
     assert totals["turns"] == 2
 
 
+def test_an_older_snapshot_processed_late_does_not_remove_newer_turns(pg_instance, tmp_path):
+    events = _split_message_session()
+    path = _write(tmp_path / "user_sessions" / "u1", "split.jsonl", events)
+    _process(path, "u1/split.jsonl")
+
+    _write(tmp_path / "user_sessions" / "u1", "split.jsonl", events[:2])
+    _process(path, "u1/split.jsonl")
+
+    assert [r["turn_uuid"] for r in _turns("u1/split.jsonl")] == ["a-1-thinking", "a-2"]
+
+
 def test_reprocessing_one_session_leaves_other_sessions_and_surfaces_alone(pg_instance, tmp_path):
     from src.repositories import usage_turns_repo
 

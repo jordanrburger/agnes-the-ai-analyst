@@ -205,6 +205,15 @@ def _interleaved_split_messages() -> list[dict]:
     ]
 
 
+def _first_line_of_a_message_without_a_uuid() -> list[dict]:
+    block = {"type": "text", "text": "x"}
+    return [
+        _message_line("", None, block, ts="2026-10-02T10:00:01.000Z", message_id="msg_1"),
+        _message_line("a-2", "a-0", block, ts="2026-10-02T10:00:02.000Z", message_id="msg_1"),
+        _message_line("a-3", "a-2", block, ts="2026-10-02T10:00:03.000Z", message_id="msg_1"),
+    ]
+
+
 def write_session(dir_path: Path, filename: str, events: list[dict]) -> Path:
     dir_path.mkdir(parents=True, exist_ok=True)
     target = dir_path / filename
@@ -385,7 +394,13 @@ class TestAMessageWrittenOverSeveralLinesCountsOnce:
 
     @pytest.mark.parametrize(
         "session",
-        [_two_turn_session, _split_message_session, _lines_without_message_ids, _interleaved_split_messages],
+        [
+            _two_turn_session,
+            _split_message_session,
+            _lines_without_message_ids,
+            _interleaved_split_messages,
+            _first_line_of_a_message_without_a_uuid,
+        ],
     )
     def test_summary_turn_rows_and_transcript_header_report_the_same_tokens(self, session):
         from app.api.admin_sessions import _sum_usage_from_turns
@@ -444,6 +459,16 @@ class TestAMessageWrittenOverSeveralLinesCountsOnce:
 
         assert summary["primary_model"] == "claude-haiku-4"
         assert summary["assistant_messages"] == 3
+
+    def test_a_message_whose_first_line_has_no_uuid_is_keyed_by_its_first_line_that_has_one(self):
+        from services.session_processors.usage_lib import iter_turn_usage
+
+        (turn,) = list(iter_turn_usage(_first_line_of_a_message_without_a_uuid()))
+
+        assert turn["turn_uuid"] == "a-2"
+        assert turn["parent_uuid"] == "a-0"
+        assert turn["occurred_at"].isoformat() == "2026-10-02T10:00:02+00:00"
+        assert turn["output_tokens"] == 400
 
     def test_interleaved_messages_are_each_counted_once(self):
         from services.session_processors.usage_lib import compute_summary, iter_turn_usage

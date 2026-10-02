@@ -22,7 +22,7 @@
   itself:** the usage processor version moves 11 → 12, so every session on
   disk is reprocessed over the following scheduler ticks; each reprocess
   rewrites the session's summary and, on Postgres, deletes the per-line turn
-  rows the old version wrote for it. Expect token and cost figures for Claude
+  rows the old version wrote for it (never a row the current version wrote). Expect token and cost figures for Claude
   Code sessions to drop as the backlog drains, one session at a time, with a
   session's summary and its turn rows always corrected together. No operator
   step is needed, and `agnes admin telemetry reprocess` is not: it would only
