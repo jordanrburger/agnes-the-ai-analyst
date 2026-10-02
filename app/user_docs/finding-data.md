@@ -94,6 +94,8 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether no vision model is configured or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
 ### Spreadsheets and CSV files as tables

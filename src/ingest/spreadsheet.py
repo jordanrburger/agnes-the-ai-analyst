@@ -34,9 +34,12 @@ def is_legacy_xls(ext: str | None) -> bool:
     return (ext or "").lower().lstrip(".") == "xls"
 
 
-def _relation(path: Path | str, *, all_varchar: bool) -> str:
+def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None) -> str:
     quoted = str(path).replace("'", "''")
     options = ", all_varchar=true" if all_varchar else ""
+    if sheet is not None:
+        quoted_sheet = sheet.replace("'", "''")
+        options += f", sheet='{quoted_sheet}'"
     return f"read_xlsx('{quoted}'{options})"
 
 
@@ -44,13 +47,13 @@ def _scan_completes(conn, relation: str) -> None:
     conn.execute(f"SELECT COUNT(*) FROM {relation}").fetchone()
 
 
-def open_xlsx(conn, path: Path | str) -> XlsxReader:
+def open_xlsx(conn, path: Path | str, *, sheet: str | None = None) -> XlsxReader:
     try:
         conn.execute("INSTALL excel; LOAD excel;")
     except Exception as exc:
         raise ExcelExtensionUnavailable(str(exc)) from exc
 
-    typed = _relation(path, all_varchar=False)
+    typed = _relation(path, all_varchar=False, sheet=sheet)
     try:
         _scan_completes(conn, typed)
         return XlsxReader(relation=typed, columns_read_as_text=False)
@@ -60,7 +63,7 @@ def open_xlsx(conn, path: Path | str) -> XlsxReader:
         logger.warning("xlsx unreadable: %s", exc)
         raise SpreadsheetUnreadable(UNREADABLE_XLSX_MESSAGE) from exc
 
-    as_text = _relation(path, all_varchar=True)
+    as_text = _relation(path, all_varchar=True, sheet=sheet)
     try:
         _scan_completes(conn, as_text)
     except duckdb.Error as exc:

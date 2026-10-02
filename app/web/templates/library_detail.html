@@ -441,6 +441,8 @@
           {% endif %}
           {% if reason and f.processing_status in ("rejected", "needs_review") %}
             <div class="file__reason">{{ reason }}</div>
+          {% elif fdetail.get("note") and f.processing_status in ("indexed", "pending") %}
+            <div class="file__reason">{{ fdetail.get("note") }}</div>
           {% endif %}
         </div>
         <span class="status-pill {{ pill }}">{{ f.processing_status }}</span>

@@ -9,16 +9,17 @@ indexed | needs_review | rejected. Idempotent: re-ingesting a document replaces 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from src.ingest.chunking import chunk_text
 from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
     collection_ingest_lock,
-    ensure_master_view,
+    ensure_master_views,
 )
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
-from src.ingest.tabular import EmptyExtraction, UnsupportedTabular, ingest_tabular
+from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
@@ -38,6 +39,43 @@ def _ext_of(filename: str, file_type: str | None) -> str:
     if "." in filename:
         return filename.rsplit(".", 1)[-1].lower()
     return ""
+
+
+def _image_pending_detail(result) -> dict:
+    detail = {"tier": 2, "kind": "image"}
+    if result.outcome == "failed":
+        detail["note"] = f"vision call failed, image not transcribed: {result.error}"
+        detail["vision_error"] = result.error
+    elif result.outcome == "empty":
+        detail["note"] = "vision model returned no text for this image"
+    elif result.outcome == "unsupported":
+        detail["note"] = f"vision cannot read this image: {result.error}"
+    else:
+        detail["note"] = "awaiting vision (no model/key)"
+    return detail
+
+
+def _tabular_note(table_ids: Sequence[str], skipped: Sequence[str]) -> str:
+    if len(table_ids) > 1:
+        loaded = f"Loaded {len(table_ids)} sheets as {len(table_ids)} tables."
+    else:
+        loaded = "Loaded as a table."
+    parts = [
+        loaded,
+        "Its contents are not in collection text search, which finds this file by name only; query the table instead.",
+    ]
+    parts.extend(skipped)
+    return " ".join(parts)
+
+
+def _text_columns_note(loaded: TabularIngest) -> str:
+    if len(loaded.table_ids) == 1:
+        return TEXT_COLUMNS_NOTE
+    names = ", ".join(repr(sheet) for sheet in loaded.text_sheets)
+    return (
+        f"Sheets {names} were loaded with every column as text because some of their columns "
+        "could not be typed automatically."
+    )
 
 
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
@@ -153,44 +191,46 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             except Exception:
                 _owner = "ingest"
             with collection_ingest_lock(corpus_id) as lock:
-                table_id = ingest_tabular(
+                loaded = ingest_tabular_detailed(
                     corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
                 )
                 lock.ensure_held()
-                view_ready = ensure_master_view(corpus_id, table_id)
+                table_ids = [str(t) for t in loaded.table_ids]
+                missing_views = ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
-            if not view_ready:
+            if missing_views:
                 cf_repo.set_status(
                     file_id,
                     status="needs_review",
                     detail={
                         "tier": 1,
                         "kind": "tabular",
-                        "derived_table_id": str(table_id),
+                        "derived_table_id": table_ids[0],
+                        "derived_table_ids": table_ids,
                         "reason": "table_view_unavailable: the table was written but its query view did not appear; reingest the file",
                     },
                 )
                 return "needs_review"
-            detail = {"tier": 1, "kind": "tabular", "derived_table_id": str(table_id)}
-            if table_id.columns_read_as_text:
+            detail = {
+                "tier": 1,
+                "kind": "tabular",
+                "derived_table_id": table_ids[0],
+                "derived_table_ids": table_ids,
+                "note": _tabular_note(loaded.table_ids, loaded.skipped),
+            }
+            if loaded.columns_read_as_text:
                 detail["columns_read_as_text"] = True
-                detail["note"] = TEXT_COLUMNS_NOTE
+                detail["note"] = f"{detail['note']} {_text_columns_note(loaded)}"
             cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 
         if ext in IMAGE_EXTS:
-            # Tier-2 — try the gated vision fallback (multimodal OCR). Without a
-            # configured model/key it returns None and we leave the file pending
-            # so a later, configured run can pick it up (not an error).
-            from src.ingest.vision import extract_image_text
+            from src.ingest.vision import transcribe_image
 
-            text = extract_image_text(storage_path, ext=ext)
+            vision_result = transcribe_image(storage_path, ext=ext)
+            text = vision_result.text
             if not text:
-                cf_repo.set_status(
-                    file_id,
-                    status="pending",
-                    detail={"tier": 2, "kind": "image", "note": "awaiting vision (no model/key)"},
-                )
+                cf_repo.set_status(file_id, status="pending", detail=_image_pending_detail(vision_result))
                 return "pending"
             n, embedded = _chunk_embed_store(corpus_id, file_id, text)
             if n == 0:
@@ -223,6 +263,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # field this function reads off `result` before handing it to
         # `_chunk_embed_store`, which only wants `full_text`/`elements`.
         image_count = result.image_count if isinstance(result, ExtractResult) else 0
+        notes = result.notes if isinstance(result, ExtractResult) else []
         n, embedded = _chunk_embed_store(corpus_id, file_id, result)
         if n == 0:
             cf_repo.set_status(
@@ -231,11 +272,10 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
             return "needs_review"
-        cf_repo.set_status(
-            file_id,
-            status="indexed",
-            detail={"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count},
-        )
+        detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
+        if notes:
+            detail["note"] = " ".join(notes)
+        cf_repo.set_status(file_id, status="indexed", detail=detail)
         return "indexed"
 
     except (UnsupportedTabular, UnsupportedDocument) as exc:

@@ -17,6 +17,7 @@ can mark the file ``rejected`` rather than indexing garbage.
 
 from __future__ import annotations
 
+import codecs
 import html.parser
 import logging
 import posixpath
@@ -181,6 +182,7 @@ class ExtractResult:
     full_text: str
     elements: list[tuple[str | None, str]] = field(default_factory=list)
     image_count: int = 0
+    notes: list[str] = field(default_factory=list)
 
 
 class UnsupportedDocument(Exception):
@@ -270,7 +272,194 @@ def _extract_office(path: str, ext: str) -> ExtractResult:
     return ExtractResult(full_text=converted.markdown, image_count=converted.image_count)
 
 
-def _read_email(path: str) -> str:
+_RTF_SKIPPED_DESTINATIONS = frozenset(
+    {
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "header",
+        "headerl",
+        "headerr",
+        "headerf",
+        "footer",
+        "footerl",
+        "footerr",
+        "footerf",
+        "themedata",
+        "colorschememapping",
+        "latentstyles",
+        "datastore",
+        "listtable",
+        "listoverridetable",
+        "rsidtbl",
+        "generator",
+        "xmlnstbl",
+        "fldinst",
+        "object",
+        "bkmkstart",
+        "bkmkend",
+    }
+)
+_RTF_NEWLINE_WORDS = frozenset({"par", "line", "sect", "page", "row"})
+_RTF_SYMBOLS = {
+    "tab": "\t",
+    "emdash": "\u2014",
+    "endash": "\u2013",
+    "bullet": "\u2022",
+    "lquote": "\u2018",
+    "rquote": "\u2019",
+    "ldblquote": "\u201c",
+    "rdblquote": "\u201d",
+}
+_RTF_MAX_CONTROL_WORD = 32
+_RTF_DEFAULT_CODEPAGE = "cp1252"
+_RTF_CHARSET_WORDS = {"mac": "mac_roman", "pc": "cp437", "pca": "cp850"}
+
+
+def _rtf_codepage(number: str) -> str | None:
+    try:
+        return codecs.lookup(f"cp{int(number)}").name
+    except (LookupError, ValueError):
+        return None
+
+
+def _rtf_to_text(raw: str) -> str:
+    if not raw.lstrip().startswith("{\\rtf"):
+        return raw
+    out: list[str] = []
+    pending_bytes = bytearray()
+    codepage = _RTF_DEFAULT_CODEPAGE
+    pending_high: int | None = None
+    uc_stack = [1]
+
+    def flush_bytes() -> None:
+        nonlocal pending_high
+        if pending_bytes:
+            out.append(pending_bytes.decode(codepage, errors="replace"))
+            pending_bytes.clear()
+            pending_high = None
+
+    def emit(text: str) -> None:
+        nonlocal pending_high
+        flush_bytes()
+        pending_high = None
+        out.append(text)
+
+    n = len(raw)
+    i = 0
+    depth = 0
+    skip_depth = 0
+    group_start = False
+    unicode_skip = 0
+    while i < n:
+        ch = raw[i]
+        if ch == "{":
+            depth += 1
+            group_start = True
+            uc_stack.append(uc_stack[-1])
+            i += 1
+            continue
+        if ch == "}":
+            if skip_depth and depth <= skip_depth:
+                skip_depth = 0
+            depth = max(depth - 1, 0)
+            if len(uc_stack) > 1:
+                uc_stack.pop()
+            group_start = False
+            i += 1
+            continue
+        if ch == "\\":
+            i += 1
+            if i >= n:
+                break
+            nxt = raw[i]
+            if nxt in "\\{}":
+                if unicode_skip:
+                    unicode_skip -= 1
+                elif not skip_depth:
+                    emit(nxt)
+                i += 1
+            elif nxt == "~":
+                if not skip_depth:
+                    emit(" ")
+                i += 1
+            elif nxt == "*":
+                if group_start and not skip_depth:
+                    skip_depth = depth
+                i += 1
+            elif nxt == "'":
+                hex_digits = raw[i + 1 : i + 3]
+                i += 3
+                if unicode_skip:
+                    unicode_skip -= 1
+                elif not skip_depth:
+                    try:
+                        pending_bytes.append(int(hex_digits, 16))
+                    except ValueError:
+                        pass
+            elif nxt.isalpha():
+                start = i
+                while i < n and i - start < _RTF_MAX_CONTROL_WORD and raw[i].isalpha() and raw[i].isascii():
+                    i += 1
+                word = raw[start:i]
+                number_start = i
+                if i < n and raw[i] == "-":
+                    i += 1
+                while i < n and i - number_start < 12 and raw[i].isdigit():
+                    i += 1
+                number = raw[number_start:i]
+                if i < n and raw[i] == " ":
+                    i += 1
+                if group_start and word in _RTF_SKIPPED_DESTINATIONS and not skip_depth:
+                    skip_depth = depth
+                group_start = False
+                if word == "ansicpg" and number:
+                    codepage = _rtf_codepage(number) or codepage
+                elif word in _RTF_CHARSET_WORDS:
+                    codepage = _RTF_CHARSET_WORDS[word]
+                elif word == "uc":
+                    uc_stack[-1] = max(int(number), 0) if number.isdigit() else 1
+                if skip_depth:
+                    continue
+                if word in _RTF_NEWLINE_WORDS:
+                    emit("\n")
+                elif word in _RTF_SYMBOLS:
+                    emit(_RTF_SYMBOLS[word])
+                elif word == "u" and number:
+                    code = int(number)
+                    code = code + 65536 if code < 0 else code
+                    flush_bytes()
+                    if 0xD800 <= code <= 0xDBFF:
+                        pending_high = code
+                    elif 0xDC00 <= code <= 0xDFFF:
+                        if pending_high is not None:
+                            out.append(chr(0x10000 + ((pending_high - 0xD800) << 10) + (code - 0xDC00)))
+                        pending_high = None
+                    elif 0 < code < 0x110000:
+                        emit(chr(code))
+                    unicode_skip = uc_stack[-1]
+            else:
+                i += 1
+            group_start = False
+            continue
+        if ch in "\r\n":
+            i += 1
+            continue
+        group_start = False
+        i += 1
+        if unicode_skip:
+            unicode_skip -= 1
+            continue
+        if not skip_depth:
+            emit(ch)
+    flush_bytes()
+    lines = "".join(out).split("\n")
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(line.rstrip() for line in lines)).strip()
+
+
+def _read_email(path: str) -> tuple[str, list[str]]:
     """Flatten an RFC-822 message (``.eml``) into indexable text.
 
     Stdlib only — no extra required. ``.eml`` is on the upload allowlist and
@@ -318,7 +507,8 @@ def _read_email(path: str) -> str:
     if body:
         lines.append("")
         lines.append(body.strip())
-    return "\n".join(lines).strip()
+    attachments = [name for name in (p.get_filename() for p in msg.walk()) if name]
+    return "\n".join(lines).strip(), attachments
 
 
 def _epub_member_bytes(zf: zipfile.ZipFile, name: str, budget: int) -> bytes:
@@ -435,8 +625,11 @@ def _try_pdf(path: str) -> str | None:
     try:
         reader = PdfReader(path)
         return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
-    except Exception:
-        return None
+    except Exception as exc:
+        raise UnsupportedDocument(
+            f"this '.pdf' could not be parsed ({type(exc).__name__}). The file was stored; the PDF "
+            "itself is damaged or encrypted, and no extra or image variant changes this."
+        ) from exc
 
 
 def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
@@ -456,12 +649,23 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
     if doc is not None and doc.full_text.strip():
         return doc
 
+    if ext == "rtf":
+        return ExtractResult(full_text=_rtf_to_text(_read_text(path)))
     if ext in _PLAIN_EXTS or ext == "":
         return ExtractResult(full_text=_read_text(path))
     if ext in _HTML_EXTS:
         return ExtractResult(full_text=_strip_html(_read_text(path)))
     if ext == "eml":
-        return ExtractResult(full_text=_read_email(path))
+        text, attachments = _read_email(path)
+        notes = []
+        if attachments:
+            shown = ", ".join(name[:80] for name in attachments[:10])
+            more = f" and {len(attachments) - 10} more" if len(attachments) > 10 else ""
+            notes.append(
+                f"Skipped {len(attachments)} attachment(s): {shown}{more}. "
+                "Upload them as their own files to index them."
+            )
+        return ExtractResult(full_text=text, notes=notes)
     if ext == "epub":
         text = _try_epub(path)
         if text:
@@ -473,8 +677,14 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
         )
     if ext == "pdf":
         text = _try_pdf(path)
-        if text is not None and text.strip():
-            return ExtractResult(full_text=text)
-        raise UnsupportedDocument("PDF text extraction needs the 'docling' extra or pypdf; neither is available")
+        if text is None:
+            raise UnsupportedDocument("PDF text extraction needs the 'docling' extra or pypdf; neither is available")
+        if not text.strip():
+            raise UnsupportedDocument(
+                "this PDF has no extractable text: it looks like a scan (page images only). The file was "
+                "stored. Reading scanned pages needs OCR, which is off unless an admin enables "
+                "extraction.scan_ocr.enabled."
+            )
+        return ExtractResult(full_text=text)
 
     raise UnsupportedDocument(f"no text extractor for '.{ext}'")

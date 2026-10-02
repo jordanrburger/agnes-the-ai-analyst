@@ -62,14 +62,14 @@ def _run_concurrently(file_ids: list[str]) -> dict[str, str]:
 
 
 def test_concurrent_ingests_of_one_collection_serialize(e2e_env, tmp_path, monkeypatch, memory_coordination):
-    from src.ingest import runner
+    from src.ingest import runner, tabular
     from src.ingest.collection_lock import master_view_answers
     from src.repositories import corpus_files_repo
 
     corpus_id = _new_corpus("ser-one")
     file_ids = [_add_csv(corpus_id, tmp_path, f"t{i}.csv") for i in range(3)]
 
-    real = runner.ingest_tabular
+    real = tabular.ingest_tabular
     gauge = {"inside": 0, "peak": 0}
     gauge_lock = threading.Lock()
 
@@ -84,7 +84,7 @@ def test_concurrent_ingests_of_one_collection_serialize(e2e_env, tmp_path, monke
             with gauge_lock:
                 gauge["inside"] -= 1
 
-    monkeypatch.setattr(runner, "ingest_tabular", tracked)
+    monkeypatch.setattr(tabular, "ingest_tabular", tracked)
 
     results = _run_concurrently(file_ids)
 
@@ -167,6 +167,7 @@ def test_failed_first_rebuild_is_retried_and_file_is_indexed(e2e_env, tmp_path, 
 def test_a_lock_timeout_leaves_the_file_for_review_not_rejected(monkeypatch, tmp_path, memory_coordination):
     import src.ingest.collection_lock as lock_mod
     import src.ingest.runner as runner_mod
+    from src.ingest import tabular as tabular_mod
 
     monkeypatch.setattr(lock_mod, "MAX_WAIT_S", 0.0)
     memory_coordination.lease_acquire(lock_mod._lock_name("c-busy"), "someone-else", ttl_s=60)
@@ -189,7 +190,7 @@ def test_a_lock_timeout_leaves_the_file_for_review_not_rejected(monkeypatch, tmp
     monkeypatch.setattr(runner_mod, "corpus_files_repo", lambda: Repo())
     monkeypatch.setattr(runner_mod, "file_corpora_repo", lambda: type("C", (), {"get": lambda self, cid: {}})())
     monkeypatch.setattr(
-        runner_mod, "ingest_tabular", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run"))
+        tabular_mod, "ingest_tabular", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not run"))
     )
 
     assert runner_mod.ingest_file("f-busy") == "needs_review"
@@ -200,6 +201,7 @@ def test_a_lock_timeout_leaves_the_file_for_review_not_rejected(monkeypatch, tmp
 def test_a_lease_lost_mid_ingest_leaves_the_file_for_review_not_indexed(monkeypatch, tmp_path, memory_coordination):
     import src.ingest.collection_lock as lock_mod
     import src.ingest.runner as runner_mod
+    from src.ingest import tabular as tabular_mod
 
     monkeypatch.setattr(lock_mod, "RENEW_INTERVAL_S", 0.01)
     monkeypatch.setattr(memory_coordination, "lease_renew", lambda *a, **k: False)
@@ -226,10 +228,10 @@ def test_a_lease_lost_mid_ingest_leaves_the_file_for_review_not_indexed(monkeypa
         time.sleep(0.1)
         return "collection_c-lost_a_fid"
 
-    monkeypatch.setattr(runner_mod, "ingest_tabular", slow_ingest)
+    monkeypatch.setattr(tabular_mod, "ingest_tabular", slow_ingest)
     monkeypatch.setattr(
         runner_mod,
-        "ensure_master_view",
+        "ensure_master_views",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rebuild after a lost lease")),
     )
 
@@ -252,6 +254,7 @@ def test_a_view_probe_that_cannot_open_the_analytics_db_is_a_missing_view_not_an
 def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_path, memory_coordination):
     import src.ingest.collection_lock as lock_mod
     import src.ingest.runner as runner_mod
+    from src.ingest import tabular as tabular_mod
     from app.coordination.base import CoordinationUnavailable
 
     monkeypatch.setattr(lock_mod, "LOCK_TTL_S", 0.2)
@@ -284,10 +287,10 @@ def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_p
         time.sleep(0.4)
         return "collection_c-outage_a_fid"
 
-    monkeypatch.setattr(runner_mod, "ingest_tabular", slow_ingest)
+    monkeypatch.setattr(tabular_mod, "ingest_tabular", slow_ingest)
     monkeypatch.setattr(
         runner_mod,
-        "ensure_master_view",
+        "ensure_master_views",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rebuild after an expired lease")),
     )
 
