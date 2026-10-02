@@ -23,7 +23,7 @@
 - Lock order for every writer touching these rows (reservation, freeze, revoke, key retirement, settlement): `wallets` → `wallet_allowances` → `spending_mandates` → `merchants` → `wallet_purchases`. No lock across HTTP or RPC.
 - Financial tables (`wallet_purchases`, `wallet_journal`, `wallet_chain_events`) have no foreign keys to `users`, `agents` or chat sessions; history survives deletions.
 - Outbound purchase requests: `build_async_client(https_only=True, follow_redirects=False)`, request body ≤ 1 MB, response read streaming and capped at 10 MB, payment headers ≤ 16 KB.
-- Spending-authority writes (`mandates`, `allowances`, `key`, `rpc-url`, merchant status, freeze) are human-only: `require_session_token` **and** the authority (`require_admin` or the WALLET grant, or being the Funding User). A PAT of any privilege, an agent credential and broker replay are refused. Never MCP.
+- Spending-authority writes (`mandates`, `allowances`, `key`, `rpc-url`, merchant status, freeze) are human-only: `require_human_credential` (Task 5; an interactive session or the person's own full-surface PAT, never an agent PAT, a restricted principal, a stack-surface credential or a broker-replayed sandbox identity) **and** the authority (`require_admin`, the WALLET grant, or being the Funding User). Wherever a later task says `require_session_token` for a wallet write, read `require_human_credential`. Never MCP.
 - Every new route declares audit posture; every audit action is in `CATALOG`; every new endpoint is in the triple-surface map (`_COHORT` or `_EXEMPT`) and the smoke `COVERED_ROUTES`.
 - Names from the glossary (Task 1) only: Agent Wallet, Spending Allowance, Spending Mandate, Wallet Purchase, Merchant, Settlement, Funding User.
 

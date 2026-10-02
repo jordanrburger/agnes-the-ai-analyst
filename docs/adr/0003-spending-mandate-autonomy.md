@@ -11,10 +11,12 @@ pay any x402 merchant without human approval, including in headless runs.
 The organization controls spending through allowances, a merchant
 **blocklist** and freezes, and reviews after the fact; it does not keep a
 merchant allowlist or approve purchases. The mandate amount is the loss the
-user accepts, including loss from a misled agent. Only a signed-in person
-can create, widen or revoke a mandate: the routes require an interactive
-session token, which the sandbox broker refuses to replay, and they are not
-exposed as MCP tools.
+user accepts, including loss from a misled agent. Only a person can create,
+widen or revoke a mandate or an allowance: the routes accept an interactive
+session or that person's own full-surface personal token (so finance can
+work from the CLI), and refuse agent tokens, restricted agent and session
+principals, stack-surface credentials and any identity the sandbox broker
+replays. They are not exposed as MCP tools.
 
 The person who funds a purchase is the run's human caller: the user who
 owns the chat session, or the owner of the schedule or trigger that started
