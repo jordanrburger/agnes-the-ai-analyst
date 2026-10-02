@@ -43,6 +43,9 @@ class AgentMemoriesRepository:
         status: str = "pending",
         source_turn_id: Optional[str] = None,
         source_message_id: Optional[str] = None,
+        origin: Optional[str] = None,
+        reason: Optional[str] = None,
+        replaces_id: Optional[str] = None,
     ) -> None:
         # `source_turn_id`/`source_message_id` (migration 0117, design
         # 2026-09-08 §3.5) are Postgres-only — the frozen DuckDB app-state

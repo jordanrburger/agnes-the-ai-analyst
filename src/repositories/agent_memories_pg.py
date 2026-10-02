@@ -30,6 +30,9 @@ class AgentMemoriesPgRepository:
         status: str = "pending",
         source_turn_id: Optional[str] = None,
         source_message_id: Optional[str] = None,
+        origin: Optional[str] = None,
+        reason: Optional[str] = None,
+        replaces_id: Optional[str] = None,
     ) -> None:
         now = datetime.now(timezone.utc)
         activated_at = now if status == "active" else None
@@ -39,10 +42,10 @@ class AgentMemoriesPgRepository:
                     """
                     INSERT INTO agent_memories
                       (id, agent_id, owner_user_id, content, source_session_id, status, created_at, activated_at,
-                       source_turn_id, source_message_id)
+                       source_turn_id, source_message_id, origin, reason, replaces_id)
                     VALUES
                       (:id, :agent_id, :owner_user_id, :content, :source_session_id, :status, :created_at, :activated_at,
-                       :source_turn_id, :source_message_id)
+                       :source_turn_id, :source_message_id, :origin, :reason, :replaces_id)
                     """
                 ),
                 {
@@ -56,6 +59,9 @@ class AgentMemoriesPgRepository:
                     "activated_at": activated_at,
                     "source_turn_id": source_turn_id,
                     "source_message_id": source_message_id,
+                    "origin": origin,
+                    "reason": reason,
+                    "replaces_id": replaces_id,
                 },
             )
 
@@ -111,17 +117,37 @@ class AgentMemoriesPgRepository:
         return [dict(r) for r in rows]
 
     def approve(self, id: str) -> None:
-        """See `AgentMemoriesRepository.approve`'s docstring."""
+        """Activate a pending note; a note that replaces another archives it
+        in the same transaction, when that one is an active note of the same
+        agent. Approving an already-active note changes nothing."""
+        now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
+            activated = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE agent_memories
+                        SET status = 'active', activated_at = :now
+                        WHERE id = :id AND status = 'pending'
+                        RETURNING agent_id, replaces_id
+                        """
+                    ),
+                    {"now": now, "id": id},
+                )
+                .mappings()
+                .first()
+            )
+            if activated is None or not activated["replaces_id"]:
+                return
             conn.execute(
                 sa.text(
                     """
                     UPDATE agent_memories
-                    SET status = 'active', activated_at = :activated_at
-                    WHERE id = :id AND status = 'pending'
+                    SET status = 'archived', archived_at = :now
+                    WHERE id = :replaced AND agent_id = :agent_id AND status = 'active'
                     """
                 ),
-                {"activated_at": datetime.now(timezone.utc), "id": id},
+                {"now": now, "replaced": activated["replaces_id"], "agent_id": activated["agent_id"]},
             )
 
     def archive(self, id: str) -> None:

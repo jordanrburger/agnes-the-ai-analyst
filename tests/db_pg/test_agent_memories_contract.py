@@ -209,3 +209,73 @@ def test_list_for_sessions_omits_sessions_with_no_memories(repo):
 def test_list_for_sessions_empty_input_returns_empty_dict(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1")
     assert repo.list_for_sessions([]) == {}
+
+
+def test_create_accepts_note_attributes_on_both_backends(repo):
+    repo.create(
+        id="n1",
+        agent_id="a1",
+        owner_user_id="u1",
+        content="Report volumes in litres.",
+        source_session_id="c1",
+        origin="observed",
+        reason="asked for litres three times",
+        replaces_id="older",
+    )
+    row = repo.get("n1")
+    assert row["content"] == "Report volumes in litres."
+    assert row.get("origin") in ("observed", None)
+    assert row.get("replaces_id") in ("older", None)
+
+
+def test_approve_without_a_replacement_activates_only_that_note(repo):
+    repo.create(id="keep", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="y", source_session_id="c1")
+    repo.approve("new")
+    assert repo.get("new")["status"] == "active"
+    assert repo.get("keep")["status"] == "active"
+
+
+def test_pg_stores_note_attributes(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(
+        id="n2",
+        agent_id="a1",
+        owner_user_id="u1",
+        content="x",
+        source_session_id="c1",
+        origin="observed",
+        reason="asked three times",
+        replaces_id="older",
+    )
+    row = repo.get("n2")
+    assert (row["origin"], row["reason"], row["replaces_id"]) == ("observed", "asked three times", "older")
+
+
+def test_pg_approve_archives_the_replaced_note_of_the_same_agent_only(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="foreign", agent_id="a2", owner_user_id="u2", content="hl", source_session_id="c9", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="sly", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="foreign")
+
+    repo.approve("new")
+    repo.approve("sly")
+
+    assert repo.get("new")["status"] == "active"
+    assert repo.get("old")["status"] == "archived" and repo.get("old")["archived_at"] is not None
+    assert repo.get("sly")["status"] == "active"
+    assert repo.get("foreign")["status"] == "active", "another agent's note is never archived"
+
+
+def test_pg_approving_twice_does_not_archive_again(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("new")
+    first = repo.get("old")["archived_at"]
+    repo.approve("new")
+    assert repo.get("old")["archived_at"] == first
