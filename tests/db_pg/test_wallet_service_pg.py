@@ -508,6 +508,60 @@ def test_blocked_merchant_refused(repo, world, account):
     assert _count(repo, "wallet_purchases") == 0
 
 
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "https://merchant.test:443",
+        "https://MERCHANT.Test",
+        "https://merchant.test.",
+        "HTTPS://merchant.test",
+        "https://Merchant.test.:443",
+    ],
+)
+def test_origin_variant_of_a_blocked_merchant_is_refused(repo, world, account, variant):
+    row, _ = repo.upsert_merchant(MERCHANT_ORIGIN, MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    signer = CountingSigner(account)
+    service = _service(repo, FakeMerchant(), account, signer=signer)
+    assert _refusal(lambda: _purchase(service, _request(f"{variant}/data"))) == Refusal.merchant_blocked
+    assert signer.calls == 0
+    assert _count(repo, "wallet_purchases") == 0
+    assert _count(repo, "merchants") == 1
+
+
+def test_new_payee_on_a_blocked_origin_variant_is_refused(repo, world, account):
+    row, _ = repo.upsert_merchant(MERCHANT_ORIGIN, MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    signer = CountingSigner(account)
+    service = _service(repo, FakeMerchant(pay_to="0x" + "77" * 20), account, signer=signer)
+    assert _refusal(lambda: _purchase(service, _request("https://MERCHANT.test.:443/data"))) == Refusal.merchant_blocked
+    assert signer.calls == 0
+
+
+def test_idna_variant_of_a_blocked_merchant_is_refused(repo, world, account):
+    row, _ = repo.upsert_merchant("https://xn--bcher-kva.test", MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    signer = CountingSigner(account)
+    service = _service(repo, FakeMerchant(), account, signer=signer)
+    assert _refusal(lambda: _purchase(service, _request("https://BÜCHER.test/data"))) == Refusal.merchant_blocked
+    assert signer.calls == 0
+
+
+def test_merchant_stored_through_a_variant_is_stored_canonical(repo, world, account):
+    row, _ = repo.upsert_merchant("https://Merchant.Test.:443", MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    assert row["origin"] == MERCHANT_ORIGIN
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    assert repo.origin_blocked("https://merchant.test:443") is True
+    service = _service(repo, FakeMerchant(), account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.merchant_blocked
+
+
+def test_explicit_non_default_port_is_a_different_merchant(repo, world, account):
+    row, _ = repo.upsert_merchant(MERCHANT_ORIGIN, MERCHANT_PAY_TO.lower(), "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    assert repo.origin_blocked("https://merchant.test:8443") is False
+
+
 def test_manifest_fetched_on_first_sight_and_refreshed_daily(repo, world, account):
     merchant = FakeMerchant(
         manifest={"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO, "max_per_call_usd": "2"}}

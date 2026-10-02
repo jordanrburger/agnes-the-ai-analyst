@@ -103,3 +103,35 @@ def test_facts_explicit_max_per_call_wins_and_junk_is_none():
     assert facts.max_per_call_atomic == 500_000
     junk = manifest_facts({"payment": {"payTo": 5, "max_per_call_usd": "abc"}, "tools": []}, BASE_SEPOLIA)
     assert junk == ManifestFacts(None, None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://merchant.test", "https://merchant.test"),
+        ("https://merchant.test/data?x=1", "https://merchant.test"),
+        ("https://merchant.test:443/data", "https://merchant.test"),
+        ("HTTPS://MERCHANT.Test/data", "https://merchant.test"),
+        ("https://merchant.test./data", "https://merchant.test"),
+        ("https://Merchant.Test.:443", "https://merchant.test"),
+        ("https://bücher.test/data", "https://xn--bcher-kva.test"),
+        ("https://BÜCHER.test:443", "https://xn--bcher-kva.test"),
+        ("https://merchant.test:8443/data", "https://merchant.test:8443"),
+        ("https://[::1]:8443/data", "https://[::1]:8443"),
+    ],
+)
+def test_canonical_origin_matches_what_the_client_connects_to(url, expected):
+    from src.wallet.merchants import canonical_origin
+
+    assert canonical_origin(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://merchant.test", "https://user:pw@merchant.test", "https:///path", "ftp://merchant.test", "not a url"],
+)
+def test_canonical_origin_refuses_non_https_and_credentials(url):
+    from src.wallet.merchants import canonical_origin
+
+    with pytest.raises(ValueError):
+        canonical_origin(url)

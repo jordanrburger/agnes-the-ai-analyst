@@ -18,7 +18,7 @@ from src.wallet.limits import (
     first_violation,
     month_bounds,
 )
-from src.wallet.merchants import ManifestFacts
+from src.wallet.merchants import ManifestFacts, canonical_origin
 from src.wallet.refusals import Refusal, WalletRefused
 
 _CHAIN_IDS = {"base-sepolia": 84532}
@@ -485,6 +485,7 @@ class WalletPgRepository:
         return result.rowcount == 1
 
     def origin_blocked(self, origin: str) -> bool:
+        origin = canonical_origin(origin)
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text("SELECT 1 FROM merchants WHERE origin = :o AND status = 'blocked' LIMIT 1"), {"o": origin}
@@ -492,6 +493,7 @@ class WalletPgRepository:
         return row is not None
 
     def upsert_merchant(self, origin: str, pay_to: str, network: str, agent_id: str) -> tuple[dict[str, Any], bool]:
+        origin = canonical_origin(origin)
         with self._engine.begin() as conn:
             inserted = conn.execute(
                 sa.text(

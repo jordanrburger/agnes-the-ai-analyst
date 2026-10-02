@@ -8,7 +8,6 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -16,7 +15,7 @@ from app.instance_config import get_value
 from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet.chain import ChainUnavailable
 from src.wallet.limits import ReservationSettings, month_bounds
-from src.wallet.merchants import check_payee, manifest_facts
+from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.signer import SignerMismatch
@@ -126,13 +125,6 @@ class _Response:
 _NO_RESPONSE = _Response(None, {}, None, False)
 
 
-def _origin(url: str) -> str:
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or "@" in parts.netloc:
-        raise ValueError("url must be an https url without credentials")
-    return f"{parts.scheme}://{parts.netloc.lower()}"
-
-
 def _fingerprint(method: str, url: str, headers: dict[str, str], body: bytes | None) -> str:
     doc = {
         "method": method,
@@ -148,7 +140,7 @@ def validate_purchase_request(req: PurchaseRequest) -> int:
     if not method.isalpha():
         raise InvalidPurchaseRequest("method must be an HTTP method name")
     try:
-        _origin(req.url)
+        canonical_origin(req.url)
         return usd_to_atomic(req.max_amount_usd)
     except ValueError as exc:
         raise InvalidPurchaseRequest(str(exc)) from None
@@ -454,7 +446,7 @@ class WalletService:
         network: Network,
         now: datetime,
     ) -> dict[str, Any]:
-        origin = _origin(url)
+        origin = canonical_origin(url)
         merchant, new = await asyncio.to_thread(
             repo.upsert_merchant, origin, requirement.pay_to, network.key, spender.agent_id
         )
@@ -582,7 +574,7 @@ class WalletService:
             raise WalletRefused(_refusal_of(row))
         if state == "released" and row["authorization"] is None:
             raise _released_unsigned(row)
-        merchant = {"id": row["merchant_id"], "origin": _origin(row["url"])}
+        merchant = {"id": row["merchant_id"], "origin": canonical_origin(row["url"])}
         authorization = row["authorization"] or {}
         if (
             state == "signed"

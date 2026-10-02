@@ -16,6 +16,20 @@ MANIFEST_MAX_BYTES = 256 * 1024
 MANIFEST_TIMEOUT_S = 5.0
 
 
+def canonical_origin(url: str) -> str:
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, TypeError, UnicodeError) as exc:
+        raise ValueError("url must be an https url without credentials") from exc
+    host = parsed.raw_host.decode("ascii").rstrip(".").lower()
+    if parsed.scheme != "https" or not host or parsed.userinfo:
+        raise ValueError("url must be an https url without credentials")
+    if ":" in host:
+        host = f"[{host}]"
+    port = f":{parsed.port}" if parsed.port is not None else ""
+    return f"https://{host}{port}"
+
+
 @dataclass(frozen=True)
 class ManifestFacts:
     pay_to: str | None
