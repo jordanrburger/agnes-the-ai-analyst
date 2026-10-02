@@ -716,6 +716,11 @@ EXEMPT: frozenset[str] = frozenset(
         # root's detector fires, so no access policy could possibly be
         # attached to it.
         "src/ingest/tabular.py::ingest_tabular",
+        # `master_view_answers` runs a `SELECT 1 ... LIMIT 0` existence probe
+        # against the master view of a table the ingest worker has just
+        # written, and returns only a bool -- no row, column or value reaches
+        # any caller, and it has no principal to filter by.
+        "src/ingest/collection_lock.py::master_view_answers",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every

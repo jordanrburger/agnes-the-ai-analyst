@@ -169,6 +169,50 @@ def test_config_patch_preserves_concurrently_written_other_key(repo):
     assert row["config"]["acl_sync_last_run"] == {"ok": True}
 
 
+def test_config_transform_key_rewrites_one_key_and_keeps_the_others(repo):
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"keep": "me", "acl_site_group_map": {"Owners": ["g1", "g2"]}},
+    )
+    row = repo.config_transform_key(
+        "c1", "acl_site_group_map", lambda m: {k: [i for i in v if i != "g1"] for k, v in m.items()}
+    )
+    assert row["config"]["acl_site_group_map"] == {"Owners": ["g2"]}
+    assert row["config"]["keep"] == "me"
+    assert repo.get("c1")["config"]["acl_site_group_map"] == {"Owners": ["g2"]}
+
+
+def test_config_transform_key_sees_the_value_committed_just_before(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"acl_site_group_map": {"Owners": ["gone"]}})
+    stale_snapshot = repo.get("c1")
+    repo.config_patch("c1", {"acl_site_group_map": {"Owners": ["gone"], "Members": ["live"]}})
+    assert "Members" not in stale_snapshot["config"]["acl_site_group_map"]
+    row = repo.config_transform_key("c1", "acl_site_group_map", lambda m: {k: v for k, v in m.items() if v != ["gone"]})
+    assert row["config"]["acl_site_group_map"] == {"Members": ["live"]}
+
+
+def test_config_transform_key_returning_none_writes_nothing(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"acl_site_group_map": {"Owners": ["g1"]}})
+    seen = []
+    assert repo.config_transform_key("c1", "acl_site_group_map", lambda m: seen.append(m)) is None
+    assert seen == [{"Owners": ["g1"]}]
+    assert repo.get("c1")["config"] == {"acl_site_group_map": {"Owners": ["g1"]}}
+
+
+def test_config_transform_key_gets_none_for_an_absent_key(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"keep": "me"})
+    row = repo.config_transform_key("c1", "acl_site_group_map", lambda m: {} if m is None else m)
+    assert row["config"] == {"keep": "me", "acl_site_group_map": {}}
+
+
+def test_config_transform_key_unknown_id_returns_none(repo):
+    calls = []
+    assert repo.config_transform_key("nope", "acl_site_group_map", lambda m: calls.append(m) or {}) is None
+    assert calls == []
+
+
 # ---------------------------------------------------------------------------
 # merge_extraction — the NESTED counterpart to config_patch, atomically
 # merging into config.extraction itself rather than a top-level sibling of

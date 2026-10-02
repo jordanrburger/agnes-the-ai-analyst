@@ -91,7 +91,7 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.sandbox_uploads import visible_upload_names
+from app.chat.sandbox_uploads import visible_upload_paths
 from app.chat.types import validate_chat_session_id
 from app.chat.workdir import (
     UPLOADS_DIRNAME,
@@ -704,10 +704,7 @@ def _upload_pool(email: str) -> Path | None:
     return pool
 
 
-def _pooled_upload(pool: Path, name: str) -> Path | None:
-    if not name or "/" in name or name in (".", ".."):
-        return None
-    target = pool / name
+def _pooled_upload(target: Path) -> Path | None:
     try:
         if target.is_symlink() or not target.is_file():
             return None
@@ -720,22 +717,18 @@ def _chat_upload_file(email: str, chat_id: str, rel_path: str) -> Path | None:
     prefix, _, name = rel_path.partition("/")
     if prefix != UPLOADS_DIRNAME or not name or "/" in name:
         return None
-    pool = _upload_pool(email)
-    if pool is None or name not in visible_upload_names(email, chat_id):
+    if _upload_pool(email) is None:
         return None
-    return _pooled_upload(pool, name)
+    target = visible_upload_paths(email, chat_id).get(name)
+    return _pooled_upload(target) if target is not None else None
 
 
 def _chat_upload_entries(email: str, chat_id: str) -> list[dict]:
-    pool = _upload_pool(email)
-    try:
-        if pool is None or next(pool.iterdir(), None) is None:
-            return []
-    except OSError:
+    if _upload_pool(email) is None:
         return []
     stats: list[tuple[str, os.stat_result]] = []
-    for name in visible_upload_names(email, chat_id):
-        target = _pooled_upload(pool, name)
+    for name, path in visible_upload_paths(email, chat_id).items():
+        target = _pooled_upload(path)
         if target is None:
             continue
         try:

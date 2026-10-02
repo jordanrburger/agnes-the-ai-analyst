@@ -724,7 +724,11 @@ def set_name(
 
 @auth_app.command("import-token")
 def import_token(
-    token: str = typer.Option(..., "--token", help="JWT / Personal Access Token to import"),
+    token: str = typer.Option(
+        None,
+        "--token",
+        help="JWT / Personal Access Token to import; asked for without echo when omitted",
+    ),
     server: str = typer.Option(
         None,
         "--server",
@@ -741,21 +745,28 @@ def import_token(
         help="Skip the server-side verification step (offline import)",
     ),
 ):
-    """Import a personal access token non-interactively.
+    """Import a personal access token.
 
     Decodes the JWT locally to extract the email claim, verifies it
     against the server, and writes it to ~/.config/agnes/token.json using the
     canonical format so subsequent `agnes auth whoami` / `agnes pull` calls
-    authenticate cleanly.
+    authenticate cleanly. Without --token the token is asked for and not
+    echoed, which keeps it out of the shell history.
 
     Example:
 
+        agnes auth import-token --server https://agnes.example.com
         agnes auth import-token --token "$AGNES_PAT"
-        agnes auth import-token --token "$AGNES_PAT" --server https://agnes.example.com
     """
     import os
 
     import jwt as pyjwt
+
+    if not token:
+        token = typer.prompt("Token", hide_input=True).strip()
+    if not token:
+        typer.echo("No token given.", err=True)
+        raise typer.Exit(1)
 
     # 1) Seed server URL so the verify call below uses the right base URL.
     if server:

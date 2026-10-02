@@ -56,6 +56,7 @@ from fastapi.responses import (
 from fastapi.routing import APIRoute
 
 from app.artifacts import pages
+from app.artifacts.access import artifacts_enabled
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
     GATE_CSP,
@@ -257,8 +258,12 @@ class _ReaderRoute(APIRoute):
         document = getattr(self.endpoint, "__name__", "") in _DOCUMENT_ENDPOINTS
         embed = getattr(self.endpoint, "__name__", "") == "version_embed"
 
+        always_served = getattr(self.endpoint, "__name__", "") == "health"
+
         async def handler(request: Request) -> Response:
             try:
+                if request.scope.get("agnes_artifacts_host") and not always_served and not artifacts_enabled():
+                    raise NotFound("artifacts are disabled")
                 return await original(request)
             except HandoffRequired as challenge:
                 if embed and _challenge_format(request, document=True) == "html":

@@ -422,7 +422,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -436,7 +436,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -1033,13 +1033,13 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_ACL_SYNC_INTERVAL_HOURS",
         kind="int",
         default=4,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
-            "Read by the scheduler sidecar at startup."
+            "The scheduler re-reads it every minute, so a change applies within about a minute."
         ),
     ),
     Switch(

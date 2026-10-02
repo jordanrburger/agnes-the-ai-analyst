@@ -282,9 +282,11 @@ def close_agent_run_for_job(
         # `src.agent_runs.unattended_denial_outcome`. Never touches a run
         # already `failed`: that status already has the owner's attention,
         # and demoting it here would overwrite the real failure reason.
-        from src.agent_runs import unattended_denial_outcome, unattended_denied_tool
+        from src.agent_runs import failure_attention_reason, unattended_denial_outcome, unattended_denied_tool
 
         run_status, attention_reason = unattended_denial_outcome(result, run_status)
+        if run_status == "failed":
+            attention_reason = failure_attention_reason(error_code)
         attention_tool = unattended_denied_tool(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
