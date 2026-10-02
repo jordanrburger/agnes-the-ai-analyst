@@ -2745,9 +2745,13 @@ studio:
 # user gives them. The operating key and the chain RPC URL are never set here:
 # an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key
 # below is editable in /admin/server-config and read on every call.
+# `network` is base-sepolia (test USDC, the default) or base (mainnet, real
+# USDC); it applies at the next `agnes admin wallet key set`, never to the
+# live wallet.
 #
 # wallet:
 #   enabled: false
+#   network: base-sepolia
 #   intent_check_enabled: true
 #   authorization_validity_seconds: 120
 #   reserved_lease_seconds: 60
