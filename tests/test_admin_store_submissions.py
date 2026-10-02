@@ -496,7 +496,12 @@ class TestAdminOverride:
             "app.api.store.get_guardrails_llm_provider_ready",
             lambda: True,
         )
-        monkeypatch.setattr("app.api.store.run_llm_review", lambda *a, **kw: None)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         # Build a v2 zip inline (slightly different body so the hash diverges).
         import io as _io
@@ -4344,7 +4349,6 @@ class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
 
 
 class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
-
     def test_full_row_validates_against_the_typed_response_model(self, web_client):
         from app.api.admin import StoreSubmissionsListResponse
         from src.repositories.store_entities import StoreEntitiesRepository

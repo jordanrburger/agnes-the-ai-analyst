@@ -295,7 +295,9 @@ Action buttons:
   `review_in_flight`. The in-flight marker lives on the coordination
   backend and expires after `guardrails.stuck_review_grace_seconds`
   (1800 when that is 0), the same moment the reaper gives the row up.
-  A verdict is written only while the row is still `pending_llm`, so a
+  Every attempt holds the marker under its own token: a late attempt can
+  release only its own marker, and it writes a verdict only while the row
+  is still `pending_llm` and no newer attempt holds the marker, so a
   review that finishes late cannot overwrite a newer one.
 - **Download bundle** (any submission with a live, un-purged bundle) —
   Streams the on-disk bundle as a fresh ZIP for forensic inspection.

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from app.coordination import CoordinationUnavailable
 from src.repositories.store_submissions import TERMINAL_STATUSES
 
 from . import (
@@ -44,11 +45,20 @@ logger = logging.getLogger(__name__)
 _AWAITING_VERDICT = "pending_llm"
 
 
-def _skip_reason(subs_repo: Any, submission_id: str) -> str:
+def _skip_reason(subs_repo: Any, submission_id: str, review_token: str | None = None) -> str:
+    if not _verdict_allowed(submission_id, review_token):
+        return "a newer review attempt owns this submission; stale verdict dropped (CAS no-op)"
     current = (subs_repo.get(submission_id) or {}).get("status")
     if current in TERMINAL_STATUSES:
         return "submission already at terminal status (CAS no-op)"
     return f"submission moved to {current} before this verdict landed (CAS no-op)"
+
+
+def _verdict_allowed(submission_id: str, review_token: str | None) -> bool:
+    try:
+        return review_marker.may_write_verdict(submission_id, review_token)
+    except CoordinationUnavailable:
+        return False
 
 
 @dataclass
@@ -165,6 +175,7 @@ def run_llm_review(
     ents_repo: Any = None,
     audit: Any = None,
     precheck_verdict: Optional[Dict[str, Any]] = None,
+    review_token: str | None = None,
 ) -> LlmResult:
     """Background-task entry point. Resolves the LLM verdict and persists it.
 
@@ -225,7 +236,7 @@ def run_llm_review(
         ``approved`` / ``blocked_llm`` branches below do on the same
         no-op: record the suppression instead.
         """
-        written = subs_repo.update_status(
+        written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
             submission_id,
             status="review_error",
             llm_findings=llm_findings,
@@ -247,7 +258,7 @@ def run_llm_review(
             resource=f"store_submission:{submission_id}",
             params={
                 "attempted_verdict": "review_error",
-                "reason": _skip_reason(subs_repo, submission_id),
+                "reason": _skip_reason(subs_repo, submission_id, review_token),
                 # What the review would have reported, kept under its own
                 # key so `reason` stays the suppression reason across all
                 # three bg_verdict_skipped branches.
@@ -321,7 +332,7 @@ def run_llm_review(
 
         passed = llm_review.is_safe(verdict)
         if passed:
-            written = subs_repo.update_status(
+            written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
                 submission_id,
                 status="approved",
                 llm_findings=verdict,
@@ -343,7 +354,7 @@ def run_llm_review(
                     resource=f"store_submission:{submission_id}",
                     params={
                         "attempted_verdict": "approved",
-                        "reason": _skip_reason(subs_repo, submission_id),
+                        "reason": _skip_reason(subs_repo, submission_id, review_token),
                         "model": model,
                     },
                     result="skipped",
@@ -458,7 +469,7 @@ def run_llm_review(
 
                 _notify_submitter(sub, decision="approved")
         else:
-            written = subs_repo.update_status(
+            written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
                 submission_id,
                 status="blocked_llm",
                 llm_findings=verdict,
@@ -477,7 +488,7 @@ def run_llm_review(
                     resource=f"store_submission:{submission_id}",
                     params={
                         "attempted_verdict": "blocked_llm",
-                        "reason": _skip_reason(subs_repo, submission_id),
+                        "reason": _skip_reason(subs_repo, submission_id, review_token),
                         "model": model,
                     },
                     result="skipped",
@@ -511,7 +522,7 @@ def run_llm_review(
 
         return LlmResult(verdict=verdict, reviewed_by_model=model)
     finally:
-        review_marker.clear(submission_id)
+        review_marker.clear(submission_id, review_token)
 
 
 # Convenience: default factories the API layer wires up. Kept here so

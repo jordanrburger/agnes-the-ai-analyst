@@ -17,16 +17,17 @@ def test_a_row_with_no_marker_is_held():
 
 
 def test_a_scheduled_review_reads_as_in_flight_until_cleared():
-    assert review_marker.mark_scheduled("s1") is True
+    token = review_marker.mark_scheduled("s1")
+    assert token
     assert review_marker.review_state({"id": "s1", "status": "pending_llm"}) == "in_flight"
-    review_marker.clear("s1")
+    review_marker.clear("s1", token)
     assert review_marker.review_state({"id": "s1", "status": "pending_llm"}) == "held"
 
 
 def test_scheduling_is_single_flight():
-    assert review_marker.mark_scheduled("s1") is True
-    assert review_marker.mark_scheduled("s1") is False
-    assert review_marker.mark_scheduled("s2") is True
+    assert review_marker.mark_scheduled("s1")
+    assert review_marker.mark_scheduled("s1") is None
+    assert review_marker.mark_scheduled("s2")
 
 
 @pytest.mark.parametrize("status", ["review_error", "blocked_llm", "approved", "unpublished", "pending_inline"])
@@ -68,8 +69,8 @@ def test_an_unreachable_backend_is_never_reported_as_held(monkeypatch):
     assert review_marker.review_state({"id": "s1", "status": "pending_llm"}) is None
     with pytest.raises(CoordinationUnavailable):
         review_marker.mark_scheduled("s1")
-    review_marker.mark_scheduled_best_effort("s1")
-    review_marker.clear("s1")
+    assert review_marker.mark_scheduled_best_effort("s1") is None
+    review_marker.clear("s1", "any-token")
 
 
 def test_a_reaped_row_stops_reading_as_in_flight():
@@ -86,3 +87,39 @@ def test_a_reaped_row_stops_reading_as_in_flight():
     review_marker.mark_scheduled("s1")
     reap_stuck_llm_reviews(grace_seconds=60, subs_repo=Subs(), audit=Audit())
     assert review_marker.is_in_flight("s1") is False
+
+
+def test_a_stale_attempt_cannot_release_or_write_over_a_newer_one(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_guardrails_stuck_review_grace_seconds", lambda: 1)
+    stale = review_marker.mark_scheduled("s1")
+    assert stale
+    backend = review_marker.coordination()
+    backend._leases[review_marker._lease_name("s1")] = (stale, backend._now() - 1)
+    newer = review_marker.mark_scheduled("s1")
+    assert newer and newer != stale
+
+    review_marker.clear("s1", stale)
+    assert review_marker.is_in_flight("s1") is True
+    assert review_marker.may_write_verdict("s1", stale) is False
+    assert review_marker.may_write_verdict("s1", newer) is True
+
+    review_marker.clear("s1", newer)
+    assert review_marker.is_in_flight("s1") is False
+    assert review_marker.may_write_verdict("s1", stale) is True
+
+
+def test_the_reaper_clears_whichever_attempt_holds_the_marker():
+    from src.store_guardrails.reaper import reap_stuck_llm_reviews
+
+    class Subs:
+        def reap_stuck_pending_llm(self, **kw):
+            return [("s1", "u1")]
+
+    class Audit:
+        def log(self, **kw):
+            pass
+
+    assert review_marker.mark_scheduled("s1")
+    reap_stuck_llm_reviews(grace_seconds=60, subs_repo=Subs(), audit=Audit())
+    assert review_marker.is_in_flight("s1") is False
+    assert review_marker.mark_scheduled("s1")

@@ -62,9 +62,11 @@ def reap_stuck_llm_reviews(
 
     if subs_repo is None:
         from src.repositories import store_submissions_repo
+
         subs_repo = store_submissions_repo()
     if audit is None:
         from src.repositories import audit_repo
+
         audit = audit_repo()
 
     error_payload = {
@@ -82,7 +84,7 @@ def reap_stuck_llm_reviews(
     )
 
     for sub_id, submitter_id in reaped_rows:
-        review_marker.clear(sub_id)
+        review_marker.clear_any(sub_id)
         audit.log(
             user_id=submitter_id,
             action="store.submission.review_error",
@@ -97,8 +99,8 @@ def reap_stuck_llm_reviews(
     reaped = len(reaped_rows)
     if reaped:
         logger.info(
-            "reaper: flipped %d pending_llm rows to review_error "
-            "(grace=%ds)",
-            reaped, grace_seconds,
+            "reaper: flipped %d pending_llm rows to review_error (grace=%ds)",
+            reaped,
+            grace_seconds,
         )
     return {"skipped": False, "reaped": reaped, "grace_seconds": grace_seconds}

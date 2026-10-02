@@ -669,7 +669,12 @@ class TestStoreBehavioral:
         )
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
-        monkeypatch.setattr("app.api.store.run_llm_review", lambda *a, **kw: None)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         s = seeded_app_both
         client = s["client"]
@@ -721,7 +726,12 @@ class TestStoreBehavioral:
         )
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
-        monkeypatch.setattr("app.api.store.run_llm_review", lambda *a, **kw: None)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         s = seeded_app_both
         client = s["client"]
@@ -2041,8 +2051,6 @@ class TestFactsWriteSurfaceSmoke:
 
 
 class TestStoreReviewSingleFlight:
-    """A `pending_llm` row is either held (no review scheduled) or in flight."""
-
     @pytest.fixture(autouse=True)
     def _memory_coordination(self, monkeypatch):
         from app.coordination import reset_coordination_for_tests
@@ -2183,6 +2191,37 @@ class TestStoreReviewSingleFlight:
 
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "review_in_flight"
+
+    def test_rescan_that_would_not_schedule_is_still_refused_while_a_review_runs(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "rescan-held-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        assert review_marker.mark_scheduled(sub_id)
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/rescan", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"
+        from src.repositories import store_submissions_repo
+
+        assert store_submissions_repo().get(sub_id)["status"] == "pending_llm"
+
+    def test_rescan_that_schedules_nothing_releases_the_slot(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "rescan-release-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/rescan", headers=_admin_headers(s))
+
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "approved"
+        assert review_marker.is_in_flight(sub_id) is False
 
     def test_retry_fails_closed_when_the_marker_cannot_be_read(self, seeded_app_both, monkeypatch):
         s = seeded_app_both
