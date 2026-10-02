@@ -1435,6 +1435,26 @@ _EXEMPT: dict[str, str] = {
         "/admin before a demo — an `agnes admin` verb would be a third way "
         "to write one file, with no analyst workflow behind it"
     ),
+    "/api/admin/wallet/key": (
+        "Agent Wallet operating key provisioning — CLI-reachable via "
+        "`agnes admin wallet key set|generate|delete`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing "
+        "exemption in CONTRIBUTING.md: an agent-invokable tool that can set "
+        "the key that signs payments is the privilege-provisioning seam that "
+        "paragraph names"
+    ),
+    "/api/admin/wallet/rpc-url": (
+        "Agent Wallet chain RPC URL provisioning — CLI-reachable via "
+        "`agnes admin wallet rpc set`, never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md (the URL usually embeds a provider key)"
+    ),
+    "/api/admin/wallet/secrets": (
+        "presence-only status of the Agent Wallet key and RPC URL — "
+        "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "
+        "alongside the credential-provisioning writes it reports on "
+        "(CONTRIBUTING.md standing exemption)"
+    ),
     "/api/admin/service-accounts": (
         "service-account identity CRUD (issue #1534) — CLI-reachable via "
         "`agnes admin service-account create|list`, deliberately never "

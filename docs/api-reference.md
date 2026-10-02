@@ -3027,6 +3027,16 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 - /api/admin/slack-secrets
 - /api/admin/slack-secrets/{name}
 
+### `/api/admin/wallet` - Agent Wallet key and RPC provisioning
+
+Admin-only, write-only. Writes need a human credential (an interactive session
+or your own full-surface PAT); an agent or stack-surface credential gets 403.
+Never MCP-exposed. Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/admin/wallet/key
+- /api/admin/wallet/rpc-url
+- /api/admin/wallet/secrets
+
 ### `/api/admin/support-secrets` - support mirror secret management
 
 Admin-only, write-only vault for the support mirror's two shared secrets,

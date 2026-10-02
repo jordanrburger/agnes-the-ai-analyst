@@ -3371,6 +3371,42 @@ class TestAgentSessionAnswerRoutesSmoke:
         assert both_halves.json()["detail"]["code"] == "invalid_answer"
 
 
+class TestAdminWalletSecrets:
+    """The Agent Wallet key and RPC provisioning. PG-only: the DuckDB side answers the typed 501."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/wallet/secrets",
+        "PUT /api/admin/wallet/key",
+        "DELETE /api/admin/wallet/key",
+        "PUT /api/admin/wallet/rpc-url",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            key = "0x" + "11" * 32
+            r = c.put("/api/admin/wallet/key", json={"private_key": key}, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+                return
+            assert r.status_code == 200, r.text
+            assert key[2:] not in r.text
+            rpc = c.put("/api/admin/wallet/rpc-url", json={"url": "https://rpc.example.test/k"}, headers=h)
+            assert rpc.status_code == 204
+            body = c.get("/api/admin/wallet/secrets", headers=h).json()
+            assert body["key"] is True and body["rpc_url"] is True
+            assert c.delete("/api/admin/wallet/key", headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 KNOWN_UNTESTED = {
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —

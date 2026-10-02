@@ -473,6 +473,14 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "wallet.key.set": AuditEvent("wallet.key.set", "mutation", "The Agent Wallet operating key was set or rotated."),
+    "wallet.key.delete": AuditEvent(
+        "wallet.key.delete", "mutation", "The Agent Wallet operating key was deleted and its wallet retired."
+    ),
+    "wallet.rpc.set": AuditEvent("wallet.rpc.set", "mutation", "The Agent Wallet chain RPC URL was set."),
+    "wallet.secrets.read": AuditEvent(
+        "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
+    ),
     "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."

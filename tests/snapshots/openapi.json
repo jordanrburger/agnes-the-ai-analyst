@@ -34312,6 +34312,80 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "WalletKeyBody": {
+        "properties": {
+          "private_key": {
+            "title": "Private Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "private_key"
+        ],
+        "title": "WalletKeyBody",
+        "type": "object"
+      },
+      "WalletKeyResponse": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "network"
+        ],
+        "title": "WalletKeyResponse",
+        "type": "object"
+      },
+      "WalletRpcBody": {
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "WalletRpcBody",
+        "type": "object"
+      },
+      "WalletSecretsStatus": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "key": {
+            "title": "Key",
+            "type": "boolean"
+          },
+          "rpc_url": {
+            "title": "Rpc Url",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "rpc_url",
+          "address"
+        ],
+        "title": "WalletSecretsStatus",
+        "type": "object"
+      },
       "WatchChannel": {
         "description": "A watch channel without its signing key; ``secret`` only on create.",
         "properties": {
@@ -67550,6 +67624,234 @@
         "summary": "Validate Gws Credentials",
         "tags": [
           "admin-datasource-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/key": {
+      "delete": {
+        "description": "Retire the active Agent Wallet and delete the operating key from the vault.",
+        "operationId": "delete_wallet_key_api_admin_wallet_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Wallet Key",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store the Agent Wallet operating key (write-only) and activate the wallet it controls.",
+        "operationId": "set_wallet_key_api_admin_wallet_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletKeyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Wallet Key",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/rpc-url": {
+      "put": {
+        "description": "Store the chain RPC URL (write-only; it usually embeds a provider API key).",
+        "operationId": "set_wallet_rpc_url_api_admin_wallet_rpc_url_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletRpcBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Wallet Rpc Url",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/secrets": {
+      "get": {
+        "description": "Presence of the operating key and RPC URL, plus the active wallet address. Never a value.",
+        "operationId": "wallet_secrets_status_api_admin_wallet_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Secrets Status",
+        "tags": [
+          "admin-wallet-secrets"
         ]
       }
     },
