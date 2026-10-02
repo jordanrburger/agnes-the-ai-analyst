@@ -3110,7 +3110,8 @@ request returns the stored result instead of paying again. Every refusal is
 `402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
 `no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
-merchant_unreachable`, an unreachable chain `503 chain_unavailable`. `GET
+merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
+other failure `503 purchase_failed` with no detail. `GET
 /status` returns the mandate's task, remaining and outstanding USD and recent
 purchases. Answers `501 requires_postgres_backend` on DuckDB.
 

@@ -102263,7 +102263,7 @@
                 }
               }
             },
-            "description": "The chain or the signer is unavailable."
+            "description": "The chain or the signer is unavailable, or the purchase failed."
           }
         },
         "summary": "Create Purchase",

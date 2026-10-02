@@ -255,6 +255,41 @@ def test_bad_input_and_upstream_failures_are_typed(env, monkeypatch):
     assert r.status_code == 502 and r.json()["error"] == "merchant_unreachable"
 
 
+@pytest.mark.parametrize(
+    "error", [RuntimeError("boom at https://rpc.secret/key"), ValueError("unsupported wallet network: x")]
+)
+def test_unexpected_service_failure_is_503_without_detail(env, monkeypatch, error):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+
+    class Broken:
+        async def purchase(self, spender, req):
+            raise error
+
+    monkeypatch.setattr("app.api.wallet_purchases.wallet_service", Broken)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 503
+    assert r.json() == {"error": "purchase_failed"}
+
+
+def test_invalid_method_and_url_are_422_before_the_service(env, monkeypatch):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    calls: list = []
+
+    class Spy:
+        async def purchase(self, spender, req):
+            calls.append(req)
+            raise AssertionError("service must not run")
+
+    monkeypatch.setattr("app.api.wallet_purchases.wallet_service", Spy)
+    headers = _chat_headers(session_id)
+    for over in ({"method": "G E T"}, {"url": "https://user:pw@merchant.test/x"}, {"max_amount_usd": "0.0000001"}):
+        r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body(**over))
+        assert r.status_code == 422 and r.json()["error"] == "invalid_request", over
+    assert calls == []
+
+
 def test_chain_unavailable_is_503_without_detail(env):
     session_id = _session()
     _mandate("ag_buyer", session_id)

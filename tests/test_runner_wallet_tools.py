@@ -258,6 +258,23 @@ def test_paid_fetch_surfaces_refusals_and_never_raises(monkeypatch):
     assert asyncio.run(runner._paid_fetch({"url": ""}))["error"] == "invalid_request"
 
 
+def test_wallet_tool_wrappers_never_raise(monkeypatch):
+    async def boom(*args, **kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(runner, "_paid_fetch", boom)
+    monkeypatch.setattr(runner, "_wallet_status", boom)
+    for call in (runner._paid_fetch_tool_result(_args()), runner._wallet_status_tool_result()):
+        out = asyncio.run(call)
+        assert json.loads(out["content"][0]["text"]) == {"status": "error", "error": "wallet_tool_failed"}
+
+
+def test_truncation_marker_says_retry_returns_the_same_text():
+    marker = runner._WALLET_TRUNCATION_MARKER
+    assert "stored server-side" in marker
+    assert "same truncated" in marker
+
+
 def test_wallet_status_tool_reads_status(monkeypatch):
     def handler(request):
         assert request.method == "GET"

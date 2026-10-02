@@ -84113,7 +84113,7 @@ export interface operations {
                     "application/json": components["schemas"]["WalletError"];
                 };
             };
-            /** @description The chain or the signer is unavailable. */
+            /** @description The chain or the signer is unavailable, or the purchase failed. */
             503: {
                 headers: {
                     [name: string]: unknown;

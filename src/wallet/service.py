@@ -58,6 +58,10 @@ class MerchantUnreachable(Exception):
     pass
 
 
+class InvalidPurchaseRequest(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Spender:
     agent_id: str
@@ -139,11 +143,20 @@ def _fingerprint(method: str, url: str, headers: dict[str, str], body: bytes | N
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _prepare(req: PurchaseRequest) -> _Prepared:
+def validate_purchase_request(req: PurchaseRequest) -> int:
     method = req.method.strip().upper()
     if not method.isalpha():
-        raise ValueError("method must be an HTTP method name")
-    _origin(req.url)
+        raise InvalidPurchaseRequest("method must be an HTTP method name")
+    try:
+        _origin(req.url)
+        return usd_to_atomic(req.max_amount_usd)
+    except ValueError as exc:
+        raise InvalidPurchaseRequest(str(exc)) from None
+
+
+def _prepare(req: PurchaseRequest) -> _Prepared:
+    validate_purchase_request(req)
+    method = req.method.strip().upper()
     body = req.body or None
     if body is not None and len(body) > MAX_REQUEST_BODY:
         raise WalletRefused(Refusal.request_too_large, "request body exceeds 1 MB")
@@ -328,7 +341,7 @@ class WalletService:
         )
         if mandate is None:
             raise WalletRefused(Refusal.no_active_mandate)
-        max_atomic = usd_to_atomic(req.max_amount_usd)
+        max_atomic = validate_purchase_request(req)
         network = network_for(wallet["network"])
         async with self._http(_request_timeout()) as client:
             try:

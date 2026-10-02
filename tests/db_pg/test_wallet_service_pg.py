@@ -268,6 +268,21 @@ def test_quote_needs_mandate_and_switch(repo, world, account):
     assert merchant.requests == []
 
 
+@pytest.mark.parametrize(
+    "over",
+    [{"method": "G E T"}, {"url": "http://merchant.test/x"}, {"max_usd": "abc"}],
+)
+def test_invalid_input_raises_invalid_purchase_request(repo, world, account, over):
+    from src.wallet.service import InvalidPurchaseRequest
+
+    merchant = FakeMerchant()
+    kwargs = {"max_usd": over.get("max_usd", "1"), "method": over.get("method", "GET")}
+    req = _request(over.get("url"), **kwargs)
+    with pytest.raises(InvalidPurchaseRequest):
+        _purchase(_service(repo, merchant, account), req)
+    assert merchant.requests == []
+
+
 def test_intent_rejection_refuses_before_reserving(repo, world, account):
     merchant = FakeMerchant()
     signer = CountingSigner(account)

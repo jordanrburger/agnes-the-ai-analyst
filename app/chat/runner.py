@@ -2088,7 +2088,8 @@ def _delegation_mcp_server():
 
 _WALLET_TOOL_TEXT_LIMIT = 200 * 1024
 _WALLET_TRUNCATION_MARKER = (
-    "\n[truncated: the full response is stored; retry with the same idempotency_key to fetch it]"
+    "\n[truncated: the full response is stored server-side; a retry with the same idempotency_key "
+    "returns the same truncated text]"
 )
 _WALLET_UNDELIVERED_NOTE = (
     "Payment authorization sent; the merchant did not deliver. The reconciler will settle or release it; "
@@ -2248,6 +2249,29 @@ async def _wallet_status() -> dict:
     return data if status == 200 else _wallet_error(status, data)
 
 
+def _wallet_tool_text(result: dict) -> dict:
+    return {"content": [{"type": "text", "text": json.dumps(result)}]}
+
+
+_WALLET_TOOL_FAILED = {"status": "error", "error": "wallet_tool_failed"}
+
+
+async def _paid_fetch_tool_result(args: dict) -> dict:
+    try:
+        return _wallet_tool_text(await _paid_fetch(args))
+    except Exception as exc:  # noqa: BLE001
+        print(f"paid_fetch tool failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return _wallet_tool_text(_WALLET_TOOL_FAILED)
+
+
+async def _wallet_status_tool_result() -> dict:
+    try:
+        return _wallet_tool_text(await _wallet_status())
+    except Exception as exc:  # noqa: BLE001
+        print(f"wallet_status tool failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return _wallet_tool_text(_WALLET_TOOL_FAILED)
+
+
 def _wallet_mcp_server():
     try:
         from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
@@ -2256,11 +2280,11 @@ def _wallet_mcp_server():
 
     @tool("paid_fetch", _PAID_FETCH_DESCRIPTION, _PAID_FETCH_SCHEMA)
     async def _paid_fetch_tool(args: dict) -> dict:
-        return {"content": [{"type": "text", "text": json.dumps(await _paid_fetch(args))}]}
+        return await _paid_fetch_tool_result(args)
 
     @tool("wallet_status", _WALLET_STATUS_DESCRIPTION, {"type": "object", "properties": {}})
     async def _wallet_status_tool(args: dict) -> dict:
-        return {"content": [{"type": "text", "text": json.dumps(await _wallet_status())}]}
+        return await _wallet_status_tool_result()
 
     return create_sdk_mcp_server("agnes-wallet", tools=[_paid_fetch_tool, _wallet_status_tool])
 

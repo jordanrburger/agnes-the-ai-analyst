@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -13,19 +14,23 @@ from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import AgentPrincipal
 from src.audit_helpers import log_safe
-from src.repositories import chat_session_repo, wallet_repo
+from src.repositories import RequiresPostgresBackend, chat_session_repo, wallet_repo
 from src.wallet.chain import ChainUnavailable
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.refusals import WalletRefused
 from src.wallet.service import (
+    InvalidPurchaseRequest,
     MerchantUnreachable,
     PurchaseOutcome,
     PurchaseQuote,
     PurchaseRequest,
     Spender,
     WalletService,
+    validate_purchase_request,
 )
 from src.wallet.signer import SignerMismatch
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-purchases"])
 
@@ -93,7 +98,7 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     402: {"model": WalletError, "description": "The purchase was refused; `error` names the reason."},
     422: {"model": WalletError, "description": "The request is malformed."},
     502: {"model": WalletError, "description": "The merchant could not be reached."},
-    503: {"model": WalletError, "description": "The chain or the signer is unavailable."},
+    503: {"model": WalletError, "description": "The chain or the signer is unavailable, or the purchase failed."},
 }
 
 
@@ -242,6 +247,10 @@ async def create_purchase(
             idempotency_key=body.idempotency_key,
             quote_only=body.quote_only,
         )
+        validate_purchase_request(request)
+    except ValueError as exc:
+        return _error(422, "invalid_request", str(exc))
+    try:
         outcome = await wallet_service().purchase(spender, request)
     except WalletRefused as exc:
         _audit(
@@ -257,8 +266,13 @@ async def create_purchase(
         return _error(503, "chain_unavailable")
     except SignerMismatch:
         return _error(503, "signing_unavailable")
-    except ValueError as exc:
+    except InvalidPurchaseRequest as exc:
         return _error(422, "invalid_request", str(exc))
+    except RequiresPostgresBackend:
+        raise
+    except Exception:
+        logger.exception("wallet purchase failed")
+        return _error(503, "purchase_failed")
     if isinstance(outcome, PurchaseQuote):
         _audit(
             caller_user_id,
