@@ -22,14 +22,22 @@
     chat_access_denied: 'You do not have chat access, so you cannot fund an agent.',
     mandate_not_found: 'That budget no longer exists.',
     mandate_not_active: 'That budget is no longer active.',
-    not_mandate_owner: 'Only the person who set this budget can revoke it.'
+    not_mandate_owner: 'Only the person who set this budget can revoke it.',
+    agent_not_selected_mode: 'This agent can reach everything you can, so it cannot get an agent token. Only an agent with its own scope can.',
+    invalid_name: 'Give the token a name.',
+    invalid_expiry: 'Choose an expiry between 1 day and 10 years.',
+    agent_not_owned: 'Only the agent\'s owner can create its tokens.',
+    agent_not_found: 'This agent no longer exists.'
   };
+
+  var SCOPE_FIELDS = ['plugins_mode', 'connections_mode', 'tables_mode', 'memory_mode'];
+  var TOKEN_DAYS = [['30', '30 days'], ['90', '90 days'], ['365', '1 year']];
 
   function ApiError(status, body) {
     var d = (body && body.detail) || {};
     this.status = status;
     this.code = (typeof d === 'object' && (d.code || d.kind)) || (body && body.error) || '';
-    this.message = (typeof d === 'object' && d.message) || '';
+    this.message = (typeof d === 'object' && d.message) || (typeof d === 'string' ? d : '');
   }
 
   function api(url, opts) {
@@ -75,6 +83,16 @@
     return { amount: '', period: 'none', expires: isoDay(30), cap: '', task: '' };
   }
 
+  function blankToken() {
+    return { name: 'desktop', days: '90', busy: false, err: '', issued: null, copied: false };
+  }
+
+  function isOwner(a) { return !!a && a.mine === true; }
+
+  function scoped(a) {
+    return SCOPE_FIELDS.every(function (f) { return a[f] === 'selected'; });
+  }
+
   function enabled() { return !!readConfig(); }
 
   function open(a, o) {
@@ -82,7 +100,7 @@
     if (o && typeof o.isCollapsed === 'function') hostCollapsed = o.isCollapsed;
     S = null;
     if (!enabled() || !a || !a.id) return Promise.resolve();
-    S = { agent: a, mandate: undefined, err: '', msg: '', busy: false, form: blankForm() };
+    S = { agent: a, mandate: undefined, err: '', msg: '', busy: false, form: blankForm(), tok: blankToken() };
     var g = gen;
     return loadMandate(g);
   }
@@ -163,6 +181,52 @@
       '</div>';
   }
 
+  function issuedHtml(issued) {
+    var server = window.location.origin;
+    var dir = '~/.config/agnes-' + (S.agent.slug || S.agent.id);
+    var commands = 'export AGNES_CONFIG_DIR=' + dir + '\n' +
+      'agnes auth import-token --token ' + issued.token + ' --server ' + server + ' --skip-verify\n' +
+      'agnes wallet status';
+    return '<div class="ag-note ag-note--warn">Copy the token now. It is shown once and cannot be retrieved again.</div>' +
+      '<pre class="aa-pre">' + esc(issued.token) + '</pre>' +
+      '<div class="ag-sch-foot">' +
+        '<button type="button" class="cc-btn" data-sp-tok-copy>' + (S.tok.copied ? 'Copied' : 'Copy token') + '</button>' +
+        '<button type="button" class="cc-btn" data-sp-tok-done>Done</button>' +
+      '</div>' +
+      '<span class="ag-hint">On the desktop, in a terminal, run:</span>' +
+      '<pre class="aa-pre">' + esc(commands) + '</pre>' +
+      '<span class="ag-hint">' + (issued.expires_at ? 'It expires on ' + esc(String(issued.expires_at).slice(0, 10)) + '. ' : '') +
+        'The token acts as this agent, never as you, and spends the budget above.</span>';
+  }
+
+  function tokenFormHtml() {
+    var t = S.tok;
+    var opt = function (pair) {
+      return '<option value="' + esc(pair[0]) + '"' + (t.days === pair[0] ? ' selected' : '') + '>' + esc(pair[1]) + '</option>';
+    };
+    return '<label class="ag-field"><span>Token name</span>' +
+        '<input type="text" data-sp-tok="name" value="' + esc(t.name) + '" maxlength="200" autocomplete="off"></label>' +
+      '<label class="ag-field"><span>Expires after</span><select data-sp-tok="days">' +
+        TOKEN_DAYS.map(opt).join('') + '</select></label>' +
+      '<div class="ag-sch-foot">' +
+        '<button type="button" class="cc-btn" data-sp-tok-create' + (t.busy ? ' disabled' : '') + '>' +
+          (t.busy ? 'Creating…' : 'Create token') + '</button>' +
+      '</div>';
+  }
+
+  function tokenHtml() {
+    if (!isOwner(S.agent)) return '';
+    var t = S.tok;
+    var inner;
+    if (!scoped(S.agent)) inner = '<div class="ag-note ag-note--warn">' + esc(MESSAGES.agent_not_selected_mode) + '</div>';
+    else if (t.issued) inner = issuedHtml(t.issued);
+    else inner = tokenFormHtml();
+    return '<div class="ag-row-name">Create agent token for desktop use</div>' +
+      '<span class="ag-hint">A desktop coding agent such as Claude Code uses it with <code>agnes wallet</code> to spend this agent\'s budget.</span>' +
+      inner +
+      '<div class="ag-sch-err"' + (t.err ? '' : ' hidden') + '>' + esc(t.err) + '</div>';
+  }
+
   function bodyHtml() {
     if (!S) return '<div class="ag-note">Save the agent first, then give it a spending budget.</div>';
     var inner;
@@ -170,7 +234,8 @@
     else if (S.mandate) inner = mandateHtml(S.mandate);
     else inner = formHtml();
     return introHtml() + allowanceHtml() + inner +
-      '<div class="ag-sch-err" data-sp-err' + (S.err ? '' : ' hidden') + '>' + esc(S.err) + '</div>';
+      '<div class="ag-sch-err" data-sp-err' + (S.err ? '' : ' hidden') + '>' + esc(S.err) + '</div>' +
+      tokenHtml();
   }
 
   function summary() {
@@ -242,11 +307,48 @@
     });
   }
 
+  function createToken() {
+    var t = S.tok;
+    var name = String(t.name || '').trim();
+    if (!name) { t.err = MESSAGES.invalid_name; refresh(); return; }
+    var days = parseInt(t.days, 10);
+    if (!(days > 0)) { t.err = MESSAGES.invalid_expiry; refresh(); return; }
+    var g = gen;
+    t.busy = true; t.err = ''; refresh();
+    api('/api/v1/agents/' + encodeURIComponent(S.agent.id) + '/tokens', {
+      method: 'POST', body: { name: name, expires_in_days: days }
+    }).then(function (res) {
+      if (g !== gen || !S) return;
+      S.tok.busy = false;
+      S.tok.issued = res && res.token ? { token: res.token, expires_at: res.expires_at } : null;
+      if (!S.tok.issued) S.tok.err = errMsg(null);
+      refresh();
+    }).catch(function (e) {
+      if (g !== gen || !S) return;
+      S.tok.busy = false; S.tok.err = errMsg(e); refresh();
+    });
+  }
+
+  function copyToken() {
+    var issued = S.tok.issued;
+    if (!issued || !window.navigator || !window.navigator.clipboard) return;
+    window.navigator.clipboard.writeText(issued.token).then(function () {
+      if (!S || S.tok.issued !== issued) return;
+      S.tok.copied = true; refresh();
+    }).catch(function () {
+      if (!S || S.tok.issued !== issued) return;
+      S.tok.err = 'Copy failed. Select the token and copy it by hand.'; refresh();
+    });
+  }
+
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
-    var t = ev.target.closest('[data-sp-save],[data-sp-revoke]');
+    var t = ev.target.closest('[data-sp-save],[data-sp-revoke],[data-sp-tok-create],[data-sp-tok-copy],[data-sp-tok-done]');
     if (!t || t.disabled) return;
     if (t.hasAttribute('data-sp-save')) save();
+    else if (t.hasAttribute('data-sp-tok-create')) createToken();
+    else if (t.hasAttribute('data-sp-tok-copy')) copyToken();
+    else if (t.hasAttribute('data-sp-tok-done')) { S.tok = blankToken(); refresh(); }
     else revoke(t.getAttribute('data-sp-revoke'));
   });
 
@@ -254,6 +356,8 @@
     if (!S || !ev.target.getAttribute) return;
     var field = ev.target.getAttribute('data-sp-field');
     if (field && Object.prototype.hasOwnProperty.call(S.form, field)) S.form[field] = ev.target.value;
+    var tok = ev.target.getAttribute('data-sp-tok');
+    if (tok === 'name' || tok === 'days') S.tok[tok] = ev.target.value;
   }
   document.addEventListener('input', onField);
   document.addEventListener('change', onField);

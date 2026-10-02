@@ -148,8 +148,21 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 ## Desktop coding agents
 
 An agent running on a desktop (Claude Code and similar) buys with its own agent
-token, never with your login. Mint a token on the agent's page in
-[Agents](/agents), keep it in its own configuration directory, and import it:
+token, never with your login. To create one, open [Agents](/agents), pick the
+agent, and in its Spending section use **Create agent token for desktop use**:
+give the token a name, choose when it expires (30 days, 90 days or a year) and
+select **Create token**. The token is shown once, with a copy button and the
+commands to run next; it cannot be shown again, so copy it before you leave the
+page.
+
+The control is there only while the Agent Wallet is switched on, only for the
+agent's owner, and only for an agent with its own scope. An agent that can reach
+everything you can (such as the default agent) cannot get an agent token. Agent
+tokens are created from your signed-in browser session; a token cannot create
+another token.
+
+Keep the agent token in its own configuration directory, so it does not replace
+your own login, and import it:
 
 ```bash
 export AGNES_CONFIG_DIR=~/.config/agnes-<agent>
