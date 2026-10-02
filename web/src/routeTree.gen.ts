@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
+import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
 import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
@@ -30,6 +31,11 @@ import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
   id: '/admin/agents',
   path: '/admin/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminChatRoute = AdminChatRouteImport.update({
+  id: '/admin/chat',
+  path: '/admin/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
@@ -118,6 +124,7 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -137,6 +144,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -157,6 +165,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
   '/admin/marketplaces': typeof AdminMarketplacesRoute
@@ -178,6 +187,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/admin/agents'
+    | '/admin/chat'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -197,6 +207,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/admin/agents'
+    | '/admin/chat'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -216,6 +227,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/admin/agents'
+    | '/admin/chat'
     | '/admin/issues'
     | '/admin/knowledge-digests'
     | '/admin/marketplaces'
@@ -236,6 +248,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AdminAgentsRoute: typeof AdminAgentsRoute
+  AdminChatRoute: typeof AdminChatRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
   AdminMarketplacesRoute: typeof AdminMarketplacesRoute
@@ -261,6 +274,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/agents'
       fullPath: '/admin/agents'
       preLoaderRoute: typeof AdminAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/chat': {
+      id: '/admin/chat'
+      path: '/admin/chat'
+      fullPath: '/admin/chat'
+      preLoaderRoute: typeof AdminChatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/issues': {
@@ -380,6 +400,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   AdminAgentsRoute: AdminAgentsRoute,
+  AdminChatRoute: AdminChatRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
   AdminMarketplacesRoute: AdminMarketplacesRoute,

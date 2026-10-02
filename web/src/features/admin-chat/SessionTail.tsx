@@ -64,7 +64,11 @@ export function SessionTail({
   return (
     <>
       <p role="status">{STATUS_TEXT[status]}</p>
-      {lines.length > 0 && <pre className="chatops-tail">{lines.join('\n')}</pre>}
+      {lines.length > 0 && (
+        <pre className="tw:m-0 tw:whitespace-pre-wrap tw:break-all tw:font-mono tw:text-xs">
+          {lines.join('\n')}
+        </pre>
+      )}
     </>
   )
 }

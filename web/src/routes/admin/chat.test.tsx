@@ -105,9 +105,9 @@ describe('AdminChatPage', () => {
     expect(within(row).getByText('running')).toBeInTheDocument()
     expect(within(row).getByText('2026-09-30T10:00:00+00:00')).toBeInTheDocument()
     expect(within(row).getByText('2')).toBeInTheDocument()
-    expect(within(row).getByRole('button', { name: 'Tail' })).toHaveClass('btn', 'btn-secondary')
+    expect(within(row).getByRole('button', { name: 'Tail' })).toBeInTheDocument()
     expect(rowOf('chat-2')).toBeInTheDocument()
-    expect(row.closest('table')).toHaveClass('chatops-table', 'data-table--pinned-actions')
+    expect(row.closest('table')).toHaveClass('data-table--pinned-actions')
   })
 
   it('asks the content-negotiated route for JSON', async () => {

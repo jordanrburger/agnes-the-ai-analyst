@@ -64,8 +64,6 @@ function AdminChatRoute() {
         rowKey: (s) => s.id,
         rowActions: (s) => chatSessionRowActions(s, setTailing, setKilling),
         pinnedActions: true,
-        tableExtraClassName: 'chatops-table',
-        actionsColumn: { className: 'chatops-actions' },
         messages: {
           loading: 'Loading chat sessions…',
           empty: 'No active chat sessions.',

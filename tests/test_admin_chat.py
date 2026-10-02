@@ -632,5 +632,5 @@ def test_browser_request_gets_the_jinja_page_while_the_route_is_not_flipped(
     monkeypatch.setattr(spa, "render_shell", lambda *a: pytest.fail("the shell must not render"))
     r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
     assert r.status_code == 200
-    assert "css/admin_chat.css" in r.text
+    assert "chatops-table" in r.text
     assert 'id="sessions"' in r.text

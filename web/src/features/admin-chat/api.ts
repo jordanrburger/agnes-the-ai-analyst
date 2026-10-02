@@ -4,7 +4,11 @@ import type { ChatSession, TailTicket } from './types'
 
 export function adminChatApi(api: ApiClient) {
   return {
-    list: async (): Promise<ChatSession[]> => (await unwrap(api.GET('/admin/chat'))).sessions,
+    list: async (): Promise<ChatSession[]> => {
+      const body = await unwrap(api.GET('/admin/chat'))
+      if (typeof body === 'string') throw new Error('expected JSON, got an HTML page')
+      return body.sessions
+    },
     kill: (chat_id: string) =>
       unwrap(api.DELETE('/admin/chat/{chat_id}', { params: { path: { chat_id } } })),
     tailTicket: (chat_id: string): Promise<TailTicket> =>
