@@ -88,8 +88,9 @@ agnes global enable --client codex --cli-access
 ```
 
 This widens what Codex commands may do in every folder, so it is off by
-default. To make a Codex session fail to start when the `agnes` tools cannot,
-instead of running without them, add `--mcp-required`.
+default; `--no-cli-access` takes it back. To make a Codex session fail to
+start when the `agnes` tools cannot, instead of running without them, add
+`--mcp-required`.
 
 ## Upload your sessions
 
@@ -105,7 +106,9 @@ Some sessions are never uploaded:
 - Sessions you started in a subfolder of the workspace, not its root.
 - Sessions you resumed from another folder. The whole session is skipped, so
   another project's conversation is never sent.
-- Sessions on your private list.
+- Sessions on your private list. To put the current session on it, ask Codex
+  to run `agnes mark-private`. See
+  [Privacy and your data](/documentation/privacy-and-your-data).
 
 ## Disable
 

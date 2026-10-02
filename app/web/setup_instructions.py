@@ -732,9 +732,10 @@ def _codex_changes_lines(brand: str) -> list[str]:
         "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
         "  from the setup code. The code itself is invalid after that exchange.",
         "- Session sync uploads non-private Codex transcripts of the workspace to",
-        "  this server when a session ends. Codex runs a hook only after the person",
-        "  has reviewed it: the `/hooks` screen in Codex lists the two Agnes hooks",
-        "  and the person trusts them once.",
+        "  this server when a session ends; a session marked private (`agnes",
+        "  mark-private`, run by Codex in that session) is skipped. Codex runs a",
+        "  hook only after the person has reviewed it: the `/hooks` screen in Codex",
+        "  lists the two Agnes hooks and the person trusts them once.",
     ]
 
 
@@ -798,9 +799,6 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
     person's chat message. Reuses `_install_cli_commands()` (incl. the TLS/CA
     variant, gated on the server's own cert exactly like `/setup`) so one
     place knows how the wheel is installed.
-
-    ``agent="codex"`` renders the Codex variant (`GET /llms.txt?agent=codex`);
-    any other value, including none, is the Claude Code document unchanged.
     """
     codex = agent == "codex"
     ca_pem: str | None = None
@@ -912,9 +910,6 @@ def render_llms_txt(
     agent: str | None = None,
 ) -> str:
     """Pure renderer behind `GET /llms.txt` and the admin editor's preview.
-
-    ``agent="codex"`` selects the Codex variant of the built-in body; an admin
-    override is served as authored, followed by a short Codex note.
 
     Structure: a fixed preamble (what the document is, that the setup code
     rides the chat message, idempotence) + the install/onboard body + a fixed
