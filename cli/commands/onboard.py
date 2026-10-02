@@ -17,11 +17,7 @@ Steps, in order:
                     can work without a credential and a workspace.
   2. catalog      — smoke-test the data surface. An empty list is a healthy
                     outcome (no grants yet), not an error.
-  3. preflight    — `git` + each selected client's binary (`claude` and/or
-                    `codex`) on PATH, with per-OS install hints.
-  3b. global      — only when a non-default client is selected:
-                    `agnes global enable --client <ids>` (the user-level layer
-                    for Codex: plugins, MCP entry, rails, hooks plugin).
+  3. preflight    — `git` + `claude` on PATH, with per-OS install hints.
   4. marketplace  — `agnes refresh-marketplace --bootstrap`.
   5. diagnose     — overall health.
   6. summary      — a recap of every step, the connectors this instance
@@ -514,17 +510,17 @@ def _run_update() -> dict:
     return report
 
 
-def _add_clients_to_workspace(workspace: Path, *, server_url: str, clients: list[str]) -> str | None:
+def _add_clients_to_workspace(workspace: Path, *, server_url: str, clients: list[str]) -> tuple[str | None, list[str]]:
     from cli import clients as client_registry
     from cli.commands.init import _finalize_clients
     from cli.commands.update import _running_cli_version
 
     have = client_registry.workspace_clients(workspace) or [DEFAULT_CLIENT]
     if all(c in have for c in clients):
-        return None
+        return None, []
     merged = list(dict.fromkeys([*have, *clients]))
-    _finalize_clients(workspace, server_url, merged, _running_cli_version())
-    return "added " + ", ".join(c for c in clients if c not in have)
+    problems = _finalize_clients(workspace, server_url, merged, _running_cli_version())
+    return "added " + ", ".join(c for c in clients if c not in have), problems
 
 
 def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[str] | None = None) -> list[dict]:
@@ -538,23 +534,32 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[s
         # marketplace and diagnose steps.
         with _quiet_stdout(quiet), contextlib.chdir(workspace):
             report = _run_update()
+        added, client_problems = None, []
+        if clients and not _is_default_clients(clients):
+            with _quiet_stdout(quiet):
+                added, client_problems = _add_clients_to_workspace(workspace, server_url=server_url, clients=clients)
+        suffix = f"; {added}" if added else ""
+        if client_problems:
+            return [
+                _row(
+                    "init",
+                    "warning",
+                    "workspace already initialized, but the selected client could not be set up: "
+                    + "; ".join(client_problems),
+                )
+            ]
         if report.get("early_exit"):
             return [
                 _row(
                     "init",
                     "already-configured",
                     "workspace already initialized; another `agnes update` is already running "
-                    "(the background SessionStart refresh) and converges it",
+                    "(the background SessionStart refresh) and converges it" + suffix,
                 )
             ]
         steps = report.get("steps") or []
         bad = [s for s in steps if s.get("status") == "error"]
-        detail = "workspace already initialized; converged via `agnes update`"
-        if clients and not _is_default_clients(clients):
-            with _quiet_stdout(quiet):
-                added = _add_clients_to_workspace(workspace, server_url=server_url, clients=clients)
-            if added:
-                detail += f"; {added}"
+        detail = "workspace already initialized; converged via `agnes update`" + suffix
         if bad:
             detail += f" ({len(bad)} convergence issue(s): " + ", ".join(str(s.get("stage")) for s in bad) + ")"
             # A convergence that failed stages is not "already configured".
@@ -661,8 +666,15 @@ def _step_global(*, clients: list[str], workspace: Path) -> dict:
 # --------------------------------------------------------------------------- #
 # Step 4 — marketplace bootstrap
 # --------------------------------------------------------------------------- #
-def _step_marketplace(*, workspace: Path, quiet: bool) -> dict:
-    from cli.commands.refresh_marketplace import refresh_marketplace
+def _step_marketplace(*, workspace: Path, quiet: bool, clients: list[str] | None = None) -> dict:
+    from cli.commands.refresh_marketplace import ensure_clone, refresh_marketplace
+
+    if clients and DEFAULT_CLIENT not in clients:
+        with _quiet_stdout(quiet):
+            error = ensure_clone()
+        if error:
+            return _row("marketplace", "failed", error)
+        return _row("marketplace", "ok", "marketplace clone ready; Claude Code's plugin settings left untouched")
 
     try:
         with _quiet_stdout(quiet):
@@ -1105,7 +1117,7 @@ def onboard(
     rows.append(_guarded("preflight", lambda: _step_preflight(clients)))
     if not _is_default_clients(clients):
         rows.append(_guarded("global", lambda: _step_global(clients=clients, workspace=workspace)))
-    rows.append(_guarded("marketplace", lambda: _step_marketplace(workspace=workspace, quiet=quiet)))
+    rows.append(_guarded("marketplace", lambda: _step_marketplace(workspace=workspace, quiet=quiet, clients=clients)))
     rows.append(_guarded("diagnose", lambda: _step_diagnose(workspace=workspace, quiet=quiet)))
 
     connectors = _fetch_connectors()
