@@ -21,7 +21,7 @@ def migrated(pg_engine, monkeypatch):
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
     migrate_to_head(cfg)
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     return db_pg.get_engine()
@@ -89,7 +89,8 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
 
     def bearer(session):
         token = create_access_token(
-            user_id="u1", email="analyst@example.com",
+            user_id="u1",
+            email="analyst@example.com",
             extra_claims={"scope": "mcp-oauth", "chat_session_id": session.id},
         )
         return f"Bearer {token}"
@@ -107,12 +108,19 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(migrated, 
 
     second = conversation()
     replacing = um.remember_from_chat(
-        bearer(second), content="Report volumes in litres.", origin="observed",
-        reason="asked for litres three times", replaces=proposed["id"],
+        bearer(second),
+        content="Report volumes in litres.",
+        origin="observed",
+        reason="asked for litres three times",
+        replaces=proposed["id"],
     )
     assert replacing["ok"] is True and replacing["replaces"] == proposed["id"]
     row = agent_memories_repo().get(replacing["id"])
-    assert (row["origin"], row["reason"], row["replaces_id"]) == ("observed", "asked for litres three times", proposed["id"])
+    assert (row["origin"], row["reason"], row["replaces_id"]) == (
+        "observed",
+        "asked for litres three times",
+        proposed["id"],
+    )
 
     agent_memories_repo().approve(replacing["id"])
     text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
@@ -144,8 +152,12 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(migrated, monkeypatc
     agent = agents_repo().get_or_create_default("u1")
 
     agent_memories_repo().create(
-        id="old1", agent_id=agent["id"], owner_user_id="u1", content="Report volumes in hectolitres.",
-        source_session_id=None, status="active",
+        id="old1",
+        agent_id=agent["id"],
+        owner_user_id="u1",
+        content="Report volumes in hectolitres.",
+        source_session_id=None,
+        status="active",
     )
 
     def conversation(**kw):
@@ -155,7 +167,8 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(migrated, monkeypatc
 
     session = conversation()
     token = create_access_token(
-        user_id="u1", email="analyst@example.com",
+        user_id="u1",
+        email="analyst@example.com",
         extra_claims={"scope": "mcp-oauth", "chat_session_id": session.id},
     )
     result = um.remember_from_chat(f"Bearer {token}", content="Report volumes in litres.", replaces="old1")

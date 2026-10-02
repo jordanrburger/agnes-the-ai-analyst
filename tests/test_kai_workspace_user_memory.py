@@ -13,7 +13,13 @@ OWNER = {"id": "u1", "email": "analyst@example.com"}
 
 
 def _session(**kw):
-    base = {"id": "s1", "user_email": "analyst@example.com", "is_co_session": False, "agent_id": "a1", "memory_off": False}
+    base = {
+        "id": "s1",
+        "user_email": "analyst@example.com",
+        "is_co_session": False,
+        "agent_id": "a1",
+        "memory_off": False,
+    }
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -88,7 +94,9 @@ def test_a_failure_reading_the_notes_ships_nothing_and_does_not_raise(world, mon
 
 
 def test_two_builds_are_byte_identical(world):
-    assert kai_mod._user_memory_members(_session(), world.agent) == kai_mod._user_memory_members(_session(), world.agent)
+    assert kai_mod._user_memory_members(_session(), world.agent) == kai_mod._user_memory_members(
+        _session(), world.agent
+    )
 
 
 def _archive_members(session, owner) -> dict[str, bytes]:
@@ -111,8 +119,12 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
     owner = users_repo().get_by_email("analyst@test.com")
     agent = agents_repo().get_or_create_default(owner["id"])
     agent_memories_repo().create(
-        id="m1", agent_id=agent["id"], owner_user_id=owner["id"], content="Answer in Czech.",
-        source_session_id=None, status="active",
+        id="m1",
+        agent_id=agent["id"],
+        owner_user_id=owner["id"],
+        content="Answer in Czech.",
+        source_session_id=None,
+        status="active",
     )
     session = chat_session_repo().create_session(
         user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]

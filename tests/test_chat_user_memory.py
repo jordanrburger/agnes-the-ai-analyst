@@ -17,9 +17,8 @@ import app.chat.user_memory as um
     ],
 )
 def test_available_needs_the_switch_postgres_and_agent_profiles(monkeypatch, switch, postgres, profiles, expected):
-    import app.instance_config as instance_config
-    import app.switches as switches
-    import src.repositories as repositories
+    from app import instance_config, switches
+    from src import repositories
 
     monkeypatch.setattr(switches, "switch_value", lambda name: switch if name == "chat_user_memory" else None)
     monkeypatch.setattr(repositories, "use_pg", lambda: postgres)
@@ -29,7 +28,7 @@ def test_available_needs_the_switch_postgres_and_agent_profiles(monkeypatch, swi
 
 
 def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
-    import app.switches as switches
+    from app import switches
 
     def boom(name):
         raise RuntimeError("overlay unreadable")
@@ -47,7 +46,13 @@ def chat(monkeypatch):
         available=True,
         claims={"sub": "u1", "chat_session_id": "s1", "scope": "mcp-oauth", "typ": "session"},
         session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False),
-        agent={"id": "a1", "owner_user_id": "u1", "is_default": True, "deleted_at": None, "memory_write_mode": "propose"},
+        agent={
+            "id": "a1",
+            "owner_user_id": "u1",
+            "is_default": True,
+            "deleted_at": None,
+            "memory_write_mode": "propose",
+        },
         written=[],
         may_chat=True,
     )
