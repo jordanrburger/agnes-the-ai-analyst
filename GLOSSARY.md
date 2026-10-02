@@ -240,3 +240,9 @@ _Avoid_: Author filter (a person who only replied also matches), user filter
 **Mention**:
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
+
+## Corporate Memory
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight

@@ -1605,6 +1605,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/stats": "exempt:ui_support",
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
+    "GET /api/memory/signals": "exempt:ui_support",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
