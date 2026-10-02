@@ -24,8 +24,6 @@ from cli.config import get_workspace_root
 
 
 def is_workspace_shaped(p: Path) -> bool:
-    """True when ``p`` looks like an Agnes workspace: the init sentinel,
-    a local analytics DuckDB, or a parquet tree."""
     try:
         return (
             (p / ".claude" / "init-complete").exists()
