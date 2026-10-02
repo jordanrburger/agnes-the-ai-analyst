@@ -127,6 +127,11 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   domains = { "<agnes host>" = "allow" }
   ```
 
+  What Agnes added to an existing file is recorded in
+  `.agnes/cli-access-grant.json`; removal and a server change take back those
+  values only, so a root, a domain or `network_access` that was already there
+  stays. A file Agnes never granted into is not touched.
+
   The proxy limits every command's network to the listed host;
   `network_access = true` is never written without it. Writes are TOML-aware
   merges: an existing `domains` map gets the host added and an existing
