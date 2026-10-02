@@ -1,23 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../../components/Toaster'
-import {
-  ConfirmAction,
-  FactList,
-  IndexPage,
-  IndexSection,
-  type Fact,
-  type QueryLike,
-} from '../../../../patterns'
-import { SectionCard } from '../../../../patterns/SectionCard'
+import { useAppToast } from '../../../../components/Toaster'
+import { ConfirmAction, IndexPage, IndexSection, type QueryLike } from '../../../../patterns'
 import { mcpToolGrantsApi } from '../../../../features/mcp-tool-grants/api'
+import { ToolSummary } from '../../../../features/mcp-tool-grants/ToolSummary'
 import { groupGrantColumns, matchesFilter } from '../../../../features/mcp-tool-grants/columns'
-import type {
-  GroupGrantRow,
-  MCPToolDetail,
-  UserGroup,
-} from '../../../../features/mcp-tool-grants/types'
+import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
 
 const SUBTITLE =
   'Pick which user groups can call this passthrough MCP tool. Grants are checked at MCP tools/list time and at invocation.'
@@ -26,24 +15,12 @@ export const Route = createFileRoute('/admin/mcp-tools/$tool_id/grants')({
   component: MCPToolGrantsRoute,
 })
 
-function toolFacts(tool: MCPToolDetail): Fact[] {
-  const facts: Fact[] = [{ label: 'Name', value: tool.exposed_name || tool.original_name }]
-  if (tool.original_name && tool.exposed_name && tool.original_name !== tool.exposed_name) {
-    facts.push({ label: 'Upstream', value: tool.original_name })
-  }
-  if (tool.mode) facts.push({ label: 'Mode', value: tool.mode })
-  if (tool.source_id) facts.push({ label: 'Source', value: tool.source_id })
-  if (tool.mutating)
-    facts.push({ label: 'Mutating', value: 'Yes — each group needs its own opt-in' })
-  return facts
-}
-
 function MCPToolGrantsRoute() {
   const { tool_id } = Route.useParams()
   const { api } = Route.useRouteContext()
   const client = useMemo(() => mcpToolGrantsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
   const [filter, setFilter] = useState('')
   const [revoking, setRevoking] = useState<UserGroup | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -142,27 +119,19 @@ function MCPToolGrantsRoute() {
   const back = tool?.source_id
     ? {
         href: `/admin/mcp-sources/${encodeURIComponent(tool.source_id)}`,
-        label: '← Back to source',
+        label: 'Back to source',
       }
-    : { href: '/admin/mcp-sources', label: '← Back to MCP sources' }
+    : { href: '/admin/mcp-sources', label: 'Back to MCP sources' }
 
   return (
     <IndexPage
       header={{
         eyebrow: 'Agent Experience',
-        title: tool
-          ? `Tool grants · ${tool.exposed_name || tool.original_name || tool.tool_id}`
-          : 'Tool grants',
+        title: 'Tool grants',
         subtitle: SUBTITLE,
         back,
       }}
-      intro={
-        tool && (
-          <SectionCard id="tool" title="Tool">
-            <FactList facts={toolFacts(tool)} />
-          </SectionCard>
-        )
-      }
+      intro={tool && <ToolSummary tool={tool} />}
       sections={
         <IndexSection
           title="User groups"
@@ -216,7 +185,6 @@ function MCPToolGrantsRoute() {
         onCancel={closeConfirm}
         onConfirm={() => revoking && revoke.mutate(revoking.id)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../../api/client'
@@ -12,6 +12,11 @@ const PILOT = '/admin/mcp-tools/tool1/grants'
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
 const calls: { method: string; path: string; body: unknown }[] = []
+const toasts: string[] = []
+
+async function toasted(msg: string) {
+  await waitFor(() => expect(toasts).toContain(msg))
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -23,6 +28,10 @@ function json(body: unknown, status = 200) {
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
+  toasts.length = 0
+  vi.stubGlobal('appToast', (opts: { msg: string }) => {
+    toasts.push(opts.msg)
+  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -133,7 +142,7 @@ describe('MCPToolGrantsPage', () => {
     })
     await screen.findByText('Analysts')
     await userEvent.click(within(rowOf('Admins')).getByRole('checkbox'))
-    await screen.findByText('Grant added')
+    await toasted('Grant added')
     const post = calls.find(
       (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
     )
@@ -149,7 +158,7 @@ describe('MCPToolGrantsPage', () => {
     expect(screen.getByText('"Analysts" will lose access to this tool.')).toBeInTheDocument()
     const dialog = screen.getByRole('dialog', { name: 'Revoke tool grant?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
-    await screen.findByText('Grant removed')
+    await toasted('Grant removed')
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/mcp-tools/tool1/grants/g1'),
     ).toBe(true)
@@ -162,7 +171,7 @@ describe('MCPToolGrantsPage', () => {
     })
     await screen.findByText('Analysts')
     await userEvent.click(screen.getByText('Admins'))
-    await screen.findByText('Grant added')
+    await toasted('Grant added')
   })
 
   it('ignores row clicks while that row has a write pending', async () => {
@@ -177,7 +186,7 @@ describe('MCPToolGrantsPage', () => {
     await userEvent.click(screen.getByText('Admins'))
     await userEvent.click(screen.getByText('Admins'))
     release(json({ granted: true, tool_id: 'tool1', group_id: 'g2', allow_mutating: false }))
-    await screen.findByText('Grant added')
+    await toasted('Grant added')
     const posts = calls.filter(
       (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
     )
@@ -209,7 +218,7 @@ describe('MCPToolGrantsPage', () => {
         name: 'Allow Analysts to run mutating calls',
       }),
     )
-    await screen.findByText('Mutating calls allowed')
+    await toasted('Mutating calls allowed')
     const post = calls.find(
       (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
     )
@@ -233,7 +242,7 @@ describe('MCPToolGrantsPage', () => {
     })
     expect(box).toBeChecked()
     await userEvent.click(box)
-    await screen.findByText('Mutating calls revoked')
+    await toasted('Mutating calls revoked')
     const post = calls.find(
       (c) => c.method === 'POST' && c.path === '/api/admin/mcp-tools/tool1/grants',
     )
@@ -251,7 +260,7 @@ describe('MCPToolGrantsPage', () => {
   it('links back to the tool source', async () => {
     mount()
     await screen.findByText('Analysts')
-    expect(screen.getByRole('link', { name: '← Back to source' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Back to source' })).toHaveAttribute(
       'href',
       '/admin/mcp-sources/src1',
     )
@@ -263,6 +272,6 @@ describe('MCPToolGrantsPage', () => {
     })
     await screen.findByText('Analysts')
     await userEvent.click(within(rowOf('Admins')).getByRole('checkbox'))
-    await screen.findByText('Update failed: boom')
+    await toasted('Update failed: boom')
   })
 })
