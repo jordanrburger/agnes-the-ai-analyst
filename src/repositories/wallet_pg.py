@@ -183,6 +183,14 @@ class AllowanceMissing(Exception):
     pass
 
 
+class AllowanceFrozen(Exception):
+    pass
+
+
+class WalletNotActive(Exception):
+    pass
+
+
 class WalletPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -256,9 +264,7 @@ class WalletPgRepository:
 
     def get_allowance(self, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text("SELECT * FROM wallet_allowances WHERE user_id = :u"), {"u": user_id}
-            ).first()
+            row = conn.execute(sa.text("SELECT * FROM wallet_allowances WHERE user_id = :u"), {"u": user_id}).first()
         return _row(row)
 
     def create_mandate(self, **fields: Any) -> dict[str, Any]:
@@ -294,9 +300,14 @@ class WalletPgRepository:
         columns = ", ".join(values)
         params = ", ".join(f":{k}" for k in values)
         with self._engine.begin() as conn:
-            _lock(conn, "wallets", "id", values["wallet_id"])
-            if _lock(conn, "wallet_allowances", "user_id", values["funding_user_id"]) is None:
+            wallet = _lock(conn, "wallets", "id", values["wallet_id"])
+            if wallet is None or wallet["status"] != "active":
+                raise WalletNotActive(values["wallet_id"])
+            allowance = _lock(conn, "wallet_allowances", "user_id", values["funding_user_id"])
+            if allowance is None:
                 raise AllowanceMissing(values["funding_user_id"])
+            if allowance["frozen"]:
+                raise AllowanceFrozen(values["funding_user_id"])
             if values["session_id"] is None:
                 scope = {"agent": values["agent_id"], "user": values["funding_user_id"], "now": now}
                 conn.execute(
@@ -368,9 +379,7 @@ class WalletPgRepository:
             )
         return result.rowcount == 1
 
-    def upsert_merchant(
-        self, origin: str, pay_to: str, network: str, agent_id: str
-    ) -> tuple[dict[str, Any], bool]:
+    def upsert_merchant(self, origin: str, pay_to: str, network: str, agent_id: str) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             inserted = conn.execute(
                 sa.text(

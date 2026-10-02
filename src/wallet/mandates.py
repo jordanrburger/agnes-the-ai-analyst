@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 PERIODS = frozenset({"none", "monthly"})
+MAX_USD = Decimal(1_000_000)
 
 
 class MandateRefused(Exception):
@@ -31,9 +32,12 @@ def parse_usd(value: Any, field: str, *, allow_zero: bool = False) -> int:
     except InvalidOperation:
         raise MandateRefused("invalid_amount", 422, f"{field} is not a decimal number") from None
     try:
-        return usd_to_atomic(value)
+        atomic = usd_to_atomic(value)
     except ValueError as exc:
         raise MandateRefused("invalid_amount", 422, f"{field}: {exc}") from None
+    if Decimal(atomic) > MAX_USD * 10**6:
+        raise MandateRefused("invalid_amount", 422, f"{field} exceeds {MAX_USD} USD")
+    return atomic
 
 
 def _aware(value: datetime) -> datetime:
@@ -71,7 +75,12 @@ def create_mandate_for(
     expires_at: datetime,
 ) -> dict:
     from src.repositories import wallet_repo
-    from src.repositories.wallet_pg import AllowanceMissing, StandingMandateExists
+    from src.repositories.wallet_pg import (
+        AllowanceFrozen,
+        AllowanceMissing,
+        StandingMandateExists,
+        WalletNotActive,
+    )
 
     amount = parse_usd(spec.amount_usd, "amount_usd")
     cap = parse_usd(spec.per_purchase_cap_usd, "per_purchase_cap_usd") if spec.per_purchase_cap_usd else None
@@ -110,6 +119,10 @@ def create_mandate_for(
         )
     except AllowanceMissing:
         raise MandateRefused("allowance_missing", 403) from None
+    except AllowanceFrozen:
+        raise MandateRefused("allowance_frozen", 403) from None
+    except WalletNotActive:
+        raise MandateRefused("wallet_frozen", 403) from None
     except StandingMandateExists:
         raise MandateRefused("standing_mandate_exists", 409) from None
 

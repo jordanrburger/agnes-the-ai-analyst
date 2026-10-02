@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -325,6 +326,71 @@ def test_revoke_and_list_work_with_switch_off(env, enabled, monkeypatch):
     monkeypatch.setattr("app.switches.switch_value", lambda name: False)
     assert c.get(f"{API}/mandates", headers=env["owner"]).status_code == 200
     assert c.delete(f"{API}/mandates/{m['id']}", headers=env["owner"]).status_code == 204
+
+
+def test_frozen_allowance_blocks_creation(env, enabled):
+    _allow(env, frozen=True)
+    r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env))
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "allowance_frozen"
+
+
+def test_inactive_wallet_blocks_creation_under_lock(env, enabled):
+    from src.repositories import wallet_repo
+    from src.repositories.wallet_pg import WalletNotActive
+
+    _allow(env)
+    wallet_repo().set_wallet_status(env["wallet"]["id"], "frozen")
+    with pytest.raises(WalletNotActive):
+        wallet_repo().create_mandate_exclusive(
+            datetime.now(UTC),
+            wallet_id=env["wallet"]["id"],
+            funding_user_id="owner1",
+            agent_id=env["agent_id"],
+            task="t",
+            amount_atomic=1,
+            expires_at=datetime.now(UTC) + timedelta(days=1),
+        )
+
+
+@pytest.mark.parametrize("field", ["amount_usd", "per_purchase_cap_usd"])
+def test_mandate_amount_upper_bound_is_422(env, enabled, field):
+    _allow(env)
+    r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, **{field: "10000000000000"}))
+    assert r.status_code == 422, r.text
+
+
+def test_allowance_amount_upper_bound_is_422(env):
+    assert _allow(env, daily="10000000000000").status_code == 422
+    assert _allow(env, monthly="1000000.01").status_code == 422
+    assert _allow(env, daily="1000000", monthly="1000000").status_code == 200
+
+
+def test_mutation_audit_rows_carry_grant_params(env, enabled):
+    _allow(env, daily="2", monthly="10")
+    c = env["client"]
+    m = c.post(f"{API}/mandates", headers=env["owner"], json=_body(env, per_purchase_cap_usd="1.5")).json()
+    c.delete(f"{API}/mandates/{m['id']}", headers=env["owner"])
+    from src.repositories import audit_repo
+
+    entries, _ = audit_repo().query(limit=200)
+    by_action = {}
+    for r in entries:
+        by_action.setdefault(r["action"], []).append(r)
+    for action in ("wallet.allowance.set", "wallet.mandate.create", "wallet.mandate.revoke"):
+        assert len(by_action[action]) == 1, action
+
+    def params(row):
+        raw = row["params"]
+        return json.loads(raw) if isinstance(raw, str) else raw
+
+    allowance = params(by_action["wallet.allowance.set"][0])
+    assert allowance == {"user_id": "owner1", "daily_usd": "2", "monthly_usd": "10", "frozen": False}
+    created = params(by_action["wallet.mandate.create"][0])
+    assert created["mandate_id"] == m["id"] and created["agent_id"] == env["agent_id"]
+    assert created["amount_usd"] == "5" and created["per_purchase_cap_usd"] == "1.5"
+    assert created["period"] == "none" and "expires_at" in created and "task" not in created
+    assert params(by_action["wallet.mandate.revoke"][0]) == {"mandate_id": m["id"]}
 
 
 def test_mandate_audit_params_carry_no_task(env, enabled):

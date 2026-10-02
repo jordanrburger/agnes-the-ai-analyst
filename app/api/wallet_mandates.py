@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from app.auth.access import can_access, require_resource_access, require_wallet_spending_enabled
 from app.auth.dependencies import require_human_credential
 from app.resource_types import ResourceType
+from src.audit_helpers import log_safe
 from src.repositories import users_repo, wallet_repo
 from src.wallet.mandates import MandateRefused, MandateSpec, create_mandate_for, mandate_view, parse_usd
 from src.wallet.units import atomic_to_usd
@@ -86,7 +87,20 @@ def set_allowance(
         raise _refusal(exc) from None
     if users_repo().get_by_id(user_id) is None:
         raise HTTPException(status_code=404, detail={"code": "user_not_found"})
-    return _allowance_view(repo.upsert_allowance(user_id, daily, monthly, body.frozen, actor["id"]))
+    row = repo.upsert_allowance(user_id, daily, monthly, body.frozen, actor["id"])
+    view = _allowance_view(row)
+    log_safe(
+        user_id=actor["id"],
+        action="wallet.allowance.set",
+        resource=f"user:{user_id}",
+        params={
+            "user_id": user_id,
+            "daily_usd": view["daily_usd"],
+            "monthly_usd": view["monthly_usd"],
+            "frozen": view["frozen"],
+        },
+    )
+    return view
 
 
 @router.get("/allowances", response_model=list[AllowanceView])
@@ -115,7 +129,22 @@ def create_mandate(body: MandateCreateBody, user: dict = Depends(require_human_c
         )
     except MandateRefused as exc:
         raise _refusal(exc) from None
-    return mandate_view(row)
+    view = mandate_view(row)
+    log_safe(
+        user_id=user["id"],
+        action="wallet.mandate.create",
+        resource=f"mandate:{row['id']}",
+        params={
+            "mandate_id": row["id"],
+            "agent_id": row["agent_id"],
+            "session_id": row["session_id"],
+            "amount_usd": view["amount_usd"],
+            "period": row["period"],
+            "expires_at": row["expires_at"].isoformat(),
+            "per_purchase_cap_usd": view["per_purchase_cap_usd"],
+        },
+    )
+    return view
 
 
 @router.get("/mandates", response_model=list[MandateView])
@@ -154,4 +183,11 @@ def revoke_mandate(mandate_id: str, user: dict = Depends(require_human_credentia
         current = repo.get_mandate(mandate_id)
         if current is None or current["status"] != "revoked":
             raise HTTPException(status_code=409, detail={"code": "mandate_not_active"})
+    else:
+        log_safe(
+            user_id=user["id"],
+            action="wallet.mandate.revoke",
+            resource=f"mandate:{mandate_id}",
+            params={"mandate_id": mandate_id},
+        )
     return Response(status_code=204)
