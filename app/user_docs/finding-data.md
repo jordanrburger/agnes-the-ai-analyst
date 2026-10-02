@@ -84,7 +84,7 @@ With live (`remote`) tables, the question you ask is what counts:
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for

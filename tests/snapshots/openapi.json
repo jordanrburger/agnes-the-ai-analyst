@@ -76707,7 +76707,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/raw": {
       "get": {
-        "description": "Stream a browser-renderable file inline (images + PDF only).\n\nServes ONLY the closed ``_PREVIEW_INLINE_MEDIA`` set, with the media type\ntaken from that map rather than from anything the uploader controls, plus\n``nosniff`` so a mislabelled body can't be re-interpreted as HTML. Any\nother extension is 415 with a pointer at the text preview \u2014 this endpoint\nis a viewer, not a download route.",
+        "description": "Serve a file's original stored bytes.\n\nImages and PDF are returned inline so the preview modal can draw them;\nevery other format, and any file requested with ``download=true``, is\nreturned as an attachment. Both carry ``nosniff``, and the media type\ncomes from the extension with active content (HTML, SVG, XML) pinned to\n``application/octet-stream``, never from anything the uploader controls.\nSame access check as the preview: an unreadable file, or a tiered\ncollection's text for a caller below its top class, is a 404.",
         "operationId": "raw_file_api_collections__collection_id__files__file_id__raw_get",
         "parameters": [
           {
@@ -76726,6 +76726,16 @@
             "schema": {
               "title": "File Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
             }
           },
           {
