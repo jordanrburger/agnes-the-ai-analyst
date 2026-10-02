@@ -4027,6 +4027,72 @@
     return String(p.id || '').replace(/^flea-/, '');
   }
 
+  var CREATE_PENDING_KEY = 'agnes.agents.pendingCreate';
+  var CREATE_ANSWERED_KEY = 'agnes.agents.answeredCreates';
+  var CREATE_ANSWERED_KEEP = 50;
+
+  function draftSlug() {
+    var words = new Uint32Array(2);
+    window.crypto.getRandomValues(words);
+    return 'untitled-' + words[0] + words[1];
+  }
+  function markCreatePending(slug) {
+    try { sessionStorage.setItem(CREATE_PENDING_KEY, JSON.stringify({ slug: slug })); } catch (_) {}
+  }
+  function clearCreatePending() {
+    try { sessionStorage.removeItem(CREATE_PENDING_KEY); } catch (_) {}
+  }
+  function readCreatePending() {
+    try {
+      var pending = JSON.parse(sessionStorage.getItem(CREATE_PENDING_KEY) || 'null');
+      if (pending && typeof pending.slug === 'string' && pending.slug) return pending;
+      clearCreatePending();
+      return null;
+    } catch (_) { return null; }
+  }
+  function readAnsweredCreates() {
+    try {
+      var answered = JSON.parse(localStorage.getItem(CREATE_ANSWERED_KEY) || '{}');
+      return answered && typeof answered === 'object' && !Array.isArray(answered) ? answered : {};
+    } catch (_) { return {}; }
+  }
+  function markCreateAnswered(slug) {
+    try {
+      var answered = readAnsweredCreates();
+      answered[slug] = Date.now();
+      Object.keys(answered)
+        .sort(function (a, b) { return answered[b] - answered[a]; })
+        .slice(CREATE_ANSWERED_KEEP)
+        .forEach(function (old) { delete answered[old]; });
+      localStorage.setItem(CREATE_ANSWERED_KEY, JSON.stringify(answered));
+    } catch (_) {}
+  }
+  function isCreateAnswered(slug) {
+    return Object.prototype.hasOwnProperty.call(readAnsweredCreates(), slug);
+  }
+  function orphanedDrafts(rows, pending) {
+    return rows.filter(function (a) {
+      return !!a.mine && a.status === 'draft' && a.slug === pending.slug && a.created_at === a.updated_at;
+    });
+  }
+  function discardAbandonedCreate() {
+    var pending = readCreatePending();
+    if (!pending) return Promise.resolve();
+    if (isCreateAnswered(pending.slug)) {
+      clearCreatePending();
+      return Promise.resolve();
+    }
+    return Promise.all(orphanedDrafts(agents, pending).map(function (a) {
+      return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { method: 'DELETE', credentials: 'same-origin' })
+        .then(function (r) {
+          if (!r.ok && r.status !== 404) return;
+          agents = agents.filter(function (x) { return x.id !== a.id; });
+          clearCreatePending();
+        })
+        .catch(function () {});
+    }));
+  }
+
   function createAgent(btn, templateId) {
     if (btn) btn.disabled = true;
     var payload = makeAgent();
@@ -4053,6 +4119,8 @@
     // nobody has configured, and the header's own "Save as draft" /
     // "Mark ready" pair would contradict the row's real state.
     if (!payload.status) payload.status = 'draft';
+    payload.slug = draftSlug();
+    markCreatePending(payload.slug);
     return fetch('/api/v1/agents', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4064,6 +4132,8 @@
         // invalid template) is the sentence the owner can act on — a bare
         // status code is not.
         return r.json().catch(function () { return {}; }).then(function (body) {
+          markCreateAnswered(payload.slug);
+          clearCreatePending();
           var d = body && body.detail;
           var why = typeof d === 'string' ? d : (d && (d.message || d.error)) || ('HTTP ' + r.status);
           throw new Error(why);
@@ -4076,6 +4146,8 @@
          owner saves it, and leaving the builder deletes it again. */
       agents.push(created);
       openBuilder(created.id, { isNew: true });
+      markCreateAnswered(payload.slug);
+      clearCreatePending();
     }).catch(function (err) {
       console.error('agents: create failed', err);
       // Sticky (timeout 0): the click produced nothing else on screen, so a
@@ -4933,7 +5005,10 @@
      load renders the empty list rather than a blank page, and says so. */
   fetch('/api/v1/agents', { credentials: 'same-origin' })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function (d) { agents = (d && d.data) || []; })
+    .then(function (d) {
+      agents = (d && d.data) || [];
+      return discardAbandonedCreate();
+    })
     .catch(function (e) {
       console.error('agents: load failed', e);
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not load your agents.' });
