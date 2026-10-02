@@ -46,6 +46,13 @@ def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if _TABLE not in inspector.get_table_names():
         return
+    if "storage" in {c["name"] for c in inspector.get_columns(_TABLE)}:
+        by_id = op.get_bind().execute(sa.text(f"SELECT count(*) FROM {_TABLE} WHERE storage = 'by_id'")).scalar_one()
+        if by_id:
+            raise RuntimeError(
+                f"{by_id} chat upload(s) are stored by id under uploads/.objects/<id>/ and would be unreadable "
+                "at the flat path the previous schema assumes; delete or re-upload them before downgrading"
+            )
     if _NEW_UNIQUE in {i["name"] for i in inspector.get_indexes(_TABLE)}:
         op.drop_index(_NEW_UNIQUE, table_name=_TABLE)
     op.execute(

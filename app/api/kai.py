@@ -1087,7 +1087,7 @@ async def kai_mcp(
 #: than how to work inside one. They are meaningless in another engine's
 #: sandbox — it has its own image — so they are not shipped. Everything else in
 #: the template is workspace content and goes as-is.
-_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox"})
+_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox", "uploads"})
 
 #: Directory names dropped at ANY depth, and the suffix that goes with them.
 #: ``__pycache__`` is not workspace content: it is bytecode the SERVER's

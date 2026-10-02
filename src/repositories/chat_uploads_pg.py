@@ -69,6 +69,10 @@ class ChatUploadsPgRepository:
         """
         new_id = upload_id or f"cup_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"chat_uploads:{owner_email}:{chat_id}:{filename}"},
+            )
             previous = (
                 conn.execute(
                     sa.text(

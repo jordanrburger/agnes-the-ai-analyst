@@ -59,3 +59,22 @@ def test_downgrade_keeps_the_newest_upload_of_a_name(pg_engine):
     command.downgrade(cfg, _PREV)
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM chat_uploads")).scalar_one() == 1
+
+
+def test_downgrade_refuses_while_by_id_uploads_exist(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_uploads (id, owner_email, owner_chat_id, filename, visible_chat_ids, storage) "
+                "VALUES ('cup_byid', 'a@x.com', 'chat-A', 'data.csv', '[]'::jsonb, 'by_id')"
+            )
+        )
+    with pytest.raises(RuntimeError, match="stored by id"):
+        command.downgrade(cfg, _PREV)
+    with pg_engine.connect() as conn:
+        assert "storage" in {c["name"] for c in sa.inspect(conn).get_columns("chat_uploads")}
+        assert conn.execute(sa.text("SELECT count(*) FROM chat_uploads")).scalar_one() == 1

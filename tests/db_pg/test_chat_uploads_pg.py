@@ -222,3 +222,30 @@ class TestBackfill:
         assert row["visible_chat_ids"] == []
         assert repo.visible_filenames("a@x.com", "chat-1") == set()
         assert repo.get_by_filename("a@x.com", "orphan.csv") is not None
+
+
+def test_two_first_uploads_of_one_name_serialize_so_the_displaced_one_is_reported(repo):
+    import threading
+
+    ids = ["cup_" + "1" * 16, "cup_" + "2" * 16]
+    results: list[dict] = []
+    lock = threading.Lock()
+
+    def upload(upload_id: str) -> None:
+        row = repo.record_upload(
+            owner_email="race@x.com", chat_id="chat-R", filename="data.csv", upload_id=upload_id, storage="by_id"
+        )
+        with lock:
+            results.append(row)
+
+    threads = [threading.Thread(target=upload, args=(upload_id,)) for upload_id in ids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    rows = repo.list_for_user("race@x.com")
+    assert len(rows) == 1
+    winner = rows[0]["id"]
+    superseded = [r["superseded"]["id"] for r in results if r["superseded"]]
+    assert superseded == [upload_id for upload_id in ids if upload_id != winner]

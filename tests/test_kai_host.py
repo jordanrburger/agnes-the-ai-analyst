@@ -1031,6 +1031,28 @@ def test_workspace_archive_is_byte_stable_across_a_second_boundary(seeded_app, k
     assert first[4:8] == b"\x00\x00\x00\x00"
 
 
+def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env):
+    import tarfile
+
+    from app.chat.workdir import session_dir_for
+
+    minted = _mint_session(seeded_app)
+    claims = _claims(minted["token"])
+    sid = minted.get("chat_id") or minted.get("session_id") or claims.get("chat_id") or claims.get("session_id")
+    email = claims.get("email") or claims.get("sub") or "analyst@test.com"
+    uploads = session_dir_for(email, str(sid)) / "uploads"
+    (uploads / ".objects" / ("cup_" + "f" * 16)).mkdir(parents=True, exist_ok=True)
+    (uploads / ".objects" / ("cup_" + "f" * 16) / "secret.csv").write_bytes(b"s\n1\n")
+    (uploads / "other-chat.csv").write_bytes(b"o\n1\n")
+
+    credential = claims["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert not [n for n in names if n.startswith("uploads/")], names
+
+
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance

@@ -338,7 +338,8 @@ def visible_upload_paths(user_email: str, chat_id: str) -> dict[str, Path]:
 
     Two uploads sharing a display name can both be visible in one chat (an
     attached file and the chat's own upload of the same name); the newest
-    wins, since the sandbox path ``uploads/<name>`` can name only one.
+    whose bytes are still on disk wins, since the sandbox path
+    ``uploads/<name>`` can name only one.
 
     Fails CLOSED: the PG-only visibility table is unavailable on a DuckDB
     app-state backend (``RequiresPostgresBackend``) or any other repository
@@ -352,14 +353,13 @@ def visible_upload_paths(user_email: str, chat_id: str) -> dict[str, Path]:
         from app.chat.workdir import contained_upload_path
         from src.repositories import chat_uploads_repo
 
-        rows = chat_uploads_repo().visible_uploads(user_email, chat_id)
-        newest: dict[str, dict] = {}
-        for row in rows:
-            newest.setdefault(str(row["filename"]), row)
         paths: dict[str, Path] = {}
-        for name, row in newest.items():
+        for row in chat_uploads_repo().visible_uploads(user_email, chat_id):
+            name = str(row["filename"])
+            if name in paths:
+                continue
             path = contained_upload_path(user_email, row)
-            if path is not None:
+            if path is not None and path.is_file():
                 paths[name] = path
         return paths
     except Exception:
