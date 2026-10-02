@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 
-from tests.test_chat_paste_attachments_ui import CHAT_CSS, CHAT_JS, _read, _run
+from tests.test_chat_paste_attachments_ui import CHAT_CSS, CHAT_JS, _node_run, _read, _run
 
 
 def test_split_upload_lines_returns_files_and_the_users_own_words():
@@ -99,3 +100,56 @@ def test_upload_listing_is_ordered_against_itself_and_the_drawer_owner():
     assert "mine < _uploadListApplied" in block
     assert "_uploadListApplied = mine" in block
     assert "owner !== _filesSeq" in block
+
+
+def _upload_listener_slice() -> str:
+    js = _read(CHAT_JS)
+    start = js.index("let _uploadListSeq = 0;")
+    end = js.index("\n  });\n", start) + len("\n  });\n")
+    return js[start:end]
+
+
+def _run_listener(body: str) -> dict:
+    harness = (
+        """
+      let handler = null;
+      const document = { addEventListener: (name, fn) => { if (name === "agnes:upload-complete") handler = fn; } };
+      let currentChatId = "chat-1";
+      let _filesSeq = 0;
+      const badge = [];
+      const rendered = [];
+      const pending = [];
+      const fetchSessionFiles = () => new Promise((resolve) => pending.push(resolve));
+      const updateFilesBadge = (n) => badge.push(n);
+      const drawerOpen = () => true;
+      const renderFileList = (chatId, files) => rendered.push(files.length);
+      const ok = (n) => ({ files: new Array(n).fill(0), truncated: false, supported: true, ok: true });
+      const failed = { files: [], truncated: false, supported: true, ok: false };
+      const tick = () => new Promise((r) => setTimeout(r, 0));
+"""
+        + _upload_listener_slice()
+        + "\n(async () => {\n"
+        + body
+        + "\n})();"
+    )
+    return json.loads(_node_run(harness))
+
+
+def test_an_older_listing_arriving_after_a_newer_one_is_ignored():
+    out = _run_listener("""
+      handler(); handler();
+      pending[1](ok(2)); await tick();
+      pending[0](ok(1)); await tick();
+      console.log(JSON.stringify({ badge, rendered }));
+    """)
+    assert out == {"badge": [2], "rendered": [2]}
+
+
+def test_a_failed_newer_listing_does_not_discard_an_older_successful_one():
+    out = _run_listener("""
+      handler(); handler();
+      pending[1](failed); await tick();
+      pending[0](ok(1)); await tick();
+      console.log(JSON.stringify({ badge, rendered }));
+    """)
+    assert out == {"badge": [1], "rendered": [1]}
