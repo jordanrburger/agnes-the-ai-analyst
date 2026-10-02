@@ -106,6 +106,29 @@ the four ids is registered at all: they never appear in `agnes catalog`, and
 a `SELECT` against any of them says the table is unavailable here rather
 than pointing at a package grant that could not surface it.
 
+**A turn is one assistant API message, not one transcript line.** Claude Code
+writes a single assistant message as several JSONL lines — one per content
+block (thinking, text, each tool call) — and every one of those lines repeats
+the same `message.id` and the same `message.usage`. The usage processor counts
+that usage once per `message.id` (falling back to the line's own `uuid` when a
+line carries no id), through one helper
+(`services/session_processors/usage_lib.py::iter_message_usage`) that the
+session summary, the `usage_turns` rows and the transcript viewer's header all
+read, so the three cannot disagree. The row's `turn_uuid` is the `uuid` of the
+message's **first** line: a transcript is append-only, so that line is already
+there when a session is uploaded mid-message and the key
+`(session_file, turn_uuid)` does not move when the rest of the message arrives.
+`parent_uuid` and `occurred_at` come from the same line. Each time a session is
+processed, its `claude_code` turn rows are reconciled with what the file yields
+now — rows for a `turn_uuid` the file no longer yields are deleted in the same
+transaction that inserts the new ones — so a change in how turns are keyed
+cleans up after itself as sessions are reprocessed, and chat-surface rows
+(written live, under a different key) are never touched. Processor versions
+before 12 counted every line; their rows and summaries are corrected as the
+version bump reprocesses each session, without an operator step. Rows whose
+session file is no longer on disk are not reprocessed and keep their old
+values.
+
 The first five tables are filtered to the caller's own rows (admins see
 everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a

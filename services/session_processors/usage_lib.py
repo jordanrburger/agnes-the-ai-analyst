@@ -36,9 +36,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Iterator
+from datetime import UTC, datetime
+from typing import Any
 
 from src.repositories import marketplace_plugins_repo, store_entities_repo
 
@@ -84,7 +85,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 11
+USAGE_PROCESSOR_VERSION = 12
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -191,7 +192,7 @@ def iter_events(turns: list[dict]) -> Iterator[ParsedEvent]:
         if turn_type in _SKIP_TYPES:
             continue
 
-        ts = _parse_ts(turn.get("timestamp")) or datetime.now(timezone.utc)
+        ts = _parse_ts(turn.get("timestamp")) or datetime.now(UTC)
         cwd = turn.get("cwd")
         event_uuid = turn.get("uuid")
         parent_uuid = turn.get("parentUuid")
@@ -422,10 +423,6 @@ def _token_counts(msg: Any) -> dict[str, int] | None:
     must not become a row of zeros claiming otherwise. Sessions older than
     prompt caching simply lack the ``cache_*`` keys, and non-int values
     (corrupt jsonl) count as zero — one bad turn can't poison a session.
-
-    Single source of truth for reading the usage block, shared by
-    :func:`compute_summary` (session grain) and :func:`iter_turn_usage`
-    (turn grain) so the two readings of the same session cannot drift.
     """
     if not isinstance(msg, dict):
         return None
@@ -437,6 +434,49 @@ def _token_counts(msg: Any) -> dict[str, int] | None:
         value = usage.get(key, 0)
         counts[column] = value if isinstance(value, int) else 0
     return counts
+
+
+@dataclass(frozen=True)
+class MessageUsage:
+    turn_uuid: str | None
+    parent_uuid: str | None
+    model: str | None
+    occurred_at: datetime | None
+    counts: dict[str, int]
+
+
+def _non_empty_str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
+    counted: set[tuple[str, str]] = set()
+    for turn in turns:
+        if turn.get("type") != "assistant":
+            continue
+        msg = turn.get("message")
+        counts = _token_counts(msg)
+        if counts is None:
+            continue
+        line_uuid = _non_empty_str(turn.get("uuid"))
+        message_id = _non_empty_str(msg.get("id"))
+        if message_id is not None:
+            message_key: tuple[str, str] | None = ("message_id", message_id)
+        elif line_uuid is not None:
+            message_key = ("line_uuid", line_uuid)
+        else:
+            message_key = None
+        if message_key is not None:
+            if message_key in counted:
+                continue
+            counted.add(message_key)
+        yield MessageUsage(
+            turn_uuid=line_uuid,
+            parent_uuid=turn.get("parentUuid"),
+            model=msg.get("model"),
+            occurred_at=_parse_ts(turn.get("timestamp")),
+            counts=counts,
+        )
 
 
 def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
@@ -459,22 +499,15 @@ def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
     into time windows, and stamping an unparseable timestamp with "now"
     would drag a backfilled session's tokens into today's totals.
     """
-    for turn in turns:
-        if turn.get("type") != "assistant":
-            continue
-        event_uuid = turn.get("uuid")
-        if not event_uuid:
-            continue
-        msg = turn.get("message") or {}
-        counts = _token_counts(msg)
-        if counts is None:
+    for usage in iter_message_usage(turns):
+        if usage.turn_uuid is None:
             continue
         yield {
-            "turn_uuid": event_uuid,
-            "parent_uuid": turn.get("parentUuid"),
-            "model": msg.get("model"),
-            **counts,
-            "occurred_at": _parse_ts(turn.get("timestamp")),
+            "turn_uuid": usage.turn_uuid,
+            "parent_uuid": usage.parent_uuid,
+            "model": usage.model,
+            **usage.counts,
+            "occurred_at": usage.occurred_at,
         }
 
 
@@ -497,10 +530,6 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
     user_messages = 0
     assistant_messages = 0
     model_counter: Counter = Counter()
-    input_tokens = 0
-    output_tokens = 0
-    cache_read_tokens = 0
-    cache_creation_tokens = 0
 
     for t in turns:
         ts = _parse_ts(t.get("timestamp"))
@@ -515,15 +544,10 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
             m = msg.get("model")
             if m:
                 model_counter[m] += 1
-            # Anthropic API usage block on assistant turns, read through the
-            # same helper `iter_turn_usage` uses so the session totals and the
-            # per-turn rows can never disagree about the same session.
-            counts = _token_counts(msg)
-            if counts is not None:
-                input_tokens += counts["input_tokens"]
-                output_tokens += counts["output_tokens"]
-                cache_read_tokens += counts["cache_read_tokens"]
-                cache_creation_tokens += counts["cache_creation_tokens"]
+
+    token_totals: Counter = Counter()
+    for usage in iter_message_usage(turns):
+        token_totals.update(usage.counts)
 
     started_at = min(timestamps) if timestamps else None
     ended_at = max(timestamps) if timestamps else None
@@ -562,10 +586,10 @@ def compute_summary(turns: list[dict], events: list[dict]) -> dict:
         "distinct_tools": distinct_tools,
         "distinct_skills": distinct_skills,
         "primary_model": primary_model,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "cache_read_tokens": cache_read_tokens,
-        "cache_creation_tokens": cache_creation_tokens,
+        "input_tokens": token_totals["input_tokens"],
+        "output_tokens": token_totals["output_tokens"],
+        "cache_read_tokens": token_totals["cache_read_tokens"],
+        "cache_creation_tokens": token_totals["cache_creation_tokens"],
         "processor_version": USAGE_PROCESSOR_VERSION,
     }
 
