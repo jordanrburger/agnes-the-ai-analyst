@@ -171,7 +171,7 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
-| `discovery_unavailable` | Service discovery could not read the catalog. Nothing was paid; try again later or use a URL you already know. |
+| `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
 
 ## Find services
 
@@ -182,11 +182,19 @@ pay: on the wallet's network, in USDC, cheapest first. Every word of the query
 must appear in the service's description or address. Each result shows the
 address, HTTP method, price per call and payee.
 
+{{ brand }} keeps its own copy of the whole catalog and refreshes it every hour
+while the wallet is switched on, so a search covers every listed service and
+answers at once. The answer says when the copy was last refreshed
+(`catalog_synced_at`). Right after the wallet is first switched on, the copy
+can take up to an hour to arrive; until then a search answers
+`discovery_unavailable`.
+
 The catalog lists services others have paid; a listing is not an endorsement.
 Quote a service (`quote_only`, or `agnes wallet buy --quote`) before buying it,
-and check the price against what the answer is worth. Discovery itself is free,
-pays nothing and works even while the wallet is switched off. An admin can point
-it at another catalog with the `wallet.discovery_url` setting in
+and check the price against what the answer is worth. Discovery itself is free
+and pays nothing. While the wallet is switched off, searches still answer from
+the last copy, which is no longer refreshed. An admin can point the hourly
+refresh at another catalog with the `wallet.discovery_url` setting in
 [Server config](/admin/server-config).
 
 ## Desktop coding agents

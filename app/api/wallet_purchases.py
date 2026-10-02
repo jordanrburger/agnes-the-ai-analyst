@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import logging
+from datetime import UTC
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -18,7 +19,7 @@ from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, chat_session_repo, wallet_repo
 from src.wallet.chain import ChainUnavailable
-from src.wallet.discovery import discover
+from src.wallet.discovery import catalog_synced_at, discover
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
@@ -108,6 +109,7 @@ class DiscoveredService(BaseModel):
 class DiscoveryView(BaseModel):
     network: str
     services: list[DiscoveredService]
+    catalog_synced_at: str | None
 
 
 class WalletError(BaseModel):
@@ -339,7 +341,7 @@ def _discovery_network() -> Network:
     response_model=DiscoveryView,
     responses={
         422: {"model": WalletError, "description": "A parameter is malformed."},
-        503: {"model": WalletError, "description": "The discovery catalog could not be read."},
+        503: {"model": WalletError, "description": "The discovery catalog has not been synced yet."},
     },
 )
 async def discover_services(
@@ -348,8 +350,9 @@ async def discover_services(
     limit: int = Query(20, ge=1, le=100, description="Maximum services returned"),
     user=Depends(get_current_user),
 ):
-    """Find x402 services the Agent Wallet can pay: a read of the public x402 Bazaar discovery catalog,
-    filtered to the wallet's network, USDC and the `exact` scheme, cheapest first.
+    """Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
+    discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
+    and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
 
     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
@@ -368,4 +371,9 @@ async def discover_services(
         services = await asyncio.to_thread(discover, query, network, max_price_atomic, limit)
     except WalletRefused as exc:
         return _error(503, exc.code.value, exc.detail or None)
-    return {"network": network.caip2, "services": [service.__dict__ for service in services]}
+    synced_at = await asyncio.to_thread(catalog_synced_at)
+    return {
+        "network": network.caip2,
+        "services": [service.__dict__ for service in services],
+        "catalog_synced_at": synced_at.astimezone(UTC).isoformat() if synced_at else None,
+    }

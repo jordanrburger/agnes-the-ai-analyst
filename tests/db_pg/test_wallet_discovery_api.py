@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC, datetime
 
 import pytest
+import sqlalchemy as sa
 from eth_account import Account
 
 from app.auth.jwt import create_access_token
-from src.wallet.networks import BASE_SEPOLIA
-from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.networks import BASE, BASE_SEPOLIA
 
 PAY_TO = "0x52E29e0d2Aa49bfBfC548C0A9F2196F4aa51f3ea"
+SYNCED_AT = datetime(2026, 10, 3, 11, 0, tzinfo=UTC)
+
+
+def _usdc(network: str) -> str:
+    return BASE.usdc if network == BASE.caip2 else BASE_SEPOLIA.usdc
 
 
 def _item(resource: str, description: str, amount: str, network: str = BASE_SEPOLIA.caip2) -> dict:
@@ -18,7 +24,7 @@ def _item(resource: str, description: str, amount: str, network: str = BASE_SEPO
         "resource": resource,
         "type": "http",
         "accepts": [
-            {"scheme": "exact", "network": network, "amount": amount, "asset": BASE_SEPOLIA.usdc, "payTo": PAY_TO}
+            {"scheme": "exact", "network": network, "amount": amount, "asset": _usdc(network), "payTo": PAY_TO}
         ],
         "description": description,
         "extensions": {"bazaar": {"info": {"input": {"method": "GET"}}}},
@@ -45,14 +51,13 @@ def env(tmp_path, monkeypatch, pg_engine):
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)["id"]
     user_group_members_repo().add_member("owner1", everyone, source="system_seed")
     agents_repo().create(id="ag_buyer", owner_user_id="owner1", name="Buyer", slug="buyer")
-    calls: list[int] = []
+    from src.repositories import wallet_repo
+    from src.wallet.catalog import catalog_rows
 
-    def catalog():
-        calls.append(1)
-        return CATALOG
-
-    monkeypatch.setattr("src.wallet.discovery._catalog", catalog)
-    return {"client": client, "admin": {"Authorization": f"Bearer {admin_token}"}, "calls": calls}
+    repo = wallet_repo()
+    repo.upsert_x402_services([row for item in CATALOG for row in catalog_rows(item)], SYNCED_AT)
+    repo.finish_x402_sync(SYNCED_AT, SYNCED_AT)
+    return {"client": client, "admin": {"Authorization": f"Bearer {admin_token}"}}
 
 
 def _with_wallet() -> None:
@@ -90,6 +95,7 @@ def test_person_discovers_services_on_the_wallet_network(env):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["network"] == BASE_SEPOLIA.caip2
+    assert body["catalog_synced_at"] == SYNCED_AT.isoformat()
     assert [s["resource"] for s in body["services"]] == [
         "https://weather.example/now",
         "https://weather.example/forecast",
@@ -125,14 +131,21 @@ def test_bad_parameters_are_422(env, params):
     assert r.status_code == 422, r.text
 
 
-def test_catalog_failure_is_503_discovery_unavailable(env, monkeypatch):
-    def down():
-        raise WalletRefused(Refusal.discovery_unavailable, "catalog answered 500")
-
-    monkeypatch.setattr("src.wallet.discovery._catalog", down)
+def test_unsynced_catalog_is_503_discovery_unavailable(env, pg_engine):
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM x402_services"))
     r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
     assert r.status_code == 503
-    assert r.json()["error"] == "discovery_unavailable"
+    assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+
+
+def test_request_path_never_reads_the_catalog(env, monkeypatch):
+    def no_client():
+        raise AssertionError("network call on the request path")
+
+    monkeypatch.setattr("src.wallet.catalog._client", no_client)
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params={"query": "weather"})
+    assert r.status_code == 200, r.text
 
 
 def test_agent_pat_may_discover(env):
@@ -177,4 +190,3 @@ def test_discover_is_audited_as_a_read(env):
 
 def test_unauthenticated_is_refused(env):
     assert env["client"].get("/api/v1/wallet/services").status_code == 401
-    assert env["calls"] == []

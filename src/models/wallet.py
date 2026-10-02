@@ -264,3 +264,38 @@ class WalletNotice(Base):
     updated_at: Mapped[datetime] = _ts()
 
     __table_args__ = (UniqueConstraint("dedupe_key", name="uq_wallet_notices_dedupe"),)
+
+
+class X402Service(Base):
+    __tablename__ = "x402_services"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    resource: Mapped[str] = mapped_column(Text, nullable=False)
+    method: Mapped[str] = mapped_column(String, nullable=False)
+    network: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, server_default=text("''"), nullable=False)
+    asset: Mapped[str] = mapped_column(String, nullable=False)
+    pay_to: Mapped[str] = mapped_column(String, nullable=False)
+    scheme: Mapped[str] = mapped_column(String, nullable=False)
+    amount_atomic: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    max_timeout_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    raw: Mapped[Any] = mapped_column(JSONB, server_default=text("'{}'::jsonb"), nullable=False)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("resource", "method", "network", name="uq_x402_services_resource_method_network"),
+        Index("ix_x402_services_network_amount", "network", "asset", "amount_atomic"),
+        Index("ix_x402_services_synced_at", "synced_at"),
+    )
+
+
+class X402CatalogSync(Base):
+    __tablename__ = "x402_catalog_sync"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    item_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = _ts()

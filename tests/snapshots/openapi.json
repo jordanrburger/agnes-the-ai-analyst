@@ -15480,6 +15480,17 @@
       },
       "DiscoveryView": {
         "properties": {
+          "catalog_synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Synced At"
+          },
           "network": {
             "title": "Network",
             "type": "string"
@@ -15494,7 +15505,8 @@
         },
         "required": [
           "network",
-          "services"
+          "services",
+          "catalog_synced_at"
         ],
         "title": "DiscoveryView",
         "type": "object"
@@ -102443,7 +102455,7 @@
     },
     "/api/v1/wallet/services": {
       "get": {
-        "description": "Find x402 services the Agent Wallet can pay: a read of the public x402 Bazaar discovery catalog,\nfiltered to the wallet's network, USDC and the `exact` scheme, cheapest first.\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`).",
+        "description": "Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar\ndiscovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC\nand the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`).",
         "operationId": "discover_services_api_v1_wallet_services_get",
         "parameters": [
           {
@@ -102543,7 +102555,7 @@
                 }
               }
             },
-            "description": "The discovery catalog could not be read."
+            "description": "The discovery catalog has not been synced yet."
           }
         },
         "summary": "Discover Services",

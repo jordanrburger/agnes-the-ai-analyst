@@ -1262,3 +1262,93 @@ class WalletPgRepository:
                 {"id": notice_id},
             ).first()
         return int(row[0]) if row is not None else 0
+
+    def upsert_x402_services(self, rows: Sequence[dict[str, Any]], synced_at: datetime) -> int:
+        if not rows:
+            return 0
+        params = [{**row, "synced_at": synced_at} for row in rows]
+        with self._engine.begin() as conn:
+            conn.execute(_UPSERT_X402_SERVICE, params)
+        return len(params)
+
+    def finish_x402_sync(self, started_at: datetime, finished_at: datetime) -> tuple[int, int]:
+        with self._engine.begin() as conn:
+            removed = conn.execute(
+                sa.text("DELETE FROM x402_services WHERE synced_at < :started"), {"started": started_at}
+            ).rowcount
+            count = int(conn.execute(sa.text("SELECT count(*) FROM x402_services")).scalar_one())
+            conn.execute(
+                sa.text(
+                    "INSERT INTO x402_catalog_sync (id, last_success_at, item_count, last_error, updated_at)"
+                    " VALUES (:id, :at, :count, NULL, CURRENT_TIMESTAMP)"
+                    " ON CONFLICT (id) DO UPDATE SET last_success_at = EXCLUDED.last_success_at,"
+                    " item_count = EXCLUDED.item_count, last_error = NULL, updated_at = CURRENT_TIMESTAMP"
+                ),
+                {"id": _X402_SYNC_ID, "at": finished_at, "count": count},
+            )
+        return int(removed or 0), count
+
+    def fail_x402_sync(self, failed_at: datetime, error: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO x402_catalog_sync (id, last_failure_at, last_error, updated_at)"
+                    " VALUES (:id, :at, :error, CURRENT_TIMESTAMP)"
+                    " ON CONFLICT (id) DO UPDATE SET last_failure_at = EXCLUDED.last_failure_at,"
+                    " last_error = EXCLUDED.last_error, updated_at = CURRENT_TIMESTAMP"
+                ),
+                {"id": _X402_SYNC_ID, "at": failed_at, "error": error[:500]},
+            )
+
+    def x402_catalog_status(self) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT last_success_at, last_failure_at, last_error, item_count"
+                    " FROM x402_catalog_sync WHERE id = :id"
+                ),
+                {"id": _X402_SYNC_ID},
+            ).first()
+        return _row(row)
+
+    def x402_catalog_populated(self) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT 1 FROM x402_services LIMIT 1")).first() is not None
+
+    def search_x402_services(
+        self, network: str, asset: str, words: Sequence[str], max_amount_atomic: int | None, limit: int
+    ) -> list[dict[str, Any]]:
+        clauses = ["network = :network", "lower(asset) = lower(:asset)", "scheme = 'exact'"]
+        params: dict[str, Any] = {"network": network, "asset": asset, "limit": max(limit, 0)}
+        if max_amount_atomic is not None:
+            clauses.append("amount_atomic <= :max_amount")
+            params["max_amount"] = max_amount_atomic
+        for index, word in enumerate(words):
+            key = f"w{index}"
+            clauses.append(f"(description ILIKE :{key} ESCAPE '\\' OR resource ILIKE :{key} ESCAPE '\\')")
+            params[key] = f"%{_like_escape(word)}%"
+        sql = (
+            "SELECT resource, method, network, description, asset, pay_to, scheme, amount_atomic, last_updated"
+            f" FROM x402_services WHERE {' AND '.join(clauses)}"
+            " ORDER BY amount_atomic, last_updated DESC NULLS LAST, resource LIMIT :limit"
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(sa.text(sql), params).all()]
+
+
+_X402_SYNC_ID = "catalog"
+
+_UPSERT_X402_SERVICE = sa.text(
+    "INSERT INTO x402_services (resource, method, network, description, asset, pay_to, scheme, amount_atomic,"
+    " max_timeout_s, last_updated, raw, synced_at) VALUES (:resource, :method, :network, :description, :asset,"
+    " :pay_to, :scheme, :amount_atomic, :max_timeout_s, :last_updated, CAST(:raw AS jsonb), :synced_at)"
+    " ON CONFLICT (resource, method, network) DO UPDATE SET description = EXCLUDED.description,"
+    " asset = EXCLUDED.asset, pay_to = EXCLUDED.pay_to, scheme = EXCLUDED.scheme,"
+    " amount_atomic = EXCLUDED.amount_atomic, max_timeout_s = EXCLUDED.max_timeout_s,"
+    " last_updated = EXCLUDED.last_updated, raw = EXCLUDED.raw, synced_at = EXCLUDED.synced_at"
+    " WHERE x402_services.synced_at < EXCLUDED.synced_at OR EXCLUDED.amount_atomic < x402_services.amount_atomic"
+)
+
+
+def _like_escape(word: str) -> str:
+    return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

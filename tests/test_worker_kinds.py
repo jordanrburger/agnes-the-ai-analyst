@@ -110,6 +110,7 @@ class TestRegisterAllKinds:
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
         "wallet-reconcile",
+        "wallet-catalog-sync",
         "artifacts-refresh",
         "session-facets",
         "next-action-mining",

@@ -23460,8 +23460,9 @@ export interface paths {
         };
         /**
          * Discover Services
-         * @description Find x402 services the Agent Wallet can pay: a read of the public x402 Bazaar discovery catalog,
-         *     filtered to the wallet's network, USDC and the `exact` scheme, cheapest first.
+         * @description Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
+         *     discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
+         *     and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
          *
          *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
          *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
@@ -31882,6 +31883,8 @@ export interface components {
         };
         /** DiscoveryView */
         DiscoveryView: {
+            /** Catalog Synced At */
+            catalog_synced_at: string | null;
             /** Network */
             network: string;
             /** Services */
@@ -84281,7 +84284,7 @@ export interface operations {
                     "application/json": components["schemas"]["WalletError"];
                 };
             };
-            /** @description The discovery catalog could not be read. */
+            /** @description The discovery catalog has not been synced yet. */
             503: {
                 headers: {
                     [name: string]: unknown;

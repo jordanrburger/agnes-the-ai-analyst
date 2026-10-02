@@ -3140,22 +3140,32 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 ### `/api/v1/wallet/services` - x402 service discovery
 
-`GET /services?query=&max_price_usd=&limit=` searches the public x402 Bazaar
-discovery catalog (`wallet.discovery_url`, default
-`https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) for
-services the Agent Wallet can pay: an `exact` accept on the active wallet's
-network (or `wallet.network` when no wallet exists yet) in its USDC, priced at
-or below `max_price_usd`, with every word of `query` in the description or URL
+`GET /services?query=&max_price_usd=&limit=` searches the instance's copy of
+the public x402 Bazaar discovery catalog for services the Agent Wallet can pay:
+an `exact` accept on the active wallet's network (or `wallet.network` when no
+wallet exists yet) in its USDC, priced at or below `max_price_usd`, with every
+word of `query` (at most 10 words) in the description or URL
 (case-insensitive). Returns `{network, services: [{resource, description,
-method, price_usd, pay_to, network, scheme}]}`, cheapest first, at most `limit`
-(1-100, default 20). Read-only: nothing is reserved, signed or paid, and the
-`wallet` switch does not gate it. Any signed-in caller may use it: a person, an
-agent run's in-sandbox `wallet_discover` tool, or an agent PAT (`agnes wallet
-discover`). The server reads at most 5 pages of 100 entries and caches them for
-10 minutes per process. A listing is not an endorsement; quote before buying. A
-malformed `max_price_usd` is `422 invalid_request`; an unreachable or malformed
-catalog is `503 discovery_unavailable`. Answers `501 requires_postgres_backend`
-on DuckDB.
+method, price_usd, pay_to, network, scheme}], catalog_synced_at}`, cheapest
+first and, at equal price, most recently updated first, at most `limit` (1-100,
+default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
+`null`). Read-only: nothing is reserved, signed or paid, no outbound request is
+made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
+a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
+(`agnes wallet discover`). A listing is not an endorsement; quote before
+buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
+that has never been filled is `503 discovery_unavailable` (`detail: "catalog
+not synced yet"`). Answers `501 requires_postgres_backend` on DuckDB.
+
+The copy is filled by the `wallet-catalog-sync` worker job (light lane), which
+the scheduler runs every hour on Postgres while the `wallet` switch is on. It
+pages through `wallet.discovery_url` (default
+`https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources`) 1000
+entries at a time (at most 50 pages, 20 s and 20 MB per page, HTTPS only, no
+redirects), keeps one row per service, method and network with its cheapest
+`exact` USDC price, and removes services the catalog no longer lists only after
+a run read the whole catalog. A failed or partial run keeps the previous copy
+and records the error.
 
 - /api/v1/wallet/services
 
