@@ -13,7 +13,7 @@ config_version: 1
 
 # --- Instance branding ---
 instance:
-  name: "AI Harness"
+  name: "Your Organization Analytics"
   subtitle: "Your Organization"
   copyright: "Your Organization"   # Footer credit, rendered "Deployed by <this>".
                                      # Leave unset and the footer shows only the
