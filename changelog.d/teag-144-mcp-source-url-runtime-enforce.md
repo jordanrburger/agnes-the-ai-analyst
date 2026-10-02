@@ -15,3 +15,7 @@
   whose `url_policy_verdict` is `would_refuse`, or set
   `mcp.source_url_runtime_enforce` to `false` in `/admin/server-config` to keep
   the previous, unenforced behaviour.
+
+### Fixed
+- **The "Breaking" tag on What's new is readable in the paper theme.** It now
+  sits on the page surface, so its red text meets the WCAG AA contrast ratio.
