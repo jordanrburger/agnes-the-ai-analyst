@@ -19,7 +19,7 @@ from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, chat_session_repo, wallet_repo
 from src.wallet.chain import ChainUnavailable
-from src.wallet.discovery import catalog_synced_at, discover
+from src.wallet.discovery import MAX_QUERY_WORDS, catalog_synced_at, discover
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
@@ -357,6 +357,8 @@ async def discover_services(
     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
     the in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`)."""
+    if len(query.split()) > MAX_QUERY_WORDS:
+        return _error(422, "invalid_request", f"query: at most {MAX_QUERY_WORDS} search words")
     max_price_atomic: int | None = None
     if max_price_usd is not None and max_price_usd.strip():
         try:

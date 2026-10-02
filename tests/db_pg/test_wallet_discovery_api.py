@@ -147,6 +147,15 @@ def test_bad_parameters_are_422(env, params):
     assert r.status_code == 422, r.text
 
 
+def test_query_over_ten_words_is_422(env):
+    r = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params={"query": " ".join(["w"] * 11)})
+    assert r.status_code == 422, r.text
+    assert r.json()["error"] == "invalid_request"
+    assert "at most 10 search words" in r.text
+    ok = env["client"].get("/api/v1/wallet/services", headers=env["admin"], params={"query": " ".join(["w"] * 10)})
+    assert ok.status_code == 200, ok.text
+
+
 def test_unsynced_catalog_is_503_discovery_unavailable(env, pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM x402_catalog_sync"))

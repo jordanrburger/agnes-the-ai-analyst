@@ -201,7 +201,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 0.05] [--limit 20] [--json]` (from a terminal, with your own login or an agent
 token) search the public x402 Bazaar catalog for paid services the wallet can
 pay: on the wallet's network, in USDC, cheapest first. Every word of the query
-must appear in the service's description or address. Each result shows the
+must appear in the service's description or address, and a query may have at
+most 10 words. Each result shows the
 address, HTTP method, price per call and payee.
 
 {{ brand }} keeps its own copy of the whole catalog and refreshes it every hour

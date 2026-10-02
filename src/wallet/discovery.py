@@ -32,7 +32,7 @@ def discover(query: str, network: Network, max_price_atomic: int | None, limit: 
     status = repo.x402_catalog_status()
     if not status or status["last_success_at"] is None:
         raise WalletRefused(Refusal.discovery_unavailable, "catalog not synced yet")
-    words = (query or "").split()[:MAX_QUERY_WORDS]
+    words = (query or "").split()
     rows = repo.search_x402_services(network.caip2, network.usdc, words, max_price_atomic, limit)
     return [
         Service(

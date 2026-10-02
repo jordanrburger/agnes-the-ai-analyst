@@ -372,6 +372,7 @@ def test_discover_passes_query_price_and_limit():
     assert get.call_args.kwargs["params"] == {"query": "weather now", "max_price_usd": "0.05", "limit": 5}
     assert "https://weather.example/now" in result.output and "$0.002" in result.output
     assert "not an endorsement" in result.output
+    assert "pay to 0xabc" in result.output
 
 
 def test_discover_labels_the_server_snapshot_and_its_refresh_time():

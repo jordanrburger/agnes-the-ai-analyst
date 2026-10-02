@@ -297,6 +297,6 @@ def wallet_discover(
         return
     typer.echo(f"Server catalog snapshot on {found.get('network')}, last refreshed {synced}.")
     for s in services:
-        typer.echo(f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  {s.get('description') or ''}")
+        typer.echo(f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  pay to {s.get('pay_to') or '-'}  {s.get('description') or ''}")
     typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
     typer.echo("source: server")
