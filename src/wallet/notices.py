@@ -121,17 +121,26 @@ def _recipients(recipients: Any, holders: dict[str, dict[str, Any]]) -> dict[str
     return resolved
 
 
-def _send(notice: dict[str, Any], holders: dict[str, dict[str, Any]]) -> bool:
+def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]]) -> bool:
     from app.notifications import publish_notification
     from src.artifacts.share_notify import send_user_email
 
     title, message = render(notice["kind"], _with_agent_name(notice["kind"], notice["payload"] or {}))
     complete = True
+    already = set(notice.get("delivered_to") or [])
     for user in _recipients(notice["recipients"], holders).values():
+        if user["id"] in already:
+            continue
         try:
             publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})
         except Exception:
             logger.exception("wallet notice %s could not reach user %s", notice["id"], user["id"])
+            complete = False
+            continue
+        try:
+            repo.record_notice_delivery(notice["id"], user["id"])
+        except Exception:
+            logger.exception("wallet notice %s delivery to user %s could not be recorded", notice["id"], user["id"])
             complete = False
             continue
         try:
@@ -154,7 +163,7 @@ def deliver_pending(repo: Any) -> tuple[int, int]:
         if not repo.claim_notice(notice["id"]):
             continue
         try:
-            complete = _send(notice, holders)
+            complete = _send(repo, notice, holders)
         except Exception:
             logger.exception("wallet notice %s could not be delivered", notice["id"])
             complete = False

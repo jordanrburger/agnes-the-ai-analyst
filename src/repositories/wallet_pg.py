@@ -1222,6 +1222,16 @@ class WalletPgRepository:
             ).first()
         return row is not None
 
+    def record_notice_delivery(self, notice_id: str, user_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE wallet_notices SET delivered_to = delivered_to || CAST(:u AS jsonb),"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND NOT delivered_to @> CAST(:u AS jsonb)"
+                ),
+                {"id": notice_id, "u": json.dumps([user_id])},
+            )
+
     def mark_notice_delivered(self, notice_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

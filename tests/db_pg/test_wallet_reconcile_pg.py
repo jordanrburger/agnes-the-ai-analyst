@@ -661,3 +661,27 @@ def test_a_leased_notice_is_not_sent_by_an_overlapping_run(env):
         conn.execute(sa.text("UPDATE wallet_notices SET claimed_at = CURRENT_TIMESTAMP - INTERVAL '11 minutes'"))
     assert deliver_pending(repo) == (1, 0)
     assert len(env["sent"]) == 1
+
+
+def test_retry_reaches_only_recipients_not_yet_delivered(env, monkeypatch):
+    from src.wallet import notices
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    holders = {"u1": {"id": "u1", "email": "u1@test.com"}, "u2": {"id": "u2", "email": "u2@test.com"}}
+    monkeypatch.setattr(notices, "_grant_holders", lambda: holders)
+    repo.enqueue_notice("wallet.topup:retry", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    real = env["sent"].append
+    state = {"fail": True}
+
+    def flaky(user, payload):
+        if user == "u2" and state["fail"]:
+            raise RuntimeError("notification bus hiccup")
+        real((user, payload))
+
+    monkeypatch.setattr("app.notifications.publish_notification", flaky)
+    assert deliver_pending(repo) == (0, 1)
+    state["fail"] = False
+    assert deliver_pending(repo) == (1, 0)
+    assert sorted(user for user, _ in env["sent"]) == ["u1", "u2"]
+    assert sorted(user for user, _ in env["emails"]) == ["u1", "u2"]
