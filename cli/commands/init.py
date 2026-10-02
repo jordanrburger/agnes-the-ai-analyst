@@ -401,6 +401,93 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
 init_app = typer.Typer(help="Bootstrap an analyst workspace in this directory")
 
 
+def _validate_client_ids(ids: list[str]) -> None:
+    from src.clients import client_ids
+
+    unknown = [c for c in ids if c not in client_ids()]
+    if unknown:
+        typer.echo(f"Unknown client: {', '.join(unknown)} (known: {', '.join(client_ids())})", err=True)
+        raise typer.Exit(2)
+
+
+def _finalize_clients(workspace: Path, server_url: str, selected: list[str], agnes_version: str) -> None:
+    """Record the workspace's clients in its manifest and set up the non-Claude ones.
+
+    Runs in both template modes. Claude-only (the default) writes no manifest
+    and changes nothing; `codex` writes the manifest and adds its workspace files.
+    """
+    from cli import clients as client_registry
+    from cli.lib.workspace_manifest import ensure_manifest, write_manifest
+
+    chosen = list(dict.fromkeys(selected))
+    if chosen in ([], ["claude-code"]):
+        return
+    try:
+        manifest = ensure_manifest(workspace, server=server_url, clients=chosen, version=agnes_version)
+        if manifest.clients != chosen:
+            manifest.clients = chosen
+            write_manifest(workspace, manifest)
+    except (OSError, ValueError) as e:
+        typer.echo(f"  Warning: workspace manifest skipped ({e})", err=True)
+        return
+    for cid in manifest.clients:
+        if cid == "claude-code":
+            continue
+        report = client_registry.get(cid).converge_workspace(workspace, server_url=server_url)
+        for row in report.rows:
+            typer.echo(f"  {cid}/{row.capability}: {row.state} {row.detail}".rstrip())
+
+
+def _add_clients(workspace: Path, ids: list[str]) -> None:
+    """Add clients to an already initialized workspace without re-running init.
+
+    `agnes init --client codex` on a workspace that has Claude Code must add
+    Codex and leave Claude's files alone (spec §4.6) — the full init would
+    re-render `CLAUDE.md` and needs `--force`. The manifest's clients become
+    the union of what it holds and what was asked for.
+    """
+    from importlib import metadata as _md
+
+    from cli.config import get_server_url
+    from cli.lib.workspace_manifest import read_manifest
+
+    try:
+        manifest = read_manifest(workspace)
+    except ValueError as e:
+        typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
+        raise typer.Exit(1)
+    existing = manifest.clients if manifest is not None else ["claude-code"]
+    try:
+        agnes_version = _md.version("agnes-the-ai-analyst")
+    except _md.PackageNotFoundError:
+        agnes_version = "unknown"
+    _finalize_clients(workspace, get_server_url() or "", [*existing, *ids], agnes_version)
+
+
+def _remove_clients(workspace: Path, ids: list[str]) -> None:
+    from cli import clients as client_registry
+    from cli.lib.workspace_manifest import delete_manifest, read_manifest, remove_client
+
+    try:
+        manifest = read_manifest(workspace)
+    except ValueError as e:
+        typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
+        raise typer.Exit(1)
+    if manifest is None:
+        typer.echo(f"{workspace} has no .agnes/workspace.json; nothing to remove.", err=True)
+        raise typer.Exit(1)
+    for cid in ids:
+        if cid == "claude-code":
+            typer.echo("claude-code is the base client; it is not removed here.", err=True)
+            continue
+        report = client_registry.get(cid).remove_workspace(workspace)
+        for row in report.rows:
+            typer.echo(f"  {cid}/{row.capability}: {row.state} {row.detail}".rstrip())
+        remaining = remove_client(workspace, cid)
+        if remaining.clients == ["claude-code"]:
+            delete_manifest(workspace)
+
+
 @init_app.callback(invoke_without_command=True)
 def init(
     server_url: str | None = typer.Option(
@@ -503,9 +590,34 @@ def init(
             "workspace folder so you can launch from any terminal."
         ),
     ),
+    client: list[str] | None = typer.Option(
+        None,
+        "--client",
+        help=(
+            "Local client(s) to set the workspace up for (repeatable): "
+            "`claude-code` (default) and/or `codex`. `codex` adds AGENTS.md, "
+            ".agents/skills and a .codex/config.toml with CLI access."
+        ),
+    ),
+    remove_client: list[str] | None = typer.Option(
+        None,
+        "--remove-client",
+        help=(
+            "Remove a client's files from an existing workspace (repeatable) and exit; "
+            "no authentication or network needed."
+        ),
+    ),
 ):
     """Bootstrap workspace: auth, CLAUDE.md, hooks, first pull, AGNES_WORKSPACE.md."""
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd()
+
+    _validate_client_ids([*(client or []), *(remove_client or [])])
+    if remove_client:
+        _remove_clients(workspace, remove_client)
+        raise typer.Exit(0)
+    if client and not force and (workspace / _INIT_COMPLETE_FILE).exists():
+        _add_clients(workspace, client)
+        raise typer.Exit(0)
 
     # ------------------------------------------------------------------
     # Unsafe-workspace guard — FIRST, before the bundle exchange (which
@@ -1396,6 +1508,8 @@ def init(
             f"server_url: {server_url}\n",
             encoding="utf-8",
         )
+
+    _finalize_clients(workspace, server_url, client or [], agnes_version)
 
     # ------------------------------------------------------------------
     # Step final-1: clear the transient bootstrap token file.

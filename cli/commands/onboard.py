@@ -17,7 +17,11 @@ Steps, in order:
                     can work without a credential and a workspace.
   2. catalog      — smoke-test the data surface. An empty list is a healthy
                     outcome (no grants yet), not an error.
-  3. preflight    — `git` + `claude` on PATH, with per-OS install hints.
+  3. preflight    — `git` + each selected client's binary (`claude` and/or
+                    `codex`) on PATH, with per-OS install hints.
+  3b. global      — only when a non-default client is selected:
+                    `agnes global enable --client <ids>` (the user-level layer
+                    for Codex: plugins, MCP entry, rails, hooks plugin).
   4. marketplace  — `agnes refresh-marketplace --bootstrap`.
   5. diagnose     — overall health.
   6. summary      — a recap of every step, the connectors this instance
@@ -416,7 +420,16 @@ def _guarded(step: str, fn: Callable[[], dict]) -> dict:
 # --------------------------------------------------------------------------- #
 # Step 1 — init / converge
 # --------------------------------------------------------------------------- #
-def _run_init(*, workspace: Path, server_url: str) -> None:
+DEFAULT_CLIENT = "claude-code"
+
+_CLIENT_BINARY = {"claude-code": "claude", "codex": "codex"}
+
+
+def _is_default_clients(clients: list[str]) -> bool:
+    return list(clients) == [DEFAULT_CLIENT]
+
+
+def _run_init(*, workspace: Path, server_url: str, clients: list[str] | None = None) -> None:
     """Call the `agnes init` callback directly with its FULL keyword set.
 
     Typer callbacks carry `OptionInfo` sentinels as defaults, so an omitted
@@ -451,6 +464,8 @@ def _run_init(*, workspace: Path, server_url: str) -> None:
         workspace_str=str(workspace),
         skip_materialize=True,
         no_shortcut=False,
+        client=list(clients) if clients and not _is_default_clients(clients) else None,
+        remove_client=None,
     )
 
 
@@ -499,7 +514,26 @@ def _run_update() -> dict:
     return report
 
 
-def _step_init(workspace: Path, *, server_url: str, quiet: bool) -> list[dict]:
+def _add_clients_to_workspace(workspace: Path, *, server_url: str, clients: list[str]) -> str | None:
+    """Give an already-initialized workspace the selected non-default clients.
+
+    `agnes init` refuses an initialized workspace, so the client files are added
+    through the same finalizer init uses. Returns a detail fragment, or ``None``
+    when every selected client is already recorded in the workspace manifest.
+    """
+    from cli import clients as client_registry
+    from cli.commands.init import _finalize_clients
+    from cli.commands.update import _running_cli_version
+
+    have = client_registry.workspace_clients(workspace) or [DEFAULT_CLIENT]
+    if all(c in have for c in clients):
+        return None
+    merged = list(dict.fromkeys([*have, *clients]))
+    _finalize_clients(workspace, server_url, merged, _running_cli_version())
+    return "added " + ", ".join(c for c in clients if c not in have)
+
+
+def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[str] | None = None) -> list[dict]:
     """Bootstrap or converge the workspace. Returns one or two report rows.
 
     Raises on failure — this is the one step whose failure aborts the run.
@@ -522,6 +556,11 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool) -> list[dict]:
         steps = report.get("steps") or []
         bad = [s for s in steps if s.get("status") == "error"]
         detail = "workspace already initialized; converged via `agnes update`"
+        if clients and not _is_default_clients(clients):
+            with _quiet_stdout(quiet):
+                added = _add_clients_to_workspace(workspace, server_url=server_url, clients=clients)
+            if added:
+                detail += f"; {added}"
         if bad:
             detail += f" ({len(bad)} convergence issue(s): " + ", ".join(str(s.get("stage")) for s in bad) + ")"
             # A convergence that failed stages is not "already configured".
@@ -533,7 +572,7 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool) -> list[dict]:
         return [_row("init", "already-configured", detail)]
 
     with _quiet_stdout(quiet):
-        _run_init(workspace=workspace, server_url=server_url)
+        _run_init(workspace=workspace, server_url=server_url, clients=clients)
 
     rows = [_row("init", "ok", f"workspace initialized at {workspace}")]
 
@@ -588,6 +627,10 @@ def _install_hint(binary: str) -> str:
         if system == "Windows":
             return "git: winget install --id Git.Git -e --source winget --silent"
         return "git: sudo apt-get install git   OR   sudo dnf install git"
+    if binary == "codex":
+        if system == "Darwin":
+            return "codex: npm i -g @openai/codex   OR   brew install --cask codex   (see the Codex vendor docs)"
+        return "codex: npm i -g @openai/codex   (see the Codex vendor docs)"
     if system == "Windows":
         return "claude: winget install --id Anthropic.ClaudeCode -e   (see https://docs.claude.com/claude-code)"
     if system == "Darwin":
@@ -595,16 +638,35 @@ def _install_hint(binary: str) -> str:
     return "claude: npm i -g @anthropic-ai/claude-code   (see https://docs.claude.com/claude-code)"
 
 
-def _step_preflight() -> dict:
-    missing = [name for name in ("git", "claude") if shutil.which(name) is None]
+def _step_preflight(clients: list[str] | None = None) -> dict:
+    wanted = list(dict.fromkeys(["git", *(_CLIENT_BINARY[c] for c in (clients or [DEFAULT_CLIENT]))]))
+    missing = [name for name in wanted if shutil.which(name) is None]
     if not missing:
-        return _row("preflight", "ok", "git and claude are on PATH")
+        return _row("preflight", "ok", " and ".join(wanted) + " are on PATH")
     hints = "; ".join(_install_hint(name) for name in missing)
     return _row(
         "preflight",
         "failed",
         f"missing on PATH: {', '.join(missing)} — install then re-run `agnes onboard`. {hints}",
     )
+
+
+def _step_global(*, clients: list[str], workspace: Path) -> dict:
+    """`agnes global enable --client <ids>` for a run that selected Codex.
+
+    Skipped for the default (Claude-only) run: the user-level layer stays an
+    explicit opt-in there, exactly as before.
+    """
+    if _is_default_clients(clients):
+        return _row("global", "skipped", "Claude Code only — `agnes global enable` is opt-in")
+    args = ["global", "enable"]
+    for cid in clients:
+        args += ["--client", cid]
+    rc, _out = _run_cli(args, cwd=workspace)
+    cmd = "agnes " + " ".join(args)
+    if rc == 0:
+        return _row("global", "ok", f"`{cmd}` completed")
+    return _row("global", "failed", f"`{cmd}` exited {rc} — run it on its own to see the error")
 
 
 # --------------------------------------------------------------------------- #
@@ -709,17 +771,33 @@ _FIRST_QUESTION = (
 )
 
 
-def _open_workspace_command(workspace: Path) -> str:
-    """The exact line that opens the finished workspace in a fresh Claude Code
-    session, quoted for the shell the person is in. ``&&`` is not a chain
+_CLIENT_LABEL = {"claude-code": "Claude Code", "codex": "Codex"}
+
+
+def _open_workspace_command(workspace: Path, client: str = DEFAULT_CLIENT) -> str:
+    """The exact line that opens the finished workspace in a fresh session of
+    ``client``, quoted for the shell the person is in. ``&&`` is not a chain
     operator in Windows PowerShell 5.1, so the PowerShell form uses ``;``."""
     path = str(workspace.resolve())
+    binary = _CLIENT_BINARY[client]
     if sys.platform == "win32":
-        return f'cd "{path}"; claude'
-    return f'cd "{path}" && claude'
+        return f'cd "{path}"; {binary}'
+    return f'cd "{path}" && {binary}'
 
 
-def _handoff_text(workspace: Path, overall: str, rows: list[dict]) -> str:
+def _codex_handoff(workspace: Path) -> str:
+    return (
+        f"Your Agnes workspace is installed at {workspace.resolve()}.\n"
+        "NEXT: open it in a fresh Codex session to activate the workspace configuration:\n"
+        "  1. restart Codex (quit any running session)\n"
+        f"  2. paste into your terminal:  {_open_workspace_command(workspace, 'codex')}\n"
+        "  3. run `/hooks` once in Codex and trust the two Agnes hooks — Codex runs a hook\n"
+        "     only after you have reviewed it; `agnes global status` shows `awaiting_review` until then\n"
+        f'First question to try: "{_FIRST_QUESTION}"'
+    )
+
+
+def _handoff_text(workspace: Path, overall: str, rows: list[dict], clients: list[str] | None = None) -> str:
     """What the person should do next — the ONE thing onboard prints last.
 
     A clean run gets the success handoff (open the workspace in a fresh
@@ -729,8 +807,11 @@ def _handoff_text(workspace: Path, overall: str, rows: list[dict]) -> str:
     diagnose) are reported in the table but do not flip the verdict here —
     `overall` already encodes that distinction.
     """
+    chosen = clients or [DEFAULT_CLIENT]
+    if overall == "ok" and chosen == ["codex"]:
+        return _codex_handoff(workspace)
     if overall == "ok":
-        return (
+        text = (
             f"Your Agnes workspace is installed at {workspace.resolve()}.\n"
             "NEXT: open it in a fresh Claude Code session to activate the workspace configuration:\n"
             "  1. type /exit in this Claude Code session (or close it)\n"
@@ -738,6 +819,13 @@ def _handoff_text(workspace: Path, overall: str, rows: list[dict]) -> str:
             "Claude Code may ask you to trust the folder and approve its integrations.\n"
             f'First question to try: "{_FIRST_QUESTION}"'
         )
+        if "codex" in chosen:
+            text += (
+                "\nFor Codex: restart it, open the workspace with "
+                f"`{_open_workspace_command(workspace, 'codex')}`, then run `/hooks` once "
+                "and trust the two Agnes hooks."
+            )
+        return text
     failed = [r["step"] for r in rows if r.get("status") in ("failed", "warning")]
     what = ", ".join(failed) if failed else "a required step"
     return (
@@ -811,6 +899,7 @@ def _render_summary(
     rows: list[dict],
     connectors: list[dict] | None,
     overall: str = "ok",
+    clients: list[str] | None = None,
 ) -> None:
     typer.echo("")
     typer.echo(f"agnes onboard — summary ({workspace}, {verdict})")
@@ -836,7 +925,7 @@ def _render_summary(
     typer.echo("")
     typer.echo("Tip: enable tab completion with `agnes --install-completion` (restart your shell afterwards).")
     typer.echo("")
-    typer.echo(_handoff_text(workspace, overall, rows))
+    typer.echo(_handoff_text(workspace, overall, rows, clients))
 
 
 # --------------------------------------------------------------------------- #
@@ -882,6 +971,14 @@ def onboard(
             "of auto-opening a browser (headless hosts). Ignored otherwise."
         ),
     ),
+    client: list[str] | None = typer.Option(
+        None,
+        "--client",
+        help=(
+            "Local client(s) to set up (repeatable): `claude-code` (default) and/or "
+            "`codex`. Each selected client's binary must be on PATH."
+        ),
+    ),
     as_json: bool = typer.Option(
         False,
         "--json",
@@ -898,6 +995,14 @@ def onboard(
     setup_code = setup_code or os.environ.get("AGNES_SETUP_CODE", "").strip() or None
 
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd().resolve()
+
+    from src.clients import client_ids
+
+    clients = list(dict.fromkeys(client or [DEFAULT_CLIENT]))
+    unknown = [c for c in clients if c not in client_ids()]
+    if unknown:
+        typer.echo(f"Unknown client: {', '.join(unknown)} (known: {', '.join(client_ids())})", err=True)
+        raise typer.Exit(2)
 
     # --- Step 0: directory gate (no filesystem writes, ever) ---------------
     verdict, dir_detail = classify_workspace_dir(workspace)
@@ -1000,7 +1105,7 @@ def onboard(
 
     # --- Step 1: init (the only other fatal step) ---------------------------
     try:
-        rows.extend(_step_init(workspace, server_url=resolved_server, quiet=quiet))
+        rows.extend(_step_init(workspace, server_url=resolved_server, quiet=quiet, clients=clients))
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
         rows.append(_row("init", "failed", detail))
@@ -1011,7 +1116,9 @@ def onboard(
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
     rows.append(_guarded("catalog", lambda: _step_catalog(quiet=quiet)))
-    rows.append(_guarded("preflight", _step_preflight))
+    rows.append(_guarded("preflight", lambda: _step_preflight(clients)))
+    if not _is_default_clients(clients):
+        rows.append(_guarded("global", lambda: _step_global(clients=clients, workspace=workspace)))
     rows.append(_guarded("marketplace", lambda: _step_marketplace(workspace=workspace, quiet=quiet)))
     rows.append(_guarded("diagnose", lambda: _step_diagnose(workspace=workspace, quiet=quiet)))
 
@@ -1031,7 +1138,7 @@ def onboard(
                     "auth": auth_source,
                     "steps": rows,
                     "connectors": connectors or [],
-                    "next": _handoff_text(workspace, overall, rows),
+                    "next": _handoff_text(workspace, overall, rows, clients),
                 },
                 indent=2,
             )
@@ -1039,5 +1146,11 @@ def onboard(
         return
 
     _render_summary(
-        workspace=workspace, verdict=verdict, auth=auth_source, rows=rows, connectors=connectors, overall=overall
+        workspace=workspace,
+        verdict=verdict,
+        auth=auth_source,
+        rows=rows,
+        connectors=connectors,
+        overall=overall,
+        clients=clients,
     )

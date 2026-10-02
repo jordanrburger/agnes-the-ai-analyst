@@ -1,8 +1,12 @@
+import json
 import os
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from cli.clients import _codex_workspace as W
+from tests._cli import CliRunner
 
 
 def test_split_instructions_keeps_imports_in_claude_md():
@@ -119,6 +123,106 @@ def test_restore_undoes_the_split_and_drops_only_generated_agents_md(tmp_path):
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
 
 
+@pytest.fixture
+def init_workspace_default_mode(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from cli.commands.init import init_app
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home" / ".codex"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+    monkeypatch.setattr("cli.commands.init.probe_status", lambda *a, **k: None)
+
+    def api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        payload = {
+            "/api/catalog/tables": [],
+            "/api/welcome": {"content": "# Test\n\nUse `agnes pull`.\n\n@.claude/CLAUDE.local.md\n"},
+            "/api/sync/manifest": {"tables": {}},
+            "/api/memory/bundle": {"mandatory": [], "approved": []},
+        }
+        resp.json.return_value = payload.get(path, {})
+        return resp
+
+    monkeypatch.setattr("cli.commands.init.api_get", api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.api_get", api_get, raising=False)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    def run(extra_args):
+        result = CliRunner().invoke(
+            init_app,
+            ["--server-url", "https://agnes.example.com", "--token", "pat", "--workspace", str(ws), *extra_args],
+        )
+        assert result.exit_code == 0, result.output
+        return ws
+
+    return run
+
+
+def test_init_with_codex_writes_workspace_files(init_workspace_default_mode, tmp_path):
+    ws = init_workspace_default_mode(extra_args=["--client", "claude-code", "--client", "codex"])
+    assert (ws / "AGENTS.md").exists() and (ws / "CLAUDE.md").read_text().startswith("@AGENTS.md")
+    assert "@.claude/CLAUDE.local.md" in (ws / "CLAUDE.md").read_text()
+    assert "@" not in (ws / "AGENTS.md").read_text().replace("agnes pull", "")
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+    assert (ws / ".codex/config.toml").exists() and (ws / ".agents/skills").is_dir()
+    cfg = tomllib.loads((ws / ".codex/config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"agnes.example.com": "allow"}
+    user = tomllib.loads((tmp_path / "home/.codex/config.toml").read_text())
+    assert ".agnes/workspace.json" in user["project_root_markers"]
+
+
+def test_init_claude_only_leaves_claude_md_unchanged(init_workspace_default_mode):
+    ws = init_workspace_default_mode(extra_args=[])
+    assert not (ws / "AGENTS.md").exists() and not (ws / ".codex").exists()
+    assert not (ws / "CLAUDE.md").read_text().startswith("@AGENTS.md")
+    assert not (ws / ".agnes").exists()
+
+
+def test_remove_client_codex_restores_the_workspace(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=["--client", "claude-code", "--client", "codex"])
+    original = "# Test\n\nUse `agnes pull`.\n\n@.claude/CLAUDE.local.md\n"
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert (ws / "CLAUDE.md").read_text() == original
+    assert not (ws / "AGENTS.md").exists() and not (ws / ".codex").exists() and not (ws / ".agents").exists()
+    assert not (ws / ".agnes").exists()
+
+
+def test_unknown_client_is_refused(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    result = CliRunner().invoke(init_app, ["--client", "cursor"])
+    assert result.exit_code == 2
+
+
+def test_update_step_relinks_skills_and_regenerates_generated_agents_md(tmp_path):
+    from cli.commands.update import _step_codex_workspace
+
+    (tmp_path / ".claude/skills/one").mkdir(parents=True)
+    (tmp_path / "CLAUDE.md").write_text("# New template\n")
+    (tmp_path / "AGENTS.md").write_text(W.GENERATED_HEADER + "# Old\n")
+    report: list[dict] = []
+    _step_codex_workspace(tmp_path, report=report)
+    assert (tmp_path / "AGENTS.md").read_text() == W.GENERATED_HEADER + "# New template\n"
+    assert (tmp_path / ".agents/skills/one").is_symlink()
+    assert report[0]["status"] == "ok"
+
+
+def test_update_leaves_a_user_owned_agents_md_alone(tmp_path):
+    from cli.commands.update import _step_codex_workspace
+
+    (tmp_path / "CLAUDE.md").write_text("# T\n")
+    (tmp_path / "AGENTS.md").write_text("mine\n")
+    _step_codex_workspace(tmp_path, report=[])
+    assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+
+
 def test_default_refresh_keeps_the_split(tmp_path):
     assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "refreshed"
     assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "ok"
@@ -137,3 +241,23 @@ def test_status_reports_hazard_and_budget(tmp_path, monkeypatch):
     rows = {r.capability: r for r in W.status_files(ws, user_config=home / ".codex/config.toml")}
     assert rows["root-marker"].state == "drifted" and str(home / ".agnes/workspace.json") in rows["root-marker"].detail
     assert rows["instruction-budget"].state == "degraded"
+
+
+def test_add_client_to_an_initialized_workspace_needs_no_force(init_workspace_default_mode, tmp_path):
+    """`agnes init --client codex` on a finished Claude workspace adds Codex
+    and leaves Claude's files alone (spec §4.6) — no `--force`, no re-render."""
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=[])
+    claude_md_before = (ws / "CLAUDE.md").read_text()
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+    assert (ws / "AGENTS.md").exists() and (ws / ".codex/config.toml").exists() and (ws / ".agents/skills").is_dir()
+    assert (ws / "CLAUDE.md").read_text().startswith("@AGENTS.md")
+    assert "@.claude/CLAUDE.local.md" in (ws / "CLAUDE.md").read_text()
+    body = claude_md_before.replace("@.claude/CLAUDE.local.md\n", "").strip()
+    assert body in (ws / "AGENTS.md").read_text()
+    again = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert again.exit_code == 0, again.output
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
