@@ -50,6 +50,7 @@ MCP_HTTP_PATH = "/api/mcp/http"
 # the user-level SessionStart hook in every repository, inside `agnes update`,
 # and an unbounded wait would hold that lock for the life of the process.
 _MCP_PROBE_TIMEOUT_S = 30.0
+_MCP_CMD_TIMEOUT_S = 30
 
 
 def _verify_credentials() -> bool:
@@ -230,27 +231,34 @@ def _http_mcp_info() -> tuple[str, str | None]:
         return "unclassified", url
     if not scope.lower().startswith("user config"):
         return "absent", None
-    return ("ours" if url and url.endswith(MCP_HTTP_PATH) else "foreign"), url
+    return ("ours" if _recorded_http_mcp_is_ours() else "foreign"), url
 
 
 def _http_mcp_run(base: list[str], *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [*base, "mcp", *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    argv = [*base, "mcp", *args]
+    try:
+        return subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=_MCP_CMD_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            args=argv, returncode=124, stdout="", stderr=f"`claude mcp {args[0]}` timed out after {_MCP_CMD_TIMEOUT_S}s"
+        )
 
 
 def _recorded_http_mcp_is_ours() -> bool:
     try:
         data = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8"))
-        url = data["mcpServers"][MCP_HTTP_SERVER_NAME]["url"]
+        helper = data["mcpServers"][MCP_HTTP_SERVER_NAME]["headersHelper"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    return isinstance(url, str) and url.endswith(MCP_HTTP_PATH)
+    return isinstance(helper, str) and helper.endswith(" mcp headers")
 
 
 def _converge_http_mcp_disabled(report: list[dict]) -> None:
@@ -304,7 +312,16 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
         report.append({"stage": "mcp_server", "status": "error", "detail": "`claude` CLI not on PATH"})
         return
     if state != "absent":
-        _http_mcp_run(base, "remove", MCP_HTTP_SERVER_NAME, "-s", "user")
+        removed = _http_mcp_run(base, "remove", MCP_HTTP_SERVER_NAME, "-s", "user")
+        if removed.returncode != 0:
+            report.append(
+                {
+                    "stage": "mcp_server",
+                    "status": "error",
+                    "detail": (removed.stderr or "").strip()[:200] or f"remove exited {removed.returncode}",
+                }
+            )
+            return
     result = _http_mcp_run(base, "add-json", "--scope", "user", MCP_HTTP_SERVER_NAME, _http_mcp_payload(url))
     report.append(
         {
@@ -500,7 +517,11 @@ def run_convergence(
         cli_access = bool(cfg.get("codex_cli_access", False))
     if mcp_required is None:
         mcp_required = bool(cfg.get("codex_mcp_required", False))
-    for cid in clients if clients is not None else client_registry.enabled_clients():
+    targets = list(clients) if clients is not None else client_registry.enabled_clients()
+    targets.sort(key=lambda cid: cid != "claude-code")
+    if targets and "claude-code" not in targets:
+        _converge_shared_clone(report)
+    for cid in targets:
         if cid == "claude-code":
             _converge_claude_code(want_hook=want_hook, force=force, report=report)
             continue
@@ -512,6 +533,25 @@ def run_convergence(
             report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
             continue
         report.extend(_row_to_dict(cid, r) for r in rep.rows)
+
+
+def _converge_shared_clone(report: list[dict]) -> None:
+    from cli.commands.refresh_marketplace import CLONE_DIR, ensure_clone
+
+    missing = not (CLONE_DIR / ".git").is_dir()
+    if not missing and not _clone_is_stale(CLONE_DIR):
+        return
+    try:
+        error = ensure_clone()
+    except Exception as exc:  # noqa: BLE001
+        error = f"{type(exc).__name__}: {exc}"
+    if error:
+        report.append({"stage": "marketplace", "status": "error", "detail": error})
+        return
+    _mark_clone_checked(CLONE_DIR)
+    report.append(
+        {"stage": "marketplace", "status": "bootstrapped" if missing else "refreshed", "detail": str(CLONE_DIR)}
+    )
 
 
 def _row_to_dict(client_id: str, row) -> dict:
@@ -784,7 +824,7 @@ def enable(
                 {
                     "detail": {
                         "kind": "partial_state",
-                        "hint": "`claude` CLI not found on PATH — install Claude Code first.",
+                        "hint": "`claude` CLI not found on PATH — install Claude Code first, or pass `--client codex`.",
                     }
                 },
             ),
@@ -1018,6 +1058,7 @@ def disable(
             report.append({"stage": "flag", "status": "ok", "detail": f"still enabled: {', '.join(remaining)}"})
         else:
             save_config({"global_scope": False, "global_hook": False})
+            client_registry.reset_enabled_clients()
             report.append({"stage": "flag", "status": "ok", "detail": "global_scope=false"})
         _print_report(report, as_json=as_json)
 

@@ -601,9 +601,15 @@ class Codex:
         rows += _guarded("mcp", lambda: _converge_mcp(required=mcp_required, force=force))
         rows += _guarded("mcp_server", lambda: _converge_mcp_server(force=force))
         rows += _guarded("hooks", lambda: self._converge_hooks(want_hook))
-        if cli_access:
-            rows.append(_codex_workspace.global_cli_access(_config_path()))
+        rows += _guarded("cli_access", lambda: self._converge_cli_access(cli_access))
         return Report(rows=rows)
+
+    @staticmethod
+    def _converge_cli_access(wanted: bool) -> list[ArtifactState]:
+        if wanted:
+            return [_codex_workspace.global_cli_access(_config_path())]
+        row = _codex_workspace.remove_global_cli_access(_config_path())
+        return [] if row is None else [row]
 
     def _converge_hooks(self, want_hook: bool) -> ArtifactState:
         if want_hook:
@@ -646,6 +652,15 @@ class Codex:
         if err:
             errors.append(err)
 
+        try:
+            access = _codex_workspace.remove_global_cli_access(_config_path())
+        except Exception as exc:  # noqa: BLE001
+            access = ArtifactState("codex", "cli_access", "error", f"{type(exc).__name__}: {exc}")
+        if access is not None:
+            rows.append(access)
+            if access.state == "error":
+                errors.append(f"cli_access: {access.detail}")
+
         rows.extend(self._remove_plugins(errors))
         return Report(rows=rows, errors=errors)
 
@@ -683,6 +698,12 @@ class Codex:
         rows += _guarded("mcp", lambda: _mcp_state(bool(cfg.get("codex_mcp_required", False))))
         rows += _guarded("mcp_server", _mcp_server_state)
         rows += _guarded("hooks", lambda: self._status_hooks(cfg))
+        rows += _guarded(
+            "cli_access",
+            lambda: _codex_workspace.global_cli_access_state(
+                _config_path(), wanted=bool(cfg.get("codex_cli_access", False))
+            ),
+        )
         return rows
 
     def _status_plugins(self) -> ArtifactState:
