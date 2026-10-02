@@ -155,7 +155,9 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
                 yield "tool", output
             elif isinstance(output, list):
                 for item in output:
-                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    if isinstance(item, str):
+                        yield "tool", item
+                    elif isinstance(item, dict) and isinstance(item.get("text"), str):
                         yield "tool", item["text"]
         return
     message = obj.get("message")

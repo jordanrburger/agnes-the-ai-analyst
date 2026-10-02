@@ -253,3 +253,5 @@ def test_codex_tool_output_and_arguments_are_searchable():
         "payload": {"type": "custom_tool_call_output", "output": [{"type": "input_text", "text": "invoice-786"}]},
     }
     assert list(_texts(custom)) == [("tool", "invoice-786")]
+    strings = {"type": "response_item", "payload": {"type": "function_call_output", "output": ["a", "invoice-787"]}}
+    assert list(_texts(strings)) == [("tool", "a"), ("tool", "invoice-787")]
