@@ -154,7 +154,7 @@ Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table. | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |

@@ -18,6 +18,13 @@ from pathlib import Path
 from typing import Optional
 
 from src.duckdb_conn import _open_duckdb
+from src.ingest.spreadsheet import (
+    LEGACY_XLS_REFUSAL,
+    ExcelExtensionUnavailable,
+    SpreadsheetUnreadable,
+    is_legacy_xls,
+    open_xlsx,
+)
 from src.parquet_publish import atomic_publish
 from src.repositories import table_registry_repo
 from src.sql_ident import quote_ident
@@ -33,11 +40,15 @@ _NATIVE_READERS = {
     "json": "read_json_auto",
     "jsonl": "read_json_auto",
 }
-_XLSX_EXTS = {"xlsx", "xls"}
+_XLSX_EXTS = {"xlsx"}
 
 
 class UnsupportedTabular(Exception):
     """Raised when a file's extension has no tabular reader."""
+
+
+class IngestedTable(str):
+    columns_read_as_text: bool = False
 
 
 class EmptyExtraction(Exception):
@@ -91,6 +102,8 @@ def ingest_tabular(
     ext = (file_type or "").lower().lstrip(".")
     if not ext and "." in storage_path:
         ext = storage_path.rsplit(".", 1)[-1].lower()
+    if is_legacy_xls(ext):
+        raise UnsupportedTabular(LEGACY_XLS_REFUSAL)
 
     source_name = f"collection_{corpus_id}"
     out_dir = _extracts_dir() / source_name
@@ -113,17 +126,20 @@ def ingest_tabular(
     # temp is cleaned up, `parquet_path` is never touched) instead of the old
     # write-then-unlink dance, which had its own brief window where a 0-row
     # parquet was visible at the served path.
+    columns_read_as_text = False
     with atomic_publish(parquet_path) as tmp_pq:
         con = _open_duckdb(":memory:")
         try:
             reader = _reader_expr(ext, storage_path)
-            if reader is None:  # xlsx/xls
+            if reader is None:
                 try:
-                    con.execute("INSTALL excel; LOAD excel;")
-                    safe = str(storage_path).replace("'", "''")
-                    reader = f"read_xlsx('{safe}')"
-                except Exception as exc:  # pragma: no cover - env-dependent
+                    xlsx = open_xlsx(con, storage_path)
+                except ExcelExtensionUnavailable as exc:
                     raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
+                except SpreadsheetUnreadable as exc:
+                    raise UnsupportedTabular(str(exc)) from exc
+                reader = xlsx.relation
+                columns_read_as_text = xlsx.columns_read_as_text
             safe_tmp_pq = str(tmp_pq).replace("'", "''")
             con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
             rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
@@ -176,4 +192,6 @@ def ingest_tabular(
     except Exception as exc:  # pragma: no cover - rebuild env-dependent
         logger.warning("rebuild_source(%s) after tabular ingest failed: %s", source_name, exc)
 
-    return table_id
+    ingested = IngestedTable(table_id)
+    ingested.columns_read_as_text = columns_read_as_text
+    return ingested

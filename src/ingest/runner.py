@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from src.ingest.chunking import chunk_text
+from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, UnsupportedTabular, ingest_tabular
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
@@ -148,11 +149,11 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             table_id = ingest_tabular(
                 corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
             )
-            cf_repo.set_status(
-                file_id,
-                status="indexed",
-                detail={"tier": 1, "kind": "tabular", "derived_table_id": table_id},
-            )
+            detail = {"tier": 1, "kind": "tabular", "derived_table_id": str(table_id)}
+            if table_id.columns_read_as_text:
+                detail["columns_read_as_text"] = True
+                detail["note"] = TEXT_COLUMNS_NOTE
+            cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 
         if ext in IMAGE_EXTS:
