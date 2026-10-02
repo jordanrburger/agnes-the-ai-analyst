@@ -380,6 +380,16 @@ def test_list_keys_with_no_store_prefix_lists_the_whole_bucket(monkeypatch):
     paginator.paginate.assert_called_once_with(Bucket="b", Prefix="")
 
 
+def test_a_prefix_with_repeated_slashes_lists_keys_relative_to_it(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": [{"Key": "one/two/_probe/abc"}]}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="/one//two/")
+    assert list(store.list_keys("")) == ["_probe/abc"]
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="one/two/")
+
+
 def test_iter_bytes_streams_chunks(monkeypatch):
     client = _fake_client(monkeypatch)
     body = MagicMock()

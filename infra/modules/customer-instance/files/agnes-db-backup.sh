@@ -58,9 +58,21 @@ LABEL="${ENV_LABEL:-$EMOJI ${STAGE^^} ($HOST)}"
 # instance.yaml::database.backend with the same sed pattern, then confirm
 # the side-car container is actually up (a backend value can persist across
 # a reboot or mid-migration state even when the container isn't running).
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+
 pg_backend_active() {
     local backend
-    backend=$(awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$INSTANCE_YAML" 2>/dev/null)
+    backend=$(agnes_database_backend "$INSTANCE_YAML")
     [ "$backend" = "side_car" ] || return 1
     docker ps --format '{{.Names}}' 2>/dev/null | grep -Fxq "$POSTGRES_CONTAINER"
 }

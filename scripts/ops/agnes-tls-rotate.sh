@@ -189,6 +189,7 @@ san_list_covers() {
     *) parent="" ;;
   esac
   case "$want" in
+    *:*) parent="" ;;
     *[!0-9.]*) ;;
     *) parent="" ;;
   esac
@@ -299,14 +300,18 @@ if [ -s "$CERT_DIR/privkey.pem" ] && [ -s "$CERT_DIR/fullchain.pem" ]; then
     SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
     CSR_CONF=$(mktemp)
     write_csr_conf "$CN" "$CSR_CONF"
-    openssl req -new -key "$CERT_DIR/privkey.pem" \
+    if openssl req -new -key "$CERT_DIR/privkey.pem" -passin pass: \
       -out "$CERT_DIR/cert.csr" \
       -subj "$SUBJECT" \
-      -config "$CSR_CONF" -extensions ext 2>/dev/null
-    chmod 644 "$CERT_DIR/cert.csr"
-    rm -f "$CSR_CONF"
-    echo "$(date -Is) current fullchain.pem does not cover every configured host — regenerated $CERT_DIR/cert.csr from the existing key (SANs: $(san_ext_value "$CN"))"
-    echo "$(date -Is) ACTION: submit $CERT_DIR/cert.csr to your certificate authority, then publish the signed fullchain at TLS_FULLCHAIN_URL — the next rotate tick installs it; the key was not replaced."
+      -config "$CSR_CONF" -extensions ext 2>/dev/null; then
+      chmod 644 "$CERT_DIR/cert.csr"
+      rm -f "$CSR_CONF"
+      echo "$(date -Is) current fullchain.pem does not cover every configured host — regenerated $CERT_DIR/cert.csr from the existing key (SANs: $(san_ext_value "$CN"))"
+      echo "$(date -Is) ACTION: submit $CERT_DIR/cert.csr to your certificate authority, then publish the signed fullchain at TLS_FULLCHAIN_URL — the next rotate tick installs it; the key was not replaced."
+    else
+      rm -f "$CSR_CONF"
+      echo "$(date -Is) ERROR: $CERT_DIR/privkey.pem cannot be read without a passphrase — cert.csr was not regenerated. Request a certificate covering $(san_ext_value "$CN") for that key yourself, or replace it with an unencrypted key." >&2
+    fi
   fi
 fi
 
@@ -328,7 +333,7 @@ if [ "$FULLCHAIN_RC" -eq 1 ]; then
     # the self-signed bring-up cert consistent with whatever the eventual
     # CA-signed cert will say.
     SUBJECT="${TLS_CSR_SUBJECT:-/CN=$CN}"
-    openssl req -x509 -new -key "$CERT_DIR/privkey.pem" \
+    openssl req -x509 -new -key "$CERT_DIR/privkey.pem" -passin pass: \
       -out "$CERT_DIR/fullchain.pem" -days 30 \
       -subj "$SUBJECT" \
       -addext "subjectAltName=$(san_ext_value "$CN")" \

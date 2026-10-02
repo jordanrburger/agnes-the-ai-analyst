@@ -218,7 +218,7 @@ class S3ObjectStore:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
         self.bucket = bucket
-        self.prefix = prefix.strip("/")
+        self.prefix = _normalize_key(prefix, "")
 
         client_kwargs: dict = {}
         if endpoint_url:

@@ -37,8 +37,7 @@ def key_segments(value: str, *, what: str = "object key") -> list[str]:
 
 
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
-_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC
-_SUBDIRECTORY_FLAGS = _DIRECTORY_FLAGS | os.O_NOFOLLOW
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | _CLOEXEC
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
 
@@ -52,7 +51,7 @@ def _is_symlink_at(parent: int, name: str) -> bool:
 
 def _open_subdirectory(parent: int, name: str) -> int | None:
     try:
-        return os.open(name, _SUBDIRECTORY_FLAGS, dir_fd=parent)
+        return os.open(name, _DIRECTORY_FLAGS, dir_fd=parent)
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -190,10 +189,16 @@ class LocalDiskObjectStore:
             self.root.mkdir(parents=True, exist_ok=True)
         try:
             return os.open(self.root, _DIRECTORY_FLAGS)
-        except (FileNotFoundError, NotADirectoryError):
+        except FileNotFoundError:
             if create:
                 raise
             return None
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR) and os.path.islink(self.root):
+                raise InvalidObjectKey("the store root was replaced by a symbolic link") from exc
+            if exc.errno == errno.ENOTDIR and not create:
+                return None
+            raise
 
     @contextlib.contextmanager
     def _directory(self, segments: list[str], *, create: bool = False) -> Iterator[int | None]:

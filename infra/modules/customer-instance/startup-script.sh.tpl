@@ -1455,7 +1455,18 @@ fi
 # Without this, a reboot of a cloud/duckdb instance re-engaged the side-car and
 # ran the one-shot `migrate` against it, which fails and blocks app startup via
 # depends_on.
-PERSISTED_BACKEND=$(awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$INSTANCE_YAML" 2>/dev/null)
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+PERSISTED_BACKEND=$(agnes_database_backend "$INSTANCE_YAML")
 if [ "$PERSISTED_BACKEND" = "side_car" ]; then
     COMPOSE_FILE_VALUE="docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml:docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
 else

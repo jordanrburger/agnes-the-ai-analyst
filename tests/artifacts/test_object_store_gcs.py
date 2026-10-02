@@ -75,6 +75,14 @@ def test_an_empty_listing_prefix_stays_inside_the_store_prefix(client):
     assert list(neighbour.list_keys("")) == ["file"]
 
 
+def test_a_prefix_with_repeated_slashes_lists_keys_relative_to_it(client):
+    store = GcsObjectStore(bucket="b", prefix="/one//two/", client=client)
+    store.put_bytes("_probe/abc", b"1", "m")
+    assert store.prefix == "one/two"
+    assert list(store.list_keys("")) == ["_probe/abc"]
+    assert list(store.list_keys("_probe/")) == ["_probe/abc"]
+
+
 def test_stream_is_chunked_and_closes_reader(store, client):
     store.put_bytes("big", b"x" * 100, "m")
     chunks = list(store.open_stream("big", chunk_size=30))

@@ -408,8 +408,9 @@ def test_the_operator_is_told_to_publish_a_certificate_for_every_host_not_to_sig
     assert "Have the certificate authority sign" not in result.stderr
 
 
-def test_a_wildcard_never_covers_an_ipv4_literal(tmp_path):
-    assert not _covers(tmp_path, ["*.0.0.1"], "10.0.0.1")
+@pytest.mark.parametrize("literal", ["10.0.0.1", "::ffff:10.0.0.1"])
+def test_a_wildcard_never_covers_an_ip_literal(tmp_path, literal):
+    assert not _covers(tmp_path, ["*.0.0.1"], literal)
 
 
 def _run_on_terminal(prog: str, seconds: float) -> tuple[int | None, str]:
@@ -465,3 +466,37 @@ def test_an_encrypted_key_is_a_mismatch_without_waiting_for_a_passphrase_on_a_te
         [_BASH, "-c", prog], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=False
     )
     assert "rc=1" in no_tty.stdout, no_tty.stderr
+
+
+def _encrypt_key(cert_dir: Path) -> None:
+    encrypted = cert_dir / "privkey.enc"
+    subprocess.run(
+        [_OPENSSL, "pkey", "-in", str(cert_dir / "privkey.pem"), "-aes256", "-passout", "pass:throwaway",
+         "-out", str(encrypted)],
+        capture_output=True, check=True,
+    )
+    encrypted.replace(cert_dir / "privkey.pem")
+
+
+def _on_terminal(tmp_path: Path, body: str, **env: str) -> tuple[int | None, str]:
+    exports = "".join(f"{k}={v!r}\n" for k, v in env.items())
+    prog = f"set -e\nCERT_DIR={str(tmp_path / 'certs')!r}\n{exports}" + _helpers() + body
+    return _run_on_terminal(prog, 20)
+
+
+def test_regenerating_the_csr_from_an_encrypted_key_reports_instead_of_prompting(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    _encrypt_key(cert_dir)
+    status, output = _on_terminal(tmp_path, _regen_body(), DOMAIN="agnes.example.com", AGNES_ARTIFACTS_HOST="hub.example.com")
+    assert status == 0, output
+    assert "cannot be read without a passphrase" in output
+    assert not (cert_dir / "cert.csr").exists()
+
+
+def test_self_signing_with_an_encrypted_key_fails_instead_of_prompting(tmp_path):
+    cert_dir = _existing_key_and_cert(tmp_path)
+    _encrypt_key(cert_dir)
+    (cert_dir / "fullchain.pem").unlink()
+    body = 'CN="$DOMAIN"\nSUBJECT="/CN=$CN"\n' + _selfsign_block()
+    status, output = _on_terminal(tmp_path, body, DOMAIN="agnes.example.com")
+    assert status is not None and status != 0, output

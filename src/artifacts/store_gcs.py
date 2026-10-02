@@ -31,7 +31,7 @@ class GcsObjectStore:
 
     def __init__(self, *, bucket: str, prefix: str = "", timeout_s: float | None = None, client: Any = None) -> None:
         self.bucket = bucket
-        self.prefix = prefix.strip("/")
+        self.prefix = _normalize_key(prefix, "")
         self._timeout_s = timeout_s
         self._client = client
         self._lock = threading.Lock()

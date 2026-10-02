@@ -119,6 +119,25 @@ def test_a_fifo_in_place_of_an_object_reads_as_missing_without_blocking(store):
     assert store.head_md5("artifacts/a1/v1/index.html") is None
 
 
+def test_a_store_root_swapped_for_a_symlink_is_refused(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "agnes" / "artifacts" / "artifacts" / "a1" / "v1").mkdir(parents=True)
+    (outside / "agnes" / "artifacts" / "artifacts" / "a1" / "v1" / "index.html").write_bytes(b"secret")
+    store = LocalDiskObjectStore(tmp_path / "root", prefix="agnes/artifacts")
+    store.put_bytes("artifacts/a1/v1/index.html", b"inside", _md5(b"inside"))
+    (tmp_path / "root").rename(tmp_path / "moved")
+    os.symlink(outside, tmp_path / "root")
+
+    with pytest.raises(InvalidObjectKey):
+        store.get_bytes("artifacts/a1/v1/index.html")
+    with pytest.raises(InvalidObjectKey):
+        store.put_bytes("artifacts/a1/v1/new.html", b"x", _md5(b"x"))
+    with pytest.raises(InvalidObjectKey):
+        list(store.list_keys("artifacts/"))
+    assert store.sweep_stale_parts(0) == 0
+    assert sorted(p.name for p in (outside / "agnes" / "artifacts" / "artifacts" / "a1" / "v1").iterdir()) == ["index.html"]
+
+
 def test_a_failed_write_keeps_the_old_object_and_leaves_no_temp_file(store, monkeypatch):
     store.put_bytes("artifacts/a1/v1/index.html", b"old", _md5(b"old"))
 
