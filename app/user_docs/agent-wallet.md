@@ -37,9 +37,10 @@ surface can never set a key, an allowance or a limit.
    again. `agnes admin wallet key set` stores a key you already have, and
    `agnes admin wallet key delete` retires the wallet.
 2. **Set the chain endpoint.** `agnes admin wallet rpc set` stores a JSON-RPC
-   URL for the wallet's network (it can contain an API key, so it is write-only).
-   `agnes admin wallet secrets` shows which of the two are set, never their
-   values.
+   URL for the configured network, or for the one `--network` names (it can
+   contain an API key, so it is write-only).
+   `agnes admin wallet secrets` shows whether the key and each network's
+   URL are set, never their values.
 3. **Fund the address.** Send USDC to the wallet address on the wallet's
    network: test USDC on Base Sepolia, real USDC on Base mainnet.
    A deposit is noticed and journaled automatically.
@@ -69,7 +70,13 @@ Wallet grant.
 Notices: admins and Agent Wallet grant holders are told, in the app and by
 email, about a low balance, a signed purchase that stays unresolved, a deposit,
 and an outflow that no purchase explains. A mismatch between the chain and the
-ledger halts the wallet until someone looks.
+ledger halts the wallet: reconciliation stops and every new purchase is refused
+(`wallet_halted`). Check the wallet on a block explorer, then run
+`agnes admin wallet resume-scan`; the next run checks the chain again and halts
+again if it still disagrees. An RPC URL that points at the wrong chain does not
+halt anything: that network's wallets are not reconciled and purchases are
+refused (`chain_unavailable`) until the URL is fixed, and you get a notice
+naming the network.
 
 Optional settings under `wallet:` in [server configuration](/admin/server-config)
 include the per-purchase ceiling (`max_purchase_usd`), the low-balance
@@ -91,19 +98,31 @@ USDC and cannot be reversed. Start small, with a balance you can afford to
 lose and tight allowances, and raise them only once you trust what the agents
 buy.
 
-1. In [server configuration](/admin/server-config), set `wallet.network` to
+Do these in this order:
+
+1. Store a Base mainnet JSON-RPC URL with
+   `agnes admin wallet rpc set --network base`. Each network keeps its own URL,
+   so the Base Sepolia one stays in place for the wallet you are leaving.
+2. In [server configuration](/admin/server-config), set `wallet.network` to
    `base`. This does not touch the live wallet; it decides the network of the
    next one.
-2. Run `agnes admin wallet key generate` (or `key set`). The previous wallet is
+3. Run `agnes admin wallet key generate` (or `key set`). The previous wallet is
    retired and a new one is created on Base mainnet. Its history stays in the
    ledger.
-3. Store a Base mainnet JSON-RPC URL with `agnes admin wallet rpc set`.
 4. Send real USDC on Base (not Ethereum, not another chain) to the new
    address. You can follow the wallet and every settlement on
    [basescan.org](https://basescan.org).
 
+Do not switch networks while purchases are in flight. Setting a key on a new
+network is refused (`purchases_in_flight`) while the live wallet still has
+reserved or signed purchases; wait until `agnes admin wallet overview` shows
+nothing outstanding. A retired wallet keeps being reconciled on its own
+network's RPC until its last signed purchase settles or expires, so keep that
+URL set.
+
 `agnes admin wallet overview` shows which network the wallet is on. Switching
-back to Base Sepolia works the same way: change the setting, then set a key.
+back to Base Sepolia works the same way: set its RPC URL if it is missing,
+change the setting, then set a key.
 
 ## For users: give an agent a budget
 
@@ -144,11 +163,12 @@ Inside a run, an agent has three tools: `paid_fetch`, `wallet_status` and
 
 Every purchase carries an idempotency key. If a call fails or its answer is
 lost, retry with the **same** key: the stored result comes back and nothing is
-paid twice. A new key is a new purchase. While the wallet is frozen or switched
-off, or your allowance is frozen, a retry of a signed purchase is not sent to
-the merchant again: it comes back as `signed` with `response_available: false`
-(or the stored response, if there is one) and `refusal` names why
-(`wallet_frozen`, `wallet_disabled`, `user_frozen`).
+paid twice. A new key is a new purchase. While the wallet is frozen, halted or
+switched off, or your allowance is frozen, a retry of a signed purchase is not
+sent to the merchant again: it comes back as `signed` with
+`response_available: false` (or the stored response, if there is one) and
+`refusal` names why (`wallet_frozen`, `wallet_halted`, `wallet_disabled`,
+`user_frozen`).
 
 A purchase moves through these states: **reserved** (the amount is held against
 every limit), **signed** (the payment authorization was created and sent),
@@ -162,6 +182,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | Code | Meaning |
 |---|---|
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
+| `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
+| `chain_unavailable` | The chain endpoint points at another network. The hold was released and nothing was paid. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant, or its ceiling is reached. |

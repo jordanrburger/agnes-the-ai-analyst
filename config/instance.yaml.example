@@ -2739,7 +2739,7 @@ studio:
 #     enabled: false
 
 # ---------------------------------------------------------------------------
-# Agent Wallet (experimental, Postgres app-state only, Base Sepolia testnet)
+# Agent Wallet (experimental, Postgres app-state only, Base Sepolia or Base)
 # ---------------------------------------------------------------------------
 # Agents pay x402 services from one company wallet within a Spending Mandate a
 # user gives them. The operating key and the chain RPC URL are never set here:
@@ -2747,7 +2747,8 @@ studio:
 # below is editable in /admin/server-config and read on every call.
 # `network` is base-sepolia (test USDC, the default) or base (mainnet, real
 # USDC); it applies at the next `agnes admin wallet key set`, never to the
-# live wallet.
+# live wallet. Each network has its own RPC URL
+# (`agnes admin wallet rpc set --network <network>`); set it before the key.
 #
 # wallet:
 #   enabled: false

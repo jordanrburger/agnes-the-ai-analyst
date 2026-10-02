@@ -3052,6 +3052,14 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 Admin-only, write-only. Writes need a human credential (an interactive session
 or your own full-surface PAT); an agent or stack-surface credential gets 403.
 Never MCP-exposed. Answers `501 requires_postgres_backend` on DuckDB.
+`PUT /rpc-url` takes `{url, network?}`: each network (`base-sepolia`, `base`)
+keeps its own RPC URL, `network` defaults to the configured `wallet.network`,
+and an unknown network is `422 unsupported_wallet_network`. `GET /secrets`
+answers `{key, rpc_url, rpc_urls, address}`, where `rpc_url` is the configured
+network's presence and `rpc_urls` maps every network to its presence.
+`PUT /key` answers `409 purchases_in_flight` when the configured network
+differs from the live wallet's and that wallet still has reserved or signed
+purchases.
 
 - /api/admin/wallet/key
 - /api/admin/wallet/rpc-url
@@ -3092,7 +3100,12 @@ Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
 observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
 required to block, both amounts to promote), and `POST /freeze` and
 `POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
-is already there). The writes need a human credential. A key rotation while the
+is already there). `POST /resume-scan` (optional body `{wallet_id}`, default
+the live wallet) clears a halted reconciliation after someone checked the
+chain; the next run re-validates the scan cursor. It answers `409
+scan_not_halted` when the wallet is not halted and `404` when there is no such
+wallet; while a wallet is halted every new purchase is refused with
+`wallet_halted`. The writes need a human credential. A key rotation while the
 wallet is frozen creates the new wallet frozen. Reads are on MCP as
 `wallet_overview` and `wallet_purchases`; the writes are never MCP-exposed.
 Answers `501 requires_postgres_backend` on DuckDB.
@@ -3103,6 +3116,7 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/merchants/{merchant_id}
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
+- /api/v1/wallet/resume-scan
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
