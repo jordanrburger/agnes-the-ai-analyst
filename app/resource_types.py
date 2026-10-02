@@ -52,6 +52,7 @@ class ResourceType(StrEnum):
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
+    WALLET = "wallet"
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
     DATA_APP = "data_app"
@@ -578,6 +579,22 @@ def _chat_blocks() -> list[Block]:
                     "resource_id": "chat",
                     "name": "Cloud chat",
                     "description": ("Access to the cloud-hosted Claude chat (the /chat web UI and the Slack DM bot)."),
+                }
+            ],
+        }
+    ]
+
+
+def _wallet_blocks() -> list[Block]:
+    return [
+        {
+            "id": "agent_wallet",
+            "name": "Agent Wallet",
+            "items": [
+                {
+                    "resource_id": "default",
+                    "name": "Agent Wallet",
+                    "description": "Manage the Agent Wallet: spending allowances, merchants, freezes and its key.",
                 }
             ],
         }
@@ -1272,6 +1289,17 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="chat",
         list_blocks=_chat_blocks,
+    ),
+    ResourceType.WALLET: ResourceTypeSpec(
+        key=ResourceType.WALLET,
+        family=ResourceFamily.SURFACE,
+        display_name="Agent Wallet",
+        description=(
+            "Who may manage the Agent Wallet beyond admins: allowances, "
+            "merchant status and freezes. With no grant only admins may."
+        ),
+        id_format="default",
+        list_blocks=_wallet_blocks,
     ),
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,

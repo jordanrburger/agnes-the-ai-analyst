@@ -8,6 +8,7 @@ All tests run twice via seeded_app_both (DuckDB-only + Postgres).
 from __future__ import annotations
 
 import contextlib
+from typing import ClassVar
 
 import pytest
 
@@ -3369,6 +3370,154 @@ class TestAgentSessionAnswerRoutesSmoke:
         )
         assert both_halves.status_code == 400, both_halves.text
         assert both_halves.json()["detail"]["code"] == "invalid_answer"
+
+
+class TestAdminWalletSecrets:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/admin/wallet/secrets",
+        "PUT /api/admin/wallet/key",
+        "DELETE /api/admin/wallet/key",
+        "PUT /api/admin/wallet/rpc-url",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            key = "0x" + "11" * 32
+            r = c.put("/api/admin/wallet/key", json={"private_key": key}, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+                return
+            assert r.status_code == 200, r.text
+            assert key[2:] not in r.text
+            rpc = c.put("/api/admin/wallet/rpc-url", json={"url": "https://rpc.example.test/k"}, headers=h)
+            assert rpc.status_code == 204
+            body = c.get("/api/admin/wallet/secrets", headers=h).json()
+            assert body["key"] is True and body["rpc_url"] is True
+            assert c.delete("/api/admin/wallet/key", headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestWalletMandates:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "PUT /api/v1/wallet/allowances/{user_id}",
+        "GET /api/v1/wallet/allowances",
+        "POST /api/v1/wallet/mandates",
+        "GET /api/v1/wallet/mandates",
+        "DELETE /api/v1/wallet/mandates/{mandate_id}",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"daily_usd": "2", "monthly_usd": "10", "frozen": False}
+        put = c.put("/api/v1/wallet/allowances/admin1", json=body, headers=h)
+        listed = c.get("/api/v1/wallet/allowances", headers=h)
+        mandates = c.get("/api/v1/wallet/mandates", headers=h)
+        revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
+        create = c.post(
+            "/api/v1/wallet/mandates",
+            headers=h,
+            json={
+                "agent_id": "a",
+                "amount_usd": "1",
+                "period": "none",
+                "task": "t",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+            },
+        )
+        assert create.status_code == 404
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (put, listed, mandates, revoked):
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert put.status_code == 200, put.text
+        assert [a["user_id"] for a in listed.json()] == ["admin1"]
+        assert mandates.json() == []
+        assert revoked.status_code == 404
+
+
+class TestWalletPurchases:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "POST /api/v1/wallet/purchases",
+        "GET /api/v1/wallet/status",
+    }
+
+    def test_agent_session_required_or_typed_501(self, seeded_app_both):
+        from app.auth.jwt import create_access_token
+        from app.chat.types import Surface
+        from src.repositories import agents_repo, chat_session_repo
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {
+            "url": "https://merchant.example.com/data",
+            "max_amount_usd": "1",
+            "purpose": "p",
+            "expected_deliverable": "d",
+            "idempotency_key": "k",
+        }
+        assert c.post("/api/v1/wallet/purchases", headers=h, json=body).status_code == 403
+        assert c.get("/api/v1/wallet/status", headers=h).status_code == 403
+        agents_repo().create(id="ag_smoke", owner_user_id="admin1", name="Smoke", slug="smoke")
+        session = chat_session_repo().create_session(
+            user_email="admin@test.com", surface=Surface.API, agent_id="ag_smoke"
+        )
+        token = create_access_token(
+            "admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": session.id}
+        )
+        sh = {"Authorization": f"Bearer {token}"}
+        purchase = c.post("/api/v1/wallet/purchases", headers=sh, json=body)
+        status = c.get("/api/v1/wallet/status", headers=sh)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (purchase, status):
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert purchase.status_code == 402
+        assert purchase.json()["error"] == "wallet_disabled"
+        assert status.status_code == 200
+        assert status.json()["mandate_id"] is None
+
+
+class TestWalletFinance:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/v1/wallet/overview",
+        "GET /api/v1/wallet/finance/purchases",
+        "GET /api/v1/wallet/merchants",
+        "PATCH /api/v1/wallet/merchants/{merchant_id}",
+        "POST /api/v1/wallet/freeze",
+        "POST /api/v1/wallet/unfreeze",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/v1/wallet/overview", headers=h),
+            c.get("/api/v1/wallet/finance/purchases", headers=h),
+            c.get("/api/v1/wallet/merchants", headers=h),
+            c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
+            c.post("/api/v1/wallet/freeze", headers=h),
+            c.post("/api/v1/wallet/unfreeze", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses:
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        overview, purchases, merchants, patched, freeze, unfreeze = responses
+        assert overview.status_code == 404
+        assert purchases.status_code == 200 and purchases.json() == []
+        assert merchants.status_code == 200 and merchants.json() == []
+        assert patched.status_code == 404
+        assert freeze.status_code == 404 and unfreeze.status_code == 404
 
 
 KNOWN_UNTESTED = {

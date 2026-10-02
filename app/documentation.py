@@ -100,6 +100,12 @@ def _gate_mcp_connector_ui() -> bool:
     return bool(get_mcp_connector_ui_enabled())
 
 
+def _gate_wallet() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet"))
+
+
 def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
@@ -116,6 +122,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "wallet": _gate_wallet,
 }
 
 
