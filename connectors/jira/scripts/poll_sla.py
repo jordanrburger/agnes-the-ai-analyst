@@ -346,7 +346,7 @@ def run(dry_run: bool = False, verbose: bool = False) -> dict:
     # does the grouping itself. It is deliberately not this module's job: `month`
     # is a hive DIRECTORY key, never a column in the parquet, so there is nothing
     # here to read it back from.
-    written = transform_issues(refreshed, raw_dir=raw_dir)
+    written = transform_issues(refreshed, raw_dir=raw_dir, output_dir=parquet_dir)
     # Set-based, not length-based: `find_open_issues` concats every parquet file
     # without dedup, the same key legitimately sits in two partitions, and
     # `transform_issues` dedups — a length delta would read that as a permanent
