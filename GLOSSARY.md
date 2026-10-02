@@ -219,6 +219,10 @@ _Avoid_: Flea Market
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity
 
+**Held Review**:
+A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
+_Avoid_: Stuck review, paused review
+
 ## Artifacts
 
 **Artifact**:

@@ -127,6 +127,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.store_guardrails import review_marker
 from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
@@ -6810,6 +6811,8 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    if not _artifacts_nav_enabled():
+        return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
@@ -12216,6 +12219,7 @@ async def admin_store_submission_detail_page(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
     return templates.TemplateResponse(request, "admin_store_submission_detail.html", ctx)
 

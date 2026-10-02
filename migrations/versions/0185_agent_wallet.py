@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0184_agent_wallet"
-down_revision: str | None = "0183_artifact_search_reindex"
+revision: str = "0185_agent_wallet"
+down_revision: str | None = "0184_chat_upload_storage"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

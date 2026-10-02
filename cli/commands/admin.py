@@ -781,12 +781,23 @@ def unregister_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     raise typer.Exit(1)
+
+
+def _response_detail(resp):
+    try:
+        return resp.json().get("detail", resp.text)
+    except Exception:
+        return resp.text
+
+
+def _echo_refusal_fix(detail, status_code: int) -> None:
+    if isinstance(detail, dict) and detail.get("fix"):
+        typer.echo(f"Refused ({detail.get('reason', status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
 
 
 @admin_app.command("update-table")
@@ -956,10 +967,8 @@ def update_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
     # neither query_mode='remote' nor server_only. Name the exact next

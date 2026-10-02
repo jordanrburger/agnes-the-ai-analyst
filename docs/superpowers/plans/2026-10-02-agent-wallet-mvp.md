@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Postgres-only app-state: models in `src/models/wallet.py`, one Alembic revision `0184_agent_wallet`, repo `src/repositories/wallet_pg.py` registered PG-only as `"wallet"`, reached only via `wallet_repo()`. On DuckDB every wallet route answers the typed `501 requires_postgres_backend`.
+- Postgres-only app-state: models in `src/models/wallet.py`, one Alembic revision `0185_agent_wallet`, repo `src/repositories/wallet_pg.py` registered PG-only as `"wallet"`, reached only via `wallet_repo()`. On DuckDB every wallet route answers the typed `501 requires_postgres_backend`.
 - No comments in added code. Why goes in the PR description.
 - Money is `int` USDC atomic units (6 decimals) below the API boundary. The API takes and returns USD as decimal strings (`"0.25"`), converted only in `src/wallet/units.py`. No `float` in wallet code.
 - Settings: `instance.yaml` keys under `wallet:` read with `get_value("wallet", key, default=...)` inside the function that uses them. Secrets: vault rows `wallet/operating_key`, `wallet/rpc_url`. No new environment variable, in the server or in the sandbox.
@@ -62,7 +62,7 @@
 ### Task 2: Schema and repository skeleton
 
 **Files:**
-- Create: `src/models/wallet.py`, `migrations/versions/0184_agent_wallet.py`, `src/repositories/wallet_pg.py`
+- Create: `src/models/wallet.py`, `migrations/versions/0185_agent_wallet.py`, `src/repositories/wallet_pg.py`
 - Modify: `src/models/__init__.py`, `src/repositories/__init__.py` (`_REGISTRY["wallet"]` PG only, `wallet_repo()`), `migrations/shipped_revision_ids.txt`
 - Test: `tests/db_pg/test_wallet_pg.py`
 

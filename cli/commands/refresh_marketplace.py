@@ -409,6 +409,15 @@ def refresh_marketplace(
         )
 
 
+def ensure_clone() -> str | None:
+    token = get_token()
+    if not token:
+        return "no Agnes token; run `agnes auth login`"
+    if not (CLONE_DIR / ".git").is_dir() or _origin_host_mismatch() is not None:
+        return None if _bootstrap_clone(token) else f"could not clone the marketplace into {CLONE_DIR}"
+    return None if _git_fetch_and_reset(token) else f"could not refresh the marketplace clone at {CLONE_DIR}"
+
+
 def _bootstrap_clone(token: str) -> bool:
     """Initial clone of the per-user marketplace bare repo into ~/.agnes/marketplace.
 

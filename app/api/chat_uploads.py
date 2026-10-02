@@ -10,14 +10,18 @@ POST /api/chat/uploads
     - table_name: optional name for the registered table
 
   Writes the file into the caller's per-user workspace under an ``uploads/``
-  subdirectory (this endpoint enforces a per-file size cap).  That directory
-  is symlinked into every chat session dir by ``app.chat.workdir``, so the
-  file is REACHABLE from every session dir — but ``chat_id`` is what makes it
-  DELIVERED only to the sandbox of the chat it was uploaded into (TEAG-212):
-  ``src/repositories/chat_uploads_pg.py`` records the owning chat, and
-  ``app/chat/sandbox_uploads.py`` filters every delivery path by it. Making
-  the same upload visible in ANOTHER of the caller's own chats is a distinct,
-  explicit action — see ``POST /api/chat/uploads/{upload_id}/attach`` below.
+  subdirectory (this endpoint enforces a per-file size cap), at a path derived
+  from the upload id (``uploads/.objects/<id>/<filename>``) so two chats can
+  each hold their own file of the same name. The original file name is what
+  the chat sees: the sandbox path is always ``uploads/<filename>``. Uploading
+  the same name again into the SAME chat replaces that chat's file; another
+  chat's file of that name is never touched. ``chat_id`` is what makes the
+  file DELIVERED only to the sandbox of the chat it was uploaded into
+  (TEAG-212): ``src/repositories/chat_uploads_pg.py`` records the owning chat,
+  and ``app/chat/sandbox_uploads.py`` filters every delivery path by it.
+  Making the same upload visible in ANOTHER of the caller's own chats is a
+  distinct, explicit action — see ``POST /api/chat/uploads/{upload_id}/attach``
+  below.
 
   When register_as_table=true on a data file (CSV/parquet/XLSX), the file is
   also registered as a workspace-local queryable table by writing/refreshing
@@ -35,7 +39,9 @@ POST /api/chat/uploads/{upload_id}/attach
   one physical file, a growing set of chats allowed to see it. RBAC: the
   upload must be owned by the caller, and ``chat_id`` must be one of the
   caller's OWN chats; either mismatch is a 404, never a 403, so this cannot be
-  used to probe for the existence of another user's chat or upload.
+  used to probe for the existence of another user's chat or upload. A chat
+  that already has a different file of the same name refuses the attach with
+  a 409.
 """
 
 from __future__ import annotations
@@ -44,19 +50,28 @@ import asyncio
 import contextlib
 import logging
 import re
+import shutil
 import tempfile
 from enum import Enum
 from pathlib import Path
 
+import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
 from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
-from app.chat.workdir import _safe_email_dir, user_uploads_dir
+from app.chat.workdir import (
+    UPLOAD_STORAGE_BY_ID,
+    UPLOADS_DIRNAME,
+    contained_upload_path,
+    new_upload_id,
+    remove_upload_storage,
+    upload_storage_path,
+    user_uploads_dir,
+)
 from app.corpus_ingest import create_single_file_artefact
 from app.instance_config import get_instance_brand_short
-from app.utils import get_data_dir
 from src.chat_upload_types import (
     SNIFFABLE_EXTENSIONS,
     accepted_extensions,
@@ -65,6 +80,15 @@ from src.chat_upload_types import (
     describe_unsupported,
     extension_of,
     is_accepted,
+)
+from src.corpus_allowlist import library_refusal
+from src.ingest.spreadsheet import (
+    LEGACY_XLS_REFUSAL,
+    TEXT_COLUMNS_NOTE,
+    ExcelExtensionUnavailable,
+    SpreadsheetUnreadable,
+    is_legacy_xls,
+    open_xlsx,
 )
 from src.sql_ident import quote_ident
 
@@ -117,16 +141,12 @@ class ChatUploadResponse(BaseModel):
     size_bytes: int
     kind: str
     table_name: str | None = None
+    registration_error: str | None = None
     # Slug of the single-file artifact this upload was also saved as, when the
     # file is a document/image (data files stay workspace-only). None when no
     # artifact was created. Reachable at /library/{artefact_slug}.
     artefact_slug: str | None = None
     hint: str
-    # Set only when the file landed fine but is too large to ever reach an
-    # ALREADY-RUNNING engine-backed sandbox mid-conversation (TEAG-95) — see
-    # `_mid_conversation_delivery_warning`. `hint` above is unchanged and
-    # still fires for every upload; this is additive, so the common case
-    # (small file, or the docker provider) leaves it `None`.
     delivery_warning: str | None = None
 
 
@@ -302,8 +322,17 @@ _UPLOAD_TABLE_READERS = {
     ".csv": "read_csv_auto",
     ".parquet": "read_parquet",
     ".xlsx": "read_xlsx",
-    ".xls": "read_xlsx",
 }
+
+
+class UnreadableUpload(Exception):
+    pass
+
+
+def _unreadable_upload_message(filename: str) -> str:
+    return (
+        f"'{filename}' could not be read as a table. Check that the file is valid, or upload a different export of it."
+    )
 
 
 def _contained_upload_file(uploads_dir: Path, file_path: Path) -> Path:
@@ -321,7 +350,7 @@ def _register_workspace_table(
     uploads_dir: Path,
     file_path: Path,
     table_name: str,
-) -> None:
+) -> bool:
     """Register a data file as a workspace-local queryable table.
 
     Writes/refreshes an ``extract.duckdb`` under ``uploads_dir`` following
@@ -341,6 +370,8 @@ def _register_workspace_table(
 
     source = _contained_upload_file(uploads_dir, file_path)
     suffix = file_path.suffix.lower()
+    if is_legacy_xls(suffix):
+        raise UnreadableUpload(LEGACY_XLS_REFUSAL)
     reader = _UPLOAD_TABLE_READERS.get(suffix, "read_csv_auto")
     extract_db_path = uploads_dir / "extract.duckdb"
     # Route through _open_duckdb so the session timezone is pinned to UTC
@@ -360,13 +391,13 @@ def _register_workspace_table(
             )
             """
         )
+        source_relation = f"{reader}(?)"
+        source_params = [str(source)]
+        columns_read_as_text = False
         if reader == "read_xlsx":
-            # read_xlsx needs the DuckDB excel extension, which is not always
-            # auto-loaded (e.g. offline/air-gapped deployments). Load it first
-            # with an actionable error — matching src/ingest/tabular.py.
             try:
-                conn.execute("INSTALL excel; LOAD excel;")
-            except Exception as exc:
+                xlsx = open_xlsx(conn, source)
+            except ExcelExtensionUnavailable as exc:
                 raise HTTPException(
                     status_code=422,
                     detail=(
@@ -375,6 +406,11 @@ def _register_workspace_table(
                         "Upload the data as CSV or Parquet instead."
                     ),
                 ) from exc
+            except SpreadsheetUnreadable as exc:
+                raise UnreadableUpload(str(exc)) from exc
+            source_relation = xlsx.relation
+            source_params = []
+            columns_read_as_text = xlsx.columns_read_as_text
 
         # Drop any prior object of the same name first. CREATE OR REPLACE TABLE
         # refuses to replace an object of a different type — e.g. a pre-fix
@@ -387,9 +423,12 @@ def _register_workspace_table(
             ).fetchone()[0]:
                 conn.execute(f"DROP VIEW {quote_ident(table_name)}")
             conn.execute(f"DROP TABLE IF EXISTS {quote_ident(table_name)}")
-            row_count = conn.execute(
-                f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {reader}(?)", [str(source)]
-            ).fetchone()[0]
+            try:
+                row_count = conn.execute(
+                    f"CREATE TABLE {quote_ident(table_name)} AS SELECT * FROM {source_relation}", source_params
+                ).fetchone()[0]
+            except duckdb.Error as exc:
+                raise UnreadableUpload(_unreadable_upload_message(file_path.name)) from exc
 
             size_bytes = file_path.stat().st_size
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -406,6 +445,7 @@ def _register_workspace_table(
             raise
     finally:
         conn.close()
+    return columns_read_as_text
 
 
 def _engine_provider_active(request: Request) -> bool:
@@ -502,10 +542,12 @@ async def chat_upload(
 
     The file lands under ``uploads/`` in your per-user workspace so it is
     available in your next chat sandbox session (synced on spawn) — but ONLY
-    in ``chat_id``'s sandbox (TEAG-212). The directory itself is still one
-    flat per-user tree; ``chat_id`` records which conversation owns this
-    upload, and delivery to any OTHER chat is filtered out unless the user
-    explicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).
+    in ``chat_id``'s sandbox (TEAG-212). ``chat_id`` records which
+    conversation owns this upload, and delivery to any OTHER chat is filtered
+    out unless the user explicitly attaches it there
+    (``POST /api/chat/uploads/{id}/attach``). A file of the same name already
+    uploaded into this chat is replaced; a same-named file in another chat is
+    left alone.
 
     Args (multipart/form-data):
         file: The file to upload.
@@ -519,15 +561,20 @@ async def chat_upload(
             filename stem (sanitized).
 
     Returns:
-        workspace_path: Workspace-relative path of the uploaded file.
-        filename: Sanitized filename on disk.
+        workspace_path: Path of the file inside the chat's sandbox
+            (``uploads/<filename>``).
+        filename: Sanitized filename, also the name inside the sandbox.
         size_bytes: Number of bytes written.
         kind: Echoed kind.
         table_name: Name of the registered table (null when not registered).
         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
+        artefact_slug: Slug of the Library copy saved for a document or image
+            (null when none was saved).
         delivery_warning: Set when the file is too large to reach an
-            already-running engine-backed sandbox mid-conversation; null
-            otherwise (TEAG-95).
+            already-running engine-backed sandbox mid-conversation (TEAG-95),
+            when it could not be scoped to this chat, or when a document or
+            image was accepted for the chat but is a type the Library cannot
+            store, so no Library copy was saved; null otherwise.
     """
     # --- reject co-session principals --------------------------------------
     # require_chat_access can return a SessionPrincipal (co-drive runner token)
@@ -580,6 +627,9 @@ async def chat_upload(
             ),
         )
 
+    if register_as_table and extension_of(safe_name) == "xls":
+        raise HTTPException(status_code=422, detail=LEGACY_XLS_REFUSAL)
+
     # --- stream file to temp ------------------------------------------------
     tmp_path, size_bytes = await _stream_to_temp(file)
 
@@ -607,53 +657,31 @@ async def chat_upload(
                 ),
             )
 
-    dest: Path | None = None  # set once the temp file is moved into place
+    dest: Path | None = None
+    recorded = False
     try:
-        # --- write to workspace uploads dir --------------------------------
         email: str = user["email"]
         uploads_dir = _user_uploads_dir(email)
-        dest = uploads_dir / safe_name
-        # Atomic: move from temp (avoids partial reads of a partially-written file).
-        import shutil
-
+        upload_id = new_upload_id()
+        dest = upload_storage_path(email, upload_id, safe_name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(tmp_path), str(dest))
-        tmp_path = dest  # update reference so finally-block knows the move succeeded
+        tmp_path = dest
 
-        # --- record which chat owns this upload (TEAG-212) -------------------
-        # The file landed fine either way, so this endpoint still returns 200
-        # rather than discarding a successful upload — but a failure here
-        # means the file is not delivered to ANY chat sandbox (a scoping
-        # table this feature cannot write to must fail CLOSED, never fail
-        # open into the old "visible everywhere" behavior this endpoint
-        # exists to end), and silently swallowing that left the caller
-        # believing an unusable upload had fully succeeded (#2869). Surfaced
-        # the same way an oversized file's delivery
-        # already is: `delivery_warning`, which the composer already renders
-        # under the chip.
         visibility_warning: str | None = None
+        row = None
         try:
             from src.repositories import chat_uploads_repo
 
-            chat_uploads_repo().record_upload(owner_email=email, chat_id=chat_id, filename=safe_name)
+            row = chat_uploads_repo().record_upload(
+                owner_email=email,
+                chat_id=chat_id,
+                filename=safe_name,
+                upload_id=upload_id,
+                storage=UPLOAD_STORAGE_BY_ID,
+            )
+            recorded = True
         except Exception:
-            # A reused filename's DISK bytes are already replaced by this
-            # point (the shutil.move above) — a row still pointing at a
-            # PREVIOUS chat would keep authorizing delivery of these NEW
-            # bytes to it, a cross-chat leak this failure path must not
-            # create just because it could not also record the correct
-            # owner (#2869, round 2). Best-effort: a second failure here
-            # only means the stale row survives, no worse than not trying.
-            try:
-                from src.repositories import chat_uploads_repo as _chat_uploads_repo_cleanup
-
-                _chat_uploads_repo_cleanup().delete_by_filename(email, safe_name)
-            except Exception:
-                logger.warning(
-                    "chat_upload: could not clear a possibly-stale visibility row for user=%s file=%s",
-                    email,
-                    safe_name,
-                    exc_info=True,
-                )
             logger.warning(
                 "chat_upload: could not record chat visibility for user=%s file=%s chat=%s",
                 email,
@@ -666,17 +694,31 @@ async def chat_upload(
                 "chat sandbox. Try uploading it again."
             )
 
+        superseded = row.get("superseded") if isinstance(row, dict) else None
+        if recorded and superseded:
+            with contextlib.suppress(OSError):
+                remove_upload_storage(email, superseded)
+
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
         registration_error: str | None = None
+        columns_read_as_text = False
         if register_as_table:
             if table_name:
                 candidate_table_name = _derive_table_name(table_name)
             else:
                 candidate_table_name = _derive_table_name(Path(safe_name).stem)
             try:
-                _register_workspace_table(uploads_dir, dest, candidate_table_name)
+                columns_read_as_text = _register_workspace_table(uploads_dir, dest, candidate_table_name)
                 resolved_table_name = candidate_table_name
+            except UnreadableUpload as exc:
+                registration_error = str(exc)
+                logger.warning(
+                    "chat_upload: table registration failed for user=%s file=%s: %s",
+                    email,
+                    safe_name,
+                    exc.__cause__ or exc,
+                )
             except HTTPException as exc:
                 # The file uploaded fine; only table registration failed (e.g.
                 # the DuckDB 'excel' extension is unavailable on this server).
@@ -701,6 +743,7 @@ async def chat_upload(
         # Best-effort: a failure here never fails the workspace upload the user
         # actually asked for.
         artefact_slug: str | None = None
+        library_warning: str | None = None
         if kind in (UploadKind.image, UploadKind.document) and user.get("id"):
             try:
                 created = create_single_file_artefact(
@@ -713,6 +756,8 @@ async def chat_upload(
                     from src.ingest.runner import ingest_file
 
                     background_tasks.add_task(ingest_file, created["file_id"])
+                else:
+                    library_warning = library_refusal(safe_name)
             except Exception:
                 logger.warning(
                     "chat_upload: could not save artifact for user=%s file=%s",
@@ -721,13 +766,7 @@ async def chat_upload(
                     exc_info=True,
                 )
 
-        # --- workspace-relative path ----------------------------------------
-        slug = _safe_email_dir(email)
-        ws_root = get_data_dir() / "users" / slug / "workspace"
-        try:
-            rel_path = str(dest.relative_to(ws_root))
-        except ValueError:
-            rel_path = safe_name
+        rel_path = f"{UPLOADS_DIRNAME}/{safe_name}"
 
         # --- hint -----------------------------------------------------------
         if resolved_table_name:
@@ -744,6 +783,8 @@ async def chat_upload(
             )
         else:
             hint = f"Added '{safe_name}'. {get_instance_brand_short()} can read it in this conversation."
+        if columns_read_as_text:
+            hint += f" {TEXT_COLUMNS_NOTE}"
         if artefact_slug:
             hint += " Saved to your Artifacts."
 
@@ -756,7 +797,11 @@ async def chat_upload(
             resolved_table_name,
         )
 
-        delivery_warning = visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id)
+        delivery_notes = [
+            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id),
+            library_warning,
+        ]
+        delivery_warning = " ".join(note for note in delivery_notes if note) or None
 
         return ChatUploadResponse(
             filename=safe_name,
@@ -764,6 +809,7 @@ async def chat_upload(
             size_bytes=size_bytes,
             kind=kind.value,
             table_name=resolved_table_name,
+            registration_error=registration_error,
             artefact_slug=artefact_slug,
             hint=hint,
             delivery_warning=delivery_warning,
@@ -780,6 +826,9 @@ async def chat_upload(
             pass
         logger.exception("chat_upload: unexpected error for user=%s file=%s", user.get("email"), safe_name)
         raise
+    finally:
+        if dest is not None and not recorded:
+            shutil.rmtree(dest.parent, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -826,6 +875,11 @@ def _require_own_chat_or_404(request: Request, user: dict, chat_id: str) -> None
         raise HTTPException(status_code=404, detail="chat not found")
 
 
+def _stored_file(email: str, row) -> Path | None:
+    path = contained_upload_path(email, row)
+    return path if path is not None and path.is_file() else None
+
+
 @router.get("/uploads", response_model=list[ChatUploadListItem])
 async def list_chat_uploads(
     user: dict = Depends(require_chat_access),
@@ -848,7 +902,6 @@ async def list_chat_uploads(
     # list here — the picker should say the feature is unavailable, not
     # silently claim the caller has never uploaded anything.
     rows = chat_uploads_repo().list_for_user(user["email"])
-    uploads_dir = user_uploads_dir(user["email"])
     return [
         ChatUploadListItem(
             id=row["id"],
@@ -862,7 +915,7 @@ async def list_chat_uploads(
         # a manual delete) — offering it as a picker candidate would let the
         # reader select a chip attach can never actually deliver (#2869,
         # round 5).
-        if (uploads_dir / row["filename"]).is_file()
+        if _stored_file(user["email"], row) is not None
     ]
 
 
@@ -880,6 +933,7 @@ async def attach_chat_upload(
       - the upload must be owned by the caller (enforced by the repository);
       - ``chat_id`` must be one of the caller's OWN chats (enforced here).
     Either mismatch is a 404, not a 403 — see ``_require_own_chat_or_404``.
+    A chat that already has a different file of the same name answers 409.
     """
     from app.auth.session_principal import SessionPrincipal
 
@@ -896,9 +950,19 @@ async def attach_chat_upload(
     # manual delete) — widening visibility for it would hand the picker a
     # ready chip no sandbox can ever read (#2869, round 5). Checked before
     # the write below, not after, so a missing file never costs a mutation.
-    upload_path = user_uploads_dir(user["email"]) / row["filename"] if row is not None else None
-    if row is None or row["owner_email"] != user["email"] or upload_path is None or not upload_path.is_file():
+    upload_path = _stored_file(user["email"], row) if row is not None else None
+    if row is None or row["owner_email"] != user["email"] or upload_path is None:
         raise HTTPException(status_code=404, detail="upload not found")
+
+    for other in repo.visible_uploads(user["email"], body.chat_id):
+        if other["filename"] == row["filename"] and other["id"] != row["id"]:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"This conversation already has a different file named '{row['filename']}'. "
+                    "Upload the file again under another name to use both."
+                ),
+            )
 
     updated = repo.attach(owner_email=user["email"], upload_id=upload_id, chat_id=body.chat_id)
     if updated is None:

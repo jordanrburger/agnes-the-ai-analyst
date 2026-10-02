@@ -546,6 +546,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    "glossary_get",
     # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
     # rules for a named business metric. Triple-surface with GET /api/metrics
     # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
@@ -1174,6 +1175,10 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
+    n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+)
+
 #: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
 #: the FULL record — `sql`, every `sql_variants` entry, `validation`,
 #: `expression`, `filters` — which is the wrong payload for a discovery call:
@@ -1209,7 +1214,8 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
 )
 
@@ -1727,6 +1733,30 @@ def register_foundation_tools(
                 f"{base_url}/api/glossary/search",
                 headers=headers_fn(),
                 params={"q": query, "limit": k},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def glossary_get(term_id: str) -> dict:
+        """Read one business-term definition (glossary) by its id.
+
+        Use the `id` a `glossary_search` hit carries. Same RBAC tier as
+        `glossary_search` (any authenticated user). Mirrors
+        `GET /api/glossary/{id}` and `agnes glossary show`.
+
+        Args:
+            term_id: The glossary term id from `glossary_search`.
+        """
+        from urllib.parse import quote
+
+        if not term_id or any(segment in ("", ".", "..") for segment in term_id.split("/")):
+            raise ValueError("term_id must be a glossary term id, without empty or dot path segments")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/glossary/{quote(term_id, safe='/')}",
+                headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
@@ -5599,8 +5629,10 @@ def register_foundation_tools(
         One chronological feed folding in ``audit_log`` (admin/API actions),
         ``sync_history`` (table syncs), ``llm_usage`` (per-call agent token
         accounting), and ``agent_scope_snapshots`` (agent-runtime effective
-        scope at spawn). ``chat_messages`` is never included — privacy
-        decision, no admin viewer for chat transcripts by design.
+        scope at spawn). ``chat_messages`` is never part of this feed.
+        Chat transcripts are a separate surface: while
+        ``sessions.include_chat`` is on (the default) an admin reads them at
+        ``/admin/sessions``.
 
         Args:
             since_minutes: How far back to look (default 1440 = 24h, max 43200 = 30d).

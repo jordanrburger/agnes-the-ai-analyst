@@ -13,7 +13,7 @@ config_version: 1
 
 # --- Instance branding ---
 instance:
-  name: "AI Harness"
+  name: "Your Organization Analytics"
   subtitle: "Your Organization"
   copyright: "Your Organization"   # Footer credit, rendered "Deployed by <this>".
                                      # Leave unset and the footer shows only the
@@ -545,8 +545,7 @@ auth:
 # key below defaults to 0 = keep forever = the daily retention-prune
 # scheduler job is a no-op for that trail — nothing is deleted unless you
 # set a window explicitly. See docs/observability.md for the full trail
-# inventory (chat transcripts and CLI session JSONLs still have no
-# retention policy — deliberately out of scope).
+# inventory and for what deleting a chat or purging an account removes.
 # retention:
 #   sync_history_days: 0              # sync_history rows, by synced_at. Never
 #                                      # touches sync_state (current per-table
@@ -555,6 +554,13 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
+#   session_transcripts_days: 0       # Transcript files in the session store
+#                                      # (uploaded Claude Code sessions and the
+#                                      # exported copies of chat conversations),
+#                                      # by last activity. Each file goes together
+#                                      # with the usage, review and analysis rows
+#                                      # derived from it; the chat conversation
+#                                      # itself stays in its owner's history.
 #   usage_events_days: 0              # usage_events rows, by occurred_at. The
 #                                      # USAGE_EVENTS_RETENTION_DAYS env var wins
 #                                      # over this key when both are set
@@ -1760,9 +1766,7 @@ extraction:
   # `interrupted_reason: "timeout"` and fails the job. Nothing is lost: the
   # next run resumes from the persisted deltaLinks and cTags. (An exhausted
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
-  # lease is derived from this value plus a margin. 0 = unbounded (a
-  # deliberate choice for an operator who would rather a first full crawl
-  # of a large estate finish than restart).
+  # lease is derived from this value plus a margin.
   timeout_s: 3600
   # Built-in crawler tuning.
   crawler:

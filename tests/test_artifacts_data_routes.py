@@ -412,6 +412,20 @@ def test_a_data_read_from_a_sandboxed_document_carries_the_cors_grant(data_clien
     assert response.headers["access-control-allow-origin"] == "null"
 
 
+def test_a_disabled_host_grants_no_preflight_to_a_sandboxed_document(data_client, artifacts_on):
+    preflight = {"Origin": "null", "Access-Control-Request-Method": "GET"}
+    assert data_client.options(f"/p/{SHARE}/data", headers=preflight).status_code == 204
+
+    artifacts_on["enabled"] = False
+    refused = data_client.options(f"/p/{SHARE}/data", headers=preflight)
+    assert refused.status_code != 204
+    assert refused.headers.get("access-control-allow-origin") != "null"
+    assert data_client.get(f"/p/{SHARE}/data", headers={"Origin": "null"}).status_code == 404
+
+    artifacts_on["enabled"] = True
+    assert data_client.options(f"/p/{SHARE}/data", headers=preflight).status_code == 204
+
+
 def test_the_null_origin_grant_is_scoped_to_the_data_routes(data_client, shared_app):
     """Everything else keeps the app-wide CORS answer: another reader route,
     a real foreign origin on a data route, and the main origin."""

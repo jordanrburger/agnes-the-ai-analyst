@@ -709,6 +709,7 @@
              the reader can read to their NEXT message. Staged as a chip
              (#chat-artifact-chips) and sent as `artifacts` on the user_msg
              frame; the server resolves it as the sender. #}
+          {% if can_artifacts %}
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
               data-upload-action="artifact">
             <span class="cloud-chat-plus-menu-item-text">
@@ -716,6 +717,7 @@
               <span class="cloud-chat-plus-menu-item-hint">Attach a document you can read &mdash; {{ instance_brand_short or 'Agnes' }} reads it with your next message</span>
             </span>
           </li>
+          {% endif %}
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
               data-upload-action="existing">
             <span class="cloud-chat-plus-menu-item-text">

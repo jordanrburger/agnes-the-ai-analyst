@@ -263,6 +263,7 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_tables_list",
         "data_apps_list",
         "describe",
+        "disk_info",
         "get_issue",
         "knowledge_search",
         "list_my_issues",
@@ -270,6 +271,8 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "query_local",
         "schema",
         "server_info",
+        "skills_show",
+        "snapshot_list",
         "tool_docs",
     }
 )

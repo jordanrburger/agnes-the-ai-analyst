@@ -34,6 +34,7 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -68,19 +69,25 @@ _LAST_RUN_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "schedule
 _last_run_lock = threading.Lock()
 
 
-def _load_last_run(job_names: set[str]) -> dict[str, "str | None"]:
+def _load_last_run(job_names: set[str], keep_others: bool = False) -> dict[str, "str | None"]:
     """Seed last_run from the durable file, keyed to the current job set.
 
     Only keys still present in ``job_names`` are carried over (a renamed or
     removed job's stale entry is dropped); jobs with no persisted entry start
     at ``None`` (== "never ran, due now"), preserving first-boot behavior.
+
+    ``keep_others`` also carries the persisted entries of names outside
+    ``job_names``. The startup call sets it: a row that is not configured at
+    start can appear later (runtime reconcile), and ``_persist_last_run``
+    writes this dict back whole, so dropping its entry here would erase the
+    row's last run the first time any job finishes.
     """
     seeded: dict[str, str | None] = {name: None for name in job_names}
     try:
         if _LAST_RUN_PATH.exists():
             stored = json.loads(_LAST_RUN_PATH.read_text())
             for name, ts in stored.items():
-                if name in seeded and isinstance(ts, str):
+                if isinstance(ts, str) and (keep_others or name in seeded):
                     seeded[name] = ts
             logger.info(
                 "scheduler: restored last_run for %d/%d jobs from %s",
@@ -351,9 +358,8 @@ def _iw_sync_schedule() -> Optional[str]:
     Any non-empty value that fails ``is_valid_schedule`` falls back to the
     default — defensive, matching ``_seconds_to_schedule``'s posture — so a
     typo in the env / YAML never produces a schedule string ``is_table_due``
-    would silently ignore. ``build_jobs`` runs once at container start, so a
-    UI edit to ``sync_schedule`` takes effect only on the next scheduler
-    restart.
+    would silently ignore. The scheduler re-derives its rows every minute
+    (:func:`reconcile_tick`), so an edit applies within about a minute.
     """
     from src.scheduler import is_valid_schedule
 
@@ -1482,6 +1488,137 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     return jobs
 
 
+# --- Runtime reconcile (#2855) -------------------------------------------------
+#
+# ``build_jobs()`` used to run once at start, so a row whose presence or
+# cadence comes from runtime-editable config (``support-sync``, the
+# ``session_analysis`` rows) was frozen until the next restart. The loop now
+# re-derives the rows every RECONCILE_INTERVAL_SECONDS and applies the diff to
+# the live list. Adding a row and changing its schedule take effect on the next
+# reconcile; removing one waits for two consecutive absences, because several
+# row helpers read the vault or the database and report a transient failure as
+# "not configured" (``_support_sync_schedule`` returns None on any exception),
+# which must not unregister a retry row for a blip.
+
+#: How often the loop re-derives the job rows. A constant, not a setting: it is
+#: only the latency between an admin save and the row appearing.
+RECONCILE_INTERVAL_SECONDS = 60
+#: Consecutive reconciles a row must be absent from before it is dropped.
+_REMOVE_AFTER_MISSES = 2
+#: Extra pool workers over the job count at start, for rows added later.
+_RECONCILE_WORKER_HEADROOM = 8
+
+
+@dataclass
+class ReconcileResult:
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    updated: list[str] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.added or self.removed or self.updated)
+
+
+class _LogOnce(logging.Filter):
+    """Drop a record already emitted through this filter.
+
+    Row helpers log a warning for a bad config value on every call; called once
+    a minute that would fill the log with the same line.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._seen: set[tuple[int, str]] = set()
+        self._thread = threading.get_ident()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Pool workers log through this same logger while a reconcile runs;
+        # only the thread that built the rows is subject to the dedup.
+        if record.thread != self._thread:
+            return True
+        key = (record.levelno, record.getMessage())
+        if key in self._seen:
+            return False
+        self._seen.add(key)
+        return True
+
+
+@dataclass
+class _ReconcileState:
+    #: job name -> consecutive reconciles it has been absent from build_jobs()
+    misses: dict[str, int] = field(default_factory=dict)
+    log_once: _LogOnce = field(default_factory=_LogOnce)
+
+
+def reconcile_jobs(
+    jobs: list,
+    fresh: list,
+    misses: dict[str, int],
+    last_run: dict[str, "str | None"],
+) -> ReconcileResult:
+    """Apply ``fresh`` (a new ``build_jobs()``) to ``jobs`` in place.
+
+    Only the main loop thread reads ``jobs``, so mutating it between ticks is
+    safe. ``last_run`` keeps the entry of a removed row (its cadence survives a
+    quick re-enable); a row seen for the first time is seeded from the durable
+    file, and is due at once when it has never run.
+    """
+    result = ReconcileResult()
+    fresh_by_name = {row[0]: row for row in fresh}
+    live_names = {row[0] for row in jobs}
+
+    for i, row in enumerate(list(jobs)):
+        new = fresh_by_name.get(row[0])
+        if new is None:
+            misses[row[0]] = misses.get(row[0], 0) + 1
+            continue
+        misses.pop(row[0], None)
+        if new != row:
+            jobs[i] = new
+            result.updated.append(row[0])
+
+    for name in [n for n, count in misses.items() if count >= _REMOVE_AFTER_MISSES]:
+        jobs[:] = [row for row in jobs if row[0] != name]
+        del misses[name]
+        result.removed.append(name)
+
+    new_names = [row[0] for row in fresh if row[0] not in live_names]
+    if new_names:
+        unseen = {n for n in new_names if n not in last_run}
+        if unseen:
+            last_run.update(_load_last_run(unseen))
+        for row in fresh:
+            if row[0] in new_names:
+                jobs.append(row)
+                result.added.append(row[0])
+    return result
+
+
+def reconcile_tick(jobs: list, last_run: dict[str, "str | None"], state: _ReconcileState) -> ReconcileResult:
+    """One reconcile: rebuild the rows and apply the diff, never raising.
+
+    A failed ``build_jobs()`` leaves the list as it is and does not count as a
+    miss; the failure is logged once per distinct message.
+    """
+    logger.addFilter(state.log_once)
+    try:
+        try:
+            fresh = build_jobs()
+        except Exception:
+            logger.warning("scheduler: could not re-derive the job rows; keeping the current ones", exc_info=True)
+            return ReconcileResult()
+        result = reconcile_jobs(jobs, fresh, state.misses, last_run)
+    finally:
+        logger.removeFilter(state.log_once)
+    for name in result.added:
+        logger.info("scheduler: job added at runtime: %s", name)
+    for name in result.updated:
+        logger.info("scheduler: job schedule changed at runtime: %s", name)
+    for name in result.removed:
+        logger.info("scheduler: job removed at runtime: %s", name)
+    return result
+
+
 _running = True
 
 
@@ -1713,7 +1850,12 @@ def run():
     restart_baseline = _restart_baseline()
     restart_backoff = 0
 
-    jobs = build_jobs()
+    reconcile_state = _ReconcileState()
+    logger.addFilter(reconcile_state.log_once)
+    try:
+        jobs = build_jobs()
+    finally:
+        logger.removeFilter(reconcile_state.log_once)
     tick = resolved_tick_seconds()
     grace = resolved_startup_grace_seconds()
     bqmeta_offset = resolved_bq_metadata_initial_offset_seconds()
@@ -1739,7 +1881,7 @@ def run():
         logger.info("Scheduler shutdown during startup grace; exiting.")
         return
 
-    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs})
+    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
@@ -1769,11 +1911,12 @@ def run():
     in_flight: set[str] = set()
     in_flight_started: dict[str, str] = {}
     in_flight_lock = threading.Lock()
-    executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)))
+    executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)) + _RECONCILE_WORKER_HEADROOM)
 
+    next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
     while _running:
         now_iso = datetime.now(timezone.utc).isoformat()
-        for job in jobs:
+        for job in list(jobs):
             # Most rows are a 5-tuple; the four enqueue-migrated jobs
             # (see _ENQUEUE_BODIES) carry a 6th json_body element.
             name, schedule, endpoint, method, timeout_sec = job[:5]
@@ -1814,6 +1957,9 @@ def run():
                 _restart_requested = True
                 _running = False
                 break
+        if time.monotonic() >= next_reconcile:
+            next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
+            reconcile_tick(jobs, last_run, reconcile_state)
         time.sleep(tick)
 
     if _restart_requested:

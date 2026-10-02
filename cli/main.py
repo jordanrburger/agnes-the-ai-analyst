@@ -7,6 +7,55 @@ import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
+
+def _prefer_http_proxy_over_unusable_socks() -> None:
+    import importlib.util
+    import os
+
+    if importlib.util.find_spec("socksio") is not None:
+        return
+    http_proxy_set = any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"))
+    if not http_proxy_set:
+        return
+    for name in ("ALL_PROXY", "all_proxy"):
+        if os.environ.get(name, "").lower().startswith("socks"):
+            del os.environ[name]
+
+
+def _fast_path_allowed() -> bool:
+    if sys.platform != "win32":
+        return True
+    try:
+        from cli.lib.server_features import MCP_FAST_START_WINDOWS, cached_server_features
+
+        return MCP_FAST_START_WINDOWS in cached_server_features()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _stdio_server_fast_path() -> bool:
+    if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
+        return False
+    import os
+
+    if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
+        return False
+    if not _fast_path_allowed():
+        return False
+    try:
+        from cli.mcp.server import run
+    except ImportError:
+        return False
+    _prefer_http_proxy_over_unusable_socks()
+    run()
+    return True
+
+
+if _stdio_server_fast_path():
+    sys.exit(0)
+
+_prefer_http_proxy_over_unusable_socks()
+
 import typer
 
 # Force UTF-8 on Windows stdout/stderr at import time. The default Windows
@@ -44,6 +93,7 @@ from cli.commands.docs import docs_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
 from cli.commands.graph import graph_app
+from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
@@ -158,7 +208,7 @@ _MAINTENANCE_COMMANDS = frozenset(
 # 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
 # the session start. The detached SessionStart `agnes update` already covers
 # version drift.
-_NO_PROBE_COMMANDS = frozenset({"statusline"})
+_NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
 def _first_command() -> str | None:
@@ -412,6 +462,7 @@ app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # per session (app/chat/runner.py) and `agnes global enable` wires it into
 # Claude Code's user scope. Both keep working; only the advertising stops.
 app.add_typer(mcp_app, name="mcp", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(hook_app, name="hook", hidden=True)
 # `tools`, not `connectors`: "Connector" = data source (Keboola/BigQuery/…)
 # throughout the docs, while these are optional MCP *tools* (Asana,
 # Atlassian, …), a different concept.
