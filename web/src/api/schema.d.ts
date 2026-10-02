@@ -17294,7 +17294,7 @@ export interface paths {
          * @description Stream a per-collection knowledge.duckdb artifact (K3, #798).
          *
          *     Consumed by ``agnes pull``; the PAT is the only credential. RBAC =
-         *     collection grants via ``require_resource_access``. ETag mirrors
+         *     collection grants or ownership via ``require_collection_access``. ETag mirrors
          *     ``/api/data/{table_id}/download``.
          */
         get: operations["download_knowledge_artifact_api_knowledge_artifacts__corpus_id__download_get"];

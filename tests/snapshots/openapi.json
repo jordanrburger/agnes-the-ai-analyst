@@ -81876,7 +81876,7 @@
     },
     "/api/knowledge/artifacts/{corpus_id}/download": {
       "get": {
-        "description": "Stream a per-collection knowledge.duckdb artifact (K3, #798).\n\nConsumed by ``agnes pull``; the PAT is the only credential. RBAC =\ncollection grants via ``require_resource_access``. ETag mirrors\n``/api/data/{table_id}/download``.",
+        "description": "Stream a per-collection knowledge.duckdb artifact (K3, #798).\n\nConsumed by ``agnes pull``; the PAT is the only credential. RBAC =\ncollection grants or ownership via ``require_collection_access``. ETag mirrors\n``/api/data/{table_id}/download``.",
         "operationId": "download_knowledge_artifact_api_knowledge_artifacts__corpus_id__download_get",
         "parameters": [
           {
