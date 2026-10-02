@@ -118,3 +118,32 @@ def test_a_deliberate_refusal_is_never_retried(monkeypatch):
         kai_mod._build_workspace_archive()
     assert exc.value.detail == "kai_workspace_too_large"
     assert len(calls) == 1
+
+
+def test_a_discarded_archive_leaves_no_upload_record(monkeypatch):
+    """The builder records its uploads before the archive is verified; a record
+    for bytes that were never served would make the turn path skip a re-send
+    (Devin review on #3118)."""
+    cleared = []
+    monkeypatch.setattr(kai_mod.sandbox_uploads, "clear_archive_uploads", lambda chat_id: cleared.append(chat_id))
+    damaged = GOOD[: len(GOOD) // 2]
+    _script(monkeypatch, [(damaged, 2), (damaged, 2)])
+
+    class _Session:
+        id = "chat-1"
+
+    with pytest.raises(HTTPException):
+        kai_mod._build_workspace_archive(_Session())
+    assert cleared == ["chat-1", "chat-1"]
+
+
+def test_a_served_archive_keeps_its_upload_record(monkeypatch):
+    cleared = []
+    monkeypatch.setattr(kai_mod.sandbox_uploads, "clear_archive_uploads", lambda chat_id: cleared.append(chat_id))
+    _script(monkeypatch, [(GOOD, 2)])
+
+    class _Session:
+        id = "chat-1"
+
+    assert kai_mod._build_workspace_archive(_Session()) == GOOD
+    assert cleared == []

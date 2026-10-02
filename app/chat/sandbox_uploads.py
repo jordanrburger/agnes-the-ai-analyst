@@ -304,6 +304,25 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
 
+def clear_archive_uploads(chat_id: str) -> None:
+    """Forget what the last workspace tarball for ``chat_id`` carried.
+
+    For a payload that was built and then discarded: its record was written at
+    build time, so leaving it would claim uploads the engine never received.
+    With no record :func:`archive_uploads` answers ``None`` — "no evidence
+    here" — which is the safe state: the turn path stays quiet and re-sends.
+    Best-effort, like the write.
+    """
+    if not chat_id:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().kv_delete(_archive_record_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not clear the archive record for %s", chat_id, exc_info=True)
+
+
 def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
     """What the last workspace tarball served to ``chat_id`` carried, or
     ``None`` when this deployment has no record of one.
