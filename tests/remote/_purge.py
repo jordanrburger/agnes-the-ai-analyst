@@ -54,6 +54,9 @@ MANUAL_SOURCE = "manual"
 DETACHED = "detached"
 ALREADY_DETACHED = "already_detached"
 DETACH_BODY = {"confirm_detach": True}
+DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
+UPLOAD_KIND = "upload"
+DRAIN_BODY = {"config": {"documents": []}, "enabled": True}
 REVOKE_BODY = {"reason": "RC regression purge"}
 RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
@@ -69,6 +72,8 @@ class Resource:
     trash_path: str | None = None
     detach_path: str | None = None
     revoke: bool = False
+    owner_path: str | None = None
+    drain: bool = False
 
 
 @dataclass
@@ -187,7 +192,7 @@ def _all_store_entities(admin: RemoteClient) -> list[dict]:
     rows: list[dict] = []
     while True:
         response = admin.get(STORE_ENTITIES_PATH, params={"skip": len(rows), "limit": STORE_PAGE})
-        if _unavailable(response, KIND_UNAVAILABLE):
+        if not rows and _unavailable(response, KIND_UNAVAILABLE):
             return []
         page = _parsed(response, STORE_ENTITIES_PATH, "items")
         rows += page
@@ -216,7 +221,12 @@ def _contributed_skills(admin: RemoteClient, prefix: str) -> list[Resource]:
 
 def _semantic_sources(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
-        Resource(f"semantic source {row.get('name')} ({row['id']})", f"{SEMANTIC_SOURCES_PATH}/{row['id']}")
+        Resource(
+            f"semantic source {row.get('name')} ({row['id']})",
+            f"{SEMANTIC_SOURCES_PATH}/{row['id']}",
+            owner_path=f"{SEMANTIC_SOURCES_PATH}/{row['id']}",
+            drain=row.get("kind") == UPLOAD_KIND,
+        )
         for row in _kind_rows(admin, SEMANTIC_SOURCES_PATH, {"enabled_only": "false"})
         if _prefixed(prefix, row.get("name"))
     ]
@@ -252,7 +262,7 @@ def _all_memory_items(admin: RemoteClient) -> list[dict]:
     while True:
         params = {"exclude_personal": "false", "page": page, "per_page": MEMORY_PAGE}
         response = admin.get(MEMORY_PATH, params=params)
-        if _unavailable(response, KIND_UNAVAILABLE):
+        if page == 1 and _unavailable(response, KIND_UNAVAILABLE):
             return []
         items = _parsed(response, MEMORY_PATH, "items")
         rows += items
@@ -342,8 +352,8 @@ KINDS: tuple[Callable[[RemoteClient, str], list[Resource]], ...] = (
     _digests,
     _store_entities,
     _contributed_skills,
-    _semantic_sources,
     _semantic_models,
+    _semantic_sources,
     _metrics,
     _memory_items,
     _memory_domains,
@@ -359,13 +369,33 @@ def find(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [resource for kind in KINDS for resource in kind(admin, prefix)]
 
 
-def _detach_refused(admin: RemoteClient, resource: Resource) -> str | None:
+def _detach_refused(admin: RemoteClient, resource: Resource) -> httpx.Response | None:
     if resource.detach_path is None:
         return None
     response = admin.post(resource.detach_path, json=DETACH_BODY)
     if response.status_code == 200 or error_code(response) == ALREADY_DETACHED:
         return None
-    return f"{resource.label}: {brief(response)}"
+    return response
+
+
+def _source_kept(admin: RemoteClient, resource: Resource, sync_timeout_s: float) -> str | None:
+    if resource.owner_path is None:
+        return None
+    if resource.drain:
+        emptied = admin.put(resource.owner_path, json=DRAIN_BODY)
+        if emptied.status_code != 200:
+            return f"{resource.label}: {brief(emptied)}"
+        synced = admin.post(f"{resource.owner_path}/sync", timeout=sync_timeout_s)
+        if synced.status_code != 200:
+            return f"{resource.label}: {brief(synced)}"
+    current = admin.get(resource.owner_path)
+    if current.status_code != 200:
+        return f"{resource.label}: {brief(current)}"
+    body = json_or_none(current)
+    owned = body.get("owned_model_count") if isinstance(body, dict) else None
+    if owned:
+        return f"{resource.label}: still owns {owned} semantic model(s) that nothing else could remove"
+    return None
 
 
 def _remove(admin: RemoteClient, resource: Resource) -> httpx.Response:
@@ -374,13 +404,14 @@ def _remove(admin: RemoteClient, resource: Resource) -> httpx.Response:
     return admin.delete(resource.delete_path)
 
 
-def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
+def purge(admin: RemoteClient, prefix: str, *, sync_timeout_s: float) -> PurgeResult:
     if not RUN_PREFIX_RE.match(prefix):
         raise PurgeError(
             f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, "
             "so that no other run's prefix starts with it"
         )
     result = PurgeResult()
+    deferred: dict[str, str] = {}
     for resource in find(admin, prefix):
         if resource.trash_path is not None:
             trashed = admin.delete(resource.trash_path)
@@ -389,7 +420,15 @@ def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
                 continue
         refused = _detach_refused(admin, resource)
         if refused is not None:
-            result.failures.append(refused)
+            reason = f"{resource.label}: {brief(refused)}"
+            if _unavailable(refused, DETACH_UNAVAILABLE):
+                deferred[resource.label] = reason
+            else:
+                result.failures.append(reason)
+            continue
+        kept = _source_kept(admin, resource, sync_timeout_s)
+        if kept is not None:
+            result.failures.append(kept)
             continue
         response = _remove(admin, resource)
         if response.status_code in CLEANUP_OK_STATUSES:
@@ -397,6 +436,7 @@ def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
         else:
             result.failures.append(f"{resource.label}: {brief(response)}")
     result.leftovers = [resource.label for resource in find(admin, prefix)]
+    result.failures += [reason for label, reason in deferred.items() if label in result.leftovers]
     return result
 
 
@@ -405,7 +445,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=(
             "Remove everything a release regression run left on an instance: artifacts, agents (their tokens "
             "are revoked with them), design systems, knowledge digests, store entities (hard delete), "
-            "contributed skills, semantic sources and models, metrics, memory items (revoked) and domains, "
+            "contributed skills, semantic models and sources (an upload source is emptied and synced first so it "
+            "prunes the models it owns), metrics, memory items (revoked) and domains, "
             "data packages, collections, PATs, users (hard delete) and groups (with their grants) whose name, "
             f"slug, title or owner starts with rcqa-<{ENV_RUN_ID}>- or, for SQL-safe names such as metrics and "
             f"semantic models, with rcqa_<{ENV_RUN_ID}>_. Every kind is listed before anything is removed. "
@@ -427,7 +468,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_UNUSABLE
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         try:
-            result = purge(admin, cfg.prefix)
+            result = purge(admin, cfg.prefix, sync_timeout_s=cfg.semantic_sync_timeout_s)
         except PurgeError as exc:
             print(f"purge: {exc}", file=sys.stderr)
             return EXIT_UNUSABLE

@@ -8,6 +8,7 @@ from tests.remote._purge import PurgeError, purge
 
 PREFIX = "rcqa-run1-"
 SQL = "rcqa_run1_"
+SYNC_TIMEOUT_S = 7.0
 WRAPPED = {
     _purge.AGENTS_PATH: "rows",
     _purge.DESIGN_SYSTEMS_PATH: "data",
@@ -61,6 +62,10 @@ class FakeAdmin:
         self.failing_list: str | None = None
         self.detach_reply: tuple[int, dict] = (200, {})
         self.kind_response: dict[str, tuple[int, object]] = {}
+        self.later_page_response: dict[str, tuple[int, object]] = {}
+        self.puts: list[tuple[str, dict | None]] = []
+        self.refuse_put = False
+        self.sync_timeouts: list[float | None] = []
 
     def get(self, path: str, params: dict | None = None, **kwargs) -> httpx.Response:
         if self.list_status != 200:
@@ -97,6 +102,12 @@ class FakeAdmin:
         if path in self.kind_response:
             status, body = self.kind_response[path]
             return _response("GET", path, status, body)
+        if path.startswith(f"{_purge.SEMANTIC_SOURCES_PATH}/"):
+            return self._source_get(path)
+        later = params.get("skip", 0) > 0 or params.get("page", 1) > 1
+        if later and path in self.later_page_response:
+            status, body = self.later_page_response[path]
+            return _response("GET", path, status, body)
         rows = self.content.get(path)
         if rows is None:
             raise AssertionError(f"unexpected GET {path}")
@@ -112,8 +123,37 @@ class FakeAdmin:
             return _response("GET", path, 200, {"items": page, "total_pages": max(1, -(-len(rows) // size))})
         return _response("GET", path, 200, rows)
 
+    def _owned(self, source_id: str) -> list[dict]:
+        models = self.content[_purge.SEMANTIC_MODELS_PATH]
+        return [m for m in models if m.get("source_ref") == source_id and m.get("source") != "manual"]
+
+    def _source(self, path: str) -> dict | None:
+        source_id = path.removeprefix(f"{_purge.SEMANTIC_SOURCES_PATH}/").removesuffix("/sync")
+        return next((r for r in self.content[_purge.SEMANTIC_SOURCES_PATH] if r["id"] == source_id), None)
+
+    def _source_get(self, path: str) -> httpx.Response:
+        row = self._source(path)
+        if row is None:
+            return _response("GET", path, 404, {"detail": "Semantic source not found"})
+        return _response("GET", path, 200, {**row, "owned_model_count": len(self._owned(row["id"]))})
+
+    def put(self, path: str, json: dict | None = None, **kwargs) -> httpx.Response:
+        self.puts.append((path, json))
+        row = self._source(path)
+        if self.refuse_put or row is None:
+            return _response("PUT", path, 422, {"detail": "invalid config"})
+        row.update(json or {})
+        return _response("PUT", path, 200, row)
+
     def post(self, path: str, json: dict | None = None, **kwargs) -> httpx.Response:
         self.posted.append((path, json))
+        if path.startswith(f"{_purge.SEMANTIC_SOURCES_PATH}/") and path.endswith("/sync"):
+            self.sync_timeouts.append(kwargs.get("timeout"))
+            row = self._source(path)
+            pruned = [] if (row.get("config") or {}).get("documents") else self._owned(row["id"])
+            models = self.content[_purge.SEMANTIC_MODELS_PATH]
+            models[:] = [m for m in models if m not in pruned]
+            return _response("POST", path, 200, {"models_pruned": [m["slug"] for m in pruned]})
         if path.endswith("/detach"):
             slug = path.removeprefix(f"{_purge.SEMANTIC_MODELS_PATH}/").removesuffix("/detach")
             status, body = self.detach_reply
@@ -158,7 +198,7 @@ class FakeAdmin:
 
 def test_only_the_run_prefix_is_removed_in_dependency_order():
     admin = FakeAdmin()
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == [
         "/api/artifacts/a1",
         "/api/artifacts/a1/purge",
@@ -193,7 +233,7 @@ def test_only_the_run_prefix_is_removed_in_dependency_order():
 def test_an_instance_without_artifacts_purges_the_rest(status, body):
     admin = FakeAdmin()
     admin.artifacts_response = (status, body)
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert not any(path.startswith("/api/artifacts") for path in admin.deleted)
     assert "/api/users/u1?hard=true" in admin.deleted
     assert result.failures == []
@@ -217,14 +257,14 @@ def test_an_artifact_listing_error_stops_the_purge(status, body):
     admin = FakeAdmin()
     admin.artifacts_response = (status, body)
     with pytest.raises(PurgeError, match="cannot list /api/artifacts"):
-        purge(admin, PREFIX)
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
 
 
 def test_an_artifact_that_cannot_be_trashed_is_not_purged():
     admin = FakeAdmin()
     admin.refuse.add("/api/artifacts/a1")
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert "/api/artifacts/a1/purge" not in admin.deleted
     assert result.failures == [
         f"artifact {PREFIX}lifecycle (a1): DELETE /api/artifacts/a1 status=409 detail='conflict'"
@@ -235,7 +275,7 @@ def test_an_artifact_that_cannot_be_trashed_is_not_purged():
 def test_artifacts_past_the_first_page_are_purged(monkeypatch):
     monkeypatch.setattr(_purge, "ARTIFACTS_PAGE", 2)
     admin = FakeAdmin()
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert "/api/artifacts/a3/purge" in admin.deleted
     assert result.leftovers == []
     assert admin.artifact_pages > 2
@@ -244,7 +284,7 @@ def test_artifacts_past_the_first_page_are_purged(monkeypatch):
 def test_a_refused_delete_is_reported_and_left_over():
     admin = FakeAdmin()
     admin.refuse.add("/api/admin/groups/g1")
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert result.failures == [f"group {PREFIX}A (g1): DELETE /api/admin/groups/g1 status=409 detail='conflict'"]
     assert result.leftovers == [f"group {PREFIX}A (g1)"]
 
@@ -253,7 +293,7 @@ def test_an_instance_that_cannot_be_listed_stops_the_purge():
     admin = FakeAdmin()
     admin.list_status = 403
     with pytest.raises(PurgeError, match="cannot list"):
-        purge(admin, PREFIX)
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
 
 
@@ -261,7 +301,7 @@ def test_tokens_past_the_first_page_are_revoked(monkeypatch):
     monkeypatch.setattr(_purge, "TOKENS_PAGE", 2)
     admin = FakeAdmin()
     admin.tokens = [{"id": f"o{i}", "name": "ci", "user_email": "admin@example.com"} for i in range(5)] + admin.tokens
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert {"/auth/admin/tokens/t1", "/auth/admin/tokens/t2", "/auth/admin/tokens/t3"} <= set(admin.deleted)
     assert not any(path.startswith("/auth/admin/tokens/o") for path in admin.deleted)
     assert result.leftovers == []
@@ -273,7 +313,7 @@ def test_a_package_inventory_at_the_page_limit_stops_the_purge(monkeypatch):
     admin = FakeAdmin()
     admin.packages += [{"id": "p4", "name": f"{PREFIX}more"}, {"id": "p5", "name": f"{PREFIX}most"}]
     with pytest.raises(PurgeError, match="page limit"):
-        purge(admin, PREFIX)
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
 
 
@@ -281,7 +321,7 @@ def test_a_package_inventory_at_the_page_limit_stops_the_purge(monkeypatch):
 def test_a_prefix_that_is_not_a_run_is_refused(prefix):
     admin = FakeAdmin()
     with pytest.raises(PurgeError, match="refusing"):
-        purge(admin, prefix)
+        purge(admin, prefix, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
 
 
@@ -329,12 +369,18 @@ def _content(admin: FakeAdmin) -> None:
     ]
     admin.content[_purge.CONTRIBUTED_SKILLS_PATH] = [{"name": f"{PREFIX}contrib-x"}, {"name": "team-skill"}]
     admin.content[_purge.SEMANTIC_SOURCES_PATH] = [
-        {"id": "ss1", "name": f"{PREFIX}upload"},
-        {"id": "ss2", "name": "dbt"},
+        {"id": "ss1", "name": f"{PREFIX}upload", "kind": "upload", "config": {"documents": ["doc"]}},
+        {"id": "ss2", "name": "dbt", "kind": "git", "config": {}},
     ]
     admin.content[_purge.SEMANTIC_MODELS_PATH] = [
         {"slug": f"{SQL}northwind", "name": f"{SQL}northwind", "source": "manual"},
-        {"slug": f"{SQL}up_support", "name": f"{SQL}up_support", "source": "upload", "sync_mode": "synced"},
+        {
+            "slug": f"{SQL}up_support",
+            "name": f"{SQL}up_support",
+            "source": "ossie_upload",
+            "source_ref": "ss1",
+            "sync_mode": "synced",
+        },
         {"slug": "finance", "name": "finance", "source": "manual"},
     ]
     admin.content[_purge.METRICS_PATH] = [
@@ -356,7 +402,7 @@ def _content(admin: FakeAdmin) -> None:
 def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     admin = FakeAdmin()
     _content(admin)
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted[:13] == [
         "/api/admin/agents/ag1",
         "/api/admin/agents/ag2",
@@ -365,9 +411,9 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
         "/api/store/entities/se1?hard=true",
         "/api/store/entities/se2?hard=true",
         f"/api/admin/contributed-skills/{PREFIX}contrib-x",
-        "/api/admin/semantic-sources/ss1",
         f"/api/admin/semantic-models/{SQL}northwind",
         f"/api/admin/semantic-models/{SQL}up_support",
+        "/api/admin/semantic-sources/ss1",
         f"/api/admin/metrics/revenue/{SQL}net_revenue",
         f"/api/admin/metrics/manual/_/{SQL}northwind/aov",
         "/api/admin/memory-domains/md1",
@@ -375,8 +421,11 @@ def test_every_content_kind_of_the_run_is_removed_before_the_personas():
     assert admin.deleted[13] == "/api/admin/data-packages/p1"
     assert admin.posted == [
         (f"/api/admin/semantic-models/{SQL}up_support/detach", {"confirm_detach": True}),
+        ("/api/admin/semantic-sources/ss1/sync", None),
         ("/api/memory/admin/revoke?item_id=m1", _purge.REVOKE_BODY),
     ]
+    assert admin.puts == [("/api/admin/semantic-sources/ss1", _purge.DRAIN_BODY)]
+    assert admin.sync_timeouts == [SYNC_TIMEOUT_S]
     assert result.failures == []
     assert result.leftovers == []
     left = {path: [r.get("id") or r.get("slug") or r.get("name") for r in rows] for path, rows in admin.content.items()}
@@ -390,19 +439,68 @@ def test_an_already_detached_model_is_still_deleted():
     admin = FakeAdmin()
     _content(admin)
     admin.detach_reply = (409, {"detail": {"code": "already_detached"}})
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert f"/api/admin/semantic-models/{SQL}up_support" in admin.deleted
     assert result.failures == []
 
 
-def test_a_refused_detach_keeps_the_model_and_reports_it():
+DUCKDB_DETACH = (501, {"detail": "needs postgres", "error": "requires_postgres_backend"})
+
+
+def test_without_detach_an_upload_source_prunes_its_model_before_it_is_deleted():
     admin = FakeAdmin()
     _content(admin)
-    admin.detach_reply = (501, {"detail": "needs postgres", "error": "requires_postgres_backend"})
-    result = purge(admin, PREFIX)
+    admin.detach_reply = DUCKDB_DETACH
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert f"/api/admin/semantic-models/{SQL}up_support" not in admin.deleted
-    assert len(result.failures) == 1 and result.failures[0].startswith(f"semantic model {SQL}up_support (upload):")
-    assert result.leftovers == [f"semantic model {SQL}up_support (upload)"]
+    assert "/api/admin/semantic-sources/ss1" in admin.deleted
+    assert [m["slug"] for m in admin.content[_purge.SEMANTIC_MODELS_PATH]] == ["finance"]
+    assert result.failures == []
+    assert result.leftovers == []
+
+
+def test_without_detach_a_source_that_cannot_prune_is_kept_with_its_model():
+    admin = FakeAdmin()
+    _content(admin)
+    admin.detach_reply = DUCKDB_DETACH
+    admin.content[_purge.SEMANTIC_SOURCES_PATH][0]["kind"] = "git"
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
+    assert admin.puts == []
+    assert "/api/admin/semantic-sources/ss1" not in admin.deleted
+    model, source = f"semantic model {SQL}up_support (ossie_upload)", f"semantic source {PREFIX}upload (ss1)"
+    assert result.failures == [
+        f"{source}: still owns 1 semantic model(s) that nothing else could remove",
+        f"{model}: POST /api/admin/semantic-models/{SQL}up_support/detach status=501 detail='needs postgres'",
+    ]
+    assert result.leftovers == [model, source]
+
+
+def test_a_source_that_cannot_be_emptied_is_kept():
+    admin = FakeAdmin()
+    _content(admin)
+    admin.detach_reply = DUCKDB_DETACH
+    admin.refuse_put = True
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
+    assert "/api/admin/semantic-sources/ss1" not in admin.deleted
+    assert not any(path.endswith("/sync") for path, _ in admin.posted)
+    assert result.failures[0] == (
+        f"semantic source {PREFIX}upload (ss1): PUT /api/admin/semantic-sources/ss1 status=422 detail='invalid config'"
+    )
+    assert f"semantic source {PREFIX}upload (ss1)" in result.leftovers
+
+
+def test_a_detach_that_fails_otherwise_is_reported_at_once():
+    admin = FakeAdmin()
+    _content(admin)
+    admin.detach_reply = (500, {"detail": "boom"})
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
+    assert f"/api/admin/semantic-models/{SQL}up_support" not in admin.deleted
+    assert result.failures == [
+        (
+            f"semantic model {SQL}up_support (ossie_upload): "
+            f"POST /api/admin/semantic-models/{SQL}up_support/detach status=500 detail='boom'"
+        )
+    ]
 
 
 @pytest.mark.parametrize(
@@ -420,7 +518,7 @@ def test_any_failed_listing_stops_the_purge_before_a_delete(path):
     _content(admin)
     admin.failing_list = path
     with pytest.raises(PurgeError, match=f"cannot list {path}"):
-        purge(admin, PREFIX)
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
     assert admin.posted == []
 
@@ -439,7 +537,7 @@ def test_a_kind_the_instance_lacks_is_skipped_and_the_rest_purged(path, body):
     admin = FakeAdmin()
     _content(admin)
     admin.kind_response[path] = body
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert not any(deleted.startswith(path) for deleted in admin.deleted)
     assert "/api/admin/agents/ag1" in admin.deleted
     assert result.failures == []
@@ -456,7 +554,7 @@ def test_a_kind_listing_error_stops_the_purge(body):
     _content(admin)
     admin.kind_response[_purge.DESIGN_SYSTEMS_PATH] = body
     with pytest.raises(PurgeError, match="cannot list /api/design-systems"):
-        purge(admin, PREFIX)
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
 
 
@@ -465,10 +563,23 @@ def test_store_and_memory_listings_are_read_page_by_page(monkeypatch):
     monkeypatch.setattr(_purge, "MEMORY_PAGE", 1)
     admin = FakeAdmin()
     _content(admin)
-    result = purge(admin, PREFIX)
+    result = purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert {"/api/store/entities/se1?hard=true", "/api/store/entities/se2?hard=true"} <= set(admin.deleted)
     assert ("/api/memory/admin/revoke?item_id=m1", _purge.REVOKE_BODY) in admin.posted
     assert result.leftovers == []
+
+
+@pytest.mark.parametrize("path", [_purge.STORE_ENTITIES_PATH, _purge.MEMORY_PATH])
+def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch, path):
+    monkeypatch.setattr(_purge, "STORE_PAGE", 1)
+    monkeypatch.setattr(_purge, "MEMORY_PAGE", 1)
+    admin = FakeAdmin()
+    _content(admin)
+    admin.later_page_response[path] = (503, {"detail": {"error": "storage_unavailable"}})
+    with pytest.raises(PurgeError, match=f"cannot list {path}"):
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
+    assert admin.deleted == []
+    assert admin.posted == []
 
 
 def test_a_design_system_inventory_at_the_cap_stops_the_purge(monkeypatch):
@@ -476,7 +587,7 @@ def test_a_design_system_inventory_at_the_cap_stops_the_purge(monkeypatch):
     admin = FakeAdmin()
     _content(admin)
     with pytest.raises(PurgeError, match="page limit"):
-        purge(admin, PREFIX)
+        purge(admin, PREFIX, sync_timeout_s=SYNC_TIMEOUT_S)
     assert admin.deleted == []
 
 
