@@ -1385,7 +1385,7 @@ CATALOG: dict[str, AuditEvent] = {
         "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
-        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents)."
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
@@ -2216,6 +2216,18 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.status.read",
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
+    # Desktop/MCP access to an agent run's generated output files (TEAG-234).
+    # The LIST route (GET /api/v1/jobs/{job_id}/files) stays `exempt:self`,
+    # same as its sibling GET /api/v1/sessions/{session_id}/artifacts — it
+    # hands back filenames and sizes only, never content. The DOWNLOAD route
+    # hands back the actual bytes, so it is a real, cataloged read action —
+    # same tier as `agent.job_read` and `agent.session.artifact_download`.
+    "agent.job_file_download": AuditEvent(
+        "agent.job_file_download",
+        "read",
+        "A file produced by a background agent-response job's run was downloaded by its owner "
+        "(GET /api/v1/jobs/{job_id}/files/download).",
     ),
     "observability.otlp_headers.set": AuditEvent(
         "observability.otlp_headers.set",

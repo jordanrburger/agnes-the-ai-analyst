@@ -99,6 +99,7 @@ describe('DetailPage — ready content', () => {
           {
             id: 'facts',
             title: 'Facts',
+            badges: <span>pass</span>,
             meta: '3 items',
             actions: <a href="/edit">Edit</a>,
             body: <p>the body</p>,
@@ -109,6 +110,7 @@ describe('DetailPage — ready content', () => {
     )
     expect(screen.getByText('Facts')).toBeInTheDocument()
     expect(screen.getByText('3 items')).toBeInTheDocument()
+    expect(screen.getByText('pass').closest('.pattern-section__title-row')).not.toBeNull()
     expect(screen.getByRole('link', { name: 'Edit' })).toBeInTheDocument()
     expect(screen.getByText('the body')).toBeInTheDocument()
     expect(screen.getByText('a footnote')).toBeInTheDocument()
@@ -127,6 +129,49 @@ describe('DetailPage — ready content', () => {
       />,
     )
     expect(screen.getByText('At a glance')).toBeInTheDocument()
+  })
+
+  it('moves the aside into a single full-width column when there are no main sections', () => {
+    const { container } = render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        sections={() => []}
+        aside={() => [{ id: 'glance', title: 'At a glance', body: <p>facts</p> }]}
+      />,
+    )
+    const cols = container.querySelector('.detail-page__cols') as HTMLElement
+    expect(cols).toHaveClass('detail-page__cols--single')
+    expect(container.querySelector('.detail-page__aside')).toBeNull()
+    const main = container.querySelector('.detail-page__main') as HTMLElement
+    expect(main).toHaveTextContent('At a glance')
+  })
+
+  it('keeps two columns when both main and aside sections exist', () => {
+    const { container } = render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        aside={() => [{ id: 'glance', title: 'At a glance', body: <p>facts</p> }]}
+      />,
+    )
+    expect(container.querySelector('.detail-page__cols')).not.toHaveClass(
+      'detail-page__cols--single',
+    )
+    expect(container.querySelector('.detail-page__aside')).toHaveTextContent('At a glance')
+  })
+
+  it('marks the header as a row only when it carries actions', () => {
+    const { container, rerender } = render(
+      <DetailPage {...baseProps({ isPending: false, isError: false, data: ENTITY })} />,
+    )
+    expect(container.querySelector('.page-header')).not.toHaveClass('page-header--with-actions')
+
+    rerender(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        header={(e) => ({ title: e.name, actions: <a href="/edit">Edit</a> })}
+      />,
+    )
+    expect(container.querySelector('.page-header')).toHaveClass('page-header--with-actions')
   })
 
   it('renders a section body that is an IndexBody', () => {

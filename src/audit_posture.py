@@ -1091,6 +1091,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/store/submissions": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /api/admin/store/submissions/{submission_id}/bundle.zip": "store.submission.bundle_downloaded",
+    "GET /api/admin/store/submissions/{submission_id}/detail": "exempt:ui_support",
     "GET /api/admin/store/verification-requests": "exempt:ui_support",
     # -- app.api.admin_adoption --
     "GET /api/admin/adoption/kpis": "adoption.kpis",
@@ -1296,6 +1297,16 @@ READ_POSTURE: dict[str, str] = {
     # believing this route's own action already fired and skip it --
     # exactly on the PAT-over-MCP path this route exists for.
     "GET /api/v1/jobs/{job_id}": "agent.job_read",
+    # Files an `agent_ask` job's run produced (TEAG-234) — the same
+    # posture split as GET /api/v1/sessions/{session_id}/artifacts just
+    # below: the LIST route hands back filenames/sizes only (`exempt:self`),
+    # the DOWNLOAD route hands back real content, so it is cataloged. This
+    # route is self-called by the `agent_job_file_download` MCP tool over a
+    # PAT/agent-PAT, so it is self-audited for the same same-request
+    # `token.first_use_new_ip` counter-race reason as `GET /api/v1/jobs/
+    # {job_id}` above.
+    "GET /api/v1/jobs/{job_id}/files": "exempt:self",
+    "GET /api/v1/jobs/{job_id}/files/download": "agent.job_file_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_triggers --
@@ -1324,6 +1335,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.authoring_suggestions --
     "GET /api/admin/authoring-suggestions": "exempt:ui_support",
     "GET /api/studio/suggestions/mine": "exempt:self",
+    "GET /api/studio/domains": "exempt:ui_support",
     # -- app.api.bq_metadata_refresh --
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
@@ -1621,6 +1633,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.ontology --
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
+    "GET /api/admin/agents": "admin.agents_browse",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
@@ -1631,6 +1644,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/recipes/{recipe_id}": "exempt:ui_support",
     "GET /api/recipes": "exempt:ui_support",
     "GET /api/recipes/{slug}": "exempt:ui_support",
+    "GET /api/recipes/{slug}/detail": "exempt:ui_support",
     # -- app.api.scripts --
     "GET /api/scripts": "exempt:ui_support",
     # -- app.api.semantic_feedback --
@@ -1674,6 +1688,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-packages/{slug}": "exempt:ui_support",
     "GET /api/data-packages/{slug}/detail": "exempt:ui_support",
     "GET /api/memory/domains/{slug}": "exempt:ui_support",
+    "GET /api/memory/overview": "exempt:ui_support",
     # -- app.api.store --
     "GET /api/store/bundle.zip": "store.bundle_download",
     "GET /api/store/categories": "exempt:ui_support",
@@ -1771,6 +1786,7 @@ READ_POSTURE: dict[str, str] = {
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
     "GET /admin/agents": "admin.agents_browse",
+    "GET /_legacy/admin/agents": "admin.agents_browse",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
@@ -1800,6 +1816,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
+    "GET /_legacy/admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
@@ -1813,11 +1830,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
+    "GET /_legacy/admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
+    "GET /_legacy/admin/store": "exempt:ui_support",
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
@@ -1847,9 +1866,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/logout": "exempt:ui_support",
     "GET /catalog": "exempt:ui_support",
     "GET /catalog/p/{slug}": "exempt:ui_support",
+    "GET /_legacy/catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
+    "GET /_legacy/catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
@@ -2525,6 +2546,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
     # exact action per the "names a more specific action" shape.
     "agent_job_get": "agent.job_read",
+    # An agent run's generated output files (TEAG-234) — same split as the
+    # REST routes above: the list is `exempt:self` (filenames/sizes only,
+    # mirrors `GET /api/v1/jobs/{job_id}/files`'s own posture), the download
+    # is a thin HTTP self-call onto `GET /api/v1/jobs/{job_id}/files/
+    # download`, which writes the same cataloged action itself.
+    "agent_job_files": "exempt:self",
+    "agent_job_file_download": "agent.job_file_download",
     "agent_usage": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the

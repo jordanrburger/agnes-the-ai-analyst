@@ -25,7 +25,7 @@ function tone(state: ViewState): 'neutral' | 'warn' | 'danger' {
 export function StateView({ state, message, action, asRow }: StateViewProps) {
   const panel = (
     <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
-      <EmptyState variant="compact" className="state-panel__body">
+      <EmptyState variant="compact" className="state-panel__body tw:flex-1">
         {/* `Description` (a `<p>`), not `Title` (an `<h3>`) — this status
             message can land anywhere (a table row, a page body) and must
             never inject a heading into a page's heading order. */}

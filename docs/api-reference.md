@@ -1289,6 +1289,8 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 `AGNES_STUDIO_ENABLED`), and these endpoints answer `403` while it is off. See
 [feature-flags.md](feature-flags.md).
 
+- /api/studio/domains — read-only summary (slug/title/subtitle) backing the
+  `/admin/studio` landing page's card grid
 - /api/studio/suggestions
 - /api/studio/suggestions/mine
 - /api/admin/authoring-suggestions
@@ -1414,7 +1416,13 @@ cursor on `(last_message_at, id)`, `limit` at most 500, `X-Next-Cursor` header +
 
 ### `/api/admin/agents` — Agent governance (admin)
 
-The two admin actions behind `/admin/agents`, the cross-owner agent inventory.
+The read model and the two admin actions behind `/admin/agents`, the
+cross-owner agent inventory. `GET /api/admin/agents` returns every agent on
+the instance whoever owns it — owner and owner state (`active`,
+`deactivated`, `missing`, `system`, `unknown`), reach relative to the owner,
+the groups it is shared with and its live agent-token count — plus the
+leaver counts the page's warning strip shows; audited as
+`admin.agents_browse`.
 `/api/v1/agents` is owner-scoped by design (an admin may read a foreign agent
 there but every mutation answers 403 `agent_not_owned`); these are the admin's
 own verbs, each audited under its own action (`agent.admin_tokens_revoke`,
@@ -1424,6 +1432,7 @@ by an admin — soft-delete, token revocation, cascade, grant cleanup — and
 refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
 the owner route does.
 
+- /api/admin/agents
 - /api/admin/agents/{agent_id}
 - /api/admin/agents/{agent_id}/revoke-tokens
 
@@ -3112,12 +3121,18 @@ the public browse grid and cannot select `requested` alone.
 `enabled=false` (`store.verification_enabled` off) returns an empty queue
 rather than an error — see [feature-flags.md](feature-flags.md).
 
+`GET /api/admin/store/submissions/{submission_id}/detail` is the
+`/admin/store/submissions/{id}` detail page's read model: the submission
+alongside its entity lifecycle, delete scope, sibling versions, override
+attribution and activity timeline, in one typed call.
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
 - /api/admin/store/submissions
 - /api/admin/store/submissions/{submission_id}
 - /api/admin/store/submissions/{submission_id}/bundle.zip
+- /api/admin/store/submissions/{submission_id}/detail
 - /api/admin/store/submissions/{submission_id}/override
 - /api/admin/store/submissions/{submission_id}/rescan
 - /api/admin/store/submissions/{submission_id}/retry
@@ -5591,6 +5606,16 @@ covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, 
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
 no evaluation.
 
+The `upstream call failed: …` detail above is what an admin sees. Any other caller gets the same
+failure as `upstream call to <source name> failed: …`, on the passthrough route's 502 and in the
+tool error on the SSE and Streamable-HTTP transports. That includes an agent session, except an
+admin's own default chat agent. The source's configured url, its origin and its host (also in
+IDNA form) are replaced by the source's name (its id when it has none), and the error type and
+message are kept. A single-label host such as `mcp` is replaced only together with its scheme or
+port, so a tool or argument of the same name stays readable. Only those forms are recognised: an address the upstream's text gives in another
+form, such as an address a hostname resolved to or a redirect target, is not replaced. The server
+log keeps the full detail.
+
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
 read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
 description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
@@ -5688,6 +5713,7 @@ which instance it is talking to.
 - /api/memory/items/{item_id}/mark-unmandatory
 - /api/memory/my-contributions
 - /api/memory/my-votes
+- /api/memory/overview
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
@@ -5724,6 +5750,12 @@ Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 
 - /api/recipes
 - /api/recipes/{slug}
+- /api/recipes/{slug}/detail — typed JSON sibling of the `/catalog/r/{slug}`
+  Jinja/SPA page (#3132); same RBAC as `GET /api/recipes/{slug}` (admin sees
+  every recipe incl. drafts, non-admin needs a `resource_grants` row on a
+  `prod` recipe), 404 on no access or an unknown slug. Adds the recipe's
+  related tables resolved to id + name. `exempt:ui_support` audit posture —
+  web-page-only, no CLI/MCP surface.
 
 ### `/api/scripts` — Scheduled scripts
 
@@ -6145,6 +6177,17 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 - /api/v1/agents/{slug}/responses
 - /api/v1/jobs/{job_id}
+
+### `/api/v1/jobs/{job_id}/files` — an agent run's generated output files (TEAG-234)
+
+A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-end harvest (see `/api/v1/sessions/{id}/artifacts` below) already copies them into the `agent_artifacts` registry regardless of which surface created the session. These two routes are the Desktop/MCP-reachable way to list and download them, keyed by `job_id` (the handle a `background: true` or sync-timeout-degraded `/responses` call hands back) rather than by `session_id` — a Desktop/MCP caller working through jobs never has to learn the session id first. Auth is the exact same `_owned_job_or_404` check `GET /api/v1/jobs/{job_id}` uses, including the agent-PAT cross-agent-scope refusal; 404 is never distinguished between "no such job", "not your job" and "no such file".
+
+`GET /api/v1/jobs/{job_id}/files` — `200 {files: [{path, name, size_bytes, modified_at}], truncated, source, supported}` (same `SessionFilesResponse` shape as `GET /api/chat/sessions/{chat_id}/files`, and the SAME engine/host branch — a `kai-agent`-backed run is listed from the live engine sandbox, a `docker`-provider one from the host session dir) — merged with whatever the turn-end harvest already copied out. A job that has not reached a session yet (still queued/running) answers `{files: [], truncated: false}` rather than 404 — the job is real, it just has not written anything. Mirrors the `agent_job_files` MCP tool.
+
+`GET /api/v1/jobs/{job_id}/files/download?path=...` — downloads one file (`path` from the listing above), streamed from the live sandbox (engine or host, whichever backs this instance's `chat.provider`) when it still has it, from the harvested copy otherwise — same `Content-Disposition: attachment` + `nosniff` posture as every other file-serving route in this API. Mirrors the `agent_job_file_download` MCP tool, which additionally inlines small files as base64 directly in its JSON response (see that tool's own docs) rather than requiring a second call.
+
+- /api/v1/jobs/{job_id}/files
+- /api/v1/jobs/{job_id}/files/download
 
 ### `/api/v1/agents/{slug}/usage` — Agent-as-API monthly token usage (V1b Task 8)
 

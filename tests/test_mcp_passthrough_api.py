@@ -537,10 +537,24 @@ def _seed_http_passthrough_tool(
     conn.close()
 
 
-def test_invoke_switch_off_by_default_refused_url_still_forwards(seeded_app):
-    """Pin the default: ``mcp.source_url_runtime_enforce`` is OFF, so an
-    already-registered source whose url the CURRENT policy would refuse keeps
-    forwarding — the #1216 gap, unchanged until an admin opts in."""
+def test_invoke_switch_on_by_default_refused_url_returns_409(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
+    _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
+    client = seeded_app["client"]
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = client.post(
+            "/api/mcp/passthrough/tools/url-rest.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "mcp_source_url_refused"
+    assert "169.254.169.254" not in r.text
+    mock.assert_not_called()
+
+
+def test_invoke_switch_explicitly_off_refused_url_still_forwards(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
     _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
     client = seeded_app["client"]
     with _patch_upstream_call(text="ok") as mock:
