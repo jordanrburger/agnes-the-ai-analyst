@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from app.coordination.memory import MemoryCoordinationBackend
+
+
+def _new_corpus(slug: str) -> str:
+    from src.repositories import file_corpora_repo
+
+    return file_corpora_repo().create(name=slug, slug=slug, description=None, created_by="u1")
+
+
+def _add_csv(corpus_id: str, tmp_path: Path, name: str) -> str:
+    from src.repositories import corpus_files_repo
+
+    path = tmp_path / name
+    path.write_text(f"id,label\n1,{name}\n2,{name}\n", encoding="utf-8")
+    return corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename=name,
+        sha256="sha_" + name,
+        file_type="csv",
+        size_bytes=path.stat().st_size,
+        storage_path=str(path),
+    )
+
+
+@pytest.fixture
+def memory_coordination(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    monkeypatch.setattr("src.ingest.collection_lock.coordination", lambda: backend)
+    monkeypatch.setattr("src.ingest.collection_lock.POLL_INTERVAL_S", 0.01)
+    return backend
+
+
+def _run_concurrently(file_ids: list[str]) -> dict[str, str]:
+    from src.ingest.runner import ingest_file
+
+    results: dict[str, str] = {}
+    errors: list[BaseException] = []
+    start = threading.Barrier(len(file_ids))
+
+    def worker(file_id: str) -> None:
+        try:
+            start.wait()
+            results[file_id] = ingest_file(file_id)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(fid,)) for fid in file_ids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    assert not errors
+    return results
+
+
+def test_concurrent_ingests_of_one_collection_serialize(e2e_env, tmp_path, monkeypatch, memory_coordination):
+    from src.ingest import runner
+    from src.ingest.collection_lock import master_view_answers
+    from src.repositories import corpus_files_repo
+
+    corpus_id = _new_corpus("ser-one")
+    file_ids = [_add_csv(corpus_id, tmp_path, f"t{i}.csv") for i in range(3)]
+
+    real = runner.ingest_tabular
+    gauge = {"inside": 0, "peak": 0}
+    gauge_lock = threading.Lock()
+
+    def tracked(*args, **kwargs):
+        with gauge_lock:
+            gauge["inside"] += 1
+            gauge["peak"] = max(gauge["peak"], gauge["inside"])
+        try:
+            time.sleep(0.05)
+            return real(*args, **kwargs)
+        finally:
+            with gauge_lock:
+                gauge["inside"] -= 1
+
+    monkeypatch.setattr(runner, "ingest_tabular", tracked)
+
+    results = _run_concurrently(file_ids)
+
+    assert results == {fid: "indexed" for fid in file_ids}
+    assert gauge["peak"] == 1
+    for fid in file_ids:
+        row = corpus_files_repo().get(fid)
+        assert row["processing_status"] == "indexed"
+        assert master_view_answers(row["processing_detail"]["derived_table_id"])
+
+
+def test_ingests_of_different_collections_do_not_block_each_other(memory_coordination):
+    from src.ingest.collection_lock import collection_ingest_lock
+
+    with collection_ingest_lock("alpha"):
+        entered = threading.Event()
+
+        def other() -> None:
+            with collection_ingest_lock("beta"):
+                entered.set()
+
+        t = threading.Thread(target=other)
+        t.start()
+        assert entered.wait(timeout=5)
+        t.join(timeout=5)
+
+
+def test_lock_is_released_after_a_failing_ingest(memory_coordination):
+    from src.ingest.collection_lock import collection_ingest_lock
+
+    with pytest.raises(ValueError):
+        with collection_ingest_lock("c1"):
+            raise ValueError("boom")
+
+    with collection_ingest_lock("c1"):
+        assert memory_coordination.lease_owner("ingest:collection:c1") is not None
+    assert memory_coordination.lease_owner("ingest:collection:c1") is None
+
+
+def test_missing_view_after_rebuild_is_not_indexed(e2e_env, tmp_path, monkeypatch, memory_coordination):
+    from src.ingest.runner import ingest_file
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import corpus_files_repo
+
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", lambda self, name: [])
+    corpus_id = _new_corpus("ser-noview")
+    file_id = _add_csv(corpus_id, tmp_path, "lost.csv")
+
+    assert ingest_file(file_id) == "needs_review"
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "needs_review"
+    assert row["processing_detail"]["reason"].startswith("table_view_unavailable")
+    assert row["processing_detail"]["derived_table_id"]
+
+
+def test_failed_first_rebuild_is_retried_and_file_is_indexed(e2e_env, tmp_path, monkeypatch, memory_coordination):
+    from src.ingest.collection_lock import master_view_answers
+    from src.ingest.runner import ingest_file
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import corpus_files_repo
+
+    real = SyncOrchestrator.rebuild_source
+    calls: list[str] = []
+
+    def flaky(self, name):
+        calls.append(name)
+        if len(calls) == 1:
+            raise RuntimeError("Could not set lock on file")
+        return real(self, name)
+
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", flaky)
+    corpus_id = _new_corpus("ser-retry")
+    file_id = _add_csv(corpus_id, tmp_path, "again.csv")
+
+    assert ingest_file(file_id) == "indexed"
+    assert len(calls) == 2
+    row = corpus_files_repo().get(file_id)
+    assert master_view_answers(row["processing_detail"]["derived_table_id"])

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from src.ingest.chunking import chunk_text
+from src.ingest.collection_lock import collection_ingest_lock, ensure_master_view
 from src.ingest.tabular import EmptyExtraction, UnsupportedTabular, ingest_tabular
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
@@ -145,9 +146,23 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 _owner = (_corpus or {}).get("created_by") or "ingest"
             except Exception:
                 _owner = "ingest"
-            table_id = ingest_tabular(
-                corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
-            )
+            with collection_ingest_lock(corpus_id):
+                table_id = ingest_tabular(
+                    corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
+                )
+                view_ready = ensure_master_view(corpus_id, table_id)
+            if not view_ready:
+                cf_repo.set_status(
+                    file_id,
+                    status="needs_review",
+                    detail={
+                        "tier": 1,
+                        "kind": "tabular",
+                        "derived_table_id": table_id,
+                        "reason": "table_view_unavailable: the table was written but its query view did not appear; reingest the file",
+                    },
+                )
+                return "needs_review"
             cf_repo.set_status(
                 file_id,
                 status="indexed",
