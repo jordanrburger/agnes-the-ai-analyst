@@ -4,6 +4,7 @@ import ast
 import copy
 import csv
 import functools
+import hashlib
 import io
 import json
 import os
@@ -22,6 +23,8 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import yaml
+
+from tests.remote._config import get_config
 
 REMOTE_DIR = Path(__file__).resolve().parent
 CORPUS_DIR = REMOTE_DIR / "corpus"
@@ -116,17 +119,6 @@ CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 _GENERATED_ROWS: dict[str, dict[str, int]] = {}
 
 
-def _seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    value = float(raw) if raw else default
-    if value <= 0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
-    return value
-
-
-SAMPLE_TIMEOUT_S = _seconds("AGNES_RC_SAMPLE_TIMEOUT_S", 1800.0)
-
-
 @functools.cache
 def _manifest() -> dict:
     manifest = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8")) or {}
@@ -144,6 +136,10 @@ def entries(section: str, *, fmt: str | None = None, lang: str | None = None) ->
     return [
         row for row in rows if (fmt is None or row.get("format") == fmt) and (lang is None or row.get("lang") == lang)
     ]
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def corpus_path(rel: str) -> Path:
@@ -995,7 +991,13 @@ def sample_tables(tmp: Path, size: str, *, fmt: str) -> dict[str, Path]:
             str(out),
         ]
         result = subprocess.run(
-            command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=SAMPLE_TIMEOUT_S, check=False
+            command,
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=get_config().sample_timeout_s,
+            check=False,
         )
         if result.returncode != 0:
             tail = (result.stderr or result.stdout or "").strip()[-SAMPLE_ERROR_TAIL:]
