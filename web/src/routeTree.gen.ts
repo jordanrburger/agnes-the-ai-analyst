@@ -24,6 +24,7 @@ import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as AdminMcpToolsTool_idGrantsRouteImport } from './routes/admin/mcp-tools/$tool_id/grants'
 import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
 import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
 
@@ -103,6 +104,12 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminMcpToolsTool_idGrantsRoute =
+  AdminMcpToolsTool_idGrantsRouteImport.update({
+    id: '/admin/mcp-tools/$tool_id/grants',
+    path: '/admin/mcp-tools/$tool_id/grants',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminStoreSubmissionsIndexRoute =
   AdminStoreSubmissionsIndexRouteImport.update({
     id: '/admin/store/submissions/',
@@ -132,6 +139,7 @@ export interface FileRoutesByFullPath {
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
@@ -151,6 +159,7 @@ export interface FileRoutesByTo {
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsIndexRoute
 }
@@ -171,6 +180,7 @@ export interface FileRoutesById {
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/mcp-tools/$tool_id/grants': typeof AdminMcpToolsTool_idGrantsRoute
   '/admin/store/submissions/$submission_id': typeof AdminStoreSubmissionsSubmission_idRoute
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
@@ -192,6 +202,7 @@ export interface FileRouteTypes {
     | '/catalog/t/$table_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions/'
   fileRoutesByTo: FileRoutesByTo
@@ -211,6 +222,7 @@ export interface FileRouteTypes {
     | '/catalog/t/$table_id'
     | '/admin/data-packages'
     | '/admin/store'
+    | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions'
   id:
@@ -230,6 +242,7 @@ export interface FileRouteTypes {
     | '/catalog/t/$table_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/mcp-tools/$tool_id/grants'
     | '/admin/store/submissions/$submission_id'
     | '/admin/store/submissions/'
   fileRoutesById: FileRoutesById
@@ -250,6 +263,7 @@ export interface RootRouteChildren {
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
+  AdminMcpToolsTool_idGrantsRoute: typeof AdminMcpToolsTool_idGrantsRoute
   AdminStoreSubmissionsSubmission_idRoute: typeof AdminStoreSubmissionsSubmission_idRoute
   AdminStoreSubmissionsIndexRoute: typeof AdminStoreSubmissionsIndexRoute
 }
@@ -361,6 +375,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/mcp-tools/$tool_id/grants': {
+      id: '/admin/mcp-tools/$tool_id/grants'
+      path: '/admin/mcp-tools/$tool_id/grants'
+      fullPath: '/admin/mcp-tools/$tool_id/grants'
+      preLoaderRoute: typeof AdminMcpToolsTool_idGrantsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/store/submissions/': {
       id: '/admin/store/submissions/'
       path: '/admin/store/submissions'
@@ -394,6 +415,7 @@ const rootRouteChildren: RootRouteChildren = {
   CatalogTTable_idRoute: CatalogTTable_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
+  AdminMcpToolsTool_idGrantsRoute: AdminMcpToolsTool_idGrantsRoute,
   AdminStoreSubmissionsSubmission_idRoute:
     AdminStoreSubmissionsSubmission_idRoute,
   AdminStoreSubmissionsIndexRoute: AdminStoreSubmissionsIndexRoute,

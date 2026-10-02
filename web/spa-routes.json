@@ -40,6 +40,14 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
+      "path": "/admin/mcp-tools/{tool_id}/grants",
+      "spa": false,
+      "title": "Tool grants",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "mcp_tool"
+    },
+    {
       "path": "/admin/agents",
       "spa": false,
       "title": "Agents",
