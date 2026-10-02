@@ -450,3 +450,19 @@ def test_a_removal_that_fails_keeps_the_client_listed_so_a_retry_works(init_work
     result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
     assert result.exit_code == 0, result.output
     assert not (ws / ".codex").exists() and not (ws / ".agnes").exists()
+
+
+def test_a_fresh_init_whose_client_setup_fails_does_not_announce_success(init_workspace_default_mode, tmp_path):
+    from cli.commands.init import init_app
+
+    init_workspace_default_mode(extra_args=[])
+    fresh = tmp_path / "fresh"
+    (fresh / ".codex").mkdir(parents=True)
+    (fresh / ".codex" / "config.toml").write_text("this is [not toml\n")
+    result = CliRunner().invoke(
+        init_app,
+        ["--server-url", "https://agnes.example.com", "--token", "pat", "--workspace", str(fresh), "--client", "codex"],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Workspace ready." not in result.output and "Try: agnes catalog" not in result.output
+    assert "client setup incomplete" in result.output and "codex/cli_access" in result.output
