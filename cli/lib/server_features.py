@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from cli.client import api_get
-from cli.config import get_server_url, load_config, save_config
+from cli.config import _same_server, get_server_url, load_config, save_config
 
 CONFIG_KEY = "server_features"
 CLAUDE_HTTP_MCP = "claude-http-mcp"
@@ -27,7 +27,10 @@ def store_server_features(features: set[str]) -> None:
 
 def cached_server_features() -> set[str]:
     stored = load_config().get(CONFIG_KEY)
-    if not isinstance(stored, dict) or stored.get("server") != _current_server():
+    if not isinstance(stored, dict):
+        return set()
+    server = stored.get("server")
+    if not isinstance(server, str) or not _same_server(server, _current_server()):
         return set()
     accepts = stored.get("accepts")
     if not isinstance(accepts, list):
