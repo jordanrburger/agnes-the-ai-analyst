@@ -42,7 +42,7 @@ All are app-only, with certificates. The writes came from the delegated m365 CLI
 
 Tenant findings:
 - Device-code sign-in is blocked by security defaults (AADSTS530035); only browser sign-in works.
-- B2B invitations are refused tenant-wide.
+- B2B invitations were refused on day 1 (2026-10-01) and accepted on day 2 with no setting changed (§2.8, E35).
 - The communication site was created with external sharing Disabled (SharingCapability 0), so anyone links there needed a site setting change.
 
 Evidence tags:
@@ -428,7 +428,7 @@ Limited Access:
 | SP group | `siteGroup` {id = principal id, displayName, loginName} + `sharePointGroup` {id = base64("<siteId>_<principalId>"), title, principalId} (undocumented key) | group title | `/_api/web/sitegroups(id)/users`; members may be users, Entra groups or claims |
 | Site collection admin (synthetic) | `user` + `siteUser`, role `owner`, on EVERY item, even when not in the item's role assignments | IsSiteAdmin=true | `user.id` |
 | Sharing link | `link` {scope, type, preventsDownload} (+ `grantedToIdentitiesV2` for specific people), no grantedToV2 | `SharingLinks.<guid>.<Kind>.<id>`; anyone link also `c:0u.c|tenant|a.<id>` | exclude |
-| Guest | `[DOCUMENTED]` `user` with UPN `…#EXT#@tenant`; claim `i:0#.f|membership|<x>#ext#@tenant` | | not tested |
+| Guest | before redemption: `siteUser` only (no `user` key; legacy `grantedTo.user.id` = the SP site-user id); after redemption: `user` {id = Entra object id} + `siteUser` `[OBSERVED E35]` | `i:0#.f|membership|<local>_<domain>#ext#@<tenant>` | decode the claim to the `…#EXT#@…` UPN and look it up in Entra (§2.8) |
 | Deleted user / deleted group | still listed with the old displayName | still listed | Entra returns 404 / `@removed` |
 
 Permission `id`: base64 of the SP group title or of the claim login name, so it is stable per principal.
@@ -551,7 +551,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 ## 9. Change log of this report
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
-- Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations are refused.
+- Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
