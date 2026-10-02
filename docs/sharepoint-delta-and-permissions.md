@@ -16,6 +16,13 @@ Raw evidence lives in the researcher's local, git-ignored `.scratch/sharepoint-d
 - `logs/` holds every request and response with tokens removed: `perm-results.jsonl` (permission catalogue), `perm-summary.txt` (one line per action), `matrix.jsonl` and `poll.jsonl` (content matrix), `E*-results.jsonl`, `webhook.jsonl`.
 - `TENANT_CHANGES.md` lists every tenant change and how to undo it.
 
+**Re-running the experiments.** The reusable part of the research tooling lives in the private repository [`keboola/agnes-sharepoint-corpus`](https://github.com/keboola/agnes-sharepoint-corpus), package `deltalab/` (branch [`deltalab`](https://github.com/keboola/agnes-sharepoint-corpus/tree/deltalab/deltalab) until it is merged). Its [`deltalab/README.md`](https://github.com/keboola/agnes-sharepoint-corpus/blob/deltalab/deltalab/README.md) covers:
+- the setup order against a test tenant and the tenant and site guards;
+- the permission catalogue (P01–P58) and the probes;
+- a table that maps the E and P ids used in this document to its commands. E05, E22b, E26 and E32–E34 were one-off re-checks and are not ported.
+
+Experiments added in later rounds (E-A to E-G, E-F) exist only as scripts in the local evidence folder above.
+
 ## 0. What was tested
 
 | Area | Status |
