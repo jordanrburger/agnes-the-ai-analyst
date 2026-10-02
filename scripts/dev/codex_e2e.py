@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end check of the Codex client against a local Agnes server.
-
-Starts a seeded Agnes server on 127.0.0.1, an isolated HOME (so neither
-~/.codex, ~/.claude nor ~/.config/agnes of the real user is read or written),
-and drives the real Codex CLI: workspace init, the global layer, what Codex
-loads, tool calls through both MCP servers and through the sandboxed shell,
-the session hooks, the session upload and its server-side conversion, and the
-clean removal. Model turns are scripted through a local stand-in for the
-Responses API, so no credentials are used and no request leaves the machine.
-
-Usage: codex_e2e.py <codex-binary> <work-dir>
-"""
-
 from __future__ import annotations
 
 import http.server
@@ -32,6 +19,12 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from tests.fixtures import analyst_bootstrap as ab
+
+if len(sys.argv) != 3:
+    sys.exit(
+        "usage: codex_e2e.py <codex-binary> <work-dir>\n"
+        "Runs the Codex client end to end against a local seeded server, in an isolated HOME under <work-dir>."
+    )
 
 CX = sys.argv[1]
 ROOT = Path(sys.argv[2]).resolve()

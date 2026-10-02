@@ -98,8 +98,6 @@ class TestRenderLlmsTxt:
 
 
 class TestLlmsTxtCodexVariant:
-    """`GET /llms.txt?agent=codex` — the Codex install prompt."""
-
     def test_codex_variant_installs_codex_and_never_names_claude(self, seeded_app):
         r = seeded_app["client"].get("/llms.txt", params={"agent": "codex"})
         assert r.status_code == 200

@@ -1,27 +1,4 @@
 #!/usr/bin/env python3
-"""Codex CLI compatibility probe for the Agnes client adapter (spec 2026-09-30).
-
-Run by hand on every new Codex release; needs a Codex CLI binary (install one
-into a scratch dir: `npm install --prefix <dir> @openai/codex`) and writes
-only under the work directory you pass. Never touches ~/.codex or ~/.agents.
-
-Every test builds its own throwaway HOME (so neither ~/.codex nor ~/.agents of
-the real user is read or written) and asserts on structured output, not on
-substring presence in a whole dump:
-
-- skills     -> the `<skills_instructions>` developer block of `codex debug prompt-input`
-- docs       -> the `# AGENTS.md instructions` user block
-- hooks      -> files the hook command itself writes, plus app-server `hooks/list`
-- plugins    -> `codex plugin list --json`
-- mcp        -> `codex mcp list --json` / `get --json`
-
-No model call succeeds: `codex exec` runs without credentials, the request
-ends 401, and the lifecycle hooks (SessionStart, UserPromptSubmit, SessionEnd)
-still fire — which is all the hook tests need.
-
-Usage: probe.py <codex-binary> <workdir> [test-name-prefix ...]
-"""
-
 from __future__ import annotations
 
 import json
@@ -35,6 +12,12 @@ import time
 import uuid
 from pathlib import Path
 
+if len(sys.argv) < 3:
+    sys.exit(
+        "usage: codex_compat_probe.py <codex-binary> <work-dir> [test-name-prefix ...]\n"
+        "Measures the Codex behaviour the client adapter relies on; writes only under <work-dir>."
+    )
+
 CX = sys.argv[1]
 WORK = Path(sys.argv[2]).resolve()
 ONLY = sys.argv[3:]
@@ -42,7 +25,6 @@ RESULTS: list[dict] = []
 
 
 def fresh(name: str) -> tuple[Path, Path]:
-    """(home, base) — an empty HOME and a sibling dir for fixtures."""
     base = WORK / name
     if base.exists():
         shutil.rmtree(base)
@@ -83,7 +65,6 @@ def marker(tag: str) -> str:
 
 
 def prompt_input(home: Path, cwd: Path) -> dict:
-    """Structured view of what Codex would send to the model from `cwd`."""
     r = cx(["debug", "prompt-input"], home, cwd)
     try:
         items = json.loads(r.stdout)
@@ -177,7 +158,6 @@ def hooks_list(home: Path, cwd: Path) -> list[dict]:
 def exec_session(
     home: Path, cwd: Path, extra: list[str] | None = None, timeout: int = 90
 ) -> subprocess.CompletedProcess:
-    """One unauthenticated `codex exec`; hooks fire, the model call 401s."""
     return cx(
         ["exec", "--skip-git-repo-check", *(extra or []), "probe prompt"],
         home,
@@ -201,7 +181,6 @@ def write_hooks(path: Path, events: dict[str, str]) -> None:
 
 
 def make_marketplace(root: Path, m: dict[str, str], version: str = "1.0.0") -> Path:
-    """A Claude-format marketplace shaped like the one Agnes serves."""
     mk = root / "agnes"
     full = mk / "plugins" / "agnes-x-full"
     lite = mk / "plugins" / "agnes-x-lite"
@@ -616,9 +595,6 @@ def t06_non_git_workspace_root_detection():
 
 @test
 def t07_marker_collision_with_home_dot_agnes():
-    """~/.agnes already exists on every Agnes machine (marketplace clone). If
-    `.agnes` is a project-root marker, does $HOME become the project root of
-    every non-git folder beneath it?"""
     home, base = fresh("t07")
     hdoc, hskill = marker("HOMEDOC"), marker("HOMEPROJSKILL")
     (home / ".agnes" / "marketplace").mkdir(parents=True)
@@ -784,7 +760,6 @@ def t09_user_hooks_trust_gate_and_payload():
 
 @test
 def t10_hook_trust_record_and_stability():
-    """Where trust lives, what it is keyed on, and what invalidates it."""
     home, base = fresh("t10")
     ws = base / "ws"
     ws.mkdir()
@@ -1016,7 +991,6 @@ def t13_project_layer_needs_trust():
 
 @test
 def t14_rollout_cwd_filtering():
-    """Can Agnes find 'the sessions of this workspace' from rollout files alone?"""
     home, base = fresh("t14")
     ws = base / "ws"
     proj = ws / "projects" / "p1"
