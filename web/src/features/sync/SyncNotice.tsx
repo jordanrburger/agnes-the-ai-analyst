@@ -1,6 +1,6 @@
-import { Badge, StatusDot } from '@keboola/design'
-import { FactList, Note } from '../../patterns'
-import { SectionCard } from '../../patterns/SectionCard'
+import { Badge, Card, StatusDot } from '@keboola/design'
+import type { ReactNode } from 'react'
+import { Note } from '../../patterns'
 import { computeSummary } from './summary'
 import { runSummaryContent } from './runSummary'
 import type { SyncBadgeState } from './useSyncPage'
@@ -33,7 +33,7 @@ export function SyncNotice({
   const running = badge === 'running'
   const summaryContent = runSummaryJob ? runSummaryContent(runSummaryJob) : null
   return (
-    <>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       {jobError && (
         <div role="alert">
           <Note tone="warn">{jobError}</Note>
@@ -44,45 +44,59 @@ export function SyncNotice({
           <Note tone="neutral">{summaryContent}</Note>
         </div>
       )}
-      <SectionCard
-        id="sync-status"
-        title="Sync status"
-        badges={
-          <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
-            <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}
-          </Badge>
-        }
-        meta={
-          <>
-            <span role="status" aria-live="polite">
-              {countText}
-            </span>
-            {' · Updated '}
-            {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}
-          </>
-        }
-      >
-        <FactList
-          layout="grid"
-          facts={[
-            { label: 'Total tables', value: summary.total },
-            { label: 'Synced', value: summary.synced },
-            {
-              label: 'Never synced',
-              value: summary.never,
-              tone: summary.never > 0 ? 'warn' : undefined,
-            },
-            {
-              label: 'Errors',
-              value: summary.errors,
-              tone: summary.errors > 0 ? 'warn' : undefined,
-            },
-          ]}
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm tw:text-muted-foreground">
+        <span role="status" aria-live="polite">
+          {countText}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>Updated {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}</span>
+        <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
+          <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}
+        </Badge>
+      </div>
+      <div className="tw:flex tw:flex-wrap tw:gap-3">
+        <SummaryCard label="Total tables" value={summary.total} />
+        <SummaryCard label="Synced" value={summary.synced} />
+        <SummaryCard
+          label="Never synced"
+          value={summary.never}
+          tone={summary.never > 0 ? 'warn' : undefined}
         />
-        {summary.zeroExplain && (
-          <p className="tw:mt-4 tw:text-sm tw:text-muted-foreground">{summary.zeroExplain}</p>
-        )}
-      </SectionCard>
-    </>
+        <SummaryCard
+          label="Errors"
+          value={summary.errors}
+          tone={summary.errors > 0 ? 'error' : undefined}
+        />
+      </div>
+      {summary.zeroExplain && (
+        <p className="tw:text-sm tw:text-muted-foreground">{summary.zeroExplain}</p>
+      )}
+    </div>
+  )
+}
+
+const TONE_CLASS = {
+  warn: 'tw:text-warning',
+  error: 'tw:text-destructive',
+} as const
+
+function SummaryCard({
+  label,
+  value,
+  tone,
+}: {
+  label: string
+  value: ReactNode
+  tone?: keyof typeof TONE_CLASS
+}) {
+  return (
+    <Card bordered className="tw:flex-1 tw:min-w-40">
+      <div className="tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-muted-foreground">
+        {label}
+      </div>
+      <div className={`tw:mt-1 tw:text-2xl tw:font-semibold ${tone ? TONE_CLASS[tone] : ''}`}>
+        {value}
+      </div>
+    </Card>
   )
 }
