@@ -25,7 +25,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
-from services.session_processors.usage_lib import PROCESSOR_SURFACE, iter_message_usage
+from services.session_processors.usage import turn_surface
+from services.session_processors.usage_lib import iter_message_usage
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
@@ -2015,7 +2016,7 @@ def _turns_recorded_under_another_session(turns: list[dict], session_key: str, o
     turn_uuids = [usage.turn_uuid for usage in iter_message_usage(turns) if usage.turn_uuid]
     try:
         return usage_turns_repo().turns_recorded_elsewhere(
-            session_key, turn_uuids, user_id=owner_id, surface=PROCESSOR_SURFACE
+            session_key, turn_uuids, user_id=owner_id, surface=turn_surface(turns)
         )
     except RequiresPostgresBackend:
         return set()
