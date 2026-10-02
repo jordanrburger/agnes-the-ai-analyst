@@ -617,3 +617,127 @@ def test_a_companion_session_never_writes_a_notebook(env, monkeypatch, profile, 
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["code"] == "companion_memory_writes_disabled"
     assert agent_memories_repo().list_for_agent(env["auto_agent"]) == []
+
+
+def _notebook(mode: str = "propose"):
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_session_repo
+
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id, owner_user_id="owner1", name="n", slug=f"n-{agent_id[:8]}", memory_write_mode=mode
+    )
+    session = chat_session_repo().create_session(
+        user_email="owner@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent_id
+    )
+    return agents_repo().get_by_id(agent_id), session
+
+
+def _write(agent, session, **kw):
+    from app.api.agent_memory import write_memory
+    from app.chat.config import ChatConfig
+
+    return write_memory(
+        user_id="owner1", agent=agent, session=session, session_id=session.id, cfg=ChatConfig(), **kw
+    )
+
+
+def test_write_memory_creates_a_pending_note_and_reports_no_replacement(env):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    out = _write(agent, session, content="Report volumes in hectolitres.", origin="stated")
+
+    assert out["status"] == "pending" and out["replaces"] is None
+    assert agent_memories_repo().get(out["id"])["content"] == "Report volumes in hectolitres."
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "status", "code"),
+    [
+        ({"content": "x", "origin": "guessed"}, 400, "invalid_origin"),
+        ({"content": "x", "origin": "observed"}, 400, "reason_required"),
+        ({"content": "x", "origin": "observed", "reason": "r" * 201}, 400, "reason_too_long"),
+        ({"content": "x", "replaces": "no-such-note"}, 404, "replaced_memory_not_found"),
+        ({"content": "   "}, 400, "empty_content"),
+    ],
+)
+def test_write_memory_refuses_bad_attributes(env, kwargs, status, code):
+    from app.api.agent_memory import MemoryWriteRefused
+
+    agent, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(agent, session, **kwargs)
+    assert (exc.value.status_code, exc.value.code) == (status, code)
+
+
+def test_write_memory_refuses_to_replace_a_note_of_another_notebook_or_a_pending_one(env):
+    from app.api.agent_memory import MemoryWriteRefused
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    other, _ = _notebook()
+    repo = agent_memories_repo()
+    repo.create(id="theirs", agent_id=other["id"], owner_user_id="owner1", content="x", source_session_id=None, status="active")
+    repo.create(id="pending", agent_id=agent["id"], owner_user_id="owner1", content="x", source_session_id=None)
+
+    for target in ("theirs", "pending"):
+        with pytest.raises(MemoryWriteRefused) as exc:
+            _write(agent, session, content="y", replaces=target)
+        assert exc.value.code == "replaced_memory_not_found"
+
+
+def test_write_memory_accepts_a_replacement_of_its_own_active_note(env):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    agent_memories_repo().create(
+        id="mine", agent_id=agent["id"], owner_user_id="owner1", content="hl", source_session_id=None, status="active"
+    )
+    out = _write(agent, session, content="Report volumes in litres.", replaces="mine")
+    assert out["replaces"] == "mine"
+
+
+def test_write_memory_keeps_the_existing_refusals(env):
+    from app.api.agent_memory import MemoryWriteRefused
+
+    off_agent, off_session = _notebook("off")
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(off_agent, off_session, content="x")
+    assert (exc.value.status_code, exc.value.code) == (403, "memory_writes_disabled")
+
+    _, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(None, session, content="x")
+    assert (exc.value.status_code, exc.value.code, bool(exc.value.hint)) == (409, "no_agent", True)
+
+    agent, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(agent, session, content="x" * 2001)
+    assert (exc.value.status_code, exc.value.code) == (413, "memory_too_large")
+
+
+def test_write_memory_in_auto_mode_approves_a_replacing_note_through_the_repository(env, monkeypatch):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook("auto")
+    agent_memories_repo().create(
+        id="mine", agent_id=agent["id"], owner_user_id="owner1", content="hl", source_session_id=None, status="active"
+    )
+    approved = []
+    repo_cls = type(agent_memories_repo())
+    real_approve = repo_cls.approve
+
+    def spy(self, memory_id):
+        approved.append(memory_id)
+        return real_approve(self, memory_id)
+
+    monkeypatch.setattr(repo_cls, "approve", spy)
+
+    replacing = _write(agent, session, content="Report volumes in litres.", replaces="mine")
+    plain = _write(agent, session, content="Answer in Czech.")
+
+    assert replacing["status"] == "active" and plain["status"] == "active"
+    assert approved == [replacing["id"]], "only a replacing note goes through approve()"
+    assert agent_memories_repo().get(replacing["id"])["status"] == "active"
+    assert agent_memories_repo().get(plain["id"])["status"] == "active"
