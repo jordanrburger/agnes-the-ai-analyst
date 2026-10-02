@@ -134,6 +134,20 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
     """
     if not isinstance(obj, dict):
         return
+    if obj.get("type") == "response_item":
+        payload = obj.get("payload")
+        if isinstance(payload, dict) and payload.get("type") == "message":
+            role = payload.get("role")
+            content = payload.get("content")
+            if isinstance(content, list):
+                for item in content:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("type") in ("input_text", "output_text")
+                        and isinstance(item.get("text"), str)
+                    ):
+                        yield role, item["text"]
+        return
     message = obj.get("message")
     if isinstance(message, dict):
         role = message.get("role") or obj.get("type")
@@ -250,9 +264,7 @@ def scan_file(
                 span = _locate(text, folded)
                 if span is not None:
                     start, end = span
-                    hit = Hit(
-                        key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no
-                    )
+                    hit = Hit(key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no)
                     return hit, read, None
     return None, read, None
 

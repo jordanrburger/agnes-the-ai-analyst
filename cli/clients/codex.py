@@ -756,7 +756,9 @@ class Codex:
         return _codex_workspace.status_files(workspace, user_config=_config_path())
 
     def session_files(self, workspace: Path) -> list[Path]:
-        return []
+        from . import _codex_sessions
+
+        return _codex_sessions.session_files(workspace, CODEX_HOME())
 
     def launch_argv(self, workspace: Path) -> list[str]:
         return ["codex"]

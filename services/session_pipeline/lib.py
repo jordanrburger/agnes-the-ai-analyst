@@ -11,6 +11,18 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+def _maybe_convert(turns: list[dict]) -> list[dict]:
+    """A Codex rollout (first record ``session_meta``) becomes Claude-shaped
+    records here, at the one reader every processor and viewer shares, so no
+    consumer needs to know a second format exists."""
+    if turns:
+        from services.session_pipeline import codex_rollout
+
+        if codex_rollout.is_codex_rollout(turns[0]):
+            return codex_rollout.convert(turns)
+    return turns
+
+
 def parse_jsonl(path: Path) -> list[dict]:
     """Parse a Claude Code session jsonl into a list of event dicts.
 
@@ -38,7 +50,7 @@ def parse_jsonl(path: Path) -> list[dict]:
                     turns.append(json.loads(line))
                 except json.JSONDecodeError:
                     logger.warning("Skipping malformed JSONL line in %s", path)
-    return turns
+    return _maybe_convert(turns)
 
 
 def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:
@@ -68,7 +80,7 @@ def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:
                 turns.append(json.loads(line))
             except json.JSONDecodeError:
                 logger.warning("Skipping malformed JSONL line in %s", source)
-    return turns
+    return _maybe_convert(turns)
 
 
 def compute_file_hash(path: Path) -> str:
