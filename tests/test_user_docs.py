@@ -380,3 +380,12 @@ def test_mcp_tools_are_registered():
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
     assert {"documentation_search", "documentation_get"} <= set(FOUNDATION_TOOL_NAMES)
+
+
+def test_every_shipped_page_fits_in_one_documentation_list_call():
+    from app.api.documentation import MAX_LIST_LIMIT
+
+    assert len(documentation.all_pages()) <= MAX_LIST_LIMIT, (
+        "the /documentation React index lists pages with one GET /api/documentation call capped at "
+        f"{MAX_LIST_LIMIT}; add pagination to the endpoint before shipping more pages"
+    )

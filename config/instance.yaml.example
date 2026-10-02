@@ -13,7 +13,7 @@ config_version: 1
 
 # --- Instance branding ---
 instance:
-  name: "AI Harness"
+  name: "Your Organization Analytics"
   subtitle: "Your Organization"
   copyright: "Your Organization"   # Footer credit, rendered "Deployed by <this>".
                                      # Leave unset and the footer shows only the
@@ -1760,9 +1760,7 @@ extraction:
   # `interrupted_reason: "timeout"` and fails the job. Nothing is lost: the
   # next run resumes from the persisted deltaLinks and cTags. (An exhausted
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
-  # lease is derived from this value plus a margin. 0 = unbounded (a
-  # deliberate choice for an operator who would rather a first full crawl
-  # of a large estate finish than restart).
+  # lease is derived from this value plus a margin.
   timeout_s: 3600
   # Built-in crawler tuning.
   crawler:

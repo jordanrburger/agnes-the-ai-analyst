@@ -3,33 +3,32 @@
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Optional, List
+from datetime import UTC, datetime
 
 import duckdb
+from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from argon2 import PasswordHasher
 
+from app.api._display_name import normalize_display_name
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.token_hash import hash_token
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP
-from src.user_identity import normalize_email
-
 from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
+from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 
 def _audit(
-    conn: Optional[duckdb.DuckDBPyConnection], actor_id: str, action: str, target_id: str, params: Optional[dict] = None
+    conn: duckdb.DuckDBPyConnection | None, actor_id: str, action: str, target_id: str, params: dict | None = None
 ) -> None:
     """Audit-log a user-management mutation.
 
@@ -64,8 +63,8 @@ class CreateUserRequest(BaseModel):
 
 
 class UpdateUserRequest(BaseModel):
-    name: Optional[str] = None
-    active: Optional[bool] = None
+    name: str | None = None
+    active: bool | None = None
 
 
 class SetPasswordRequest(BaseModel):
@@ -86,19 +85,19 @@ class GroupBrief(BaseModel):
 class UserResponse(BaseModel):
     id: str
     email: str
-    name: Optional[str]
+    name: str | None
     role: str
     is_admin: bool = False
     is_sso_user: bool = False
-    groups: List[GroupBrief] = []
+    groups: list[GroupBrief] = []
     active: bool = True
-    created_at: Optional[str]
-    deactivated_at: Optional[str] = None
-    invite_url: Optional[str] = None
-    invite_email_sent: Optional[bool] = None
+    created_at: str | None
+    deactivated_at: str | None = None
+    invite_url: str | None = None
+    invite_email_sent: bool | None = None
     #: Set when the address is outside `auth.allowed_domain`. Advisory, never
     #: a refusal — see `create_user`.
-    domain_warning: Optional[str] = None
+    domain_warning: str | None = None
     # ── Outcome fields (admin People lens). Both answer the question an
     # admin actually has about a row — "does this person get data, and is it
     # reaching them?" — which account plumbing (created/deactivated) cannot.
@@ -117,10 +116,10 @@ class UserResponse(BaseModel):
     # when nothing changed, so it is the honest "did the data reach them"
     # signal, and a browser-driven manifest peek is the only false positive.
     data_package_count: int = 0
-    last_pull_at: Optional[str] = None
+    last_pull_at: str | None = None
 
 
-def _resolve_role(u: dict, conn: Optional[duckdb.DuckDBPyConnection] = None) -> str:
+def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str:
     """Derive a label for the response. ``admin`` if the user is in the Admin
     system group, otherwise ``user`` — the legacy 4-value enum collapsed to
     a binary in v12 (admin / non-admin). The DB column ``users.role`` is a
@@ -128,7 +127,7 @@ def _resolve_role(u: dict, conn: Optional[duckdb.DuckDBPyConnection] = None) -> 
     return "admin" if is_user_admin(u["id"]) else "user"
 
 
-def _user_groups(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> List[GroupBrief]:
+def _user_groups(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> list[GroupBrief]:
     """Groups the user is a member of, sorted with system groups first.
 
     ``conn`` is ignored — kept only for backward-compat signature
@@ -150,7 +149,7 @@ def _user_groups(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None)
     ]
 
 
-def _is_sso_user(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
     """Whether the user is sourced from an external SSO provider.
 
     Today the only SSO provider is Google Workspace, but the name is kept
@@ -225,11 +224,11 @@ def _data_package_grants_by_group() -> dict[str, set]:
 
 def _to_response(
     u: dict,
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
-    invite_url: Optional[str] = None,
-    invite_email_sent: Optional[bool] = None,
-    pkg_grants: Optional[dict] = None,
-    domain_warning: Optional[str] = None,
+    conn: duckdb.DuckDBPyConnection | None = None,
+    invite_url: str | None = None,
+    invite_email_sent: bool | None = None,
+    pkg_grants: dict | None = None,
+    domain_warning: str | None = None,
 ) -> UserResponse:
     groups = _user_groups(u["id"])
     # See UserResponse for why this is derived rather than stored, and why an
@@ -261,8 +260,8 @@ def _to_response(
 def _set_admin_membership(
     user_id: str,
     is_admin: bool,
-    actor_email: Optional[str],
-    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    actor_email: str | None,
+    conn: duckdb.DuckDBPyConnection | None = None,
 ) -> None:
     """Add or remove the user's Admin group membership. Idempotent."""
     admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
@@ -275,10 +274,10 @@ def _set_admin_membership(
         members.remove_member(user_id, admin_group["id"])
 
 
-@router.get("", response_model=List[UserResponse])
+@router.get("", response_model=list[UserResponse])
 async def list_users(
-    search: Optional[str] = Query(default=None, description="Filter by email or name (case-insensitive)"),
-    group_id: Optional[str] = Query(default=None, description="Filter to members of this group"),
+    search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
+    group_id: str | None = Query(default=None, description="Filter to members of this group"),
     limit: int = Query(default=1000, ge=1, le=10000),
     user: dict = Depends(require_admin),
 ):
@@ -353,7 +352,7 @@ async def create_user(
                 f"Google, Microsoft or a magic link — only with a provider that "
                 f"does not check the domain."
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("allowed-domain check failed for %s", email)
     import secrets
 
@@ -376,14 +375,14 @@ async def create_user(
         )
     _audit(conn, user["id"], "user.create", user_id, {"email": email})
 
-    invite_url: Optional[str] = None
-    invite_email_sent: Optional[bool] = None
+    invite_url: str | None = None
+    invite_email_sent: bool | None = None
     if payload.send_invite:
         token = secrets.token_urlsafe(32)
         repo.update(
             id=user_id,
             setup_token=hash_token(token),
-            setup_token_created=datetime.now(timezone.utc),
+            setup_token_created=datetime.now(UTC),
         )
         from app.auth.providers.password import build_setup_url, send_setup_email
 
@@ -417,7 +416,7 @@ async def update_user(
 
     updates: dict = {}
     if payload.name is not None:
-        updates["name"] = payload.name
+        updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
         if target["id"] == user["id"] and payload.active is False:
@@ -426,7 +425,7 @@ async def update_user(
             raise HTTPException(status_code=409, detail="Cannot deactivate the last active admin")
         updates["active"] = payload.active
         if payload.active is False:
-            updates["deactivated_at"] = datetime.now(timezone.utc)
+            updates["deactivated_at"] = datetime.now(UTC)
             updates["deactivated_by"] = user["id"]
         else:
             updates["deactivated_at"] = None
@@ -485,9 +484,9 @@ def _purge_user_chat_data(
 
     # 2. Purge per-user workdir from disk (chat workspace + session dirs).
     try:
-        from src.db import _get_data_dir as _ddir_purge
-        from app.chat.workdir import WorkdirManager
         from app.chat.persistence import ChatRepository
+        from app.chat.workdir import WorkdirManager
+        from src.db import _get_data_dir as _ddir_purge
 
         # Use the live workdir manager from app.state when available; construct
         # a minimal one inline otherwise (e.g. during tests or if chat init
@@ -527,7 +526,7 @@ def _purge_user_chat_data(
         logger.exception("GDPR purge: audit write failed for %s", user_email)
 
 
-def _reject_if_sso(target_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> None:
+def _reject_if_sso(target_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> None:
     """409 if the target is SSO-managed.
 
     The admin UI hides the password / delete affordances for SSO users, but
@@ -589,7 +588,7 @@ async def reset_password(
     repo.update(
         id=user_id,
         reset_token=hash_token(token),
-        reset_token_created=datetime.now(timezone.utc),
+        reset_token_created=datetime.now(UTC),
     )
     _audit(conn, user["id"], "user.reset_password", user_id, {"email": target["email"]})
     # Dedicated password-reset email/URL — points to /auth/password/reset where the

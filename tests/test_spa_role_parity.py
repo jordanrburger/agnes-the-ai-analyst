@@ -27,6 +27,7 @@ import pytest
 from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX
 from app.web.spa import build_spa_router, load_spa_routes
 from tests.conftest import _seed_users_and_mint_tokens
+from tests.test_admin_mcp_tool_grants_page import mk_mcp_tool
 from tests.test_web_admin_package_detail import _mk_pkg
 
 # The single-param path template contract `web/spa-routes.json` documents
@@ -83,6 +84,8 @@ def _concrete_path(route) -> str:
         return route.path
     if route.entity == "data_package":
         return route.path.replace(match.group(0), _mk_pkg())
+    if route.entity == "mcp_tool":
+        return route.path.replace(match.group(0), mk_mcp_tool())
     pytest.skip(f"no seed factory registered for entity {route.entity!r}")
 
 

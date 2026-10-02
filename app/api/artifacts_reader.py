@@ -36,6 +36,7 @@ import asyncio
 import html as html_mod
 import json
 import logging
+import mimetypes
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -55,6 +56,7 @@ from fastapi.responses import (
 from fastapi.routing import APIRoute
 
 from app.artifacts import pages
+from app.artifacts.access import artifacts_enabled
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
     GATE_CSP,
@@ -137,11 +139,14 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
+    "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
+    "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
+    "visual-diff.js": ("artifacts/visual-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
     "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
     "slide-model.js": ("artifacts/slide-model.js", "application/javascript; charset=utf-8"),
@@ -152,6 +157,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
 }
 
 _STATIC_ROOT = Path(__file__).resolve().parent.parent / "web" / "static"
+_VENDORED_STATIC_PREFIX = "vendor/"
 
 #: The bundled design-system fonts directory and the name pattern served out
 #: of it: the generated ``fonts.css`` stylesheet, plus ``<family>/<file>.woff2``
@@ -253,8 +259,12 @@ class _ReaderRoute(APIRoute):
         document = getattr(self.endpoint, "__name__", "") in _DOCUMENT_ENDPOINTS
         embed = getattr(self.endpoint, "__name__", "") == "version_embed"
 
+        always_served = getattr(self.endpoint, "__name__", "") == "health"
+
         async def handler(request: Request) -> Response:
             try:
+                if request.scope.get("agnes_artifacts_host") and not always_served and not artifacts_enabled():
+                    raise NotFound("artifacts are disabled")
                 return await original(request)
             except HandoffRequired as challenge:
                 if embed and _challenge_format(request, document=True) == "html":
@@ -748,7 +758,7 @@ def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
     Independent of the reader-menu opt-out: the menu is a UI choice, while
     an assistant handed the link has no other way to learn what it holds.
     """
-    return pages.ai_head_snippet(str(ctx.artifact["share_id"]), number).encode("utf-8")
+    return (pages.ai_head_snippet(str(ctx.artifact["share_id"]), number) + pages.favicon_link()).encode("utf-8")
 
 
 def _document_response(
@@ -836,9 +846,20 @@ def _author_label(row: dict, names: dict[str, str]) -> str:
     return "former guest"
 
 
-def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str | None = None) -> list[dict]:
+def _thread_payload(
+    threads: list[dict],
+    names: dict[str, str],
+    viewer_id: str | None = None,
+    artifact_id: str = "",
+) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
-    ``mine`` says which ones the caller wrote."""
+    ``mine`` says which ones the caller wrote and ``author_key`` is a
+    per-artifact pseudonym that groups one person's comments."""
+    from src.artifacts.secrets import comment_author_key
+
+    def key_of(row: dict) -> str | None:
+        return comment_author_key(artifact_id, row.get("author_user_id"))
+
     out = []
     for thread in threads:
         out.append(
@@ -854,6 +875,7 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                 "status_note": thread.get("status_note"),
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
+                "author_key": key_of(thread),
                 "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
@@ -862,6 +884,8 @@ def _thread_payload(threads: list[dict], names: dict[str, str], viewer_id: str |
                         "body": reply.get("body") or "",
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
+                        "author_key": key_of(reply),
+                        "mine": bool(viewer_id) and reply.get("author_user_id") == viewer_id,
                         "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
@@ -1303,7 +1327,7 @@ def _route_catalogue() -> list[dict]:
 
 
 @router.get("/_static/{name}", dependencies=[Depends(_require_host_scope)])
-def static_asset(name: str) -> Response:
+def static_asset(name: str, request: Request) -> Response:
     """Serve one of the allowlisted assets. Anything else is ``404``.
 
     ``name`` never reaches the filesystem: it is a dictionary key, and the
@@ -1318,8 +1342,16 @@ def static_asset(name: str) -> Response:
     path = _STATIC_ROOT / relative
     if not path.is_file():
         raise HTTPException(status_code=404, detail={"error": "not_found"})
-    response = FileResponse(path, media_type=media_type)
+    response = FileResponse(path, media_type=media_type, stat_result=path.stat())
     apply_static_headers(response)
+    if not relative.startswith(_VENDORED_STATIC_PREFIX):
+        response.headers["cache-control"] = "no-cache"
+        etag = response.headers.get("etag")
+        if etag and etag in request.headers.get("if-none-match", ""):
+            not_modified = Response(status_code=304)
+            for header in ("etag", "cache-control", "x-content-type-options", "referrer-policy", "x-robots-tag"):
+                not_modified.headers[header] = response.headers[header]
+            return not_modified
     return response
 
 
@@ -1359,6 +1391,23 @@ def static_font_asset(path: str) -> Response:
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
     response.headers["access-control-allow-origin"] = "*"
+    return response
+
+
+@router.get("/favicon.ico", dependencies=[Depends(_require_host_scope)])
+def favicon() -> Response:
+    from app.instance_config import get_instance_favicon
+
+    href = get_instance_favicon()
+    if href.startswith(("https://", "http://")):
+        return RedirectResponse(href, status_code=302)
+    path = pages.favicon_file(href) or (_STATIC_ROOT / pages.DEFAULT_FAVICON)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    media_type = mimetypes.guess_type(path.name)[0] or "image/x-icon"
+    response = FileResponse(path, media_type=media_type)
+    apply_static_headers(response)
+    response.headers["cache-control"] = "public, max-age=300"
     return response
 
 
@@ -2161,7 +2210,7 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     this_html = _read_for_diff(ctx, number)
     other_html = _read_for_diff(ctx, other)
     if this_html is None or other_html is None:
-        return None
+        return b'\n<script src="/_static/embed-diff.js"></script>'
     payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
     payload = payload.replace("<", "\\u003c")
     return (
@@ -2287,13 +2336,18 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -> Response:
+def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: ReaderContext = _READ) -> Response:
     """The document under review, in the one embeddable content response.
 
     ``FRAME_CSP`` (``frame-ancestors 'self'``) instead of ``'none'``, and one
     appended ``review-helper.js`` whose ``data-origin`` names this host — so
     the selections it posts can only reach a parent on the artifacts host,
     not an attacker's page that managed to embed the frame.
+
+    ``?vs=<n>`` is the visual diff's side-by-side mode, with the same meaning
+    and the same leniency as on :func:`version_embed`: the changed blocks are
+    highlighted and the frame reports and follows its scroll position, so the
+    two panes scroll together.
     """
     number = v if v is not None else ctx.artifact.get("head_version")
     if number is None:
@@ -2305,10 +2359,11 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
         + '"></script>'
     )
     stream = _open_document(ctx, int(number), source="review")
+    diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )
@@ -2392,11 +2447,13 @@ def live(ctx: ReaderContext = _META) -> Response:
     from src.repositories import artifacts_repo
 
     versions = artifacts_repo().list_versions(ctx.artifact_id)
+    visible = _visible_threads(ctx)
     payload = {
         "head_version": ctx.artifact.get("head_version"),
         "updated_at": str(ctx.artifact.get("updated_at") or ""),
         "versions_count": len(versions),
-        "comment_threads": len(_visible_threads(ctx)),
+        "comment_threads": len(visible),
+        "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
         "status": ctx.artifact["status"],
     }
     response = JSONResponse(payload)
@@ -2594,7 +2651,9 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id")),
+            "threads": _thread_payload(
+                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id
+            ),
         }
     )
     apply_chrome_headers(response)

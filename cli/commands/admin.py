@@ -4,9 +4,10 @@ import json
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
@@ -26,7 +27,6 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
-from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
@@ -779,12 +779,23 @@ def unregister_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     raise typer.Exit(1)
+
+
+def _response_detail(resp):
+    try:
+        return resp.json().get("detail", resp.text)
+    except Exception:
+        return resp.text
+
+
+def _echo_refusal_fix(detail, status_code: int) -> None:
+    if isinstance(detail, dict) and detail.get("fix"):
+        typer.echo(f"Refused ({detail.get('reason', status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
 
 
 @admin_app.command("update-table")
@@ -954,10 +965,8 @@ def update_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
     # neither query_mode='remote' nor server_only. Name the exact next
@@ -1323,7 +1332,7 @@ def _resolve_user_id(ref: str) -> str:
     """Accept either a UUID or an email; look up email → id via list."""
     if "@" not in ref:
         return ref
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"search": ref})
     if resp.status_code != 200:
         typer.echo(f"Could not list users: {resp.text}", err=True)
         raise typer.Exit(1)
@@ -1377,6 +1386,29 @@ def activate(user_ref: str = typer.Argument(..., help="User id or email")):
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
     _print_user_result(resp, f"Activated {user_ref}")
+
+
+@admin_app.command("set-name")
+def set_name(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    name: str = typer.Argument(..., help="New display name (up to 120 characters)."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Change another account's display name.
+
+    The email address does not change. To change your own name without admin
+    rights, use `agnes auth set-name`.
+    """
+    uid = _resolve_user_id(user_ref)
+    resp = api_patch(f"/api/users/{uid}", json={"name": name})
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    saved = resp.json()
+    if as_json:
+        typer.echo(json.dumps({"id": saved.get("id"), "email": saved.get("email"), "name": saved.get("name")}))
+    else:
+        typer.echo(f"Display name of {saved.get('email') or user_ref} set to: {saved.get('name')}")
 
 
 @admin_app.command("reset-password")

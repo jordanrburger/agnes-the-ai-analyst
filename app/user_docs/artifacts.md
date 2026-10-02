@@ -85,6 +85,9 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+Comments and replies are written in Markdown — headings, lists, bold,
+`code`, quotes and links show formatted on the review page.
+
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first asks for your approval;
 nothing lands until you allow it. When it uses its built-in artifact tools,
@@ -98,11 +101,44 @@ On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
+The side panel lists comments newest first, so a comment you just posted
+appears right below the box you wrote it in.
+
+Click a passage comment in the side panel to scroll the document to the
+quoted passage; its highlight flashes briefly so you can spot it.
+
+When a thread list has comments from at least two people, the review page
+offers a **People** filter. Pick one or more people to see only the threads
+they wrote or replied to (a mention does not count), search the list by name,
+or choose **Me** for your own threads. You can combine it with the status
+filter. Clicking an author's name in a thread or reply filters to that person
+too. The threads that match stay whole, with the matching replies marked, and
+the highlights in the document follow the filter. Remove a person with the
+chip above the list, or use **Clear filters**.
+
+On a phone the document fills the screen with a bar at the bottom. Tap the
+thread count to read the comments full screen, and **Add comment** to write
+one on the whole document. Select text in the document and the action becomes
+**Comment on selection**. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to thread** returns you to the
+comment. A comment you have not sent yet is kept when you close the dialog.
+
+If {{ brand }} is restarting for an update when you send a comment or reply,
+the review page says so, keeps your text and sends it on its own as soon as
+{{ brand }} is back (it keeps trying for about three minutes).
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
+
+A comparison can show the two versions side by side, as they look: the
+blocks of text that changed are highlighted (green in the newer version, red
+in the older one) and a small counter steps between them. Both versions
+scroll together while **Scroll both versions together** is ticked; untick it
+to scroll each one on its own. This works the same in the compare dialog on
+the artifact's page and on the visual diff page of the artifact's link.
 
 ### Mentioning people and linking to a comment
 
@@ -201,8 +237,10 @@ keywords, the decisions recorded on it, the owner and your own tags, puts the be
 short excerpt with your words highlighted. You only ever find artifacts you
 can open.
 
-Artifacts can point at each other. The **Links** card on an artifact's page
-has three lists:
+Artifacts can point at each other. The **Knowledge map** card on an artifact's
+page shows those relations two ways, switched with the **Map | List** control
+(Map is the default, and your last choice is remembered in this browser). The
+List view has three lists:
 
 - **Related** — artifacts an Editor linked by hand. Editors can search for an
   artifact they can open and add it, or remove a link; it shows on both
@@ -213,6 +251,28 @@ has three lists:
 
 You only see links to artifacts you can open; the others are left out
 entirely.
+
+The Map view draws the same connections, plus the artifact's decisions. It shows this artifact in the middle with the artifacts it is connected to
+around it: thin solid lines are related links, solid arrows are references, dotted
+lines are decisions and dashed arrows mean one decision supersedes another. A draft
+is drawn lighter than a final one. The side panel always shows the selected node
+(this artifact at first), its connections grouped by type and a legend. Each
+artifact in the panel is a link to that artifact's page, and a decision opens in
+the Decisions card; hover or focus a row to highlight its node, and use the
+coloured dot to select it instead. Click an artifact on the map to select it, which keeps its neighbours in
+focus and fades the rest, click the empty background to go back to this artifact,
+and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
+the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
+and rings around the centre; large maps start as rings. Decisions recorded on the artifact
+appear as diamonds coloured by outcome (faded once superseded), linked to the
+artifact; selecting one offers *Show in Decisions*; a selected artifact other than this one offers *Open artifact*. With no connections the
+card says so.
+
+The **Links to share** card lists where the artifact can be opened: the reader
+link, the review link, the presentation link and the raw link, each with a
+copy and an open button. The arrow beside **Copy link** in the page header
+copies any of the four. In the command line the Knowledge map is
+`agnes artifact connections`.
 
 ## Following and presenting
 

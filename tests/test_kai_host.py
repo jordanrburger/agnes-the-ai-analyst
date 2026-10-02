@@ -1031,6 +1031,28 @@ def test_workspace_archive_is_byte_stable_across_a_second_boundary(seeded_app, k
     assert first[4:8] == b"\x00\x00\x00\x00"
 
 
+def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env, monkeypatch, tmp_path):
+    import shutil
+    import tarfile
+
+    from app.api import kai as kai_module
+
+    template = tmp_path / "template"
+    shutil.copytree(kai_module._workspace_source()[0], template)
+    objects = template / "uploads" / ".objects" / ("cup_" + "f" * 16)
+    objects.mkdir(parents=True)
+    (objects / "secret.csv").write_bytes(b"s\n1\n")
+    (template / "uploads" / "other-chat.csv").write_bytes(b"o\n1\n")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (template, False))
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert not [n for n in names if n.startswith("uploads/")], names
+
+
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
@@ -1381,14 +1403,14 @@ def _uploads_visible_everywhere(monkeypatch):
     from app.chat import sandbox_uploads
     from app.chat.workdir import user_uploads_dir
 
-    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+    def _everything(user_email: str, chat_id: str) -> dict:
         uploads = user_uploads_dir(user_email)
         try:
-            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+            return {p.name: p for p in uploads.iterdir() if p.is_file()}
         except OSError:
-            return frozenset()
+            return {}
 
-    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_paths", _everything)
 
 
 def _write_upload(seeded_app, name: str, payload: bytes) -> Path:

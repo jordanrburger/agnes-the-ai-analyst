@@ -51,7 +51,7 @@ from app.logging_config import setup_logging
 
 setup_logging("app")
 
-from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, SERVER_CAPABILITIES
+from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 from fastapi import Depends, FastAPI
 from fastapi.encoders import jsonable_encoder
@@ -825,7 +825,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
-from app.web.spa import anchor_param_routes, spa_router
+from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -1262,6 +1262,13 @@ async def lifespan(app):
         log_effective_policy()
     except Exception:
         pass  # never block startup on a logging convenience
+
+    try:
+        from app.api.mcp_policy import report_refused_mcp_source_urls
+
+        report_refused_mcp_source_urls()
+    except Exception:
+        logger.exception("mcp source url policy startup report failed")
 
     # Validate auth.providers at boot so an all-unknown value (a typo in
     # instance.yaml / AGNES_AUTH_PROVIDERS) surfaces its error in the startup
@@ -2667,6 +2674,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.head_as_get import HeadAsGetMiddleware
+
+    app.add_middleware(HeadAsGetMiddleware)
+
     @app.middleware("http")
     async def _admin_elevation(request, call_next):
         # Admin elevation consent gate (app/auth/elevation.py): stamp the
@@ -2710,7 +2721,7 @@ def create_app() -> FastAPI:
         if request.url.path.startswith("/api/"):
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
-            response.headers["X-Agnes-Accepts"] = SERVER_CAPABILITIES
+            response.headers["X-Agnes-Accepts"] = server_capabilities()
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -3655,6 +3666,7 @@ def create_app() -> FastAPI:
     # docstring in app/web/spa.py for why this reorders rather than reordering
     # the include_router calls above.
     anchor_param_routes(app)
+    anchor_literal_routes(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.

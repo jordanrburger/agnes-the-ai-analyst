@@ -54,6 +54,11 @@ Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
 
+When you edit a Keboola table on [Tables](/admin/tables), **Test connection**
+checks the Keboola project selected in that window, using the token stored for
+that project. Only the **Instance-level Keboola (legacy)** choice checks the
+instance-wide token.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are
@@ -73,6 +78,10 @@ three kinds of table:
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
+
+A table that came from a spreadsheet or CSV uploaded to a collection belongs
+to that file. It cannot be unregistered or moved to another source on Tables;
+to remove it, delete the file from its collection and the table goes with it.
 
 ## 3. Group tables into data packages
 
@@ -137,12 +146,24 @@ agnes admin metrics import path/to/metrics/ --dry-run
 agnes admin metrics import path/to/metrics/
 ```
 
+The importer reads `<directory>/<category>/<name>.yml`, one level deep. A
+metric with no `category:` of its own takes its directory name. Files in any
+other place, such as a top-level `metrics.yml` or a deeper folder, are not
+read, and the command lists each one as skipped.
+
 Adding definitions never removes any on its own. If the directory is your
 source of truth, `--prune` removes metrics this importer wrote before that
 the directory no longer contains. Metrics authored elsewhere are never
-touched. Always run `--dry-run` first. This command writes directly to the
-instance's database rather than going through the API, so run it where that
-database is reachable, typically on the server.
+touched. Always run `--dry-run` first. `--source-ref <label>` keeps two
+directories from pruning each other's metrics.
+
+By default the command goes through the API of the instance you are logged
+in to (`agnes auth login`), so it works from your own machine. On the
+server host, `--scope local` writes straight into the instance's database
+instead. `--scope server` forces the API, and the default `--scope auto`
+uses the API whenever a server and token are configured. The same import is
+available to the API as `POST /api/admin/metrics/import` with
+`mode=directory`.
 
 ## 7. Skills, plugins and tools
 
@@ -163,6 +184,9 @@ switches, limits and sign-in providers. Most changes apply as soon as you
 save. When a change needs a restart, the save confirmation tells you and
 offers a button to restart what needs it, for example **Restart scheduler
 now**. Secret values are masked; re-enter a secret to change it.
+A setting you have never changed follows the instance default; to go back
+to it through the API, send `null` for the key; that removes your saved value
+instead of storing an empty one.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a

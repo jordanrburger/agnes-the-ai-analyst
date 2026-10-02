@@ -19,6 +19,7 @@ transports.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hashlib
 import json
@@ -26,12 +27,13 @@ from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
@@ -114,6 +116,13 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         request=r.request,
         response=r,
     )
+
+
+#: Cap on a file `agent_job_file_download` inlines as base64 in its JSON
+#: response, rather than handing back a `download_url` for the caller to
+#: fetch separately. Conservative on purpose: base64 grows bytes by roughly a
+#: third, and every inlined byte lands in the calling model's context window.
+_MCP_INLINE_MAX_BYTES = 256 * 1024
 
 
 def _split_marketplace_id(item_id: str) -> tuple[str, str, str]:
@@ -537,6 +546,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_update",
     "knowledge_search",
     "glossary_search",
+    "glossary_get",
     # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
     # rules for a named business metric. Triple-surface with GET /api/metrics
     # + GET /api/metrics/{id} + `agnes catalog --metrics [--show <id>]`.
@@ -796,6 +806,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # actual gap behind a Slack bug report (a non-admin agent-profile caller
     # had no non-admin way to poll a job they started).
     "agent_job_get",
+    # An `agent_ask` job's generated output files (TEAG-234) — mirrors
+    # `agent_job_get`'s job_id-scoped, owner-only posture. `agent_job_files`
+    # lists them (GET /api/v1/jobs/{job_id}/files); `agent_job_file_download`
+    # fetches one, inlining small files as base64 and handing back a
+    # `download_url` (authenticated by the caller's own bearer token, never
+    # a secret in the URL) for anything over the inline size cap.
+    "agent_job_files",
+    "agent_job_file_download",
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
@@ -1100,7 +1118,9 @@ GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
 #: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
-#: router, so it is gated exactly like its six siblings.
+#: router, so it is gated exactly like its six siblings — as are
+#: ``agent_job_files``/``agent_job_file_download`` (TEAG-234), which self-call
+#: ``GET /api/v1/jobs/{job_id}/files``/``.../download`` on the same router.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "agent_list",
@@ -1112,6 +1132,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_schedules",
         "agent_run_report_outcome",
         "agent_job_get",
+        "agent_job_files",
+        "agent_job_file_download",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
     }
@@ -1151,6 +1173,10 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
 
+ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
+    n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
+)
+
 #: What `metrics_list` keeps from a registry row. `GET /api/metrics` returns
 #: the FULL record — `sql`, every `sql_variants` entry, `validation`,
 #: `expression`, `filters` — which is the wrong payload for a discovery call:
@@ -1186,7 +1212,8 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
 )
 
@@ -1704,6 +1731,30 @@ def register_foundation_tools(
                 f"{base_url}/api/glossary/search",
                 headers=headers_fn(),
                 params={"q": query, "limit": k},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def glossary_get(term_id: str) -> dict:
+        """Read one business-term definition (glossary) by its id.
+
+        Use the `id` a `glossary_search` hit carries. Same RBAC tier as
+        `glossary_search` (any authenticated user). Mirrors
+        `GET /api/glossary/{id}` and `agnes glossary show`.
+
+        Args:
+            term_id: The glossary term id from `glossary_search`.
+        """
+        from urllib.parse import quote
+
+        if not term_id or any(segment in ("", ".", "..") for segment in term_id.split("/")):
+            raise ValueError("term_id must be a glossary term id, without empty or dot path segments")
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/glossary/{quote(term_id, safe='/')}",
+                headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
@@ -5856,6 +5907,117 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_files(job_id: str) -> dict:
+        """List the files a background `agent_ask` job's run produced.
+
+        Files an agent writes under `outputs/` in its sandbox are harvested
+        into a durable store at turn-end, so they are listed here whether or
+        not the sandbox that produced them still exists. Same ownership rule
+        as ``agent_job_get``: 404 if the job doesn't exist, belongs to a
+        different owner, or (agent PAT) a different agent than your own
+        scope — never distinguished in the response.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+
+        Returns ``{"files": [{"path", "name", "size_bytes", "modified_at"}],
+        "truncated", "source", "supported"}``. A job that has not reached a
+        session yet (still queued/running) returns an empty ``files`` list,
+        not an error — there is nothing written yet. Use ``path`` from an
+        entry here as the ``path`` argument to ``agent_job_file_download``.
+        Mirrors ``GET /api/v1/jobs/{job_id}/files``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_file_download(job_id: str, path: str) -> dict:
+        """Fetch one file a background `agent_ask` job's run produced.
+
+        Small files come back inline so a single call is enough: bytes are
+        base64-encoded under ``_MCP_INLINE_MAX_BYTES`` (256 KiB, chosen to
+        keep a base64 blob from bloating the calling model's context — over
+        it every time, base64 grows content by roughly a third). A file over
+        that cap comes back as metadata plus a ``download_url`` pointing at
+        the underlying REST route instead — no secret rides in that URL; it
+        is authenticated by the SAME PAT/agent-PAT bearer token this tool
+        call used, sent as an ``Authorization`` header when you fetch it.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+            path:   A session-relative file path from ``agent_job_files``'s
+                    listing (its ``path`` field, e.g. ``outputs/report.csv``).
+
+        Returns ``{"name", "size_bytes", "inline"}`` plus either
+        ``"content_base64"`` (when ``inline`` is ``true``) or
+        ``"download_url"`` + ``"note"`` (when it is ``false``). ``download_url``
+        is ``null`` (with an explanatory ``note``) if this instance has no
+        ``AGNES_BASE_URL``/``SERVER_URL`` pinned — there is no way to build a
+        URL a remote client could actually reach. 404 if the job doesn't
+        exist, belongs to someone else, has no session yet, or ``path``
+        doesn't resolve inside it.
+        """
+        name = path.rsplit("/", 1)[-1] or path
+        download_path = f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files/download"
+
+        def _too_large(size_bytes: int) -> dict:
+            query = urlencode({"path": path})
+            origin = pinned_public_base_url()
+            if origin is None:
+                # No AGNES_BASE_URL / SERVER_URL pinned: `public_base_url()`
+                # would silently fall back to `http://localhost:8000`, which
+                # a remote Desktop/MCP client can never reach (Devin Review
+                # on #3082) — an honest "we don't know the public URL" beats
+                # a download_url that looks valid and always fails.
+                return {
+                    "name": name,
+                    "size_bytes": size_bytes,
+                    "inline": False,
+                    "download_url": None,
+                    "note": (
+                        "File exceeds the inline size cap and this instance has no public URL pinned "
+                        "(AGNES_BASE_URL or SERVER_URL), so a working download_url cannot be built for "
+                        "a remote client. Ask an admin to set one, or fetch the file from the web chat UI."
+                    ),
+                }
+            return {
+                "name": name,
+                "size_bytes": size_bytes,
+                "inline": False,
+                "download_url": f"{origin}/api/v1/jobs/{_path_segment(job_id)}/files/download?{query}",
+                "note": (
+                    "File exceeds the inline size cap — fetch download_url yourself, authenticated with "
+                    "the same PAT/agent-PAT bearer token you used for this tool call "
+                    "(Authorization: Bearer <token>). Never share that token in the URL itself."
+                ),
+            }
+
+        async with (
+            httpx.AsyncClient() as c,
+            c.stream("GET", download_path, params={"path": path}, headers=headers_fn(), timeout=60) as r,
+        ):
+            if r.status_code >= 400:
+                await r.aread()
+                _raise_for_status_with_detail(r)
+            content_length = r.headers.get("content-length")
+            if content_length is not None and int(content_length) > _MCP_INLINE_MAX_BYTES:
+                return _too_large(int(content_length))
+            data = await r.aread()
+
+        if len(data) > _MCP_INLINE_MAX_BYTES:
+            return _too_large(len(data))
+        return {
+            "name": name,
+            "size_bytes": len(data),
+            "inline": True,
+            "content_base64": base64.b64encode(data).decode("ascii"),
+        }
 
     @tool(read_only=True)
     async def agent_usage(slug: str, period: str = "") -> dict:

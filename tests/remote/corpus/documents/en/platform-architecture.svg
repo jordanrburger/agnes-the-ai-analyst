@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520" font-family="DejaVu Sans, Arial, sans-serif">
+<title>Kestrel platform architecture</title>
+<desc>Hopper feeds Ledger; Pulse and the Forecast API read from Ledger; Atlas catalogues Ledger; Beacon watches everything.</desc>
+<rect width="900" height="520" fill="#ffffff"/>
+<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 z" fill="#1f3b5a"/></marker></defs>
+<text x="40" y="45" font-size="24" font-weight="bold" fill="#1f3b5a">Kestrel platform architecture</text>
+<g><rect x="40" y="120" width="220" height="90" rx="10" fill="#dce6f0" stroke="#1f3b5a" stroke-width="2"/><text x="150" y="162" font-size="20" text-anchor="middle" font-weight="bold">Hopper</text><text x="150" y="188" font-size="14" text-anchor="middle" fill="#445">Ingest scheduler</text></g>
+<g><rect x="330" y="120" width="220" height="90" rx="10" fill="#dce6f0" stroke="#1f3b5a" stroke-width="2"/><text x="440" y="162" font-size="20" text-anchor="middle" font-weight="bold">Ledger</text><text x="440" y="188" font-size="14" text-anchor="middle" fill="#445">Warehouse</text></g>
+<g><rect x="620" y="60" width="220" height="90" rx="10" fill="#dce6f0" stroke="#1f3b5a" stroke-width="2"/><text x="730" y="102" font-size="20" text-anchor="middle" font-weight="bold">Pulse</text><text x="730" y="128" font-size="14" text-anchor="middle" fill="#445">Dashboards</text></g>
+<g><rect x="620" y="200" width="220" height="90" rx="10" fill="#dce6f0" stroke="#1f3b5a" stroke-width="2"/><text x="730" y="242" font-size="20" text-anchor="middle" font-weight="bold">Forecast API</text><text x="730" y="268" font-size="14" text-anchor="middle" fill="#445">Forecasts</text></g>
+<g><rect x="330" y="290" width="220" height="90" rx="10" fill="#dce6f0" stroke="#1f3b5a" stroke-width="2"/><text x="440" y="332" font-size="20" text-anchor="middle" font-weight="bold">Atlas</text><text x="440" y="358" font-size="14" text-anchor="middle" fill="#445">Catalog</text></g>
+<g><rect x="40" y="290" width="220" height="90" rx="10" fill="#dce6f0" stroke="#1f3b5a" stroke-width="2"/><text x="150" y="332" font-size="20" text-anchor="middle" font-weight="bold">Beacon</text><text x="150" y="358" font-size="14" text-anchor="middle" fill="#445">Alerting</text></g>
+<line x1="260" y1="165" x2="330" y2="165" stroke="#1f3b5a" stroke-width="2.5" marker-end="url(#arrow)"/>
+<line x1="550" y1="150" x2="620" y2="110" stroke="#1f3b5a" stroke-width="2.5" marker-end="url(#arrow)"/>
+<line x1="550" y1="180" x2="620" y2="240" stroke="#1f3b5a" stroke-width="2.5" marker-end="url(#arrow)"/>
+<line x1="440" y1="210" x2="440" y2="290" stroke="#1f3b5a" stroke-width="2.5" marker-end="url(#arrow)"/>
+<line x1="260" y1="335" x2="330" y2="210" stroke="#1f3b5a" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="40" y="440" font-size="18" fill="#b21e1e" font-weight="bold">Diagram note KESTREL-9636: Beacon reads metrics from Ledger every 60 seconds.</text>
+<text x="40" y="470" font-size="18" fill="#1f3b5a" font-weight="bold">Diagram note KESTREL-9959: Pulse and the Forecast API read only from Ledger.</text>
+<text x="40" y="500" font-size="14" fill="#445">Queue between Hopper and Ledger: ledger-intake. Standby region: harbor-west.</text>
+</svg>

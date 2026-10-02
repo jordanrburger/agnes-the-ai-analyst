@@ -32,14 +32,19 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
+
+if TYPE_CHECKING:
+    from src.net.mcp_source_url import UrlVerdict
 
 logger = logging.getLogger(__name__)
 
@@ -583,58 +588,64 @@ class SourceUrlRefused(Exception):
 
 
 def enforce_source_url_runtime_policy(source: Dict[str, Any]) -> None:
-    """Runtime twin of the admin-time ``check_source_url`` gate (#1216).
-
-    ``check_source_url`` gates a source's ``url`` only when it is
-    CONFIGURED — a row registered before the guard existed, or before
-    ``mcp.source_url_strict`` was turned on, keeps forwarding credentials to
-    an address the CURRENT policy would refuse, until an admin happens to PUT
-    the row. Behind ``mcp.source_url_runtime_enforce`` (default OFF — see
-    ``app.instance_config.get_mcp_source_url_runtime_enforce``), this runs
-    the DNS-free half of that policy
-    (:func:`src.net.mcp_source_url.check_source_url_dns_free`) at BOTH
-    credentialed forward seams — the SSE / Streamable-HTTP transport
-    closures (``app/api/mcp/tools_generator.py``) and the REST passthrough
-    endpoint (``app/api/mcp_passthrough.py``) — sharing this one helper so
-    the two cannot drift apart, the drift class this repo keeps re-fixing.
-
-    DNS-free ONLY, deliberately: a hot forward path must not pay for (or
-    block on) a blocking ``getaddrinfo`` call on every dial, so an ordinary
-    hostname that has not been resolved here answers ``ok`` regardless of
-    what it would really resolve to — the same trade-off the admin
-    ``url_policy_verdict`` report already accepts (see the module docstring
-    of ``src/net/mcp_source_url.py``). What it does catch, with no resolver
-    at all, is the shape #1154 is about: a literal link-local/reserved
-    address (``http://169.254.169.254/mcp``), or cleartext http to a literal
-    public address.
-
-    No-op for ``stdio``: its ``url`` (if any) is inert documentation nothing
-    ever dials — the same exemption every other caller of this policy
-    applies. Raises :class:`SourceUrlRefused` on a refused url; returns
-    ``None`` otherwise (switch off, non-network transport, or an accepted
-    verdict).
-    """
-    from app.instance_config import (
-        get_mcp_source_url_runtime_enforce,
-        get_mcp_source_url_strict,
-        get_ssrf_allowed_hosts,
-    )
+    from app.instance_config import get_mcp_source_url_runtime_enforce
 
     if not get_mcp_source_url_runtime_enforce():
         return
-    if (source.get("transport") or "") not in ("http", "sse"):
+    verdict = source_url_policy_verdict(source)
+    if verdict is None or verdict.ok:
         return
+    raise SourceUrlRefused(source, verdict.reason)
 
+
+def source_url_policy_verdict(source: dict[str, Any]) -> UrlVerdict | None:
+    if (source.get("transport") or "").lower() not in ("http", "sse"):
+        return None
+    from app.instance_config import get_mcp_source_url_strict, get_ssrf_allowed_hosts
     from src.net.mcp_source_url import check_source_url_dns_free
 
-    verdict = check_source_url_dns_free(
+    return check_source_url_dns_free(
         source.get("url") or "",
         strict=get_mcp_source_url_strict(),
         allowed_hosts=get_ssrf_allowed_hosts(),
     )
-    if verdict.ok:
-        return
-    raise SourceUrlRefused(source, verdict.reason)
+
+
+def report_refused_mcp_source_urls() -> int:
+    from app.instance_config import get_mcp_source_url_runtime_enforce
+
+    switch = "mcp.source_url_runtime_enforce"
+    try:
+        from src.repositories import mcp_sources_repo
+
+        rows = mcp_sources_repo().list_all(enabled_only=True)
+        enforced = get_mcp_source_url_runtime_enforce()
+        refused = 0
+        for row in rows:
+            verdict = source_url_policy_verdict(row)
+            if verdict is None or verdict.ok:
+                continue
+            refused += 1
+            logger.warning(
+                "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
+                row.get("id"),
+                row.get("name") or row.get("id"),
+                verdict.reason,
+                switch,
+                "on" if enforced else "off",
+                "are refused until its url is fixed" if enforced else "are not refused",
+            )
+    except Exception:
+        logger.exception("mcp source url policy report skipped: sources could not be read")
+        return 0
+    logger.info(
+        "mcp source url policy report: %d enabled source(s) checked, %d would be refused (%s is %s)",
+        len(rows),
+        refused,
+        switch,
+        "on" if enforced else "off",
+    )
+    return refused
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +703,51 @@ def redact_response(
         return text, data
     redacted = redact_pii(data, pii_fields)
     return json.dumps(redacted), redacted
+
+
+def caller_safe_upstream_error(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+    from connectors.mcp.client import exc_summary
+
+    summary = exc_summary(exc)
+    if is_admin:
+        return f"upstream call failed: {summary}"
+    label = str(source.get("name") or source.get("id") or "the upstream MCP source")
+    for literal in _source_address_literals(str(source.get("url") or "")):
+        summary = re.sub(
+            rf"(?<![\w.-]){re.escape(literal)}(?![\w-])",
+            lambda _match: label,
+            summary,
+            flags=re.IGNORECASE,
+        )
+    return f"upstream call to {label} failed: {summary}"
+
+
+def _source_address_literals(url: str) -> list[str]:
+    literals = {url, url.rstrip("/")}
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return sorted((literal for literal in literals if literal), key=len, reverse=True)
+    host = parts.hostname or ""
+    for name in {host, _idna(host)} - {""}:
+        netloc = f"[{name}]" if ":" in name else name
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+        origin = f"{parts.scheme}://{netloc}"
+        literals |= {origin, f"{origin}{parts.path}"}
+        if port is not None:
+            literals.add(netloc)
+        if "." in name or ":" in name:
+            literals |= {name, netloc}
+    return sorted((literal for literal in literals if literal), key=len, reverse=True)
+
+
+def _idna(host: str) -> str:
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
 
 
 # ---------------------------------------------------------------------------
