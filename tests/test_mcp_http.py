@@ -550,6 +550,7 @@ class TestToolRegistration:
             "list_my_issues",
             "get_issue",
             "issue_comment",
+        "remember",
             "issue_queue_list",
             "issue_reply",
             "issue_resolve",

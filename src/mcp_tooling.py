@@ -752,6 +752,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "agent_builder_propose": "Update The Agent Builder Draft",
+    "remember": "Add A Note To Remember",
     "catalog": "List Available Tables",
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",

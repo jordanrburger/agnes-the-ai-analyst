@@ -36,3 +36,79 @@ def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
 
     monkeypatch.setattr(switches, "switch_value", boom)
     assert um.chat_user_memory_available() is False
+
+
+from types import SimpleNamespace
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    state = SimpleNamespace(
+        available=True,
+        claims={"sub": "u1", "chat_session_id": "s1", "scope": "mcp-oauth", "typ": "session"},
+        session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False),
+        agent={"id": "a1", "owner_user_id": "u1", "is_default": True, "deleted_at": None, "memory_write_mode": "propose"},
+        written=[],
+    )
+
+    def write(**kw):
+        state.written.append(kw)
+        return {"id": "m-new", "status": "pending", "replaces": kw.get("replaces")}
+
+    monkeypatch.setattr(um, "chat_user_memory_available", lambda: state.available)
+    monkeypatch.setattr(um, "_token_claims", lambda authorization: state.claims)
+    monkeypatch.setattr(um, "_session", lambda session_id: state.session if session_id == "s1" else None)
+    monkeypatch.setattr(um, "_agent", lambda agent_id: state.agent if agent_id == "a1" else None)
+    monkeypatch.setattr(um, "_write", write)
+    return state
+
+
+def test_remember_writes_into_the_calling_sessions_notebook(chat):
+    out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
+    assert out == {"ok": True, "id": "m-new", "status": "pending", "replaces": None, "agent_id": "a1"}
+    written = chat.written[0]
+    assert (written["user_id"], written["session_id"], written["agent"]["id"]) == ("u1", "s1", "a1")
+    assert (written["origin"], written["reason"], written["replaces"]) == ("stated", None, None)
+
+
+def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
+    um.remember_from_chat("Bearer t", content="Litres.", origin="observed", reason="asked three times", replaces="m1")
+    written = chat.written[0]
+    assert (written["origin"], written["reason"], written["replaces"]) == ("observed", "asked three times", "m1")
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda s: setattr(s, "available", False), "memory_unavailable"),
+        (lambda s: s.claims.pop("chat_session_id"), "not_a_chat_session"),
+        (lambda s: s.claims.pop("sub"), "not_a_chat_session"),
+        (lambda s: s.claims.update(typ="agent_session"), "not_a_chat_session"),
+        (lambda s: s.claims.update(chat_session_id="unknown"), "not_a_chat_session"),
+        (lambda s: setattr(s.session, "is_co_session", True), "not_a_chat_session"),
+        (lambda s: setattr(s.session, "agent_id", None), "not_your_notebook"),
+        (lambda s: s.agent.update(owner_user_id="someone-else"), "not_your_notebook"),
+        (lambda s: s.agent.update(is_default=False), "not_your_notebook"),
+        (lambda s: s.agent.update(deleted_at="2026-01-01"), "not_your_notebook"),
+        (lambda s: setattr(s.session, "memory_off", True), "memory_off_for_session"),
+    ],
+)
+def test_remember_refuses_and_writes_nothing(chat, mutate, code):
+    mutate(chat)
+    assert um.remember_from_chat("Bearer t", content="x") == {"ok": False, "code": code}
+    assert chat.written == []
+
+
+def test_a_refusal_from_the_write_function_passes_its_code_through(chat, monkeypatch):
+    from app.api.agent_memory import MemoryWriteRefused
+
+    def refuse(**kw):
+        raise MemoryWriteRefused(429, "memory_rate_limited")
+
+    monkeypatch.setattr(um, "_write", refuse)
+    assert um.remember_from_chat("Bearer t", content="x") == {"ok": False, "code": "memory_rate_limited"}
+
+
+def test_an_unverifiable_token_is_not_a_chat_session(chat, monkeypatch):
+    monkeypatch.setattr(um, "_token_claims", lambda authorization: {})
+    assert um.remember_from_chat("Bearer forged", content="x") == {"ok": False, "code": "not_a_chat_session"}
