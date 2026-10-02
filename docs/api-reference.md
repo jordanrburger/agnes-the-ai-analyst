@@ -1313,6 +1313,16 @@ authoring-suggestions queue (never an admin-direct write).
 - /api/admin/metrics/import
 - /api/admin/metrics/{metric_id}
 
+`POST /api/admin/metrics` never accepts `source`: it stamps `manual`, and a
+request carrying the field is refused with 422. `POST /api/admin/metrics/import`
+takes one or more `file` parts whose filenames may carry a directory
+(`revenue/mrr.yml`); a metric with no `category` takes that directory, the same
+rule as `agnes admin metrics import`. `mode=upload` (default) stamps
+`web_upload`; `mode=directory` stamps `yaml_import`, reads only
+`<dir>/<file>.yml` parts and is the only mode that accepts `prune` and
+`source_ref`. `dry_run` writes nothing. The response lists `added`, `updated`,
+`adopted`, `deleted`, `unreadable` and `skipped` metric ids and filenames.
+
 ### `/api/admin/recipes` — Recipe management (admin)
 
 - /api/admin/recipes
