@@ -71,6 +71,7 @@
   var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
   var peopleSearch = "";
   var filterMenuOpen = false;
+  var peopleListOpen = false;
   var pendingFocusKey = null;
   var pinnedOnOpen = [];
   var MENTION_DEBOUNCE_MS = 200;
@@ -536,6 +537,7 @@
 
   function setFilterMenu(open, refocus) {
     filterMenuOpen = open;
+    peopleListOpen = false;
     if (open) { pinnedOnOpen = peopleFilter.slice(); }
     $("rv-filter-btn").setAttribute("aria-expanded", open ? "true" : "false");
     show($("rv-filter-pop"), open);
@@ -564,7 +566,8 @@
     all.forEach(function (person) { peopleNames[person.key] = person.name; });
     var shown = all.length >= 2 || peopleFilter.length > 0;
     show($("rv-people"), shown);
-    if (!shown || !filterMenuOpen) { return; }
+    show($("rv-people-list"), peopleListOpen);
+    if (!shown || !filterMenuOpen || !peopleListOpen) { return; }
 
     var list = $("rv-people-list");
     var focused = document.activeElement;
@@ -1272,8 +1275,14 @@
     applyFilters();
   });
   $("rv-clear-filters").addEventListener("click", clearFilters);
+  $("rv-people-search").addEventListener("focus", function () {
+    if (peopleListOpen) { return; }
+    peopleListOpen = true;
+    renderPeople();
+  });
   $("rv-people-search").addEventListener("input", function () {
     peopleSearch = $("rv-people-search").value;
+    peopleListOpen = true;
     renderPeople();
   });
 

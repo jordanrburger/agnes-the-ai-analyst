@@ -1294,7 +1294,7 @@ older version may no longer match this text.</p>
 <label for="rv-people-search">People</label>
 <input class="rv-field" id="rv-people-search" type="search" autocomplete="off"
   placeholder="Search people">
-<ul class="rv-people-list" id="rv-people-list" aria-label="Filter by person"></ul>
+<ul class="rv-people-list" id="rv-people-list" aria-label="Filter by person" hidden></ul>
 </div>
 <button type="button" class="btn btn-sm" id="rv-clear-filters" hidden>Clear filters</button>
 </div>

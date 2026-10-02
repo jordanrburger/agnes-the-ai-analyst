@@ -397,14 +397,41 @@ def test_the_menu_closes_on_a_click_whose_propagation_a_field_stops():
     assert result == {"captured": 1, "before": False, "afterInside": False, "afterOutside": True}
 
 
-def test_people_are_listed_inside_the_menu_only_while_it_is_open():
+def test_the_people_list_unfolds_only_once_the_people_field_is_entered():
     result = _run(
         [_thread("t1", "open"), _thread("t2", "open", author_name="Bob", author_key="bbbb")],
         """
-        const names = () => (nodes['rv-people-list'] ? nodes['rv-people-list'].children.length : 0);
-        const closed = { section: nodes['rv-people'].hidden, rows: names() };
+        const list = () => (nodes['rv-people-list']
+          ? { hidden: nodes['rv-people-list'].hidden, rows: nodes['rv-people-list'].children.length }
+          : { hidden: true, rows: 0 });
+        const closed = { section: nodes['rv-people'].hidden, list: list() };
         nodes['rv-filter-btn'].fire('click');
-        console.log(JSON.stringify({ closed, open: { section: nodes['rv-people'].hidden, rows: names() } }));
+        const menuOpen = list();
+        nodes['rv-people-search'].fire('focus');
+        const entered = list();
+        nodes['rv-people-list'].children[1].find((n) => n.tagName === 'INPUT').fire('change');
+        const picked = { list: list(), visible: visible() };
+        nodes['rv-filter-btn'].fire('click');
+        nodes['rv-filter-btn'].fire('click');
+        console.log(JSON.stringify({ closed, menuOpen, entered, picked, reopened: list() }));
         """,
     )
-    assert result == {"closed": {"section": False, "rows": 0}, "open": {"section": False, "rows": 2}}
+    assert result["closed"] == {"section": False, "list": {"hidden": True, "rows": 0}}
+    assert result["menuOpen"] == {"hidden": True, "rows": 0}
+    assert result["entered"] == {"hidden": False, "rows": 2}
+    assert result["picked"] == {"list": {"hidden": False, "rows": 2}, "visible": ["rv-thread-t2"]}
+    assert result["reopened"]["hidden"] is True
+
+
+def test_typing_in_the_people_field_unfolds_the_list_too():
+    result = _run(
+        [_thread("t1", "open"), _thread("t2", "open", author_name="Bob", author_key="bbbb")],
+        """
+        nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].value = 'bo';
+        nodes['rv-people-search'].fire('input');
+        console.log(JSON.stringify({ hidden: nodes['rv-people-list'].hidden,
+          rows: nodes['rv-people-list'].children.length }));
+        """,
+    )
+    assert result == {"hidden": False, "rows": 1}

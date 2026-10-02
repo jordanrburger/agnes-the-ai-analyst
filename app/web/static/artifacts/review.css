@@ -209,7 +209,7 @@ textarea.rv-field { min-height: 5rem; resize: vertical; }
 .rv-filter-pop input.rv-field { padding: .25rem .4rem; font-size: .78rem; }
 .rv-filter-pop .btn { grid-column: 1 / -1; justify-self: start; }
 .rv-filter-pop .rv-people { display: contents; }
-.rv-filter-pop .rv-people[hidden] { display: none; }
+.rv-filter-pop .rv-people[hidden], .rv-people-list[hidden] { display: none; }
 .rv-people-list { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; }
 .rv-side .rv-people-label {
   display: flex;

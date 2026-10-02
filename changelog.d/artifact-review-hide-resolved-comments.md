@@ -8,8 +8,9 @@
 - **The review page's filters moved into one menu.** A single Filter and
   sort threads button, marked with a dot while it hides something, replaces
   the row of controls above the thread list; the status filter, the People
-  filter and Clear filters are inside it. The menu closes on a click anywhere
-  outside it, including into a comment field.
+  filter and Clear filters are inside it, and the list of people unfolds when
+  you click into the People field. The menu closes on a click anywhere outside
+  it, including into a comment field.
 
 ### Added
 - **Sort artifact review comments oldest first.** The filter menu on the

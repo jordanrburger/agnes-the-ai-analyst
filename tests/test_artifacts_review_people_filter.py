@@ -95,6 +95,7 @@ def test_participants_include_reply_authors_with_thread_counts_and_me_first():
         """
         await start();
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         console.log(JSON.stringify({ hidden: nodes['rv-people'].hidden, rows: rows().map(({ box, ...r }) => r) }));
         """,
     )
@@ -113,6 +114,7 @@ def test_people_are_ored_and_anded_with_the_status_filter():
         """
         await start();
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         const pick = (name) => rows().find((r) => r.name === name).box.fire('change');
         pick('Carol Žák');
         const carol = visible();
@@ -136,6 +138,7 @@ def test_search_ignores_case_and_diacritics_and_selected_people_sort_first_on_re
         """
         await start();
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         nodes['rv-people-search'].value = 'zak';
         nodes['rv-people-search'].fire('input');
         const found = rows().map((r) => r.name);
@@ -145,6 +148,7 @@ def test_search_ignores_case_and_diacritics_and_selected_people_sort_first_on_re
         const whileOpen = rows().map((r) => r.name);
         nodes['rv-filter-btn'].fire('click');
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         console.log(JSON.stringify({ found, whileOpen, reopened: rows().map((r) => r.name) }));
         """,
     )
@@ -166,6 +170,7 @@ def test_anchors_follow_the_filter_and_clear_restores_everything():
         await start();
         const before = lastAnchors();
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         rows().find((r) => r.name === 'Carol Žák').box.fire('change');
         const filtered = lastAnchors();
         const clearShown = !nodes['rv-clear-filters'].hidden;
@@ -209,6 +214,7 @@ def test_the_filter_survives_a_reload_and_keeps_a_chip_for_a_vanished_person():
         """
         await start();
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         rows().find((r) => r.name === 'Carol Žák').box.fire('change');
         poll();
         await settle();
@@ -256,6 +262,7 @@ def test_a_new_reply_refreshes_the_people_list_and_keyboard_focus_survives_reren
         await poll();
         await settle();
         nodes['rv-filter-btn'].fire('click');
+        nodes['rv-people-search'].fire('focus');
         rows().find((r) => r.name === 'Bob').box.fire('change');
         await settle();
         const focusedAfterPick = document.activeElement && document.activeElement.getAttribute('data-key');
