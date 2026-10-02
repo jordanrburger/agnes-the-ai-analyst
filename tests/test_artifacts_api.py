@@ -939,7 +939,8 @@ def test_admin_usage_is_typed_501_on_duckdb_backend(seeded_app):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
-def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
+def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     r = seeded_app["client"].get(
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )

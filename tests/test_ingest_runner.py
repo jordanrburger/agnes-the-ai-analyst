@@ -432,3 +432,71 @@ def test_ingest_pptx_with_embedded_picture_discloses_it_in_the_chunk_and_the_det
     full_text = "\n".join(c["text"] for c in chunks)
     assert ".jpg" not in full_text
     assert "[image 1 of 1 in this document — not indexed, slide 1]" in full_text
+
+
+def test_late_text_workbook_is_indexed_with_every_row_and_says_it_was_read_as_text(e2e_env, tmp_path):
+    import duckdb
+
+    from src.db import _get_data_dir
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import LATE_TEXT_ROWS, write_late_text_workbook
+
+    corpus_id = _new_corpus("ing-late-text")
+    book = write_late_text_workbook(tmp_path / "operations.xlsx")
+    file_id = _add_file(corpus_id, "operations.xlsx", "xlsx", str(book))
+
+    assert ingest_file(file_id) == "indexed"
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    assert detail["columns_read_as_text"] is True
+    assert "text" in detail["note"]
+    parquet = (
+        _get_data_dir() / "extracts" / f"collection_{corpus_id}" / "data" / f"{detail['derived_table_id']}.parquet"
+    )
+    assert duckdb.connect().execute(f"SELECT COUNT(*) FROM read_parquet('{parquet}')").fetchone()[0] == LATE_TEXT_ROWS
+
+
+def test_plain_workbook_is_indexed_without_a_text_note(e2e_env, tmp_path):
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import write_plain_workbook
+
+    corpus_id = _new_corpus("ing-plain-book")
+    book = write_plain_workbook(tmp_path / "plain.xlsx")
+    file_id = _add_file(corpus_id, "plain.xlsx", "xlsx", str(book))
+
+    assert ingest_file(file_id) == "indexed"
+    detail = corpus_files_repo().get(file_id)["processing_detail"]
+    assert "columns_read_as_text" not in detail
+    assert "note" not in detail
+
+
+def test_legacy_xls_is_rejected_with_a_plain_reason(e2e_env, tmp_path):
+    from src.ingest.runner import ingest_file
+    from src.ingest.spreadsheet import LEGACY_XLS_REFUSAL
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import write_legacy_xls
+
+    corpus_id = _new_corpus("ing-legacy-xls")
+    book = write_legacy_xls(tmp_path / "targets.xls")
+    file_id = _add_file(corpus_id, "targets.xls", "xls", str(book))
+
+    assert ingest_file(file_id) == "rejected"
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "rejected"
+    assert row["processing_detail"]["reason"] == LEGACY_XLS_REFUSAL
+
+
+def test_corrupt_xlsx_is_rejected_with_a_plain_reason(e2e_env, tmp_path):
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_files_repo
+    from tests.spreadsheet_fixtures import write_corrupt_xlsx
+
+    corpus_id = _new_corpus("ing-corrupt-xlsx")
+    book = write_corrupt_xlsx(tmp_path / "broken.xlsx")
+    file_id = _add_file(corpus_id, "broken.xlsx", "xlsx", str(book))
+
+    assert ingest_file(file_id) == "rejected"
+    reason = corpus_files_repo().get(file_id)["processing_detail"]["reason"]
+    assert "Failed to open zip" not in reason
+    assert ".xlsx" in reason

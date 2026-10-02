@@ -164,18 +164,29 @@ def test_anchor_puts_param_route_after_literal_siblings() -> None:
 
 
 def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/other-things/gone")
     assert r.status_code == 404
     assert r.json()["detail"] == "thing_not_found"
 
 
 def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
-    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id, _user: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id, _user: False, "thing_not_found"))
     r = shell_app.get("/admin/things/pkg_1")
     assert r.status_code == 200
+
+
+def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api import mcp_passthrough
+
+    user = {"id": "analyst1", "email": "analyst1@example.com"}
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: {"id": source_id})
+    assert spa._mcp_source_exists("src_visible", user) is True
+
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: None)
+    assert spa._mcp_source_exists("src_hidden", user) is False
 
 
 # ---------------------------------------------------------------- brand tokens
@@ -425,6 +436,7 @@ def test_bootstrap_json_escapes_script_close() -> None:
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
+    monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {
@@ -435,7 +447,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             "can_chat": False,
         },
         "csrf_token": "tok",
-        "instance": {"name": "Acme Analyst", "brand": "Agnes"},
+        "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes"},
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True},
@@ -715,6 +727,51 @@ class TestFlippedPackageDetailOnTheRealApp:
         assert "/admin/data-packages/new" in entry["literal_siblings"]
 
 
+@pytest.fixture
+def _apps_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main
+
+    flipped = [
+        SpaRoute(path=r.path, spa=True, title=r.title, chrome=r.chrome, admin=r.admin) if r.path == "/apps" else r
+        for r in load_spa_routes()
+    ]
+    monkeypatch.setattr(app.main, "spa_router", build_spa_router(flipped))
+
+
+class TestFlippedAppsIndexOnAFreshApp:
+    @pytest.fixture
+    def client(self, _apps_flipped, seeded_app_fresh, monkeypatch: pytest.MonkeyPatch):
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        data_apps_repo().create(slug="flip-app", name="flip-app", owner_user_id="analyst1", description="")
+        token = seeded_app_fresh["analyst_token"]
+
+        def get(path: str):
+            return seeded_app_fresh["client"].get(
+                path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False
+            )
+
+        return get
+
+    def test_apps_serves_the_shell(self, client) -> None:
+        r = client("/apps")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_the_mirror_still_serves_the_jinja_list(self, client) -> None:
+        r = client("/_legacy/apps")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+        assert "/apps/detail/flip-app" in r.text
+
+    def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
+        r = client("/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The variable names the origin the page loads its scripts from. A deployed
     instance has no Vite server to point at, so the value is not read there at
@@ -772,7 +829,7 @@ def _forced_mcp_tool_grants_route() -> SpaRoute:
 def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     route = _forced_mcp_tool_grants_route()
     assert route.entity == "mcp_tool"
-    monkeypatch.setitem(ENTITIES, "mcp_tool", EntityLookup(lambda tool_id: tool_id == "tool1", "mcp_tool_not_found"))
+    monkeypatch.setitem(ENTITIES, "mcp_tool", EntityLookup(lambda tool_id, user: tool_id == "tool1", "mcp_tool_not_found"))
     client = _shell_client(tmp_path, monkeypatch, [route])
     found = client.get("/admin/mcp-tools/tool1/grants")
     assert found.status_code == 200

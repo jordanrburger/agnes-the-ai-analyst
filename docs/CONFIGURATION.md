@@ -438,7 +438,7 @@ The main configuration file lives at `config/instance.yaml`. See
 
 ```yaml
 instance:
-  name: "AI Harness"        # UI title, email subjects (get_instance_name)
+  name: "Acme Analytics"     # UI title, email subjects (get_instance_name)
   subtitle: "Acme Corp"          # Header subtitle (get_instance_subtitle)
   copyright: "Acme Corp"         # Footer credit, "Deployed by …" (get_instance_copyright)
   brand: "Acme Analyst"          # Product brand string (get_instance_brand)

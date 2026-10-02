@@ -64,6 +64,17 @@ somewhere else.
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.
 
+You can also sign in with a personal access token instead of the browser.
+Create one on [your profile](/me/profile): the page shows the token once,
+together with the command to run:
+
+```bash
+agnes auth import-token --server {{ server_url }}
+```
+
+The command asks for the token and does not show it as you paste it, so it
+never lands in your shell history.
+
 ## Everyday commands
 
 | Command | What it does |

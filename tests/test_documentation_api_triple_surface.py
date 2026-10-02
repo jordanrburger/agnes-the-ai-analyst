@@ -672,14 +672,14 @@ _COLLECTIONS_FILES_REASON = (
     "analogue. The collection read surfaces carry the triple-surface contract."
 )
 _LIBRARY_RAW_REASON = (
-    "`…/raw` streams image/PDF bytes for the BROWSER to draw — there is no "
-    "JSON or MCP analogue of a byte stream, and an agent that wants the file's "
-    "content has `collection_file_read` / `agnes collections cat`, which read "
-    "the sibling `…/preview` endpoint. That endpoint is NOT exempt: it carries "
-    "the triple-surface contract in _COHORT above, so removing either surface "
-    "fails this test rather than passing silently. `…/preview` returns one "
-    "page (_PREVIEW_MAX_CHARS) at a time and pages via `offset` / "
-    "`next_offset`, so both readers reach the whole file through it."
+    "`…/raw` serves a file's original stored bytes: inline for the browser to draw (image/PDF), as an "
+    "attachment for everything else. The CLI has `agnes collections download`, which writes those bytes "
+    "to disk, but there is no JSON or MCP analogue of a byte stream, and an agent that wants the file's "
+    "content has `collection_file_read` / `agnes collections cat`, which read the sibling `…/preview` "
+    "endpoint. That endpoint is NOT exempt: it carries the triple-surface contract in _COHORT above, so "
+    "removing either surface fails this test rather than passing silently. `…/preview` returns one page "
+    "(_PREVIEW_MAX_CHARS) at a time and pages via `offset` / `next_offset`, so both readers reach the "
+    "whole file through it."
 )
 _ISSUE_SCREENSHOT_REASON = (
     "the issue screenshot is a raw PNG body: PUT uploads bytes the browser captured, GET streams "
@@ -1706,8 +1706,10 @@ _EXEMPT: dict[str, str] = {
         "tool there would duplicate the CLI surface without adding reach"
     ),
     "/api/me/display-name": (
-        "self-service display-name edit (issue #1036) — UI-only affordance on "
-        "/profile; a one-field personal profile edit with no CLI/MCP analogue"
+        "self-service display-name edit (issue #1036) — reachable from the "
+        "profile page and `agnes auth set-name`; deliberately no MCP tool: a "
+        "one-off personal profile edit is not worth a slot on the agent's "
+        "tool surface"
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
     "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,

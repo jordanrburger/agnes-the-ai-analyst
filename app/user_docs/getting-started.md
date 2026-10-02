@@ -122,7 +122,10 @@ are typing):
 Your account menu (your name or picture) holds your personal pages:
 
 - [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools.
+  access tokens for connecting other tools. Your display name — the name
+  other people see next to your work — is edited there, or from the
+  terminal with `agnes auth set-name "Your Name"`. Your email address stays
+  the same, and signing in again does not undo the change.
 - [My connections](/me/connections) — your own connections to data sources
   and tools.
 - [Activity center](/me/activity) — your recent sessions, usage and data
