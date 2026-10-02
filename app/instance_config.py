@@ -3710,6 +3710,12 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+def get_memory_config() -> dict | None:
+    if not feature_enabled("memory", "enabled", default=False):
+        return None
+    return {"enabled": True}
+
+
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS
 #: above; the commented block in config/instance.yaml.example documents the
 #: same numbers.

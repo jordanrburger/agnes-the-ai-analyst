@@ -447,6 +447,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="corporate_memory_v2",
+        config_keys=("memory", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The rebuilt corporate memory. Session analysis records what users teach, "
+            "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
+            "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
+            "Postgres-only."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",

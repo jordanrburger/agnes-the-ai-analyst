@@ -2209,6 +2209,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
+    "memory": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2999,6 +3000,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "memory": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("memory", "enabled", False),
+            "hint": (
+                "The rebuilt corporate memory. When on, session analysis records what users "
+                "teach, correct or find missing as memory signals, listed at "
+                "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
+                "analysis on. Postgres-only. Takes effect on the next extraction, no restart."
+            ),
         },
     },
     "graph": {

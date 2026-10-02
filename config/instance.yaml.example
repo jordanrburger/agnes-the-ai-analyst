@@ -540,6 +540,9 @@ auth:
 # Transcripts are sent in full to the LLM provider configured under `ai:`,
 # regardless of observability.content_export — see docs/session-analysis.md.
 
+# memory:
+#   enabled: false
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune
