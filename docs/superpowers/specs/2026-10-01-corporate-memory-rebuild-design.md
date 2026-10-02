@@ -165,7 +165,7 @@ session analysis already uses it for facets.
             ▼                                 │            │            │                     │
  ┌────────────────────────┐                   │            │            │                     │
  │ session analysis       │  facets incl.     │            │            │                     │
- │ (existing, stage 1)    │──knowledge_signal─┼────────────┼────────────┼─────────────────────┘
+ │ (existing, stage 1)    │─knowledge_signals─┼────────────┼────────────┼─────────────────────┘
  └──────────┬─────────────┘                   ▼            ▼            ▼
             │ flagged conversations   ┌──────────────────────────────────────────┐
             └────────────────────────▶│ 5.2 signal pass (targeted excerpt read)  │──▶ memory_signals
@@ -205,14 +205,23 @@ cached on `(conversation_end, prompt_version)`.
 
 ### 5.1 Signals from session analysis
 
-Facet extraction gains one field, `knowledge_signal`:
+Facet extraction gains one field, `knowledge_signals`: a list, because one
+conversation can teach several unrelated things, and each needs its own
+proposal.
 
 ```
-knowledge_signal: {
-  kind: none | user_taught | user_corrected | agent_discovered | knowledge_missing,
-  subject: short PII-free noun phrase, e.g. "definition of bench",
-}
+knowledge_signals: [            -- empty when the conversation carries none
+  {
+    kind: user_taught | user_corrected | agent_discovered | knowledge_missing,
+    subject: short PII-free noun phrase, e.g. "definition of bench",
+    turn_ids: the turns the signal is located in,
+  },
+  ...                           -- at most a configured number per conversation
+]
 ```
+
+Each entry's position in the list is its `signal_ordinal` (§6). The located
+`turn_ids` are what lets §5.2 excerpt each lesson separately.
 
 - `user_taught` — the user supplied a fact, definition, rule or source of truth
   the agent did not have.
@@ -242,10 +251,11 @@ Other signal sources write the same `memory_signals` row shape directly:
 
 ### 5.2 The signal pass
 
-For each conversation whose facets carry `kind ∈ {user_taught, user_corrected,
+For each `knowledge_signals` entry whose `kind ∈ {user_taught, user_corrected,
 agent_discovered}`, the session-analysis driver that already holds the record
 runs one more structured LLM call over a **targeted excerpt**: the turns around
-the signal, not the whole transcript. It produces:
+that entry's `turn_ids`, not the whole transcript. A conversation with two
+lessons gets two excerpt calls and two signals. Each produces:
 
 ```
 memory_signal {
@@ -329,10 +339,20 @@ vocabulary of the knowledge evaluation design — `must_contain`,
 **Running.** A check runs through the normal agent-response path as the
 check-runner system principal, `k` times **without** the candidate and `k`
 times **with** it. "With" needs one new mechanism: a **candidate overlay** — the
-check runner may name proposal ids whose candidate statements are materialised
-into that session's `.claude/rules/` alongside the real bundle. The overlay is
-accepted only from the check-runner principal, only for proposals in
-`evaluating` state, and is recorded on the run. No user session can request it.
+check runner may name proposal ids, and the session's `.claude/rules/` is
+materialised as the real bundle with each proposal applied to it, so the run
+sees the state the item would be in after approval, and nothing else:
+
+- `create` adds the candidate statement;
+- `update` **replaces** the target item's delivered revision with the candidate,
+  so the run never sees the old and new statements side by side;
+- `retire` removes the target item;
+- `resolve_conflict` delivers the resolution the proposal names, with the
+  losing statement removed.
+
+The baseline run is the real bundle, unmodified. The overlay is accepted only
+from the check-runner principal, only for proposals in `evaluating` state, and
+is recorded on the run. No user session can request it.
 
 **Scoring.** A proposal **verifies** when the with-candidate pass rate beats the
 baseline by a configured margin and no existing check that retrieves an item in
@@ -374,10 +394,18 @@ evidence that produced it.
 
 The delivery channel is kept; the selection is rewritten.
 
-- `build_agent_bundle` remains the single selection point, and its four
-  consumers stay: `GET /api/memory/bundle` → `agnes pull` → `km_*.md`, the
-  chat-sandbox materialisation (`app/chat/memory_rules.py`), the engine
-  workspace tarball, and the sync manifest.
+- **One selection function.** Today three paths select items independently:
+  `build_agent_bundle` (`app/api/memory.py`, behind `GET /api/memory/bundle`,
+  the chat-sandbox materialisation in `app/chat/memory_rules.py` and the engine
+  workspace tarball), the per-domain bundle `agnes pull` writes
+  (`_build_per_domain_markdown`), and the sync manifest's per-domain hashes
+  (`app/api/sync.py`, `_build_memory_domains_section`). Each calls
+  `select_distributable_items` on its own item query, which is how they drift
+  apart. Phase 1 has one function that returns the selected items and
+  revisions for a caller (optionally narrowed to one domain), and all three
+  render from its result. The manifest hash is computed over the same
+  `(item id, revision)` list the per-domain bundle renders, so a selection
+  change moves both together.
 - **Selection** becomes: every approved item whose audience includes the caller
   (RBAC groups ∩ granted domains, narrowed by agent scope for agent sessions),
   minus items the caller dismissed. `distribution_mode` and upvote-gated
@@ -426,8 +454,8 @@ which has been tuned for that, and keep its limits:
 
 **Provenance is the server's.** The tool takes no session, user or thread
 argument. They come from the authenticated request: the server-minted
-`chat_session_id` claim that #3113 relies on, the caller's user id, and the turn
-id. A model cannot forge which conversation a signal came from, and the signal
+`chat_session_id` claim that #3113 relies on, the caller's user id, the turn
+id and the tool call's own id. A model cannot forge which conversation a signal came from, and the signal
 links to that conversation as evidence.
 
 **The user confirms first.** The call renders as one line under the answer —
@@ -480,10 +508,20 @@ the semantic layer from it.
   `update` is applied without a second person when its check is `verified` and
   the subject has no open conflict, regardless of `min_distinct_users`.
 - **Removal.** Kai deletes a rejected note, and an admin can delete an approved
-  one. A UUID that disappears from a successful read opens a `retire` proposal
-  for the item it fed. As everywhere, a retirement is never automatic, and a
-  `200` with an empty list is not a removal of everything (the `safe_prune`
-  rule the semantic sync already follows).
+  one. A UUID that disappears from a successful read **withdraws that note's
+  evidence** from every item it supported; it does not by itself retire
+  anything. What happens next depends on what is left:
+  - the item has no remaining evidence (the note was its only source): a
+    `retire` proposal;
+  - other evidence remains: no proposal; the withdrawal shows on the item's
+    page and the item's checks are re-run (§5.7), whose failure is what opens a
+    `retire` or `update`;
+  - the note had refined an item into its current revision: an `update`
+    proposal back to the revision the remaining evidence supports, for a person.
+
+  As everywhere, a retirement is never automatic, and a `200` with an empty list
+  is not a removal of everything (the `safe_prune` rule the semantic sync
+  already follows).
 - **Audience.** A Kai note is scoped to one Keboola project, and an Agnes
   instance can hold several connections. The note's audience is the memory
   domain tagged to that connection (`resource_source_tags`, already what the
@@ -503,7 +541,7 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 
 | Table | Purpose |
 |---|---|
-| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id)` for an explicit capture (§5.8), and on `(source, source_ref, external_id)` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
+| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, tool_call_id)` for an explicit capture (§5.8), so two facts taught in one turn are two signals, and on `(source, source_ref, external_id)` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
 | `improvement_proposals` | `target_kind` (`memory` in phase 1), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
 | `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. There is no `is_personal` flag: personal memory belongs to #3113's notebook, not to this table. |
@@ -634,7 +672,7 @@ like the other foundation tools.
 
 | Today | Decision | Why |
 |---|---|---|
-| `src/memory_rules.py` (`km_*.md` renderer), `build_agent_bundle` seam and its four consumers | **Keep**; rewrite selection | The only route by which an item reaches a session on every surface. |
+| `src/memory_rules.py` (`km_*.md` renderer) and the delivery consumers (`/api/memory/bundle`, chat sandbox, engine tarball, per-domain bundle, sync manifest) | **Keep**; replace the three selection paths with one (§5.6) | The only route by which an item reaches a session on every surface. |
 | Memory domains, `memory_domain` / `memory_item` resource types, stack subscriptions | **Keep** | Library, stack, agent scope, coverage and RBAC depend on them. |
 | `src/knowledge_directive_scan.py` | **Keep** | Items become standing instructions once delivered. |
 | `memory_detection_runs` + `src/memory_detection_logging.py` | **Keep**, widen to all stages | Cheap, already Postgres-only. |
@@ -665,16 +703,19 @@ judgement.
    conversation by a different user receives the item and passes the check.
 2. **A labelled corpus.** A committed, neutral fixture set of at least 40
    conversations across: taught, corrected, agent-discovered, no signal,
-   personal preference, contradicting an existing item, and PII-heavy. Targets:
+   personal preference, contradicting an existing item, several unrelated
+   lessons in one conversation, and PII-heavy. Targets:
    proposal precision ≥ 0.8 (a reviewer would accept it); recall ≥ 0.7 on taught
    and corrected; zero proposals that name a person; every contradicting case
-   produces `resolve_conflict`, never `create` or a merge.
+   produces `resolve_conflict`, never `create` or a merge; every multi-lesson
+   case yields one proposal per lesson.
 3. **The #3226 cases** (negation, 10× number change, self-pair) are regression
    tests and pass.
 4. **Fail closed.** With no configuration, nothing is applied without a person.
 5. **Approved means delivered.** A contract test: an approved item in a group's
-   audience appears in that group's bundle on all four delivery consumers, with
-   no vote and no required flag.
+   audience appears in that group's bundle on every delivery consumer, with
+   no vote and no required flag, and the sync manifest's per-domain hash equals
+   the hash of the per-domain bundle `agnes pull` receives.
 6. **Cost.** The added LLM cost per analysed conversation, averaged over the
    labelled corpus, is reported in the `llm_calls` ledger under the
    `corporate_memory` workload; memory checks stay inside the configured daily
@@ -693,12 +734,18 @@ judgement.
    request, never from tool arguments. An unconfirmed call writes nothing on a
    surface with a confirm line. The labelled corpus (criterion 2) gains cases
    where the agent must **not** call the tool: inferred facts, task-local
-   details, and facts already delivered.
+   details, and facts already delivered. Two facts taught in one turn produce
+   two signals.
 10. **Kai's notes arrive once and leave cleanly.** Against a recorded Metastore:
     re-reading the same approved notes creates no new signals; a note that
-    contradicts an item produces `resolve_conflict`; a deleted note opens a
-    `retire` proposal; an empty `200` retires nothing; and with no Keboola
+    contradicts an item produces `resolve_conflict`; deleting a note that was an
+    item's only evidence opens a `retire` proposal, while deleting one of several
+    sources opens none and re-runs the item's checks; an empty `200` retires
+    nothing; and with no Keboola
     connection the source is absent, not failing.
+11. **Checks see the post-approval state.** For an `update` proposal, the
+    with-candidate run's rules contain the candidate revision and not the
+    current one; for a `retire`, they contain neither.
 
 ## 11. Phases 2 and 3 (sketch)
 
