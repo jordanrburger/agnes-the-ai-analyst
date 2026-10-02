@@ -161,6 +161,7 @@ public enum Vocabulary {
   public static let searchGroupKnowledge = "Knowledge"
   public static let searchGroupChunk = "Documents"
 
+  public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"
   public static let desktopSettingsLede = "Connect the desktop app to the Agnes CLI already configured on this Mac."
@@ -309,6 +310,7 @@ public enum Vocabulary {
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
+    VocabularyException(key: "desktop.agents_lede", text: "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready.", rationale: "The web's agents.lede closes by pointing at the Schedules page, which the desktop app has no screen for; this is the same sentence without that pointer."),
     VocabularyException(key: "desktop.settings", text: "Desktop settings…", rationale: "The desktop's own CLI path and developer switch; the web has no such screen."),
     VocabularyException(key: "desktop.settings_heading", text: "Desktop settings", rationale: "The screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."),
     VocabularyException(key: "desktop.settings_lede", text: "Connect the desktop app to the Agnes CLI already configured on this Mac.", rationale: "The Desktop settings screen's own subheading, no web counterpart."),
