@@ -1,3 +1,4 @@
+import { Badge, StatusDot } from '@keboola/design'
 import { FactList, Note } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { computeSummary } from './summary'
@@ -29,6 +30,7 @@ export function SyncNotice({
   const countText = filterActive
     ? `${filteredCount} of ${rows.length}${noun}`
     : `${rows.length}${noun}`
+  const running = badge === 'running'
   const summaryContent = runSummaryJob ? runSummaryContent(runSummaryJob) : null
   return (
     <>
@@ -42,24 +44,27 @@ export function SyncNotice({
           <Note tone="neutral">{summaryContent}</Note>
         </div>
       )}
-      <SectionCard id="sync-status" title="Sync status">
+      <SectionCard
+        id="sync-status"
+        title="Sync status"
+        badges={
+          <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
+            <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}
+          </Badge>
+        }
+        meta={
+          <>
+            <span role="status" aria-live="polite">
+              {countText}
+            </span>
+            {' · Updated '}
+            {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}
+          </>
+        }
+      >
         <FactList
           layout="grid"
           facts={[
-            {
-              label: 'Showing',
-              value: (
-                <span role="status" aria-live="polite">
-                  {countText}
-                </span>
-              ),
-            },
-            { label: 'Updated', value: lastRefresh ? lastRefresh.toLocaleTimeString() : '—' },
-            {
-              label: 'State',
-              value: badge === 'running' ? 'Syncing…' : 'Idle',
-              tone: badge === 'running' ? 'warn' : undefined,
-            },
             { label: 'Total tables', value: summary.total },
             { label: 'Synced', value: summary.synced },
             {
@@ -74,7 +79,9 @@ export function SyncNotice({
             },
           ]}
         />
-        {summary.zeroExplain && <p>{summary.zeroExplain}</p>}
+        {summary.zeroExplain && (
+          <p className="tw:mt-4 tw:text-sm tw:text-muted-foreground">{summary.zeroExplain}</p>
+        )}
       </SectionCard>
     </>
   )
