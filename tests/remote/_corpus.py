@@ -196,12 +196,17 @@ def _pptx_text(archive: zipfile.ZipFile) -> str:
     return "\n".join(" ".join(_xml_texts(archive.read(n), f"{{{NS_A}}}t")) for n in names)
 
 
+XLSX_EPOCH = date(1899, 12, 30)
+XLSX_BUILTIN_DATE_FORMATS = frozenset({14, 15, 16, 17, 22})
+
+
 def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
     archive = zipfile.ZipFile(io.BytesIO(data))
     shared: list[str] = []
     if "xl/sharedStrings.xml" in archive.namelist():
         root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
         shared = ["".join(t.text or "" for t in si.iter(f"{{{NS_S}}}t")) for si in root.iter(f"{{{NS_S}}}si")]
+    date_styles = _xlsx_date_styles(archive)
     workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
     rels = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
     targets = {rel.get("Id"): rel.get("Target") for rel in rels}
@@ -227,6 +232,8 @@ def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
                     values[column] = raw.text
                 elif kind == "b":
                     values[column] = raw.text == "1"
+                elif int(cell.get("s", "0")) in date_styles:
+                    values[column] = date.fromordinal(XLSX_EPOCH.toordinal() + int(float(raw.text)))
                 else:
                     number = float(raw.text)
                     values[column] = int(number) if number.is_integer() and "." not in raw.text else number
@@ -234,6 +241,21 @@ def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
             rows.append([values.get(i) for i in range(width)])
         sheets[sheet.get("name")] = rows
     return sheets
+
+
+def _xlsx_date_styles(archive: zipfile.ZipFile) -> set[int]:
+    if "xl/styles.xml" not in archive.namelist():
+        return set()
+    root = ElementTree.fromstring(archive.read("xl/styles.xml"))
+    date_formats = set(XLSX_BUILTIN_DATE_FORMATS)
+    for fmt in root.iter(f"{{{NS_S}}}numFmt"):
+        code = re.sub(r'"[^"]*"|\[[^\]]*\]', "", fmt.get("formatCode", "")).lower()
+        if re.search(r"[yd]", code) and not re.search(r"[hs]", code):
+            date_formats.add(int(fmt.get("numFmtId", "0")))
+    xfs = root.find(f"{{{NS_S}}}cellXfs")
+    if xfs is None:
+        return set()
+    return {i for i, xf in enumerate(xfs.iter(f"{{{NS_S}}}xf")) if int(xf.get("numFmtId", "0")) in date_formats}
 
 
 def _column_index(letters: str) -> int:

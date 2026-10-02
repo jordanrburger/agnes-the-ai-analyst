@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -168,6 +169,33 @@ def test_table_shape_and_checks_hold(entry: dict) -> None:
     for check in entry["checks"]:
         value = con.execute(check["sql"].format(table=relation)).fetchone()[0]
         assert str(value) == check["expect"], f"{entry['path']}: {check['sql']} gave {value}"
+
+
+@pytest.mark.parametrize("entry", [e for e in OWN if e["format"] == "xlsx"], ids=_id)
+def test_xlsx_date_columns_read_as_dates(entry: dict) -> None:
+    sheets = _corpus.xlsx_rows(_corpus.corpus_path(entry["path"]).read_bytes())
+    date_columns = 0
+    for name, rows in sheets.items():
+        header, body = rows[0], rows[1:]
+        for index, column in enumerate(header):
+            values = [row[index] for row in body if index < len(row) and row[index] is not None]
+            named_as_date = str(column).endswith("_date") or column == "month"
+            if not named_as_date and not any(isinstance(v, date) for v in values):
+                continue
+            date_columns += 1
+            assert values, f"{entry['path']}: {name}.{column} is empty"
+            assert all(isinstance(v, date) for v in values), f"{entry['path']}: {name}.{column} holds non-date cells"
+            assert all(date(2000, 1, 1) <= v <= date(2100, 1, 1) for v in values), f"{entry['path']}: {name}.{column}"
+    assert date_columns, f"{entry['path']}: no date column to check"
+
+
+def test_xlsx_rows_reads_a_date_styled_cell_as_a_date() -> None:
+    data = _corpus.corpus_path("documents/en/kestrel-operations-workbook.xlsx").read_bytes()
+    orders = _corpus.xlsx_rows(data)["Orders"]
+    assert orders[0][1] == "order_date"
+    assert isinstance(orders[1][1], date)
+    assert isinstance(orders[1][4], int)
+    assert isinstance(orders[1][6], float)
 
 
 def test_entries_filters_by_format_and_language() -> None:
