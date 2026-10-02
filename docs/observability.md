@@ -204,8 +204,11 @@ out of this file's turn rows and subtracted from its summary's four token
 counters. The result:
 
 - A forked session reports the tokens of the calls it made itself. Those
-  already include the history, re-read from the prompt cache on each call. A
-  fork that was never continued reports zero tokens.
+  already include the history, re-read from the prompt cache on each call.
+- A fork that was never continued has all four counters at zero. The
+  transcript header shows 0 for it. The sessions browser cannot tell that
+  zero from a file whose usage was never summed, so it shows a dash and
+  counts the session as unmeasured in `session_coverage`.
 - A user's sessions add up to what the API billed, in every aggregate and in
   an analyst's own `SUM` over `agnes_sessions` or `agnes_turns`, and a
   session's turn rows still sum to its summary.
@@ -223,8 +226,8 @@ counters. The result:
 - The check and the write run in one transaction under a per-user advisory
   lock, so two uploads processed at the same moment cannot both record a
   message.
-- The transcript viewer's header leaves out the same turns, so it agrees with
-  the session's summary.
+- The transcript viewer's header and its per-turn costs leave out the same
+  turns, so they agree with the session's summary.
 
 What this does not cover:
 

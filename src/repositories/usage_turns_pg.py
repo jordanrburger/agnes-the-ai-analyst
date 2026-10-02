@@ -150,12 +150,7 @@ class UsageTurnsPgRepository:
                     {"key": f"usage_turns:{user_id}"},
                 )
                 elsewhere = self._recorded_elsewhere(
-                    conn,
-                    session_file,
-                    [row["turn_uuid"] for row in materialized],
-                    user_id=user_id,
-                    surface=surface,
-                    occurred_at=[_coerce_dt(row.get("occurred_at")) for row in materialized],
+                    conn, session_file, [row["turn_uuid"] for row in materialized], user_id=user_id, surface=surface
                 )
             kept = [row for row in materialized if row["turn_uuid"] not in elsewhere]
             removed = conn.execute(
@@ -176,51 +171,24 @@ class UsageTurnsPgRepository:
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
     def turns_recorded_elsewhere(
-        self,
-        session_file: str,
-        turn_uuids: Iterable[str],
-        *,
-        user_id: str,
-        surface: str,
-        occurred_at: Sequence[datetime | None] = (),
+        self, session_file: str, turn_uuids: Iterable[str], *, user_id: str, surface: str
     ) -> set[str]:
         with self._engine.connect() as conn:
-            return self._recorded_elsewhere(
-                conn, session_file, list(turn_uuids), user_id=user_id, surface=surface, occurred_at=occurred_at
-            )
+            return self._recorded_elsewhere(conn, session_file, list(turn_uuids), user_id=user_id, surface=surface)
 
     def _recorded_elsewhere(
-        self,
-        conn: sa.Connection,
-        session_file: str,
-        turn_uuids: list[str],
-        *,
-        user_id: str,
-        surface: str,
-        occurred_at: Sequence[datetime | None] = (),
+        self, conn: sa.Connection, session_file: str, turn_uuids: list[str], *, user_id: str, surface: str
     ) -> set[str]:
         if not turn_uuids:
             return set()
-        params: dict[str, Any] = {
-            "session_file": session_file,
-            "user_id": user_id,
-            "surface": surface,
-            "turn_uuids": turn_uuids,
-        }
-        window = ""
-        timed = [stamp for stamp in occurred_at if stamp is not None]
-        if timed:
-            window = " AND (occurred_at IS NULL OR occurred_at BETWEEN :earliest AND :latest)"
-            params["earliest"] = min(timed)
-            params["latest"] = max(timed)
         holders = conn.execute(
             sa.text(
                 'SELECT turn_uuid, MIN(session_file COLLATE "C") FILTER (WHERE session_file <> :session_file) AS other, '
                 "       BOOL_OR(session_file = :session_file) AS held_here "
                 "FROM usage_turns WHERE user_id = :user_id AND surface = :surface "
-                f"AND turn_uuid = ANY(CAST(:turn_uuids AS text[])){window} GROUP BY turn_uuid"
+                "AND turn_uuid = ANY(CAST(:turn_uuids AS text[])) GROUP BY turn_uuid"
             ),
-            params,
+            {"session_file": session_file, "user_id": user_id, "surface": surface, "turn_uuids": turn_uuids},
         ).all()
         return {
             turn_uuid

@@ -1755,7 +1755,7 @@ def _is_turn_start_line(turn: dict) -> bool:
     return False
 
 
-def _turn_costs(turns: list[dict]) -> list[dict]:
+def _turn_costs(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> list[dict]:
     """USD cost per turn, priced by ``src.llm_pricing`` so the browser never
     carries its own price table. Usage counts once per ``message.id`` (see
     ``_render_transcript``). ``cost_usd`` is None when the turn has no usage
@@ -1793,6 +1793,8 @@ def _turn_costs(turns: list[dict]) -> list[dict]:
         if mid in seen:
             continue
         seen.add(mid)
+        if _str_or_none(turn.get("uuid")) in recorded_elsewhere:
+            continue
         model = _str_or_none(msg.get("model"))
         if resolve_price_key(model) is None:
             current["priceable"] = False
@@ -2010,14 +2012,10 @@ def download(
 def _turns_recorded_under_another_session(turns: list[dict], session_key: str, owner_id: str | None) -> set[str]:
     if not owner_id:
         return set()
-    recorded = [usage for usage in iter_message_usage(turns) if usage.turn_uuid]
+    turn_uuids = [usage.turn_uuid for usage in iter_message_usage(turns) if usage.turn_uuid]
     try:
         return usage_turns_repo().turns_recorded_elsewhere(
-            session_key,
-            [usage.turn_uuid for usage in recorded],
-            user_id=owner_id,
-            surface=PROCESSOR_SURFACE,
-            occurred_at=[usage.occurred_at for usage in recorded],
+            session_key, turn_uuids, user_id=owner_id, surface=PROCESSOR_SURFACE
         )
     except RequiresPostgresBackend:
         return set()
@@ -2318,7 +2316,6 @@ def transcript(
     events = _render_transcript(turns)
     counts = _count_tools_from_events(events)
     session_meta = _session_meta(turns)
-    turn_costs = _turn_costs(turns)
 
     # Summary rows are keyed on `<on-disk dir>/<file>`, so look them up with
     # the RESOLVED directory — a caller who passed the display e-mail would
@@ -2332,9 +2329,9 @@ def transcript(
             v = summary.get(k)
             if isinstance(v, datetime):
                 summary[k] = v.isoformat()
-    tokens = _sum_usage_from_turns(
-        turns, _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
-    )
+    recorded_elsewhere = _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
+    tokens = _sum_usage_from_turns(turns, recorded_elsewhere)
+    turn_costs = _turn_costs(turns, recorded_elsewhere)
 
     # Audit: looking at someone else's transcript is a privacy-sensitive
     # operation; record actor + target + bytes scanned for traceability.

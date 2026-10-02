@@ -266,6 +266,14 @@ def test_a_turn_with_no_timestamp_held_elsewhere_is_still_found(repo):
     assert result["elsewhere"] == ["timed", "untimed"]
 
 
+def test_a_turn_held_elsewhere_is_found_whatever_timestamp_its_row_carries(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", occurred_at=datetime(2020, 1, 1, tzinfo=UTC))])
+
+    result = _supersede(repo, "u1/fork.jsonl", [_fork_turn(turn_uuid="t1")])
+
+    assert result["elsewhere"] == ["t1"]
+
+
 def test_turns_recorded_elsewhere_answers_without_writing(repo):
     repo.insert_batch([_turn(turn_uuid="t1")])
 

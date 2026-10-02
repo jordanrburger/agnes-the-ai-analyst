@@ -12,18 +12,19 @@
   within a single workspace folder, which is what one `agnes push` uploads;
   the forked sessions themselves were over-stated by 1 % to 88 %. On Postgres
   the usage processor now records each message under one session file per
-  user. A forked session reports only the calls it
-  made itself (a fork that was never continued reports zero), and its history
-  stays with the session file that was recorded first, which in the normal
-  flow is the original. A user's sessions therefore add up to what was billed
-  on every surface that sums them: the admin sessions browser, admin adoption
-  cost, `/api/me/stats/tokens`, and the `agnes_sessions` / `agnes_turns`
-  tables. The transcript viewer's header leaves the copied history out too, so
-  it agrees with the session's summary. **Existing data corrects itself:** the
-  usage processor version moves 12 → 13, so every session on disk is
-  reprocessed over the following scheduler ticks, and where two files both
-  hold a message the one whose name sorts first keeps it. Not changed: the
-  summary's message, tool and duration columns still describe the whole file;
-  instances on the DuckDB app-state backend, which has no per-turn table to
-  consult, keep counting the copied history in both files; a session whose
-  file is no longer on disk is not reprocessed.
+  user. A forked session reports only the calls it made itself (a fork that
+  was never continued has none, which the sessions browser shows as a dash),
+  and its history stays with the session file that was recorded first, which
+  in the normal flow is the original. A user's sessions therefore add up to
+  what was billed on every surface that sums them: the admin sessions browser,
+  admin adoption cost, `/api/me/stats/tokens`, and the `agnes_sessions` /
+  `agnes_turns` tables. The transcript viewer's header and per-turn costs
+  leave the copied history out too, so they agree with the session's summary.
+  **Existing data corrects itself:** the usage processor version moves 12 →
+  13, so every session on disk is reprocessed over the following scheduler
+  ticks, and where two files both hold a message the one whose name sorts
+  first keeps it. Not changed: the summary's message, tool and duration
+  columns still describe the whole file; instances on the DuckDB app-state
+  backend, which has no per-turn table to consult, keep counting the copied
+  history in both files; a session whose file is no longer on disk is not
+  reprocessed.
