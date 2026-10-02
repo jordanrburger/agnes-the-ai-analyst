@@ -130,7 +130,7 @@ def test_render_table_is_deterministic():
 
 def test_crlf_lines_outside_our_table_are_kept(tmp_path):
     p = tmp_path / "config.toml"
-    p.write_bytes(b'[a]\r\nx = 1\r\n')
+    p.write_bytes(b"[a]\r\nx = 1\r\n")
     T.replace_table(p, "mcp_servers.agnes", 'command = "/a"\n')
     raw = p.read_bytes()
     assert raw.startswith(b"[a]\r\nx = 1\r\n")
