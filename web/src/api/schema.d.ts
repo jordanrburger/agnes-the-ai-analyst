@@ -14593,9 +14593,13 @@ export interface paths {
          *         kind: Echoed kind.
          *         table_name: Name of the registered table (null when not registered).
          *         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
+         *         artefact_slug: Slug of the Library copy saved for a document or image
+         *             (null when none was saved).
          *         delivery_warning: Set when the file is too large to reach an
-         *             already-running engine-backed sandbox mid-conversation; null
-         *             otherwise (TEAG-95).
+         *             already-running engine-backed sandbox mid-conversation (TEAG-95),
+         *             when it could not be scoped to this chat, or when a document or
+         *             image was accepted for the chat but is a type the Library cannot
+         *             store, so no Library copy was saved; null otherwise.
          */
         post: operations["chat_upload_api_chat_uploads_post"];
         delete?: never;
@@ -14953,7 +14957,7 @@ export interface paths {
          *
          *     * **tier1** (txt, pdf, docx, …) → content-addressed write +
          *       ``processing_status='pending'``.
-         *     * **tier2** (png, jpg, tiff, …) → same write + ``'pending'``
+         *     * **tier2** (png, jpg, gif, webp) → same write + ``'pending'``
          *       (vision/OCR ingestion deferred to Slice 5).
          *     * **bundle** (zip) → same write + ``'pending'``; the background task
          *       unpacks it and ingests every supported member as its own child row

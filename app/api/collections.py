@@ -1680,7 +1680,7 @@ async def upload_files(
 
     * **tier1** (txt, pdf, docx, …) → content-addressed write +
       ``processing_status='pending'``.
-    * **tier2** (png, jpg, tiff, …) → same write + ``'pending'``
+    * **tier2** (png, jpg, gif, webp) → same write + ``'pending'``
       (vision/OCR ingestion deferred to Slice 5).
     * **bundle** (zip) → same write + ``'pending'``; the background task
       unpacks it and ingests every supported member as its own child row
