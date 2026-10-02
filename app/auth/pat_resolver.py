@@ -75,7 +75,9 @@ ResolutionReason = Literal[
 # `agent_pat_wrong_surface` (401 — `get_current_user` maps every resolution
 # refusal to 401, never 403), same as any other unlisted route.
 _AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/")
-_AGENT_PAT_ALLOWED_EXACT = frozenset({("POST", "/api/v1/wallet/purchases"), ("GET", "/api/v1/wallet/status")})
+_AGENT_PAT_ALLOWED_EXACT = frozenset(
+    {("POST", "/api/v1/wallet/purchases"), ("GET", "/api/v1/wallet/status"), ("GET", "/api/v1/wallet/discover")}
+)
 
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +

@@ -513,6 +513,11 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
     ),
+    "wallet.discover.read": AuditEvent(
+        "wallet.discover.read",
+        "read",
+        "Someone searched the x402 discovery catalog for services the Agent Wallet can pay.",
+    ),
     "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."

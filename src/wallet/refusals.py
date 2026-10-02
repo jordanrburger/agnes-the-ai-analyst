@@ -25,6 +25,7 @@ class Refusal(StrEnum):
     intent_check_unavailable = "intent_check_unavailable"
     request_too_large = "request_too_large"
     idempotency_conflict = "idempotency_conflict"
+    discovery_unavailable = "discovery_unavailable"
 
 
 class WalletRefused(Exception):
