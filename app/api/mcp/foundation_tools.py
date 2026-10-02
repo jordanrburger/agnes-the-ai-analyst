@@ -5559,8 +5559,10 @@ def register_foundation_tools(
         One chronological feed folding in ``audit_log`` (admin/API actions),
         ``sync_history`` (table syncs), ``llm_usage`` (per-call agent token
         accounting), and ``agent_scope_snapshots`` (agent-runtime effective
-        scope at spawn). ``chat_messages`` is never included — privacy
-        decision, no admin viewer for chat transcripts by design.
+        scope at spawn). ``chat_messages`` is never part of this feed.
+        Chat transcripts are a separate surface: while
+        ``sessions.include_chat`` is on (the default) an admin reads them at
+        ``/admin/sessions``.
 
         Args:
             since_minutes: How far back to look (default 1440 = 24h, max 43200 = 30d).

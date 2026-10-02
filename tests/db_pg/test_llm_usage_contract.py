@@ -469,3 +469,50 @@ def test_prune_older_than_returns_zero_when_nothing_qualifies(repo):
 
     assert pruned == 0
     assert len(repo.list_for_agent("a1", limit=10)) == 2
+
+
+def test_scrub_sessions_drops_the_session_and_the_person_but_keeps_the_tokens(repo):
+    _insert_one(repo, "kept", session_id="c-keep", user_id="u1")
+    _insert_one(repo, "gone", session_id="c-gone", user_id="u1", input_tokens=100, output_tokens=50)
+    year_month = datetime.now(timezone.utc).strftime("%Y-%m")
+    before = repo.month_total_tokens("a1", year_month)
+
+    assert repo.scrub_sessions(["c-gone"]) == 1
+
+    assert repo.list_for_session("c-gone") == []
+    rows = {r["id"]: r for r in repo.list_for_agent("a1", limit=10)}
+    assert rows["gone"]["session_id"] is None
+    assert rows["gone"]["user_id"] is None
+    assert rows["gone"]["input_tokens"] == 100
+    assert rows["kept"]["session_id"] == "c-keep"
+    assert rows["kept"]["user_id"] == "u1"
+    assert repo.month_total_tokens("a1", year_month) == before
+    assert repo.scrub_sessions([]) == 0
+
+
+def test_scrub_user_identity_reaches_rows_that_have_no_session(repo):
+    _insert_one(repo, "theirs", user_id="u-gone", session_id=None)
+    _insert_one(repo, "in-session", user_id="u-gone", session_id="c1")
+    _insert_one(repo, "other", user_id="u-stay", session_id="c2")
+
+    assert repo.scrub_user_identity("u-gone") == 2
+
+    rows = {r["id"]: r for r in repo.list_for_agent("a1", limit=10)}
+    assert rows["theirs"]["user_id"] is None
+    assert rows["in-session"]["user_id"] is None
+    assert rows["in-session"]["session_id"] is None
+    assert rows["other"]["user_id"] == "u-stay"
+    assert rows["other"]["session_id"] == "c2"
+
+
+def test_scrub_user_identity_drops_a_caller_and_keeps_the_agent_owner(repo):
+    if hasattr(repo, "conn"):
+        pytest.skip("caller_user_id is a Postgres-only column")
+    _insert_one(repo, "shared-run", user_id="u-owner", caller_user_id="u-gone", session_id="c1")
+
+    assert repo.scrub_user_identity("u-gone") == 1
+
+    row = repo.list_for_agent("a1", limit=10)[0]
+    assert row["caller_user_id"] is None
+    assert row["user_id"] == "u-owner"
+    assert row["session_id"] is None
