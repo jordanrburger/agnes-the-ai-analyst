@@ -41,6 +41,7 @@
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_context.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_decisions.css') }}">
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
@@ -48,26 +49,6 @@
    `ds.drawer_select` wraps its control in. See artifacts.html (the Artifacts list template). #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
-  /* Link block — the raw and review URLs, each copyable. Page-local because
-     no shared "copyable URL row" component exists yet: `ds.code_chip` is a
-     dark terminal block for shell commands, which is the wrong register for
-     a link somebody is about to paste into an email. */
-  .pd-links-group + .pd-links-group { margin-top: var(--ds-space-3, 12px); }
-  .pd-links-group__title { margin: 0 0 4px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
-  .pd-links-items, .pd-links-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .pd-links-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pd-links-item__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pd-links-item__meta { flex: 0 0 auto; font-size: 12px; color: var(--ds-text-muted); }
-  .pd-links-add { margin-top: var(--ds-space-3, 12px); display: flex; flex-direction: column; gap: 6px; }
-  .pd-links { display: flex; flex-direction: column; gap: 8px; }
-  .pd-link { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pd-link__label { flex: 0 0 auto; width: 104px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
-  .pd-link__url {
-    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-family: var(--ds-font-mono); font-size: 12.5px;
-    color: var(--ds-text-primary); background: var(--ds-surface-sunken);
-    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 6px 10px;
-  }
   /* Sticky title bar. The header scrolls away with the settings sections;
      once it is out of view this bar keeps the name and the Open / Copy
      link / Share actions pinned to the top. `height: 0` on the sticky
@@ -453,6 +434,13 @@
 {% endif %}
 {% set _menu %}{% if _menu_items %}{{ detail.menu(_menu_items) }}{% endif %}{% endset %}
 
+{% set share_links = [
+  {'label': 'Reader', 'url': pub.url},
+  {'label': 'Review', 'url': pub.review_url},
+  {'label': 'Presentation', 'url': pub.url ~ '#present'},
+  {'label': 'Raw', 'url': pub.raw_url},
+] if pub.url else [] %}
+
 {% call detail.hero(
      kind='file', glyph='doc', name=pub.title, compact=True,
      type_label='Artifact', menu=_menu|trim,
@@ -464,7 +452,17 @@
      `{{ }}` interpolation (`ds.button`'s `attrs=` renders `| safe`). #}
   {% if pub.url %}
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
-  <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
+  <span class="pd-split" id="pd-copy-split">
+    <button type="button" class="btn btn-secondary pd-copy pd-split__main" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
+    <button type="button" class="btn btn-secondary pd-split__caret" id="pd-copy-caret" aria-haspopup="menu" aria-expanded="false" aria-controls="pd-copy-menu" aria-label="More links to copy">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <ul class="pd-split__menu" id="pd-copy-menu" role="menu" hidden>
+      {% for link in share_links %}
+      <li role="none"><button type="button" role="menuitem" class="pd-copy" data-copy="{{ link.url }}">Copy {{ link.label | lower }} link</button></li>
+      {% endfor %}
+    </ul>
+  </span>
   {% endif %}
   {# "Ask Agnes" (spec §5.7): the companion page, the same link the reader
      menu offers, under the same guard (router: `ask_url`). Same tab. #}
@@ -616,6 +614,7 @@
       <datalist id="pd-people-add-options"></datalist>
       {{ ds.button('Add person', variant='secondary', size='sm', id='pd-people-add') }}
     </div>
+    <p class="pd-err" id="pd-people-err" role="alert" hidden></p>
     <p class="pd-note">A person added here gets Reader access; change the role before saving.</p>
   </div>
   {% endif %}
@@ -984,43 +983,58 @@
   </div>
 {{ detail.section_close() }}
 
-{{ detail.section_open('Links', icon='link', id='pd-links-section', collapse='artifact-connections',
-     status='related, references and referenced by') }}
-  <div id="pd-links-panel" data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
+{{ detail.section_open('Knowledge map', icon='network', id='pd-connections-section', collapse='artifact-connections',
+     status='related artifacts, references and decisions') }}
+  <div class="pd-connections" id="pd-connections" data-view="map">
+    <div class="pd-context__seg" id="pd-connections-view" role="group" aria-label="Knowledge map view">
+      <button type="button" data-view="map" aria-pressed="true">Map</button>
+      <button type="button" data-view="list" aria-pressed="false">List</button>
+    </div>
+  <div class="pd-context" id="pd-context-panel" data-artifact-id="{{ pub.id }}" data-context-url="/api/artifacts/{{ pub.id }}/context" data-cytoscape-url="{{ static_url('vendor/cytoscape.min.js') }}">
+    <div class="pd-context__stage" id="pd-context-stage" hidden>
+      <div class="pd-context__canvaswrap">
+        <div class="pd-context__canvas" id="pd-context-canvas" role="img" aria-label="Map of artifacts connected to this one"></div>
+        <div class="pd-context__zoom">
+          <button type="button" id="pd-context-zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" id="pd-context-zoom-out" aria-label="Zoom out">&minus;</button>
+          <button type="button" id="pd-context-zoom-fit" aria-label="Fit to view">&#9633;</button>
+        </div>
+      </div>
+      <div class="pd-context__side" id="pd-context-side"></div>
+    </div>
+    <p class="pd-note" id="pd-context-empty" hidden>No connections yet — add a related artifact or link to one from the document.</p>
+    <p class="pd-note" id="pd-context-status" role="status"></p>
+  </div>
+  <div id="pd-links-panel" hidden data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
     <div id="pd-links-list"></div>
     <p class="pd-note" id="pd-links-status" role="status"></p>
     {% if can_manage and pub.status != 'trashed' %}
     <div class="pd-links-add">
-      <input type="search" id="pd-links-search" placeholder="Find an artifact to link…" aria-label="Find an artifact to link as related" autocomplete="off">
-      <ul class="pd-links-results" id="pd-links-results"></ul>
+      <svg class="pd-links-add__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+      <input type="search" id="pd-links-search" role="combobox" aria-expanded="false" aria-controls="pd-links-results" aria-autocomplete="list" placeholder="Add a related artifact…" aria-label="Find an artifact to link as related" autocomplete="off">
+      <ul class="pd-links-results" id="pd-links-results" role="listbox" aria-label="Matching artifacts" hidden></ul>
     </div>
     {% endif %}
+  </div>
   </div>
 {{ detail.section_close() }}
 
 {% if pub.url %}
-{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw, review and presentation links', collapsed=True) }}
-  <div class="pd-links">
-    <div class="pd-link">
-      <span class="pd-link__label">Raw</span>
-      <span class="pd-link__url">{{ pub.raw_url }}</span>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.raw_url }}">Copy</button>
-    </div>
-    <div class="pd-link">
-      <span class="pd-link__label">Review</span>
-      <span class="pd-link__url">{{ pub.review_url }}</span>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.review_url }}">Copy</button>
-    </div>
-    {# Opens straight into presentation mode (`#present`), whatever the
-       Presentation setting in For readers says — even `off` only hides the
-       reader-menu item, the fragment still enters. #}
-    <div class="pd-link">
-      <span class="pd-link__label">Presentation</span>
-      <span class="pd-link__url">{{ pub.url }}#present</span>
-      <a class="btn btn-secondary btn-sm" href="{{ pub.url }}#present" target="_blank" rel="noopener">Open ↗</a>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}#present">Copy</button>
-    </div>
-  </div>
+{{ detail.section_open('Links to share', icon='share', id='pd-links', collapse='artifact-links', status='where this artifact can be opened: reader, review, presentation, raw', collapsed=True) }}
+  <ul class="pd-share">
+    {% for link in share_links %}
+    <li class="pd-share__row">
+      <span class="pd-share__label">{{ link.label }}</span>
+      <span class="pd-share__url" title="{{ link.url }}">{{ link.url }}</span>
+      <button type="button" class="pd-iconbtn pd-copy" data-copy="{{ link.url }}" aria-label="Copy {{ link.label | lower }} link" title="Copy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9" stroke-linecap="round"/></svg>
+      </button>
+      <a class="pd-iconbtn" href="{{ link.url }}" target="_blank" rel="noopener" aria-label="Open {{ link.label | lower }} link" title="Open">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
 {{ detail.section_close() }}
 {% endif %}
 
@@ -1597,5 +1611,8 @@
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_links.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_connections.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_copy_menu.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_context.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
 {% endblock %}

@@ -75,6 +75,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
+        ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
     ],
@@ -425,7 +426,13 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
-        "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
+        "user": {
+            "id": "8",
+            "email": "user@example.com",
+            "name": "user@example.com",
+            "is_admin": False,
+            "can_chat": False,
+        },
         "csrf_token": "tok",
         "instance": {"name": "Acme Analyst", "brand": "Agnes"},
         "route": "/me",
@@ -547,6 +554,15 @@ def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> No
     assert r.status_code == 200
     assert r.text.startswith("APP|Me|")
     assert '"name":"user@example.com"' in r.text
+
+
+@pytest.mark.parametrize("can_chat", [True, False])
+def test_shell_bootstrap_carries_the_chrome_can_chat(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, can_chat: bool
+) -> None:
+    monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user, "can_chat": can_chat})
+    body = shell_app.get("/me").text
+    assert f'"can_chat":{str(can_chat).lower()}' in body
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
@@ -741,3 +757,23 @@ def test_the_image_builds_the_bundle_the_islands_load() -> None:
             f"{dockerfile}: the final stage does not copy the built bundle, so the image "
             "serves pages whose island script 404s"
         )
+
+
+@pytest.mark.parametrize(
+    ("named", "expected"),
+    [
+        (False, {"href": "/library?section=data_package", "label": "All data packages"}),
+        (True, {"href": "/data-packages", "label": "All data packages"}),
+    ],
+)
+def test_route_entry_carries_the_resolved_detail_back(
+    monkeypatch: pytest.MonkeyPatch, named: bool, expected: dict[str, str]
+) -> None:
+    import app.web.router as web_router
+
+    monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: named)
+    detail = spa.SpaRoute(path="/catalog/p/{slug}", spa=False, detail_back="data_package")
+    plain = spa.SpaRoute(path="/me", spa=True)
+    by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
+    assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
+    assert "detail_back" not in by_path["/me"]

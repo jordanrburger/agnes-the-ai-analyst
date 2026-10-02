@@ -4,9 +4,7 @@ What these tests are for: the pages come from the Hub, where every endpoint
 was ``/a/{id}`` and every comment call went to ``/api/artifacts/…``. A port
 that left one of those behind produces a page that looks right and links
 nowhere, which no other test in this task would notice. So this file pins the
-rewrite, the copy rule ("artifact", never "artifact"), the escaping, and
-the two invariants of the client scripts: ``review-helper.js`` posts only to
-its ``data-origin``, and ``review.js`` builds every node without HTML parsing.
+rewrite, the copy rule ("artifact", never "artifact"), the escaping.
 """
 
 from __future__ import annotations
@@ -960,6 +958,19 @@ def test_review_helper_opens_document_links_in_a_new_tab():
     assert click.index("linkOf(event.target)") < click.index('post({ type: "pub-open"')
 
 
+def test_clicking_a_thread_scrolls_the_document_to_its_passage():
+    shell = _code(STATIC / "review.js")
+    card = shell[shell.index("function threadCard(") : shell.index("function threadActions(")]
+    assert "revealInFrame(thread.id)" in card
+    assert 'closest("textarea, input, button, a")' in card
+    assert '{ type: "pub-reveal", tid: String(tid) }' in shell
+    helper = _code(STATIC / "review-helper.js")
+    assert 'data.type === "pub-reveal" && typeof data.tid === "string"' in helper
+    reveal = helper[helper.index("function reveal(") :]
+    assert "getAttribute(ATTR) === tid" in reveal
+    assert "scrollIntoView" in reveal
+
+
 def test_review_helper_never_reads_a_credential():
     """It runs in an opaque origin and has nothing to read, and it must not
     start trying: no cookie access, no storage, no fetch."""
@@ -979,10 +990,26 @@ def test_review_js_validates_messages_and_checks_the_source_window():
     assert "event.origin" not in js
 
 
-def test_review_js_never_renders_a_message_as_html():
+def test_review_js_renders_html_only_through_the_shared_sanitizer():
     js = _code(STATIC / "review.js")
-    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+    for forbidden in ("outerHTML", "insertAdjacentHTML", "document.write", "marked.parse"):
         assert forbidden not in js, f"review.js must not use {forbidden}"
+    sinks = re.findall(r"innerHTML\s*=\s*([^;]*)", js)
+    assert sinks, "comment bodies are expected to render as sanitized Markdown"
+    for sink in sinks:
+        assert sink.startswith("window.AgnesMarkdown.render("), f"unsanitized innerHTML sink: {sink}"
+
+
+def test_review_page_loads_the_markdown_sanitizer_before_review_js():
+    from app.api.artifacts_reader import _STATIC_FILES
+
+    assert _STATIC_FILES["marked.min.js"][0] == "vendor/marked.min.js"
+    assert _STATIC_FILES["markdown-safe.js"][0] == "js/components/markdown_safe.js"
+    body = pages.review_page(SHARE, "T", version=3, comments_open=True, signed_in=True, base_url=BASE_URL)
+    marked = body.index('src="/_static/marked.min.js"')
+    sanitizer = body.index('src="/_static/markdown-safe.js"')
+    review = body.index('src="/_static/review.js"')
+    assert marked < sanitizer < review
 
 
 def test_review_js_carries_no_guest_credential():

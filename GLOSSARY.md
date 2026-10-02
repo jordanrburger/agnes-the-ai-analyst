@@ -229,6 +229,14 @@ _Avoid_: Publication, page, report (as the name of the thing)
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
 _Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
 
+**Knowledge map**:
+What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
+_Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
+
+**People filter**:
+The control on an Artifact's review page that narrows the comment threads to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
+_Avoid_: Author filter (a person who only replied also matches), user filter
+
 **Mention**:
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping

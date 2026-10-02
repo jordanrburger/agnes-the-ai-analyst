@@ -52,10 +52,33 @@ from src.ingest import convert
 # ── linear time ──────────────────────────────────────────────────────────
 
 _N = 100_000
-#: Large enough that a plain `str.find` per `![` occurrence (still O(n²) on a shared distant
-#: closer, just with a smaller constant than the old regex) would clearly miss the bound
-#: below, while the bisected implementation stays well under it.
 _LARGE_N = 600_000
+_SCALE = 4
+_REPEATS = 5
+_MAX_GROWTH = 8.0
+
+
+def _timed(text: str) -> tuple[float, tuple[str, int]]:
+    started = time.perf_counter()
+    result = convert._disclose_image_placeholders(text)
+    return time.perf_counter() - started, result
+
+
+def _disclose_scales_linearly(build, n: int) -> tuple[str, tuple[str, int]]:
+    small, large = build(n // _SCALE), build(n)
+    small_times: list[float] = []
+    large_times: list[float] = []
+    for _ in range(_REPEATS):
+        small_times.append(_timed(small)[0])
+        elapsed, result = _timed(large)
+        large_times.append(elapsed)
+    growth = min(large_times) / min(small_times)
+    assert growth < _MAX_GROWTH, (
+        f"{_SCALE}x the input took {growth:.1f}x the time "
+        f"({min(small_times) * 1000:.1f} ms -> {min(large_times) * 1000:.1f} ms); "
+        f"linear is ~{_SCALE}x, quadratic ~{_SCALE**2}x"
+    )
+    return large, result
 
 
 class TestDiscloseImagePlaceholdersIsLinear:
@@ -63,13 +86,7 @@ class TestDiscloseImagePlaceholdersIsLinear:
         """No `]` anywhere: every `![` fails, and (proven in the module docstring above)
         the search stops permanently once the FIRST one does — never re-scanned by a later
         occurrence sharing the same "nothing left" answer."""
-        hostile = "![" * _N
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        hostile, (out, count) = _disclose_scales_linearly(lambda n: "![" * n, _N)
         assert (out, count) == (hostile, 0)
 
     def test_many_image_openers_sharing_one_distant_closer_stay_linear(self):
@@ -80,15 +97,8 @@ class TestDiscloseImagePlaceholdersIsLinear:
         that alternative takes 1.5 s at 300,000 of these and 16 s at 1,000,000, growing
         cleanly with the square, against this implementation's 0.03 s and 0.11 s. None of
         them has a `(` right after the `]` (there is nothing after it at all), so none is a
-        match — this uses a LARGER n than the module's other timing tests specifically to
-        keep that distinction visible within the bound below."""
-        hostile = "![" * _LARGE_N + "]"
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        match."""
+        hostile, (out, count) = _disclose_scales_linearly(lambda n: "![" * n + "]", _LARGE_N)
         assert (out, count) == (hostile, 0)
 
     def test_many_real_image_matches_around_one_shared_far_closer_stay_linear_and_correct(self):
@@ -97,13 +107,9 @@ class TestDiscloseImagePlaceholdersIsLinear:
         `(name.jpg)` tail once the one real `]` is reached — so unlike the two cases above,
         this one exercises the bisection landing on a REAL match, not just a fast rejection,
         while staying just as linear."""
-        hostile = "<!-- Slide number: 1 -->\n" + "![" * _N + "](x.jpg)\n"
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        _, (out, count) = _disclose_scales_linearly(
+            lambda n: "<!-- Slide number: 1 -->\n" + "![" * n + "](x.jpg)\n", _N
+        )
         assert count == 1
         assert "x.jpg" not in out
         assert "[image 1 of 1 in this document — not indexed, slide 1]" in out
@@ -112,13 +118,7 @@ class TestDiscloseImagePlaceholdersIsLinear:
         """`n` SEPARATE, individually valid, individually disclosable images — the case
         with the most actual work per character, as a sanity check that the fast path for
         `n` non-matches above is not the only thing that got faster."""
-        hostile = "<!-- Slide number: 1 -->\n" + "![a](x.jpg)\n" * _N
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        _, (out, count) = _disclose_scales_linearly(lambda n: "<!-- Slide number: 1 -->\n" + "![a](x.jpg)\n" * n, _N)
         assert count == _N
         assert "x.jpg" not in out
         assert f"[image {_N} of {_N} in this document — not indexed, slide 1]" in out
@@ -128,25 +128,13 @@ class TestDiscloseImagePlaceholdersIsLinear:
         """The `\\s*` before `Slide number:` — NOT the piece this file's module docstring
         says was ever the problem, but cheap to lock in now that this function is being
         rewritten anyway."""
-        hostile = "<!--" + fill * _N + "x"
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        hostile, (out, count) = _disclose_scales_linearly(lambda n: "<!--" + fill * n + "x", _N)
         assert (out, count) == (hostile, 0)
 
     def test_many_unclosed_headings_stay_linear(self):
         """The heading branch, `^#{1,6}[ \\t]+[^\\n]+$` — also not the problem piece, also
         cheap to lock in here."""
-        hostile = "#\n" * _N  # no space after '#': the branch fails immediately, every line
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        hostile, (out, count) = _disclose_scales_linearly(lambda n: "#\n" * n, _N)
         assert (out, count) == (hostile, 0)
 
     def test_many_image_openers_sharing_one_far_closer_with_a_long_non_matching_tail_stays_linear(self):
@@ -157,13 +145,7 @@ class TestDiscloseImagePlaceholdersIsLinear:
         run before giving up is exactly as expensive per attempt as the old `[^\\]]*` was — and
         every one of the `n` openers reaches the SAME `tail_start`, so repeating that attempt
         `n` times is quadratic all over again unless it is cached per `tail_start`."""
-        hostile = "![" * _N + "](" + "w" * _N + ")"
-
-        started = time.monotonic()
-        out, count = convert._disclose_image_placeholders(hostile)
-        elapsed = time.monotonic() - started
-
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        hostile, (out, count) = _disclose_scales_linearly(lambda n: "![" * n + "](" + "w" * n + ")", _N)
         assert (out, count) == (hostile, 0)
 
 

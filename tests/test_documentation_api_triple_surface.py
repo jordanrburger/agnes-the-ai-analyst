@@ -813,6 +813,19 @@ _AGENT_JOBS_REASON = (
     "this stays _EXEMPT rather than _COHORT only for the missing standalone "
     "CLI verb, not for a missing MCP surface."
 )
+_AGENT_JOB_FILES_REASON = (
+    "agent-runtime job output files (TEAG-234) — extends the job-read family "
+    "above (_AGENT_JOBS_REASON) to the files a one-shot `agent_ask` run wrote "
+    "under `outputs/`. Same posture: reachable via the same 'ask, then poll "
+    "the job' loop, no standalone CLI subcommand, but a real MCP tool exists "
+    "for both the list (`agent_job_files`) and the download "
+    "(`agent_job_file_download`) leg. The download leg is NOT "
+    "_AGENT_ARTIFACTS_REASON's binary-byte-stream exemption: its MCP tool "
+    "self-calls the REST download route and returns a JSON body (bytes "
+    "inlined base64 under a small size cap, else a `download_url` + "
+    "metadata pointing back at it) — a JSON-shaped tool result, never the "
+    "raw byte-stream the REST route itself serves."
+)
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
     "create/history/cancel/delete around a Server-Sent Events turn stream. "
@@ -1136,6 +1149,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/design-systems/examples": (
+        "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
+        "which is idempotent and reports already-installed slugs under skipped"
+    ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "
         "`artifact_links` / `agnes artifact connections`"
@@ -1294,6 +1311,12 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/topics/refit": (
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
+    ),
+    "/api/admin/agents": (
+        "admin-only read model for the /admin/agents web page — the "
+        "cross-owner inventory an admin opens when offboarding a person; the "
+        "owner-scoped listing is `agnes agent list` over /api/v1/agents, and "
+        "an agent must not enumerate other people's agents, so no MCP tool"
     ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
@@ -1704,11 +1727,44 @@ _EXEMPT: dict[str, str] = {
         "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
         "plus /api/admin/grants expose to CLI/MCP"
     ),
+    "/api/mcp/passthrough/sources/{source_id}": (
+        "read model for the /connections/{id} web page. Its tool list and "
+        "per-tool `mutating` flag are the ones GET /api/mcp/passthrough/tools "
+        "already serves to the CLI (cli/mcp/_dynamic_passthrough.py) and the "
+        "MCP server, under the same agent-aware authority; the two fields it "
+        "adds are page-only render hints — `allowed` (whether the mutating "
+        "gate would let this caller run the tool, which a CLI/MCP call "
+        "learns by calling it) and `state` (the caller's personal "
+        "connection status, which `agnes mcp connect` and GET "
+        "/api/mcp/sources/{source_id}/my-secret already cover)"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
+    "/api/admin/store/verification-requests": (
+        "admin-only read model for the /admin/store moderation hub web "
+        "page's 'Verification requests' queue — the grandfathered GET "
+        "/api/store/entities' verification facet only distinguishes "
+        "verified/unverified (a union of none/requested/changes_requested) "
+        "for the public browse grid, so it cannot select 'requested' alone. "
+        "Reviewing one request opens the entity's own detail page "
+        "(/marketplace/flea/{id}), whose store verbs already have CLI/MCP "
+        "coverage; the queue listing itself is a web-only moderation view, "
+        "mirroring its grandfathered sibling /api/admin/store/submissions "
+        "(predates this ratchet)."
+    ),
+    "/api/admin/store/submissions/{submission_id}/detail": (
+        "admin-only read model for the /admin/store/submissions/{id} web "
+        "detail page's React rebuild — one typed call replacing the Jinja "
+        "handler's own business logic (entity lifecycle, delete scope, "
+        "sibling versions, activity timeline). Every mutating verb on this "
+        "submission (override/rescan/retry/delete) already has its own "
+        "grandfathered REST surface; this is a page read model, not a new "
+        "capability, mirroring its sibling /api/admin/store/verification-"
+        "requests above."
+    ),
     "/api/me/elevation": (
         "admin elevation consent gate — sets the browser-session cookie the "
         "elevation middleware reads; structurally a web-browser surface (the "
@@ -1722,6 +1778,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/credentials": _AGENT_CREDENTIALS_REASON,
     "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": _AGENT_CREDENTIALS_REASON,
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
+    "/api/v1/jobs/{job_id}/files": _AGENT_JOB_FILES_REASON,
+    "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
@@ -1925,6 +1983,15 @@ _EXEMPT: dict[str, str] = {
         "this endpoint only tightens the audit/scoping contract for the web "
         "review queue's multi-select and adds no capability an analyst or "
         "agent would invoke directly."
+    ),
+    "/api/memory/overview": (
+        "composite read behind the /corporate-memory SPA page (issue #3132): "
+        "the same Browse/Yours domain lists and admin pending-review count "
+        "the Jinja page already computes with no CLI/MCP surface, reshaped "
+        "as JSON for one page's own fetch. No scriptable analyst task beyond "
+        "what the grandfathered GET /api/stack and GET /api/stack/browse "
+        "already offer; mirrors the exempt GET /api/memory/domains/{slug} "
+        "and GET /api/data-packages/{slug} drill-downs it sits beside."
     ),
     "/api/studio/suggestions": _AUTHORING_SUGGESTIONS_REASON,
     "/api/studio/suggestions/mine": _AUTHORING_SUGGESTIONS_REASON,
@@ -2542,6 +2609,14 @@ _EXEMPT: dict[str, str] = {
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
     ),
+    "/api/semantic-models/{slug}/objects/{object_id}": (
+        "read model for the /semantic-layer/{slug}/{object_id} web page — "
+        "drills into ONE object of a document the caller can already pull "
+        "whole via the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
+    ),
     "/api/attachments/{source}/{attachment_id}/download": (
         "connector-catalogued attachment binary download (Jira first) — one-shot "
         "fetch by id consumed by `agnes attachment get`; binary byte-stream with "
@@ -3001,6 +3076,28 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/catalog/tables/{table_id}": (
+        "web-page-only detail read backing the /catalog/t/{id} SPA migration "
+        "(#3132) — coarser catalog access is already reachable via "
+        "`agnes catalog` / `catalog_tables` and `agnes schema`; this is the "
+        "one page's own hydrated projection (columns, parent packages, "
+        "pairs-well-with), not an independent scriptable surface"
+    ),
+    "/api/data-packages/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/p/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/data-packages/{slug}; CLI/MCP already reach package "
+        "membership via `agnes stack` and the store/library tools, so this "
+        "one page's own hydrated projection needs no separate CLI/MCP path"
+    ),
+    "/api/recipes/{slug}/detail": (
+        "web-page-only detail read backing the /catalog/r/{slug} SPA "
+        "migration (#3132) — a richer typed sibling of the grandfathered "
+        "GET /api/recipes/{slug}; recipe discovery is already reachable via "
+        "the MCP library/catalog search tool, so this one page's own "
+        "hydrated projection (related tables resolved to id+name) needs no "
+        "separate CLI/MCP path"
     ),
 }
 

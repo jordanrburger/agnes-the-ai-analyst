@@ -1876,7 +1876,7 @@ def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_he
     assert 'id="pd-save-readers"' in readers
 
 
-def test_other_links_offer_the_presentation_link(web_client, owner_headers, fake_service):
+def test_share_links_offer_the_presentation_link(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Linked deck")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     links = text.split('id="pd-links"', 1)[1].split("</section>", 1)[0]
@@ -1958,6 +1958,8 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-people-add-input"' in owner_text
     assert 'id="pd-people-list"' in owner_text
+    add_box = owner_text[owner_text.index('id="pd-people-add-input"'):]
+    assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
     assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
     reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
@@ -1977,6 +1979,114 @@ def test_people_picker_js_reads_the_data_envelope():
     assert "/api/artifacts/people?q=" in js
     assert "body.data" in js
     assert re.search(r"peopleResults\s*=\s*list", js)
+
+
+_PEOPLE_PICKER_HARNESS = r"""
+const fs = require("fs");
+const SRC = fs.readFileSync(process.argv[1], "utf8");
+class El {
+  constructor(tag, id) {
+    this.tagName = (tag || "div").toUpperCase(); this.id = id || ""; this.value = ""; this.hidden = false;
+    this.textContent = ""; this.dataset = {}; this.children = []; this.parent = null; this.listeners = {};
+    this.attrs = {}; this.className = ""; this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+  }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  fire(t, extra) { (this.listeners[t] || []).forEach((f) => f(Object.assign({ preventDefault() {} }, extra || {}))); }
+  appendChild(c) { c.parent = this; this.children.push(c); return c; }
+  insertBefore(c, ref) { c.parent = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
+  replaceChildren() { this.children = []; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k]; }
+  focus() {}
+  querySelector() { return null; }
+  querySelectorAll(sel) {
+    const m = /^tr\[data-(people-user|access-group)\]$/.exec(sel);
+    if (!m) return [];
+    const key = m[1] === "people-user" ? "peopleUser" : "accessGroup";
+    return this.children.filter((c) => c.tagName === "TR" && c.dataset[key] !== undefined);
+  }
+}
+global.Node = El;
+const ids = {};
+function mk(tag, id) { return (ids[id] = new El(tag, id)); }
+const panel = mk("div", "pd-access-panel"); panel.dataset.editGroups = "false"; panel.dataset.reach = "private";
+mk("tbody", "pd-access-tbody");
+const peopleTbody = mk("tbody", "pd-people-list");
+const emptyRow = mk("tr", "pd-people-empty"); peopleTbody.appendChild(emptyRow);
+const input = mk("input", "pd-people-add-input");
+const addBtn = mk("button", "pd-people-add");
+mk("datalist", "pd-people-add-options");
+const peopleErr = mk("p", "pd-people-err"); peopleErr.hidden = true;
+const accessErr = mk("p", "pd-access-err"); accessErr.hidden = true;
+const PEOPLE = [{ user_id: "u-z", name: "Admin", email: "zdenek@example.com" }];
+const searches = [];
+const page = new El("main"); page.dataset.pubId = "shr_1";
+global.document = {
+  getElementById: (id) => ids[id] || null,
+  querySelectorAll: () => [], querySelector: (sel) => (sel === ".artifact-detail-page" ? page : null),
+  createElement: (t) => new El(t), createTextNode: (t) => { const n = new El("#text"); n.textContent = t; return n; },
+  addEventListener() {}, body: new El("body"),
+};
+const timers = [];
+global.window = { setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: (i) => { timers[i - 1] = null; },
+  addEventListener() {}, location: { pathname: "/artifacts/x" } };
+global.fetch = (url) => {
+  const q = decodeURIComponent(/q=([^&]*)/.exec(url)[1]);
+  searches.push(q);
+  const data = PEOPLE.filter((p) => p.name.toLowerCase().includes(q.toLowerCase()) || p.email.includes(q.toLowerCase()));
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data }) });
+};
+eval(SRC);
+const tick = () => new Promise((r) => setImmediate(r));
+async function type(v) { input.value = v; input.fire("input"); timers.splice(0).forEach((f) => f && f()); await tick(); await tick(); }
+(async () => {
+  const steps = JSON.parse(process.argv[2]);
+  for (const step of steps) {
+    if (step === "click") addBtn.fire("click");
+    else if (step === "pick") await type(ids["pd-people-add-options"].children[0].value);
+    else await type(step);
+  }
+  console.log(JSON.stringify({
+    searches,
+    added: peopleTbody.children.filter((c) => c.dataset.peopleUser).map((c) => c.dataset.peopleEmail),
+    peopleErr: peopleErr.hidden ? null : peopleErr.textContent,
+    accessErrShown: !accessErr.hidden,
+  }));
+})();
+"""
+
+
+def _run_people_picker(steps):
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "-e", _PEOPLE_PICKER_HARNESS, "app/web/static/js/artifacts.js", json.dumps(steps)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def test_people_picker_adds_the_person_picked_from_the_suggestions():
+    result = _run_people_picker(["zde", "pick", "click"])
+    assert result["searches"] == ["zde"]
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["peopleErr"] is None
+
+
+def test_people_picker_reports_a_miss_under_the_person_field():
+    result = _run_people_picker(["nobody", "click"])
+    assert result["added"] == []
+    assert result["peopleErr"].startswith("No person matches")
+    assert result["accessErrShown"] is False
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):

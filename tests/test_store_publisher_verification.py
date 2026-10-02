@@ -263,6 +263,72 @@ def test_verify_then_filter(fresh_db, monkeypatch):
     assert [i["id"] for i in unverified["items"]] == ["e-raw"]
 
 
+def test_admin_verification_requests_queue_lists_requested_entities(fresh_db, monkeypatch):
+    """The moderation queue is `verification_state='requested'` only — a
+    verified or untouched entity never shows up waiting for review."""
+    from src.db import close_system_db, get_system_db
+
+    monkeypatch.setattr("app.instance_config.get_store_verification_enabled", lambda: True, raising=False)
+    conn = get_system_db()
+    try:
+        anna, anna_sess = _make_user(conn, "anna@example.com")
+        _admin_id, admin_sess = _make_user(conn, "boss@example.com", admin=True)
+        _make_entity(conn, entity_id="e-req", owner_id=anna, owner_username="anna", name="ask-me")
+        _make_entity(conn, entity_id="e-untouched", owner_id=anna, owner_username="anna", name="leave-me")
+    finally:
+        conn.close()
+        close_system_db()
+
+    client = _client()
+    r = client.post("/api/store/entities/e-req/verification/request", cookies={"access_token": anna_sess})
+    assert r.status_code == 200, r.text
+
+    queue = client.get(
+        "/api/admin/store/verification-requests", cookies={"access_token": admin_sess}
+    )
+    assert queue.status_code == 200
+    body = queue.json()
+    assert body["enabled"] is True
+    assert [i["id"] for i in body["items"]] == ["e-req"]
+    assert body["total"] == 1
+
+
+def test_admin_verification_requests_queue_empty_when_disabled(fresh_db, monkeypatch):
+    """`store.verification_enabled` off is a data-shape switch, not a backend
+    requirement — the queue answers 200 with an empty list, never 404/501."""
+    from src.db import close_system_db, get_system_db
+
+    monkeypatch.setattr("app.instance_config.get_store_verification_enabled", lambda: False, raising=False)
+    conn = get_system_db()
+    try:
+        _admin_id, admin_sess = _make_user(conn, "boss@example.com", admin=True)
+    finally:
+        conn.close()
+        close_system_db()
+
+    queue = _client().get(
+        "/api/admin/store/verification-requests", cookies={"access_token": admin_sess}
+    )
+    assert queue.status_code == 200
+    body = queue.json()
+    assert body == {"enabled": False, "items": [], "total": 0, "limit": 200}
+
+
+def test_admin_verification_requests_queue_requires_admin(fresh_db, monkeypatch):
+    from src.db import close_system_db, get_system_db
+
+    monkeypatch.setattr("app.instance_config.get_store_verification_enabled", lambda: True, raising=False)
+    conn = get_system_db()
+    try:
+        _anna, anna_sess = _make_user(conn, "anna@example.com")
+    finally:
+        conn.close()
+        close_system_db()
+
+    r = _client().get("/api/admin/store/verification-requests", cookies={"access_token": anna_sess})
+    assert r.status_code == 403
+
+
 def test_verification_never_hides_an_entity(fresh_db, monkeypatch):
     """THE regression guard. Verification is a chip and a filter — never a read
     gate. An unverified entity stays fully readable, or this has silently become
