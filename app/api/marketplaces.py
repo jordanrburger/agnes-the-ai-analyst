@@ -9,7 +9,7 @@ import logging
 import os
 import re
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -636,7 +636,18 @@ async def delete_marketplace(
     )
 
 
-@router.post("/{marketplace_id}/sync")
+class MarketplaceSyncResponse(BaseModel):
+    """Return shape of a single-marketplace on-demand sync."""
+
+    id: str
+    name: str
+    action: Literal["clone", "update"]
+    commit: str
+    path: str
+    plugin_count: int
+
+
+@router.post("/{marketplace_id}/sync", response_model=MarketplaceSyncResponse)
 def trigger_sync(
     marketplace_id: str,
     user: dict = Depends(require_admin),

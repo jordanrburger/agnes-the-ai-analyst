@@ -1005,6 +1005,7 @@
       const peopleAddInput = $("pd-people-add-input");
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
+      const peopleErrEl = $("pd-people-err");
       const initial = {
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
@@ -1263,13 +1264,14 @@
       if (peopleAddInput) peopleAddInput.addEventListener("input", function () {
         const q = peopleAddInput.value.trim();
         if (peopleDebounce) window.clearTimeout(peopleDebounce);
-        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(errEl); return; }
+        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(peopleErrEl); return; }
+        if (findPerson(q)) { clearErr(peopleErrEl); return; }
         peopleDebounce = window.setTimeout(function () {
           fetch("/api/artifacts/people?q=" + encodeURIComponent(q) + "&limit=10", { credentials: "same-origin" })
             .then(function (r) {
               if (peopleAddInput.value.trim() !== q) return null;  // superseded by a later query
               if (r.status === 429) {
-                showErr(errEl, "Too many searches, try again in a minute.");
+                showErr(peopleErrEl, "Too many searches, try again in a minute.");
                 return [];
               }
               return r.ok ? r.json() : { data: [] };
@@ -1328,10 +1330,10 @@
         if (!typed) { peopleAddInput.focus(); return; }
         const target = findPerson(typed);
         if (!target) {
-          showErr(errEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
+          showErr(peopleErrEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
           return;
         }
-        clearErr(errEl);
+        clearErr(peopleErrEl);
         const tr = newPersonRow(target);
         peopleTbody.insertBefore(tr, peopleEmptyRow);
         wirePersonRow(tr);

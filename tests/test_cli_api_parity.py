@@ -2114,7 +2114,12 @@ class TestMcpToolGrantParity:
             headers=_auth(parity_env["admin_token"]),
         )
         assert r.status_code == 200, r.text
-        assert r.json()["allow_mutating"] is True
+        assert r.json() == {
+            "granted": True,
+            "tool_id": "tg.parity",
+            "group_id": gid,
+            "allow_mutating": True,
+        }
         conn = get_system_db()
         delta_api = self._grants_snapshot(conn)
         conn.execute("DELETE FROM tool_grants WHERE tool_id = 'tg.parity'")

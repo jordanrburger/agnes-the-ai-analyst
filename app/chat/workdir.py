@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
 from app.chat.persistence import ChatRepository
+from app.chat.types import validate_chat_session_id
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
@@ -404,6 +406,53 @@ def user_uploads_dir(user_email: str) -> Path:
     return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
 
 
+def _contained_session_dir(root: Path, chat_id: str) -> Path:
+    validate_chat_session_id(chat_id)
+    resolved_root = root.resolve()
+    target = (resolved_root / chat_id).resolve()
+    if target.parent != resolved_root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
+
+
+def session_dir_for(user_email: str, chat_id: str) -> Path:
+    from app.utils import get_data_dir
+
+    return _contained_session_dir(get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions", chat_id)
+
+
+_PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+
+
+SESSION_UPLOADS_LINKED = "linked"
+SESSION_UPLOADS_NO_SESSION = "no_session"
+
+
+def link_session_uploads(user_email: str, chat_id: str, names: list[str]) -> str:
+    for name in names:
+        if not isinstance(name, str) or not _PLAIN_UPLOAD_NAME_RE.match(name):
+            raise ValueError("invalid upload name")
+    sdir = session_dir_for(user_email, chat_id)
+    if sdir.is_symlink():
+        raise OSError("the session dir is a symlink")
+    if not sdir.exists():
+        return SESSION_UPLOADS_NO_SESSION
+    if not sdir.is_dir():
+        raise OSError("the session dir is not a directory")
+    target_dir = sdir / UPLOADS_DIRNAME
+    if target_dir.is_symlink() or not target_dir.is_dir():
+        raise OSError("the session uploads entry is not a directory")
+    if target_dir.resolve().parent != sdir:
+        raise OSError("the session uploads entry escapes the session dir")
+    src_dir = user_uploads_dir(user_email)
+    for name in names:
+        src = src_dir / name
+        if src.is_symlink() or not src.is_file():
+            raise OSError("the staged upload is not a regular file")
+        os.link(src, target_dir / name)
+    return SESSION_UPLOADS_LINKED
+
+
 class WorkdirManager:
     def __init__(
         self,
@@ -700,6 +749,7 @@ class WorkdirManager:
         only — it is never persisted, so no schema migration is involved.
         """
         sessions_root = self.user_sessions_root(user_email)
+        _contained_session_dir(sessions_root, chat_id)
         sessions_root.mkdir(parents=True, exist_ok=True)
         sdir = sessions_root / chat_id
         sdir.mkdir(parents=True, exist_ok=True)
@@ -1068,6 +1118,7 @@ class WorkdirManager:
         Only intersection-filtered .claude/skills entries are copied in."""
         import shutil
 
+        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
         root = self._data_dir / "ephemeral_sessions" / chat_id
         if root.exists():
             shutil.rmtree(root)

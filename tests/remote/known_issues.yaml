@@ -1,0 +1,348 @@
+test_rbac_matrix.py::test_visibility[analyst_a-T1_granted-query]:
+  finding: C2-F1/BUG-1
+  issue: ''
+  note: collection-derived table granted via a data package is refused on /api/query for non-admins
+test_chat_stream.py::test_long_answer_turn_completes:
+  finding: C4-001
+  issue: ''
+  note: long streamed chat answers are cut at about 1.5k chars with engine_error
+test_artifacts_flag_off.py::test_mcp_tools_list_hides_artifact_tools:
+  finding: C8-002
+  issue: ''
+  note: tools/list advertises artifact_* and design_system_* tools while artifacts is disabled
+test_artifacts_flag_off.py::test_my_stack_has_no_artifact_publisher:
+  finding: C8-001
+  issue: ''
+  note: artifact-publisher plugin is required in every stack while artifacts is disabled
+test_artifacts_flag_off.py::test_artifact_api_answers_disabled[/api/artifacts]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable instead of 404 artifacts_disabled
+test_artifacts_flag_off.py::test_artifact_api_answers_disabled[/api/artifacts/tags]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable instead of 404 artifacts_disabled
+test_artifacts_flag_off.py::test_artifact_api_answers_disabled[/api/me/artifact-watches]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable instead of 404 artifacts_disabled
+test_artifacts_flag_off.py::test_artifact_watches_page_redirects:
+  finding: C8-004
+  issue: ''
+  note: /me/artifact-watches renders 200 with the raw backend error instead of redirecting
+test_artifacts_flag_off.py::test_chat_menu_hides_artifact_entry:
+  finding: C4-005
+  issue: ''
+  note: chat composer + menu offers Artifact while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/artifacts]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/artifacts/tags]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/me/artifact-watches]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_route_sweep.py::test_get_route[admin:/api/me/artifact-watch-channels]:
+  finding: C8-003
+  issue: ''
+  note: artifact REST route answers 503 storage_unavailable while artifacts is disabled
+test_boundaries.py::test_group_rename_names[R5-G11-rename_blank]:
+  finding: W2A-001
+  issue: ''
+  note: group PATCH accepts a whitespace-only name and stores ""
+test_boundaries.py::test_group_rename_names[R5-G13-rename_empty]:
+  finding: W2A-001
+  issue: ''
+  note: group PATCH accepts an empty name and stores ""
+test_boundaries.py::test_group_rename_names[R5-G16-rename_single_space]:
+  finding: W2A-001
+  issue: ''
+  note: group PATCH accepts a single-space name and stores ""
+test_boundaries.py::test_group_rename_collision_wording[R5-G14-rename_blank_while_another_is_blank]:
+  finding: W2A-002
+  issue: ''
+  note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
+test_boundaries.py::test_group_rename_collision_wording[R5-G17-rename_collides_with_blank_name]:
+  finding: W2A-002
+  issue: ''
+  note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
+test_boundaries.py::test_collection_create_names[R5-C14-name_padded_trimmed]:
+  finding: W2A-004
+  issue: ''
+  note: POST /api/collections stores the name untrimmed while PATCH trims
+test_boundaries.py::test_collection_create_names[R5-C16-name_padded_trimmed_again]:
+  finding: W2A-004
+  issue: ''
+  note: POST /api/collections stores the name untrimmed while PATCH trims
+test_boundaries.py::test_agent_create_names[R5-A13-auto_slug_from_70_char_name]:
+  finding: W2A-003
+  issue: ''
+  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
+test_boundaries.py::test_agent_create_names[R5-A14-auto_slug_from_120_char_name]:
+  finding: W2A-003
+  issue: ''
+  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
+test_boundaries.py::test_agent_create_names[R5-A17-auto_slug_from_80_char_name]:
+  finding: W2A-003
+  issue: ''
+  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
+test_boundaries.py::test_server_config_numeric_bounds[R8-T05-timeout_0_unbounded_per_hint]:
+  finding: W2A-005
+  issue: ''
+  note: extraction.timeout_s hint says 0 = unbounded but the save refuses 0
+test_boundaries.py::test_server_config_numeric_bounds[R8-T05b-timeout_0_unbounded_per_hint_repro]:
+  finding: W2A-005
+  issue: ''
+  note: extraction.timeout_s hint says 0 = unbounded but the save refuses 0
+test_admin_config.py::test_int_switch_at_default_reports_not_effective[access_policy_auto_snapshot_max_bytes]:
+  finding: C7-001
+  issue: ''
+  note: int switch reports effective true at its default value
+test_admin_config.py::test_int_switch_at_default_reports_not_effective[acl_max_stale_hours]:
+  finding: C7-001
+  issue: ''
+  note: int switch reports effective true at its default value
+test_admin_config.py::test_int_switch_at_default_reports_not_effective[acl_sync_interval_hours]:
+  finding: C7-001
+  issue: ''
+  note: int switch reports effective true at its default value
+test_admin_config.py::test_int_switch_at_default_reports_not_effective[acl_sweep_interval_days]:
+  finding: C7-001
+  issue: ''
+  note: int switch reports effective true at its default value
+test_admin_config.py::test_locked_switch_refusal_names_the_lock[agent_inbound_triggers]:
+  finding: C7-002
+  issue: ''
+  note: locked switch save refused with a generic unknown-section error
+test_admin_config.py::test_locked_switch_refusal_names_the_lock[agent_profiles]:
+  finding: C7-002
+  issue: ''
+  note: locked switch save refused with a generic unknown-section error
+test_admin_config.py::test_locked_switch_refusal_names_the_lock[data_apps]:
+  finding: C7-002
+  issue: ''
+  note: locked switch save refused with a generic unknown-section error
+test_admin_config.py::test_locked_switch_refusal_names_the_lock[data_apps_allow_same_origin]:
+  finding: C7-002
+  issue: ''
+  note: locked switch save refused with a generic unknown-section error
+test_admin_config.py::test_locked_switch_refusal_names_the_lock[kai_broker_mcp_enabled]:
+  finding: C7-002
+  issue: ''
+  note: locked switch save refused with a generic unknown-section error
+test_admin_config.py::test_retired_skip_unchanged_is_not_accepted_silently:
+  finding: C7-003
+  issue: ''
+  note: retired data_source.keboola.skip_unchanged is persisted with restart_required
+test_admin_config.py::test_null_write_unsets_overlay_key:
+  finding: C7-005
+  issue: ''
+  note: writing null leaves a null leaf in the overlay instead of unsetting the key
+test_admin_config.py::test_artifacts_chat_enabled_can_be_unset:
+  finding: C7-005
+  issue: ''
+  note: artifacts.chat.enabled refuses null
+test_admin_config.py::test_custom_scripts_hint_matches_save_effect:
+  finding: C7-006
+  issue: ''
+  note: custom_scripts hint says restart required but the save applies live
+test_admin_config.py::test_sharepoint_fleet_runs_are_gated:
+  finding: C7-007
+  issue: ''
+  note: SharePoint fleet extraction runs answer 200 with sharepoint off
+test_findings.py::test_collection_owner_can_download_knowledge_artifact:
+  finding: C6-002
+  issue: ''
+  note: ''
+test_findings.py::test_sample_renders_dates_as_dates:
+  finding: C6-005
+  issue: ''
+  note: ''
+test_findings.py::test_graph_off_rest_speaks_graph_vocabulary:
+  finding: C6-007
+  issue: ''
+  note: ''
+test_findings.py::test_graph_off_mcp_speaks_graph_vocabulary:
+  finding: C6-007
+  issue: ''
+  note: ''
+test_findings.py::test_memory_contradicting_facts_are_not_swallowed:
+  finding: C8-005
+  issue: ''
+  note: ''
+test_findings.py::test_owner_can_share_agent_with_everyone:
+  finding: C4-002
+  issue: ''
+  note: ''
+test_findings.py::test_access_policy_on_collection_table_serves_schema:
+  finding: C2-F2
+  issue: ''
+  note: ''
+test_findings.py::test_new_token_reveal_is_visible:
+  finding: W2B-01
+  issue: ''
+  note: ''
+test_findings.py::test_token_reveal_gives_cli_guidance:
+  finding: W2B-22
+  issue: ''
+  note: ''
+test_findings.py::test_package_editor_access_summary_follows_grants:
+  finding: W2B-02
+  issue: ''
+  note: ''
+test_findings.py::test_whats_new_links_resolve:
+  finding: W2B-18
+  issue: ''
+  note: ''
+test_findings.py::test_library_search_finds_tables_by_name:
+  finding: W2B-19
+  issue: ''
+  note: ''
+test_findings.py::test_catalog_description_names_no_internal_id:
+  finding: W2B-20
+  issue: ''
+  note: ''
+test_findings.py::test_table_page_offers_route_to_full_data:
+  finding: W2B-21
+  issue: ''
+  note: ''
+test_findings.py::test_head_answers_like_get[/]:
+  finding: BL-004
+  issue: ''
+  note: ''
+test_findings.py::test_head_answers_like_get[/login]:
+  finding: BL-004
+  issue: ''
+  note: ''
+test_findings.py::test_head_answers_like_get[/api/health]:
+  finding: BL-004
+  issue: ''
+  note: ''
+test_findings.py::test_run_budget_exhaustion_is_refused_by_name:
+  finding: C4-003
+  issue: ''
+  note: ''
+test_chat_turns.py::test_f2_stop_with_queued_turn_still_answers_queued:
+  finding: C5-001
+  issue: ''
+  note: ''
+test_chat_turns.py::test_f3_targeted_cancel_drops_only_the_queued_turn:
+  finding: C5-002
+  issue: ''
+  note: ''
+test_chat_turns.py::test_c5_003_late_cancel_after_answer_is_silent:
+  finding: C5-003
+  issue: ''
+  note: ''
+test_chat_turns.py::test_w2c_003_burst_refusal_is_named_rate_limit:
+  finding: W2C-003
+  issue: ''
+  note: ''
+test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
+  finding: C6-004
+  issue: ''
+  note: ''
+test_cli.py::test_snapshot_estimate_does_not_print_zero_for_an_unknown_estimate:
+  finding: C6-006
+  issue: ''
+  note: ''
+test_cli.py::test_pull_outside_a_workspace_names_the_problem:
+  finding: C6-008
+  issue: ''
+  note: ''
+ui/test_pages.py::test_no_horizontal_scroll[chromium-768-library]:
+  finding: W2B-13
+  issue: ''
+  note: library page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-library]:
+  finding: W2B-13
+  issue: ''
+  note: library page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[webkit-768-library]:
+  finding: W2B-13
+  issue: ''
+  note: library page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[chromium-375-whats_new]:
+  finding: W2B-14
+  issue: ''
+  note: what's new page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-whats_new]:
+  finding: W2B-14
+  issue: ''
+  note: what's new page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[chromium-375-admin_activity]:
+  finding: W2B-15
+  issue: ''
+  note: admin activity KPI row wider than the screen
+ui/test_pages.py::test_no_horizontal_scroll[chromium-375-agent_builder]:
+  finding: RC1-UI-03
+  issue: ''
+  note: agent builder scrolls 6px sideways at 375px
+ui/test_pages.py::test_no_serious_axe_violations[chromium-375-admin_users]:
+  finding: RC1-UI-02
+  issue: ''
+  note: admin users page has a region the keyboard cannot scroll at 375px
+ui/test_pages.py::test_no_serious_axe_violations[chromium-375-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[chromium-768-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[chromium-1440-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_horizontal_scroll[firefox-375-admin_activity]:
+  finding: W2B-15
+  issue: ''
+  note: admin activity KPI row wider than the screen
+ui/test_pages.py::test_no_horizontal_scroll[firefox-375-agent_builder]:
+  finding: RC1-UI-03
+  issue: ''
+  note: agent builder scrolls 6px sideways at 375px
+ui/test_pages.py::test_no_serious_axe_violations[firefox-375-admin_users]:
+  finding: RC1-UI-02
+  issue: ''
+  note: admin users page has a region the keyboard cannot scroll at 375px
+ui/test_pages.py::test_no_serious_axe_violations[firefox-375-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[firefox-768-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[firefox-1440-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-admin_activity]:
+  finding: W2B-15
+  issue: ''
+  note: admin activity KPI row wider than the screen
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-agent_builder]:
+  finding: RC1-UI-03
+  issue: ''
+  note: agent builder scrolls 6px sideways at 375px
+ui/test_pages.py::test_no_serious_axe_violations[webkit-375-admin_users]:
+  finding: RC1-UI-02
+  issue: ''
+  note: admin users page has a region the keyboard cannot scroll at 375px
+ui/test_pages.py::test_no_serious_axe_violations[webkit-375-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[webkit-768-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[webkit-1440-chat]:
+  finding: RC1-UI-01
+  issue: ''
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
