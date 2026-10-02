@@ -8,6 +8,7 @@ All tests run twice via seeded_app_both (DuckDB-only + Postgres).
 from __future__ import annotations
 
 import contextlib
+from typing import ClassVar
 
 import pytest
 
@@ -3372,7 +3373,7 @@ class TestAgentSessionAnswerRoutesSmoke:
 
 
 class TestAdminWalletSecrets:
-    COVERED_ROUTES = {
+    COVERED_ROUTES: ClassVar[set[str]] = {
         "GET /api/admin/wallet/secrets",
         "PUT /api/admin/wallet/key",
         "DELETE /api/admin/wallet/key",
@@ -3406,7 +3407,7 @@ class TestAdminWalletSecrets:
 
 
 class TestWalletMandates:
-    COVERED_ROUTES = {
+    COVERED_ROUTES: ClassVar[set[str]] = {
         "PUT /api/v1/wallet/allowances/{user_id}",
         "GET /api/v1/wallet/allowances",
         "POST /api/v1/wallet/mandates",
@@ -3445,7 +3446,7 @@ class TestWalletMandates:
 
 
 class TestWalletPurchases:
-    COVERED_ROUTES = {
+    COVERED_ROUTES: ClassVar[set[str]] = {
         "POST /api/v1/wallet/purchases",
         "GET /api/v1/wallet/status",
     }
@@ -3487,7 +3488,7 @@ class TestWalletPurchases:
 
 
 class TestWalletFinance:
-    COVERED_ROUTES = {
+    COVERED_ROUTES: ClassVar[set[str]] = {
         "GET /api/v1/wallet/overview",
         "GET /api/v1/wallet/finance/purchases",
         "GET /api/v1/wallet/merchants",

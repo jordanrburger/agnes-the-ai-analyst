@@ -1922,7 +1922,9 @@ def register_foundation_tools(
             if v != ""
         }
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/v1/wallet/finance/purchases", headers=headers_fn(), params=params, timeout=30)
+            r = await c.get(
+                f"{base_url}/api/v1/wallet/finance/purchases", headers=headers_fn(), params=params, timeout=30
+            )
             _raise_for_status_with_detail(r)
             rows = r.json()
         return {"purchases": rows, "count": len(rows)}

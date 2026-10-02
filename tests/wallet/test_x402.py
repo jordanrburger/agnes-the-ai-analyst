@@ -58,17 +58,17 @@ V1 = {
 
 
 def req(**kw):
-    base = dict(
-        version=2,
-        scheme="exact",
-        network="eip155:84532",
-        asset=USDC,
-        pay_to=PAY_TO,
-        amount=10000,
-        max_timeout_s=60,
-        resource="https://m.example/api",
-        extra={},
-    )
+    base = {
+        "version": 2,
+        "scheme": "exact",
+        "network": "eip155:84532",
+        "asset": USDC,
+        "pay_to": PAY_TO,
+        "amount": 10000,
+        "max_timeout_s": 60,
+        "resource": "https://m.example/api",
+        "extra": {},
+    }
     base.update(kw)
     raw = {
         "scheme": base["scheme"],

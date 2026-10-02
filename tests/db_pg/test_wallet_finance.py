@@ -187,13 +187,21 @@ def test_purchases_list_filters_and_limit(env):
     assert by_user == []
     by_merchant = (
         env["client"]
-        .get(f"{API}/finance/purchases", headers=env["fin"], params={"merchant_id": env["merchant"]["id"], "agent_id": "a1"})
+        .get(
+            f"{API}/finance/purchases",
+            headers=env["fin"],
+            params={"merchant_id": env["merchant"]["id"], "agent_id": "a1"},
+        )
         .json()
     )
     assert len(by_merchant) == 2
     by_mandate = (
         env["client"]
-        .get(f"{API}/finance/purchases", headers=env["fin"], params={"mandate_id": env["mandate"]["id"], "state": "reserved"})
+        .get(
+            f"{API}/finance/purchases",
+            headers=env["fin"],
+            params={"mandate_id": env["mandate"]["id"], "state": "reserved"},
+        )
         .json()
     )
     assert by_mandate == []

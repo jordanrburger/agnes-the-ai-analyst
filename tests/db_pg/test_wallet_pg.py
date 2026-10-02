@@ -53,7 +53,12 @@ def test_append_journal_rejects_unbalanced_group(repo):
     from src.repositories.wallet_pg import JournalEntry, UnbalancedJournal
 
     with pytest.raises(UnbalancedJournal):
-        repo.append_journal([JournalEntry("funding", -5, "topup", occurred_at=NOW), JournalEntry("wallet:w", 4, "topup", occurred_at=NOW)])
+        repo.append_journal(
+            [
+                JournalEntry("funding", -5, "topup", occurred_at=NOW),
+                JournalEntry("wallet:w", 4, "topup", occurred_at=NOW),
+            ]
+        )
     group = repo.append_journal(
         [JournalEntry("funding", -5, "topup", occurred_at=NOW), JournalEntry("wallet:w", 5, "topup", occurred_at=NOW)]
     )

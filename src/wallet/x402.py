@@ -2,8 +2,9 @@ import base64
 import binascii
 import json
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any
 
 from src.wallet.networks import BASE_SEPOLIA, Network
 from src.wallet.refusals import Refusal, WalletRefused

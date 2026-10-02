@@ -188,7 +188,12 @@ def test_writes_audit_with_empty_params(api):
 
     entries, _ = audit_repo().query(limit=200)
     rows = [r for r in entries if str(r.get("action", "")).startswith("wallet.")]
-    assert {r["action"] for r in rows} >= {"wallet.key.set", "wallet.rpc.set", "wallet.secrets.read", "wallet.key.delete"}
+    assert {r["action"] for r in rows} >= {
+        "wallet.key.set",
+        "wallet.rpc.set",
+        "wallet.secrets.read",
+        "wallet.key.delete",
+    }
     blob = str(rows)
     assert KEY[2:] not in blob
     assert RPC not in blob
