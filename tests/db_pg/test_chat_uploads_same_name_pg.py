@@ -192,15 +192,14 @@ def test_a_newer_own_upload_wins_over_an_attached_file_of_the_same_name(client, 
 
 
 def test_register_as_table_reads_the_stored_file_and_names_the_original(client):
-    import duckdb
-
     from app.chat.workdir import user_uploads_dir
+    from src.duckdb_conn import _open_duckdb
 
     body = _upload(client, "chat-A", X, register_as_table="true", table_name="chat_a_data")
     _upload(client, "chat-B", Y, register_as_table="true", table_name="chat_b_data")
 
     assert body["table_name"] == "chat_a_data"
-    conn = duckdb.connect(str(user_uploads_dir(USER["email"]) / "extract.duckdb"), read_only=True)
+    conn = _open_duckdb(str(user_uploads_dir(USER["email"]) / "extract.duckdb"), read_only=True)
     try:
         assert conn.execute("SELECT v FROM chat_a_data").fetchall() == [("x",)]
         assert conn.execute("SELECT v FROM chat_b_data").fetchall() == [("yy",)]
