@@ -170,7 +170,7 @@ def upgrade() -> None:
             name="ck_wallet_purchases_request_body_size",
         ),
         sa.CheckConstraint(
-            "response_body IS NULL OR octet_length(response_body) <= 1048576",
+            "response_body IS NULL OR octet_length(response_body) <= 10485760",
             name="ck_wallet_purchases_response_body_size",
         ),
         sa.UniqueConstraint("nonce", name="uq_wallet_purchases_nonce"),

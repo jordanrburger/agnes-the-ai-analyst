@@ -494,7 +494,23 @@ def test_response_over_cap_truncated_and_flagged(repo, world, account):
     assert len(outcome.body) == 10 * 1024 * 1024
     row = _row(repo, outcome.purchase_id)
     assert row["response_truncated"] is True
-    assert row["response_body"] is None
+    assert len(row["response_body"]) == 10 * 1024 * 1024
+
+
+def test_large_paid_response_is_returned_on_a_key_retry(repo, world, account):
+    merchant = FakeMerchant(body=b"z" * (2 * 1024 * 1024))
+    service = _service(repo, merchant, account)
+    req = _request()
+    first = _purchase(service, req)
+    seen = len(merchant.requests)
+
+    again = _purchase(service, req)
+
+    assert again.purchase_id == first.purchase_id
+    assert again.response_available is True
+    assert again.body == merchant.body
+    assert again.truncated is False
+    assert len(merchant.requests) == seen
 
 
 def test_blocked_merchant_refused(repo, world, account):

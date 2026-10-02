@@ -56,7 +56,7 @@ _PURCHASE_FIELDS = frozenset(
 )
 _REQUIRED_PURCHASE_FIELDS = frozenset({"method", "url", "request_sha256"})
 _USAGE_SCOPES = frozenset({"wallet_id", "mandate_id", "funding_user_id", "merchant_id"})
-_MAX_STORED_BODY = 1024 * 1024
+_MAX_STORED_BODY = 10 * 1024 * 1024
 _STALE_RESERVATION = "reservation_lease_expired"
 _SIGNED_AUTHORIZATION_SET = '"authorization" = CAST(:authorization AS jsonb)'
 _KEEP = "WHEN response_status BETWEEN 200 AND 299"
