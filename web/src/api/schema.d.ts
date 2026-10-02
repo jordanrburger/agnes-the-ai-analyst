@@ -8834,6 +8834,12 @@ export interface paths {
          *     opening the first ``extraction_runs`` row, where ``running`` is still
          *     ``null`` but the connection is not truly idle — the state chip's
          *     ``Queued`` rung.
+         *
+         *     ``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide
+         *     ``indexed`` file count, and each run carries ``trigger``
+         *     (:func:`_run_trigger`) — the source card labels the Run row as the
+         *     LATEST run and its kind, so a one-file retry never reads as the whole
+         *     connection's state.
          */
         get: operations["extraction_status_api_admin_sharepoint_connections__connection_id__extraction_status_get"];
         put?: never;

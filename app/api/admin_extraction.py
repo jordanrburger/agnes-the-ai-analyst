@@ -1930,6 +1930,74 @@ def _facts_throughput_and_eta(connection: Dict[str, Any], *, pending: int) -> Di
     return {"facts_docs_per_hour": round(docs_per_hour, 1), "facts_eta_seconds": eta_seconds}
 
 
+def _indexed_documents(connection: Dict[str, Any]) -> Optional[int]:
+    """``indexed`` files across this connection's own scope collections
+    (``config.scopes[].collection_id``) — the connection-wide total the source
+    card's ``Indexed`` tile shows, and the SAME count the page's server fold
+    (``app/web/router.py::_sharepoint_pipeline_cell``'s ``extract.indexed``)
+    renders at first paint. Carried on the poll so the tile stays true while
+    runs come and go; a run's own counters say what THAT run did, which after
+    a targeted retry is a single file. ``0`` for a connection with no scopes,
+    ``None`` when the count could not be read (the tile keeps its value)."""
+    scope_ids = sorted(
+        {
+            s["collection_id"]
+            for s in (connection.get("config") or {}).get("scopes") or []
+            if isinstance(s, dict) and s.get("collection_id")
+        }
+    )
+    if not scope_ids:
+        return 0
+    try:
+        from src.repositories import corpus_files_repo
+
+        counts = corpus_files_repo().status_counts_for_corpora(scope_ids)
+    except Exception as e:  # noqa: BLE001 — a status field degrades, never a 500
+        logger.debug("extraction status: indexed count unavailable for %s: %s", connection.get("id"), e)
+        return None
+    return sum(by_status.get("indexed", 0) for by_status in counts.values())
+
+
+def _run_trigger(job: Optional[Dict[str, Any]]) -> Optional[str]:
+    """What kind of run a crawl job asked for, from its payload's option
+    flags (``app/api/admin_sharepoint.py::trigger_extraction``): ``resync``,
+    ``force_reprocess``, ``retry_failed``, ``retry_empty``, ``retry`` (both
+    retry flags), else ``crawl`` — an ordinary incremental crawl, manual or
+    scheduled. ``None`` when the job row is unknown: the run row records no
+    kind of its own, and guessing ``crawl`` would mislabel a retry."""
+    if not job:
+        return None
+    payload = job.get("payload_json")
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("resync"):
+        return "resync"
+    if payload.get("force_reprocess"):
+        return "force_reprocess"
+    if payload.get("retry_failed") and payload.get("retry_empty"):
+        return "retry"
+    if payload.get("retry_failed"):
+        return "retry_failed"
+    if payload.get("retry_empty"):
+        return "retry_empty"
+    return "crawl"
+
+
+def _run_triggers_by_job_id(job_ids: List[str]) -> Dict[str, Optional[str]]:
+    """``{job_id: trigger}`` for the (at most three) runs the status poll
+    shows. A lookup failure leaves every trigger ``None``."""
+    out: Dict[str, Optional[str]] = {}
+    try:
+        from src.repositories import jobs_repo
+
+        repo = jobs_repo()
+        for job_id in job_ids:
+            out[job_id] = _run_trigger(repo.get(job_id))
+    except Exception as e:  # noqa: BLE001 — a label degrades, never a 500
+        logger.debug("extraction status: run trigger lookup unavailable: %s", e)
+    return out
+
+
 @router.get("/connections/{connection_id}/extraction/status")
 def extraction_status(
     connection_id: str,
@@ -1999,6 +2067,12 @@ def extraction_status(
     opening the first ``extraction_runs`` row, where ``running`` is still
     ``null`` but the connection is not truly idle — the state chip's
     ``Queued`` rung.
+
+    ``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide
+    ``indexed`` file count, and each run carries ``trigger``
+    (:func:`_run_trigger`) — the source card labels the Run row as the
+    LATEST run and its kind, so a one-file retry never reads as the whole
+    connection's state.
     """
     connection = _sharepoint_connection_or_404(connection_id)
     from src.repositories import extraction_runs_repo
@@ -2032,6 +2106,10 @@ def extraction_status(
     running_out = _out(running)
     last_completed_out = _out(last_completed)
     last_failed_out = _out(last_failed)
+    shown_runs = [r for r in (running_out, last_completed_out, last_failed_out) if r is not None]
+    triggers = _run_triggers_by_job_id(sorted({str(r["job_id"]) for r in shown_runs if r.get("job_id")}))
+    for run_out in shown_runs:
+        run_out["trigger"] = triggers.get(str(run_out["job_id"])) if run_out.get("job_id") else None
     skipped_unsupported_count = None
     for candidate in (running_out, last_failed_out, last_completed_out):
         if candidate is not None and candidate.get("skipped_unsupported") is not None:
@@ -2087,6 +2165,7 @@ def extraction_status(
         "failed_items_count": backlog["failed_items_count"],
         "empty_items_count": backlog["empty_items_count"],
         "skipped_unsupported_count": skipped_unsupported_count,
+        "indexed_documents": _indexed_documents(connection),
         # D.16 — best-effort "when will this connection next be swept",
         # same computation the crawl-config PATCH response and the fleet
         # view use (`_crawl_schedule_next_run_at`). `None` when this

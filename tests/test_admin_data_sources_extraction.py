@@ -79,6 +79,7 @@ _SIGNATURES = (
     "function _extFailedOrSkippedItemsHtml(items, truncated, heading) {",
     "function _extShardCountText(run) {",
     "function _extShardsHtml(shards) {",
+    "function _extTriggerText(trigger) {",
     "function _extRunRowHtml(connId, st) {",
     "function _extConfigRowHtml(connId) {",
     "function _extPanelHtml(tone, title, body, connId, retry) {",

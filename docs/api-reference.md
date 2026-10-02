@@ -2539,7 +2539,16 @@ when none of the three exist. `next_run_at` (D.16) is the same best-effort
 "when will this connection's own crawl cadence next fire the sweep" hint
 `…/extraction/crawl-config`'s PATCH response and the fleet endpoint carry —
 `null` for an `off` connection or whenever the instance-wide sweep has no
-cadence configured at all.
+cadence configured at all. `indexed_documents` is the connection-wide count
+of `indexed` files across this connection's own scope collections (`0` with
+no scopes, `null` when unreadable) — the source card's **Indexed** tile
+follows it on every poll. Each of `running`/`last_completed`/`last_failed`
+carries `trigger`, the kind of run its job asked for, read off the job
+payload's option flags: `crawl` (an ordinary incremental crawl, manual or
+scheduled), `retry_failed`, `retry_empty`, `retry` (both), `force_reprocess`
+or `resync` — `null` when the job row is unknown, never a guessed `crawl`.
+The card's **Latest run** row labels the run with it, so a one-file retry's
+counters are not read as the connection's state.
 
 `GET …/extraction/runs` (`?limit=`, ≤100) lists runs newest-first with a
 `total` covering every recorded run; `GET …/extraction/runs/{run_id}` adds the

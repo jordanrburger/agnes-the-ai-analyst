@@ -247,6 +247,44 @@ class GraphIngestRunsPgRepository:
             )
         return [_decode_row(dict(r)) for r in rows]
 
+    def latest_for_corpus_ids_by_key(
+        self, corpus_ids_by_key: Dict[str, Sequence[str]]
+    ) -> Dict[str, Optional[Dict[str, Any]]]:
+        """For each key, the newest run whose ``corpus_ids`` overlap that
+        key's own collections, or ``None`` when no run touched any of them.
+
+        The per-connection "last run report" the SharePoint source card's
+        error badges are drawn from — ``corpus_ids_by_key`` is
+        ``{connection_id: [collection_id, ...]}``. :meth:`list_recent`'s
+        ``[0]`` is the newest run on the whole INSTANCE, which on an instance
+        with two connections is the other connection's pass half the time.
+        One statement for every key (``DISTINCT ON`` over the unnested
+        ``(key, collection)`` pairs), never one per card.
+        """
+        out: Dict[str, Optional[Dict[str, Any]]] = {key: None for key in corpus_ids_by_key}
+        pairs = [(key, str(cid)) for key, ids in corpus_ids_by_key.items() for cid in (ids or [])]
+        if not pairs:
+            return out
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT ON (k.key) k.key AS _key, r.* "
+                        "FROM unnest(CAST(:keys AS text[]), CAST(:cids AS text[])) AS k(key, cid) "
+                        "JOIN graph_ingest_runs r ON r.corpus_ids @> jsonb_build_array(k.cid) "
+                        "ORDER BY k.key, r.created_at DESC, r.id DESC"
+                    ),
+                    {"keys": [p[0] for p in pairs], "cids": [p[1] for p in pairs]},
+                )
+                .mappings()
+                .all()
+            )
+        for r in rows:
+            row = dict(r)
+            key = row.pop("_key")
+            out[key] = _decode_row(row)
+        return out
+
     def llm_usage_rollup(self) -> Dict[str, Any]:
         """Cumulative producer-reported LLM usage across EVERY persisted
         ingest run — honest, ongoing cost VISIBILITY, not a metric to win

@@ -512,6 +512,15 @@ run` · `Certificate expired`, folded in that severity order) sits beside
 five absolute numbers (Indexed, Not indexed, Facts, Shared with, Spent)
 and a live line while a run is going (`N of ≈ M files · rate files/min ·
 about ETA left`, or `Extracting facts · N of M` during the facts phase).
+The Indexed tile follows the status poll's connection-wide
+`indexed_documents`, and the Runs panel's row is the **Latest run**, named
+by its kind (`crawl`, a retry, a forced reprocess, a full re-crawl — the
+status payload's per-run `trigger`) with the connection's own indexed total
+beside it: after a targeted retry its counters describe that one run, not
+the connection. The Facts panel's "Rejected facts (last pass)" reads the
+newest facts-ingest run report touching THIS connection's own scope
+collections (`graph_ingest_runs_repo().latest_for_corpus_ids_by_key`),
+never the newest run on the instance.
 The live line's rate reads `GET …/extraction/status`'s `files_per_min`
 (the fleet view's own windowed-rate computation, `_files_per_min`); the
 `Queued` rung reads the new `crawl_job` field — the queued/running

@@ -2294,3 +2294,120 @@ def test_cancelling_a_closed_parent_still_sweeps_its_leftover_shard_jobs(tmp_pat
 
     again = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
     assert again.status_code == 409  # nothing left to sweep: the old contract holds
+
+
+# ---------------------------------------------------------------------------
+# Connection-level totals + run kind (2026-09-30 source-card finding: after a
+# one-file retry the head's `Indexed` tile read 0 and the Run row read "0 new"
+# on a connection with 6 indexed documents).
+# ---------------------------------------------------------------------------
+
+
+def _sharepoint_connection_with_scopes(conn_id: str, collection_ids: list[str]) -> str:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import source_connections_repo
+
+    with get_engine().begin() as conn:
+        for cid in collection_ids:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :id, :id, 'admin') "
+                    "ON CONFLICT DO NOTHING"
+                ),
+                {"id": cid},
+            )
+    source_connections_repo().create(
+        id=conn_id,
+        name=f"sp {conn_id}",
+        source_type="sharepoint",
+        config={
+            "tenant_id": "t1",
+            "client_id": "c1",
+            "scopes": [
+                {"source_scope_id": f"s-{cid}", "display_path": cid, "collection_id": cid} for cid in collection_ids
+            ],
+        },
+    )
+    return conn_id
+
+
+def _corpus_file(corpus_id: str, file_id: str, status: str) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                "VALUES (:id, :cid, :fn, 'sha', :st)"
+            ),
+            {"id": file_id, "cid": corpus_id, "fn": f"{file_id}.pdf", "st": status},
+        )
+
+
+def test_status_carries_the_connections_indexed_document_count(tmp_path, monkeypatch, pg_engine):
+    """The head's `Indexed` tile is refreshed from the poll, so the poll must
+    carry the connection-wide count — `indexed` files across THIS
+    connection's scope collections, never another connection's."""
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _sharepoint_connection_with_scopes("sp-mine", ["col_a", "col_b"])
+    _sharepoint_connection_with_scopes("sp-other", ["col_c"])
+    _corpus_file("col_a", "f1", "indexed")
+    _corpus_file("col_a", "f2", "indexed")
+    _corpus_file("col_a", "f3", "processing")
+    _corpus_file("col_b", "f4", "indexed")
+    _corpus_file("col_c", "f5", "indexed")
+
+    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert body["indexed_documents"] == 3
+
+
+def test_status_indexed_document_count_is_zero_without_scopes(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token)
+
+    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert body["indexed_documents"] == 0
+
+
+def test_status_names_each_runs_trigger_from_its_job_payload(tmp_path, monkeypatch, pg_engine):
+    """The Run row labels the latest run by what kind of run it was, so a
+    one-file retry is not read as the connection's state. The run row does
+    not record that; the job that ran it does (its payload's option flags)."""
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token)
+
+    from src.repositories import jobs_repo
+
+    crawl_job = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+    retry_job = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id, "retry_failed": True})
+
+    repo = _repo()
+    first = repo.start(connection_id=conn_id, job_id=crawl_job["id"])
+    repo.finish(first, status="done", report={"new": 6})
+    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert body["last_completed"]["trigger"] == "crawl"
+
+    second = repo.start(connection_id=conn_id, job_id=retry_job["id"])
+    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert body["running"]["trigger"] == "retry_failed"
+    repo.finish(second, status="done", report={"new": 0})
+    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert body["last_completed"]["id"] == second
+    assert body["last_completed"]["trigger"] == "retry_failed"
+
+
+def test_status_run_trigger_is_null_when_the_job_is_unknown(tmp_path, monkeypatch, pg_engine):
+    """A run with no job (a manual/test run) or whose job row is gone says
+    nothing about its kind rather than guessing "crawl"."""
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token)
+
+    repo = _repo()
+    run_id = repo.start(connection_id=conn_id, job_id="job-vanished")
+    repo.finish(run_id, status="done", report={"new": 1})
+    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert body["last_completed"]["trigger"] is None

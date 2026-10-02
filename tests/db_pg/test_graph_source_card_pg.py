@@ -294,7 +294,7 @@ def test_pipeline_strip_counts_documents_with_no_facts_ingest_run_at_all(tmp_pat
 def test_error_badges_from_the_last_run_report_are_categorized(tmp_path, monkeypatch, pg_engine):
     pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
     _fixture(pg_env)
-    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
+    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
     from app.web.router import _source_pipelines
@@ -325,7 +325,7 @@ def test_meaningfulness_floor_rejection_joins_the_rejected_quotes_badge(tmp_path
     `protocol_errors` (unresolved doc id, malformed edge, …)."""
     pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
     _fixture(pg_env)
-    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
+    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
     from src.repositories import graph_ingest_runs_repo
@@ -363,7 +363,7 @@ def test_source_urls_rejected_badge_is_populated_from_the_last_run(tmp_path, mon
     so it is a different signal)."""
     pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
     _fixture(pg_env)
-    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
+    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
     from src.repositories import graph_ingest_runs_repo
@@ -398,7 +398,7 @@ def test_rejection_rows_resolve_doc_id_to_file_name_and_collection(tmp_path, mon
     (never replacing) the raw `doc_id`/`reason` fields."""
     pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
     _fixture(pg_env)
-    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
+    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
     from src.repositories import corpus_file_sources_repo
@@ -428,7 +428,7 @@ def test_rejection_rows_degrade_to_unresolved_when_doc_id_is_unknown(tmp_path, m
     500 for the whole cell."""
     pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
     _fixture(pg_env)
-    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
+    conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
     from app.web.router import _source_pipelines
@@ -1365,3 +1365,79 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, mon
     assert not job_statements, (
         f"the liveness derivation must never reach the `jobs` table on the page fold: {job_statements[:3]!r}"
     )
+
+
+def _ingest_run(corpus_ids: list[str], *, rejected: list[dict], age_minutes: int) -> str:
+    """One persisted facts-ingest run report touching ``corpus_ids``, backdated
+    ``age_minutes`` so the test controls which run is "newest"."""
+    from src.db_pg import get_engine
+    from src.repositories import graph_ingest_runs_repo
+
+    run_id = graph_ingest_runs_repo().create(
+        corpus_ids=corpus_ids,
+        caller="scheduler@system.local",
+        documents_seen=1,
+        claims_written=0,
+        claims_rejected=rejected,
+        deferred=[],
+        subjects_created=0,
+        subjects_deleted=0,
+        review_items=[],
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE graph_ingest_runs SET created_at = now() - make_interval(mins => :m) WHERE id = :id"),
+            {"m": age_minutes, "id": run_id},
+        )
+    return run_id
+
+
+def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, monkeypatch, pg_engine):
+    """The "Rejected facts (last pass)" badges used to read the newest facts-ingest run on
+    the WHOLE instance (`list_recent(limit=1)`), so a second connection's pass
+    replaced this card's badges with its own. Each card now reads the newest
+    run whose `corpus_ids` overlap its OWN scope collections."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_a = _create_sharepoint_connection_named(
+        "sp-a", scopes=[{"source_scope_id": "s-a", "display_path": "A", "collection_id": CORPUS_A}]
+    )
+    conn_b = _create_sharepoint_connection_named(
+        "sp-b", scopes=[{"source_scope_id": "s-b", "display_path": "B", "collection_id": CORPUS_B}]
+    )
+    conn_none = _create_sharepoint_connection_named(
+        "sp-none", scopes=[{"source_scope_id": "s-c", "display_path": "C", "collection_id": "col_c"}]
+    )
+    run_a = _ingest_run(
+        [CORPUS_A], rejected=[{"row": 0, "reason": "verbatim_gate_failed", "doc_id": "d1"}], age_minutes=30
+    )
+    _ingest_run([CORPUS_A], rejected=[], age_minutes=60)  # older run on A — never the "last pass"
+    run_b = _ingest_run([CORPUS_B], rejected=[], age_minutes=1)  # the instance's newest run
+
+    from app.web.router import _source_pipelines
+
+    cells = _source_pipelines(user=_admin_user())
+    last_a = cells[conn_a]["file_source"]["last_run"]
+    assert last_a is not None and last_a["id"] == run_a
+    assert len(last_a["rejected_quotes"]) == 1
+    assert cells[conn_b]["file_source"]["last_run"]["id"] == run_b
+    # A connection no facts pass ever touched says so, rather than borrowing
+    # another connection's pass.
+    assert cells[conn_none]["file_source"]["last_run"] is None
+    assert cells[conn_none]["file_source"]["queue"]["items"] == 0
+
+
+def test_rejected_facts_last_pass_fallback_is_scoped_too(tmp_path, monkeypatch, pg_engine):
+    """A direct `_sharepoint_pipeline_cell` call (no precomputed map) scopes
+    the same way as the batched page read."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection_named(
+        "sp-a", scopes=[{"source_scope_id": "s-a", "display_path": "A", "collection_id": CORPUS_A}]
+    )
+    run_a = _ingest_run([CORPUS_A, CORPUS_B], rejected=[], age_minutes=30)
+    _ingest_run([CORPUS_B], rejected=[], age_minutes=1)
+
+    from app.web.router import _sharepoint_pipeline_cell
+    from src.repositories import source_connections_repo
+
+    cell = _sharepoint_pipeline_cell(source_connections_repo().get(conn_id), _admin_user())
+    assert cell["last_run"]["id"] == run_a
