@@ -133,7 +133,8 @@ where they are.
 
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
-from one place. Accounts are deactivated from [People](/admin/users). To review personal
+from one place. The same page lets you correct the person's display name.
+Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
 described above.
@@ -150,6 +151,8 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+
+agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com

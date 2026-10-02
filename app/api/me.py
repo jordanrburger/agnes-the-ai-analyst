@@ -33,6 +33,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
 
@@ -259,11 +260,13 @@ async def post_setup_code(
 # PATCH /api/me/display-name — self-service display name edit (issue #1036)
 # ---------------------------------------------------------------------------
 
-_DISPLAY_NAME_MAX_LEN = 120
-
 
 class DisplayNameRequest(BaseModel):
-    name: str = Field(..., max_length=_DISPLAY_NAME_MAX_LEN, description="New display name (max 120 chars).")
+    name: str = Field(
+        ...,
+        description="New display name (max 120 chars).",
+        json_schema_extra={"maxLength": DISPLAY_NAME_MAX_LEN},
+    )
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK)
@@ -283,7 +286,7 @@ async def patch_display_name(
 
     Returns ``{"status": "ok", "name": "<new name>"}`` on success.
     """
-    stripped = body.name.strip()
+    stripped = normalize_display_name(body.name)
     users_repo().update_display_name(user["id"], stripped)
     audit_repo().log(
         user_id=user["id"],

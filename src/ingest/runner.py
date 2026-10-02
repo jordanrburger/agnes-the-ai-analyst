@@ -9,8 +9,10 @@ indexed | needs_review | rejected. Idempotent: re-ingesting a document replaces 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from src.ingest.chunking import chunk_text
+from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
@@ -47,7 +49,7 @@ def _image_pending_detail(result) -> dict:
     return detail
 
 
-def _tabular_note(table_ids: list[str], skipped: list[str]) -> str:
+def _tabular_note(table_ids: Sequence[str], skipped: Sequence[str]) -> str:
     if len(table_ids) > 1:
         loaded = f"Loaded {len(table_ids)} sheets as {len(table_ids)} tables."
     else:
@@ -175,17 +177,17 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             loaded = ingest_tabular_detailed(
                 corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
             )
-            cf_repo.set_status(
-                file_id,
-                status="indexed",
-                detail={
-                    "tier": 1,
-                    "kind": "tabular",
-                    "derived_table_id": loaded.table_ids[0],
-                    "derived_table_ids": loaded.table_ids,
-                    "note": _tabular_note(loaded.table_ids, loaded.skipped),
-                },
-            )
+            detail = {
+                "tier": 1,
+                "kind": "tabular",
+                "derived_table_id": str(loaded.table_ids[0]),
+                "derived_table_ids": [str(t) for t in loaded.table_ids],
+                "note": _tabular_note(loaded.table_ids, loaded.skipped),
+            }
+            if loaded.columns_read_as_text:
+                detail["columns_read_as_text"] = True
+                detail["note"] = f"{detail['note']} {TEXT_COLUMNS_NOTE}"
+            cf_repo.set_status(file_id, status="indexed", detail=detail)
             return "indexed"
 
         if ext in IMAGE_EXTS:

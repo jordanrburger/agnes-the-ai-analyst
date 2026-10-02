@@ -21,6 +21,13 @@ from typing import Optional
 from xml.sax.saxutils import unescape
 
 from src.duckdb_conn import _open_duckdb
+from src.ingest.spreadsheet import (
+    LEGACY_XLS_REFUSAL,
+    ExcelExtensionUnavailable,
+    SpreadsheetUnreadable,
+    is_legacy_xls,
+    open_xlsx,
+)
 from src.parquet_publish import atomic_publish
 from src.repositories import table_registry_repo
 from src.sql_ident import quote_ident
@@ -36,7 +43,7 @@ _NATIVE_READERS = {
     "json": "read_json_auto",
     "jsonl": "read_json_auto",
 }
-_XLSX_EXTS = {"xlsx", "xls"}
+_XLSX_EXTS = {"xlsx"}
 _XLSX_MAX_WORKBOOK_BYTES = 1024 * 1024
 _XLSX_MAX_SHEETS = 64
 _SHEET_TAG = re.compile(r"<(?:[\w.-]{1,64}:)?sheet\b[^>]{0,4096}>", re.IGNORECASE)
@@ -48,10 +55,19 @@ class UnsupportedTabular(Exception):
     """Raised when a file's extension has no tabular reader."""
 
 
+class SheetUnreadable(UnsupportedTabular):
+    pass
+
+
+class IngestedTable(str):
+    columns_read_as_text: bool = False
+
+
 @dataclass
 class TabularIngest:
-    table_ids: list[str]
+    table_ids: list[IngestedTable]
     skipped: list[str] = field(default_factory=list)
+    columns_read_as_text: bool = False
 
 
 class EmptyExtraction(Exception):
@@ -121,11 +137,13 @@ def ingest_tabular(
     sheet: str | None = None,
     table_suffix: str = "",
     rebuild: bool = True,
-) -> str:
+) -> IngestedTable:
     """Convert a tabular file to a registered DuckDB table. Returns its table id."""
     ext = (file_type or "").lower().lstrip(".")
     if not ext and "." in storage_path:
         ext = storage_path.rsplit(".", 1)[-1].lower()
+    if is_legacy_xls(ext):
+        raise UnsupportedTabular(LEGACY_XLS_REFUSAL)
 
     source_name = f"collection_{corpus_id}"
     out_dir = _extracts_dir() / source_name
@@ -150,21 +168,20 @@ def ingest_tabular(
     # temp is cleaned up, `parquet_path` is never touched) instead of the old
     # write-then-unlink dance, which had its own brief window where a 0-row
     # parquet was visible at the served path.
+    columns_read_as_text = False
     with atomic_publish(parquet_path) as tmp_pq:
         con = _open_duckdb(":memory:")
         try:
             reader = _reader_expr(ext, storage_path)
-            if reader is None:  # xlsx/xls
+            if reader is None:
                 try:
-                    con.execute("INSTALL excel; LOAD excel;")
-                    safe = str(storage_path).replace("'", "''")
-                    if sheet is None:
-                        reader = f"read_xlsx('{safe}')"
-                    else:
-                        safe_sheet = sheet.replace("'", "''")
-                        reader = f"read_xlsx('{safe}', sheet='{safe_sheet}')"
-                except Exception as exc:  # pragma: no cover - env-dependent
+                    xlsx = open_xlsx(con, storage_path, sheet=sheet)
+                except ExcelExtensionUnavailable as exc:
                     raise UnsupportedTabular(f"xlsx needs the DuckDB excel extension (unavailable): {exc}") from exc
+                except SpreadsheetUnreadable as exc:
+                    raise SheetUnreadable(str(exc)) from exc
+                reader = xlsx.relation
+                columns_read_as_text = xlsx.columns_read_as_text
             safe_tmp_pq = str(tmp_pq).replace("'", "''")
             con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
             rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
@@ -213,7 +230,9 @@ def ingest_tabular(
     if rebuild:
         _rebuild_source(source_name)
 
-    return table_id
+    ingested = IngestedTable(table_id)
+    ingested.columns_read_as_text = columns_read_as_text
+    return ingested
 
 
 def _rebuild_source(source_name: str) -> None:
@@ -257,9 +276,9 @@ def ingest_tabular_detailed(
         table_id = ingest_tabular(
             corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=registered_by
         )
-        return TabularIngest(table_ids=[table_id])
+        return TabularIngest(table_ids=[table_id], columns_read_as_text=table_id.columns_read_as_text)
 
-    table_ids: list[str] = []
+    table_ids: list[IngestedTable] = []
     skipped: list[str] = []
     if len(sheets) > _XLSX_MAX_SHEETS:
         skipped.append(
@@ -282,6 +301,9 @@ def ingest_tabular_detailed(
                     rebuild=False,
                 )
             )
+        except SheetUnreadable as exc:
+            first_error = first_error or exc
+            skipped.append(f"Skipped sheet {sheet!r}: it could not be read as a table.")
         except UnsupportedTabular:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -289,8 +311,12 @@ def ingest_tabular_detailed(
             reason = "it has no rows" if isinstance(exc, EmptyExtraction) else f"it could not be read ({exc})"
             skipped.append(f"Skipped sheet {sheet!r}: {reason}.")
     if not table_ids:
-        if isinstance(first_error, EmptyExtraction):
+        if first_error is None or isinstance(first_error, EmptyExtraction):
             raise EmptyExtraction(f"every sheet of {filename!r} is empty")
         raise first_error
     _rebuild_source(f"collection_{corpus_id}")
-    return TabularIngest(table_ids=table_ids, skipped=skipped)
+    return TabularIngest(
+        table_ids=table_ids,
+        skipped=skipped,
+        columns_read_as_text=any(t.columns_read_as_text for t in table_ids),
+    )
