@@ -111,6 +111,13 @@ describe('MarketplacesPage', () => {
     await screen.findByText('No marketplaces registered')
   })
 
+  it('labels the git URL by repository name and owner and links the full URL', async () => {
+    mount()
+    const repo = await screen.findByText('marketplace')
+    expect(screen.getByText('github.com/acme')).toBeInTheDocument()
+    expect(repo.closest('a')).toHaveAttribute('href', 'https://github.com/acme/marketplace.git')
+  })
+
   it('filters client-side on slug, name and url', async () => {
     mount()
     await screen.findByText('Acme Marketplace')

@@ -60,3 +60,24 @@ export function safeHttpUrl(href: string | null | undefined): string | null {
     return null
   }
 }
+
+export interface UrlParts {
+  name: string
+  context: string
+}
+
+export function urlParts(href: string | null | undefined): UrlParts | null {
+  if (!href) return null
+  try {
+    const url = new URL(href)
+    const segments = url.pathname
+      .replace(/\.git\/?$/, '')
+      .split('/')
+      .filter(Boolean)
+    const name = segments.pop()
+    if (!name) return { name: url.host, context: '' }
+    return { name, context: [url.host, ...segments].join('/') }
+  } catch {
+    return null
+  }
+}

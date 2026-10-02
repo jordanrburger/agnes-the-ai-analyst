@@ -1,7 +1,7 @@
 import { Badge, StatusDot, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import { RowActions, type Column, type RowAction } from '../../patterns'
-import { fmtDate, safeHttpUrl, shortRef, shortSha } from './format'
+import { fmtDate, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 
 export function matchesFilter(m: Marketplace, filter: string): boolean {
@@ -88,19 +88,23 @@ function UrlCell({ m }: { m: Marketplace }) {
     )
   }
   const href = safeHttpUrl(m.url)
+  const parts = urlParts(m.url)
+  const label = (
+    <span className="tw:flex tw:min-w-40 tw:max-w-64 tw:flex-col" title={m.url}>
+      <Truncated text={parts?.name ?? m.url} noTooltip className="tw:font-mono tw:text-xs" />
+      {parts?.context ? (
+        <Truncated text={parts.context} noTooltip className="tw:text-xs tw:text-muted-foreground" />
+      ) : null}
+    </span>
+  )
   return (
     <>
       {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="tw:block tw:max-w-64">
-          <Truncated text={m.url} title={m.url} noTooltip className="tw:font-mono tw:text-xs" />
+        <a href={href} target="_blank" rel="noopener noreferrer" className="tw:block">
+          {label}
         </a>
       ) : (
-        <Truncated
-          text={m.url}
-          title={m.url}
-          noTooltip
-          className="tw:max-w-64 tw:font-mono tw:text-xs tw:text-muted-foreground"
-        />
+        label
       )}
       {m.ref ? (
         <>
