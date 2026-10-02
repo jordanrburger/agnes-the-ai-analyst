@@ -6,7 +6,7 @@ from typing import Any
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
 from src.anonymization import find_contact_details
-from src.corporate_memory.excerpt import build_excerpt
+from src.corporate_memory.excerpt import build_excerpt, excerpt_indices
 from src.corporate_memory.signal_prompt import AUDIENCE_HINTS, SIGNAL_SCHEMA, build_signal_prompt, system_prompt
 from src.observability.llm_context import llm_context
 from src.session_analysis.record import ConversationRecord
@@ -19,6 +19,8 @@ MAX_STATEMENT_CHARS = 600
 MAX_ENTITIES = 12
 
 FALLBACK_AUDIENCE = "team"
+
+MIN_EVIDENCE_WORDS = 3
 
 
 class SignalPassError(RuntimeError):
@@ -117,7 +119,11 @@ def run_signal_pass(
         return None
     quote = payload.get("evidence_quote")
     quote = quote.strip() if isinstance(quote, str) else ""
-    if not quote or _collapse(quote) not in _collapse(excerpt):
+    if not quote or len(quote.split()) < MIN_EVIDENCE_WORDS:
+        return None
+    collapsed_quote = _collapse(quote)
+    indices = excerpt_indices(ref.turn_ids, len(record.messages))
+    if not any(collapsed_quote in _collapse(record.messages[i].content) for i in indices):
         return None
     audience = payload.get("audience_hint")
     return MemorySignalDraft(

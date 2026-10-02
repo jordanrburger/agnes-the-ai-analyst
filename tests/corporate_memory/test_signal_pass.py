@@ -90,6 +90,34 @@ def test_whitespace_differences_in_the_quote_still_match():
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is not None
 
 
+def test_a_marker_only_quote_is_rejected():
+    payload = dict(GOOD, evidence_quote="[t2]")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
+def test_a_gap_marker_quote_is_rejected():
+    payload = dict(GOOD, evidence_quote="[...]")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
+def test_a_quote_spanning_two_messages_is_rejected():
+    payload = dict(GOOD, evidence_quote="staffing assignments table. Using is_bench")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
+def test_a_quote_shorter_than_three_words_is_rejected():
+    payload = dict(GOOD, evidence_quote="is_bench flag")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
+def test_a_quote_from_outside_the_excerpt_window_is_rejected():
+    filler = tuple(Message("user" if i % 2 == 0 else "assistant", f"filler turn {i}") for i in range(10))
+    messages = filler[:5] + MESSAGES[2:3] + filler[6:]
+    ref = KnowledgeSignalRef("user_corrected", "definition of bench", (5,))
+    payload = dict(GOOD, evidence_quote="filler turn 0")
+    assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is None
+
+
 def test_an_empty_statement_means_no_knowledge():
     assert run_signal_pass(_record(), REF, 0, Fake(dict(GOOD, statement="  "))) is None
 

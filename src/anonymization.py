@@ -86,6 +86,7 @@ __all__ = [
     "RegexDetector",
     "anonymize_markdown",
     "compile_custom_terms",
+    "find_contact_details",
     "normalize",
     "pseudonym",
     "rules_from_config",
