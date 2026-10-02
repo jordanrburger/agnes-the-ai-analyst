@@ -1,0 +1,26 @@
+name: campaign_click_through_rate
+display_name: Campaign Click-Through Rate
+category: conversion
+type: ratio
+unit: ratio
+grain: total
+table: campaigns
+expression: "SUM(clicks) / SUM(impressions)"
+time_column: start_date
+description: "Clicks per impression across all Northwind Outfitters marketing campaigns."
+dimensions:
+  - channel
+synonyms:
+  - ctr
+  - click_rate
+notes:
+  - "Weighted by impressions, not an average of per-campaign rates."
+sql: |
+  SELECT ROUND(SUM(clicks) / SUM(impressions), 4) AS campaign_click_through_rate
+  FROM campaigns
+sql_by_channel: |
+  SELECT channel,
+         ROUND(SUM(clicks) / SUM(impressions), 4) AS campaign_click_through_rate
+  FROM campaigns
+  GROUP BY 1
+  ORDER BY 1

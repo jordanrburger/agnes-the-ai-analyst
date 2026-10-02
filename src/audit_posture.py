@@ -1877,6 +1877,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
+    "GET /_legacy/connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
     # destinations` is on, folded into the Library (302) when it is off.
@@ -1885,6 +1886,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
+    "GET /_legacy/documentation": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
@@ -2427,6 +2429,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_file_read": "collection.file_preview",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
+    "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
     "semantic_model_search": "exempt:ui_support",

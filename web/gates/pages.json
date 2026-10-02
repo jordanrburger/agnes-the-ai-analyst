@@ -443,7 +443,8 @@
     {
       "path": "/me/artifact-watches",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. With the switch off the page 302s home like the other artifact pages (before the gate it rendered a shell whose API calls answered 503). Unblocked together with /artifacts."
     },
     {
       "path": "/me/connections",

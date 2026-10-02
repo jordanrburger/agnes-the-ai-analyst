@@ -924,6 +924,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin set a SharePoint connection's site-group -> Agnes-group ACL mirroring map.",
     ),
+    "sharepoint_connection.acl_site_group_map_scrubbed": AuditEvent(
+        "sharepoint_connection.acl_site_group_map_scrubbed",
+        "mutation",
+        "A deleted Agnes group's id was removed from a SharePoint connection's site-group ACL mirroring map.",
+    ),
     "sharepoint_connection.clone": AuditEvent(
         "sharepoint_connection.clone",
         "mutation",

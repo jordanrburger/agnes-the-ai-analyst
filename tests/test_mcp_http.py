@@ -406,6 +406,7 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            "glossary_get",
             # The metric REGISTRY (`metric_definitions`) — the canonical SQL
             # and business rules an agent must adapt rather than invent.
             # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
@@ -2360,3 +2361,4 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
+

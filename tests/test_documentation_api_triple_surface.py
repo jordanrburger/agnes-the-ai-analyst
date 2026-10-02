@@ -265,9 +265,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/mcp/sources/{source_id}/my-secret/test": ("mcp my-secret test", "my_secret_test"),
     # Keboola glossary import (2026-07-17 design). Search is the primary
     # agent-facing access pattern and carries the triple-surface contract;
-    # list/get-by-id are CLI-reachable (`agnes glossary show`) but have no
-    # MCP analogue and are _EXEMPT below.
     "/api/glossary/search": ("glossary search", "glossary_search"),
+    "/api/glossary/{glossary_id}": ("glossary show", "glossary_get"),
     # Wave-2B job queue REST surface (Task 5) — `/api/jobs` carries both list
     # (GET) and enqueue (POST); `/api/jobs/{job_id}` is the detail view.
     "/api/jobs": ("admin jobs list", "admin_jobs_list"),
@@ -672,14 +671,14 @@ _COLLECTIONS_FILES_REASON = (
     "analogue. The collection read surfaces carry the triple-surface contract."
 )
 _LIBRARY_RAW_REASON = (
-    "`…/raw` streams image/PDF bytes for the BROWSER to draw — there is no "
-    "JSON or MCP analogue of a byte stream, and an agent that wants the file's "
-    "content has `collection_file_read` / `agnes collections cat`, which read "
-    "the sibling `…/preview` endpoint. That endpoint is NOT exempt: it carries "
-    "the triple-surface contract in _COHORT above, so removing either surface "
-    "fails this test rather than passing silently. `…/preview` returns one "
-    "page (_PREVIEW_MAX_CHARS) at a time and pages via `offset` / "
-    "`next_offset`, so both readers reach the whole file through it."
+    "`…/raw` serves a file's original stored bytes: inline for the browser to draw (image/PDF), as an "
+    "attachment for everything else. The CLI has `agnes collections download`, which writes those bytes "
+    "to disk, but there is no JSON or MCP analogue of a byte stream, and an agent that wants the file's "
+    "content has `collection_file_read` / `agnes collections cat`, which read the sibling `…/preview` "
+    "endpoint. That endpoint is NOT exempt: it carries the triple-surface contract in _COHORT above, so "
+    "removing either surface fails this test rather than passing silently. `…/preview` returns one page "
+    "(_PREVIEW_MAX_CHARS) at a time and pages via `offset` / `next_offset`, so both readers reach the "
+    "whole file through it."
 )
 _ISSUE_SCREENSHOT_REASON = (
     "the issue screenshot is a raw PNG body: PUT uploads bytes the browser captured, GET streams "
@@ -2871,11 +2870,6 @@ _EXEMPT: dict[str, str] = {
         "resolves terminology via glossary_search, not by paging the full "
         "list); no dedicated CLI list command either, mirrors the search-first "
         "access pattern of /api/knowledge/search"
-    ),
-    "/api/glossary/{glossary_id}": (
-        "get-by-id glossary read, reachable via `agnes glossary show` — no "
-        "MCP analogue (glossary_search is the agent-facing tool; an agent "
-        "resolves a term by searching, not by a known id)"
     ),
     # Data apps control-plane REST (2026-07-21 data-apps platform plan,
     # Task 7). `/api/data-apps` (list+create) and `/api/data-apps/{slug}`

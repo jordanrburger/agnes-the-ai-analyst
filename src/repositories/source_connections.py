@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Callable, Any, Dict, List, Optional
 
 import duckdb
 
@@ -230,6 +230,50 @@ class SourceConnectionsRepository:
                 self._safe_rollback()
                 raise
         # Exhausted retries — surface the last conflict to the caller.
+        if last_err is not None:
+            raise last_err
+        return None
+
+    def config_transform_key(
+        self, connection_id: str, key: str, transform: Callable[[Any], Any]
+    ) -> Optional[Dict[str, Any]]:
+        last_err: Optional[duckdb.Error] = None
+        for attempt in range(_CONFIG_PATCH_CONFLICT_RETRIES):
+            try:
+                self.conn.execute("BEGIN")
+                row = self.conn.execute(
+                    "SELECT config FROM source_connections WHERE id = ?",
+                    [connection_id],
+                ).fetchone()
+                if row is None:
+                    self.conn.execute("ROLLBACK")
+                    return None
+                current = row[0]
+                if isinstance(current, str):
+                    try:
+                        current = json.loads(current)
+                    except (json.JSONDecodeError, TypeError):
+                        current = {}
+                elif not isinstance(current, dict):
+                    current = {}
+                replacement = transform(current.get(key))
+                if replacement is None:
+                    self.conn.execute("ROLLBACK")
+                    return None
+                merged = {**current, key: replacement}
+                self.conn.execute(
+                    "UPDATE source_connections SET config = ? WHERE id = ?",
+                    [json.dumps(merged), connection_id],
+                )
+                self.conn.execute("COMMIT")
+                return self.get(connection_id)
+            except duckdb.TransactionException as e:
+                self._safe_rollback()
+                last_err = e
+                time.sleep(_CONFIG_PATCH_CONFLICT_BACKOFF_S * (attempt + 1))
+            except Exception:
+                self._safe_rollback()
+                raise
         if last_err is not None:
             raise last_err
         return None

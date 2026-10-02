@@ -80,6 +80,32 @@ def test_a_successful_stream_replaces_the_destination(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"]
 
 
+def test_no_clobber_mode_refuses_a_destination_that_appeared_mid_stream(tmp_path):
+    dest = tmp_path / "report.csv"
+
+    def _chunks():
+        yield b"new "
+        dest.write_bytes(b"theirs")
+        yield b"content"
+
+    resp = _response(200, chunks=[], content_type="text/csv")
+    resp.iter_bytes = _chunks  # type: ignore[method-assign]
+    with _stream(resp), pytest.raises(FileExistsError):
+        v2.api_get_stream("/api/x", str(dest), overwrite=False)
+    assert dest.read_bytes() == b"theirs"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"]
+
+
+def test_no_clobber_mode_writes_a_destination_nobody_else_created(tmp_path):
+    dest = tmp_path / "report.csv"
+    resp = _response(200, chunks=[b"new ", b"content"], content_type="text/csv")
+    with _stream(resp):
+        written = v2.api_get_stream("/api/x", str(dest), overwrite=False)
+    assert written == 11
+    assert dest.read_bytes() == b"new content"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["report.csv"]
+
+
 def test_a_file_like_destination_still_works(tmp_path):
     dest = tmp_path / "out.bin"
     with dest.open("wb") as fh:

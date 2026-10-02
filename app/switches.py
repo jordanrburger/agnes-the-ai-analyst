@@ -422,7 +422,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -436,7 +436,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -1033,13 +1033,13 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_ACL_SYNC_INTERVAL_HOURS",
         kind="int",
         default=4,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
-            "Read by the scheduler sidecar at startup."
+            "The scheduler re-reads it every minute, so a change applies within about a minute."
         ),
     ),
     Switch(
@@ -1079,6 +1079,36 @@ SWITCHES: tuple[Switch, ...] = (
             "cadence. Daily by default so a newly broken-inheritance subtree is "
             "detected within ~a day (MUST NOT posture); raise it if the Graph probe "
             "budget on a very large tenant becomes a problem."
+        ),
+    ),
+    Switch(
+        name="claude_http_mcp",
+        config_keys=("features", "claude_http_mcp"),
+        env_var="AGNES_CLAUDE_HTTP_MCP",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
+            "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
+            "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="mcp_fast_start_windows",
+        config_keys=("features", "mcp_fast_start_windows"),
+        env_var="AGNES_MCP_FAST_START_WINDOWS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
+            "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
+            "the fast path skips the console UTF-8 setup the full CLI performs."
         ),
     ),
 )

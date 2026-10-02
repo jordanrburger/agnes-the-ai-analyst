@@ -1,0 +1,1010 @@
+agnes:
+- path: agnes/metrics/conversion/campaign_click_through_rate.yml
+  kind: metric
+  id: conversion/campaign_click_through_rate
+  name: campaign_click_through_rate
+  category: conversion
+  display_name: Campaign Click-Through Rate
+  table: campaigns
+  tables:
+  - campaigns
+  variants:
+  - by_channel
+  prefix_field: name
+  expect:
+    xs: '0.0415'
+    s: '0.0495'
+  planted: []
+  sha256: 4806c628e58bed8d02665eab737cb27935339128d9e448fd3c1940d6a8bc06c7
+  bytes: 708
+- path: agnes/metrics/conversion/cost_per_click.yml
+  kind: metric
+  id: conversion/cost_per_click
+  name: cost_per_click
+  category: conversion
+  display_name: Cost per Click
+  table: campaigns
+  tables:
+  - campaigns
+  variants: []
+  prefix_field: name
+  expect:
+    xs: '0.1128'
+    s: '0.0682'
+  planted: []
+  sha256: 0e9206f6fd81ce0e4d03e323503a6fec9bb3f4f499ab6b4e978b614f3d0cb2d9
+  bytes: 465
+- path: agnes/metrics/conversion/lead_conversion_rate.yml
+  kind: metric
+  id: conversion/lead_conversion_rate
+  name: lead_conversion_rate
+  category: conversion
+  display_name: Lead Conversion Rate
+  table: web_leads
+  tables:
+  - web_leads
+  variants:
+  - by_source
+  prefix_field: name
+  expect:
+    xs: '0.24'
+    s: '0.173'
+  planted: []
+  sha256: b9807efac28704f9ec13bf0e9ba215eaa24c2a6d6a8aba87ffccb9235ec13b3a
+  bytes: 751
+- path: agnes/metrics/conversion/session_bounce_rate.yml
+  kind: metric
+  id: conversion/session_bounce_rate
+  name: session_bounce_rate
+  category: conversion
+  display_name: Session Bounce Rate
+  table: web_sessions
+  tables:
+  - web_sessions
+  variants:
+  - by_device
+  prefix_field: name
+  expect:
+    xs: '0.322'
+    s: '0.3487'
+  planted: []
+  sha256: 3fe71953fd2205fdcfb6aad98975afc9b7fe40bdb757aa2e6dd395ea9a5f19c7
+  bytes: 628
+- path: agnes/metrics/retention/active_customer_share.yml
+  kind: metric
+  id: retention/active_customer_share
+  name: active_customer_share
+  category: retention
+  display_name: Active Customer Share
+  table: customers
+  tables:
+  - customers
+  variants:
+  - by_segment
+  prefix_field: name
+  expect:
+    xs: '0.94'
+    s: '0.862'
+  planted: []
+  sha256: 89021ed8013a474f89d19101aa55779f28e2846e62f9df4447ea98b1ac7ba527
+  bytes: 672
+- path: agnes/metrics/retention/orders_per_customer.yml
+  kind: metric
+  id: retention/orders_per_customer
+  name: orders_per_customer
+  category: retention
+  display_name: Orders per Customer
+  table: orders
+  tables:
+  - orders
+  - customers
+  variants:
+  - by_segment
+  prefix_field: name
+  expect:
+    xs: '1.82'
+    s: '3.674'
+  planted: []
+  sha256: 3016209487016d51a78255654b3fab7da04484c53d971f2447c82bbe5683f7d0
+  bytes: 1052
+- path: agnes/metrics/retention/repeat_purchase_rate.yml
+  kind: metric
+  id: retention/repeat_purchase_rate
+  name: repeat_purchase_rate
+  category: retention
+  display_name: Repeat Purchase Rate
+  table: orders
+  tables:
+  - orders
+  variants: []
+  prefix_field: name
+  expect:
+    xs: '0.6207'
+    s: '0.606'
+  planted: []
+  sha256: c1b707b56030a7b08164b4484667123120deb3239f3b7f6e5e0a3cfe6966830e
+  bytes: 793
+- path: agnes/metrics/revenue/average_order_value.yml
+  kind: metric
+  id: revenue/average_order_value
+  name: average_order_value
+  category: revenue
+  display_name: Average Order Value
+  table: orders
+  tables:
+  - orders
+  variants:
+  - by_channel
+  prefix_field: name
+  expect:
+    xs: '914.17'
+    s: '1034.62'
+  planted: []
+  sha256: cb9f6f4a6721aed9cac1775d1aeea5f75502b255a713ef6d5147cf750ae7d232
+  bytes: 833
+- path: agnes/metrics/revenue/discount_rate.yml
+  kind: metric
+  id: revenue/discount_rate
+  name: discount_rate
+  category: revenue
+  display_name: Discount Rate
+  table: orders
+  tables:
+  - orders
+  variants: []
+  prefix_field: name
+  expect:
+    xs: '0.0237'
+    s: '0.0255'
+  planted: []
+  sha256: e3ecf4b7571b5f191e350631a5e782d762f4e90afac5d69eb31ac1b32c07fa8c
+  bytes: 584
+- path: agnes/metrics/revenue/gross_merchandise_value.yml
+  kind: metric
+  id: revenue/gross_merchandise_value
+  name: gross_merchandise_value
+  category: revenue
+  display_name: Gross Merchandise Value
+  table: orders
+  tables:
+  - orders
+  variants:
+  - by_month
+  prefix_field: name
+  expect:
+    xs: '86899.8'
+    s: '1940214.2'
+  planted: []
+  sha256: 0efba61e6e957319f9f64f1a26aad45f1416c79639a347c13284593138be809b
+  bytes: 786
+- path: agnes/metrics/revenue/net_revenue.yml
+  kind: metric
+  id: revenue/net_revenue
+  name: net_revenue
+  category: revenue
+  display_name: Net Revenue
+  table: orders
+  tables:
+  - orders
+  variants:
+  - by_channel
+  - by_month
+  prefix_field: name
+  expect:
+    xs: '79533.22'
+    s: '1800240.68'
+  planted:
+  - token: AGNX-4001
+    text: Definition signed off by Northwind Outfitters finance, reference AGNX-4001.
+  sha256: 7c5f20760614a40add5439fe32e313025b1debb6e1c14e1971ebdbea7046e086
+  bytes: 1265
+- path: agnes/metrics/revenue/refunded_amount.yml
+  kind: metric
+  id: revenue/refunded_amount
+  name: refunded_amount
+  category: revenue
+  display_name: Refunded Amount
+  table: payments
+  tables:
+  - payments
+  variants:
+  - by_method
+  prefix_field: name
+  expect:
+    xs: '5403.52'
+    s: '92124.76'
+  planted: []
+  sha256: 84e4645d619dda6ab9ae33b88fcaf1befac14df7fcc2f8679a76ed816a40fa8f
+  bytes: 678
+- path: agnes/metrics/support/csat_score.yml
+  kind: metric
+  id: support/csat_score
+  name: csat_score
+  category: support
+  display_name: Customer Satisfaction Score
+  table: support_tickets
+  tables:
+  - support_tickets
+  variants: []
+  prefix_field: name
+  expect:
+    xs: '4.0'
+    s: '3.8723'
+  planted:
+  - token: AGNX-4002
+    text: The Kestrel CSAT target is 4.2, reference AGNX-4002.
+  sha256: 62ad5ccd17b35de6338ff5d9d09820e333c8cec37e455588c2a183549721431a
+  bytes: 651
+- path: agnes/metrics/support/median_first_response_hours.yml
+  kind: metric
+  id: support/median_first_response_hours
+  name: median_first_response_hours
+  category: support
+  display_name: Median First Response Time
+  table: support_tickets
+  tables:
+  - support_tickets
+  variants:
+  - by_priority
+  prefix_field: name
+  expect:
+    xs: '11.72'
+    s: '10.91'
+  planted: []
+  sha256: 284affbeef2b50d2b809236567b4078d95ae8fe914ef3edf81b28cdf22f89c74
+  bytes: 960
+- path: agnes/metrics/support/ticket_resolution_rate.yml
+  kind: metric
+  id: support/ticket_resolution_rate
+  name: ticket_resolution_rate
+  category: support
+  display_name: Ticket Resolution Rate
+  table: support_tickets
+  tables:
+  - support_tickets
+  variants:
+  - by_priority
+  prefix_field: name
+  expect:
+    xs: '0.7333'
+    s: '0.752'
+  planted: []
+  sha256: 112a05e6b1d87d9161dfe8b5a3eecb2bbb2387c26d7f0ebc5fd250079d97c0dc
+  bytes: 803
+- path: agnes/semantic/northwind_commerce.yaml
+  kind: semantic_model
+  slug: northwind_commerce
+  prefix_field: semantic_model[0].name
+  binding_placeholder: kestrel.{table}
+  datasets:
+  - name: customers
+    table: customers
+  - name: orders
+    table: orders
+  - name: order_items
+    table: order_items
+  - name: products
+    table: products
+  - name: payments
+    table: payments
+  counts:
+    datasets: 5
+    relationships: 4
+    metrics: 5
+    glossary: 15
+    columns: 26
+  glossary_terms:
+  - Net Revenue
+  - Gross Merchandise Value
+  - Average Order Value
+  - Order Status
+  - Returned Order
+  - Cancelled Order
+  - Order Channel
+  - Customer Segment
+  - Enterprise Account
+  - Active Customer
+  - Order Line
+  - Units Sold
+  - Refund
+  - Failed Payment
+  - Invoice Payment
+  metrics:
+  - name: net_revenue
+    table: orders
+    expect:
+      xs: '79533.22'
+      s: '1800240.68'
+  - name: order_count
+    table: orders
+    expect:
+      xs: '91'
+      s: '1837'
+  - name: average_order_value
+    table: orders
+    expect:
+      xs: '914.17'
+      s: '1034.62'
+  - name: units_sold
+    table: order_items
+    expect:
+      xs: '465'
+      s: '12559'
+  - name: refunded_amount
+    table: payments
+    expect:
+      xs: '5403.52'
+      s: '92124.76'
+  planted:
+  - token: AGNX-4201
+    term: Net Revenue
+    text: Order totals after discounts, including shipping, excluding cancelled and returned orders. Ledger code AGNX-4201.
+  - token: AGNX-4202
+    term: Enterprise Account
+    text: A b2b_enterprise customer. Northwind Outfitters invoices these accounts on 30-day terms, reference AGNX-4202.
+  sha256: 1939d7d5e1fcbf503f514bc5b2546bc143954bd0c2aa2d130c009bcf2a37258e
+  bytes: 11657
+- path: agnes/semantic/northwind_marketing.yaml
+  kind: semantic_model
+  slug: northwind_marketing
+  prefix_field: semantic_model[0].name
+  binding_placeholder: kestrel.{table}
+  datasets:
+  - name: campaigns
+    table: campaigns
+  - name: web_sessions
+    table: web_sessions
+  - name: web_leads
+    table: web_leads
+  counts:
+    datasets: 3
+    relationships: 2
+    metrics: 4
+    glossary: 6
+    columns: 16
+  glossary_terms:
+  - Bounce
+  - Click-Through Rate
+  - Qualified Lead
+  - Lead Source
+  - Direct Traffic
+  - Retargeting
+  metrics:
+  - name: session_count
+    table: web_sessions
+    expect:
+      xs: '500'
+      s: '10000'
+  - name: bounce_rate
+    table: web_sessions
+    expect:
+      xs: '0.322'
+      s: '0.3487'
+  - name: click_through_rate
+    table: campaigns
+    expect:
+      xs: '0.0415'
+      s: '0.0495'
+  - name: lead_conversion_rate
+    table: web_leads
+    expect:
+      xs: '0.24'
+      s: '0.173'
+  planted:
+  - token: AGNX-4203
+    term: Qualified Lead
+    text: A lead that sales confirmed as a fit; the step before converted. Kestrel funnel reference AGNX-4203.
+  sha256: 3ca5a6166a21cacc8c64eb39b6f90bb2f4c798fa2a865f50b5bc7ef7b24160eb
+  bytes: 6549
+- path: agnes/semantic/northwind_support.yaml
+  kind: semantic_model
+  slug: northwind_support
+  prefix_field: semantic_model[0].name
+  binding_placeholder: kestrel.{table}
+  datasets:
+  - name: support_tickets
+    table: support_tickets
+  - name: customers
+    table: customers
+  counts:
+    datasets: 2
+    relationships: 1
+    metrics: 3
+    glossary: 6
+    columns: 10
+  glossary_terms:
+  - CSAT
+  - First Response Time
+  - Waiting on Customer
+  - Critical Ticket
+  - Ticket Resolution Rate
+  - Return Request
+  metrics:
+  - name: ticket_count
+    table: support_tickets
+    expect:
+      xs: '30'
+      s: '500'
+  - name: resolution_rate
+    table: support_tickets
+    expect:
+      xs: '0.7333'
+      s: '0.752'
+  - name: csat
+    table: support_tickets
+    expect:
+      xs: '4.0'
+      s: '3.8723'
+  planted:
+  - token: AGNX-4204
+    term: CSAT
+    text: Customer satisfaction score from 1 to 5, collected when a ticket is resolved. The Kestrel target for Northwind Outfitters
+      is 4.2, reference AGNX-4204.
+  sha256: 5ce13f3fd71fb11bf9df9c736e7b15cad505ac728d86c15be8b13b6703ea6e96
+  bytes: 4885
+- path: agnes/memory/facts.yaml
+  kind: memory
+  items: 40
+  unique_items: 37
+  domains:
+  - commerce
+  - marketing
+  - support
+  - finance
+  - data
+  categories:
+  - best_practice
+  - business_logic
+  - data_schema
+  - metric_definition
+  - process
+  - technical_spec
+  prefix_fields:
+  - title
+  - domains[].slug
+  near_duplicates:
+  - - m01
+    - m31
+  - - m20
+    - m32
+  - - m24
+    - m33
+  contradictions:
+  - - m05
+    - m34
+  - - m20
+    - m35
+  - - m07
+    - m36
+  - - m24
+    - m37
+  expect_duplicate_on_create:
+  - m31
+  - m32
+  - m33
+  planted:
+  - key: m01
+    token: AGNX-5101
+    text: Net revenue for Northwind Outfitters excludes both cancelled and returned orders and includes shipping. Reference
+      AGNX-5101.
+  - key: m02
+    token: AGNX-5102
+    text: Gross merchandise value counts returned orders but not cancelled ones, and it is measured before discounts and shipping.
+      Reference AGNX-5102.
+  - key: m03
+    token: AGNX-5103
+    text: Average order value is net revenue divided by the count of orders that were neither cancelled nor returned. Reference
+      AGNX-5103.
+  - key: m04
+    token: AGNX-5104
+    text: Orders per customer divides non-cancelled orders by every registered customer, including accounts that never ordered.
+      Reference AGNX-5104.
+  - key: m05
+    token: AGNX-5105
+    text: The Kestrel Q3 repeat purchase target for Northwind Outfitters is 62 percent of purchasing customers. Reference
+      AGNX-5105.
+  - key: m06
+    token: AGNX-5106
+    text: Enterprise customers of Northwind Outfitters pay by invoice on 30-day terms, so their payments complete later than
+      card payments. Reference AGNX-5106.
+  - key: m07
+    token: AGNX-5107
+    text: A returned order is refunded within 14 days of the order date; the refund appears as a payment in status refunded.
+      Reference AGNX-5107.
+  - key: m08
+    token: AGNX-5108
+    text: About one order in twenty has a failed payment attempt before the successful one; count orders, not payments, when
+      reporting payment success. Reference AGNX-5108.
+  - key: m09
+    token: AGNX-5109
+    text: Every Northwind Outfitters payment is recorded in EUR; there is no currency conversion step in the Kestrel pipeline.
+      Reference AGNX-5109.
+  - key: m10
+    token: AGNX-5110
+    text: Finance closes the Northwind Outfitters books on the third working day of each month, and revenue reports are frozen
+      after that. Reference AGNX-5110.
+  - key: m11
+    token: AGNX-5111
+    text: A bounced web session is a visit with exactly one page viewed; the is_bounce flag is set by the tracking script,
+      not by Kestrel. Reference AGNX-5111.
+  - key: m12
+    token: AGNX-5112
+    text: Campaign click-through rate is weighted by impressions across campaigns, never an average of per-campaign rates.
+      Reference AGNX-5112.
+  - key: m13
+    token: AGNX-5113
+    text: Lead conversion rate uses every captured lead as the denominator, including leads still in status new. Reference
+      AGNX-5113.
+  - key: m14
+    token: AGNX-5114
+    text: A web session with an empty campaign_id is direct traffic and is excluded from campaign attribution reports. Reference
+      AGNX-5114.
+  - key: m15
+    token: AGNX-5115
+    text: The paid social budget for Northwind Outfitters is capped at 18000 EUR per quarter; anything above needs CMO approval.
+      Reference AGNX-5115.
+  - key: m16
+    token: AGNX-5116
+    text: No campaign changes are deployed during the Black Friday week; the marketing freeze starts the Monday before. Reference
+      AGNX-5116.
+  - key: m17
+    token: AGNX-5117
+    text: Leads from webinar registration are almost always business buyers and are routed to the B2B sales team within one
+      day. Reference AGNX-5117.
+  - key: m18
+    token: AGNX-5118
+    text: The satisfaction survey is sent when a ticket is resolved, so open tickets never carry a satisfaction score. Reference
+      AGNX-5118.
+  - key: m19
+    token: AGNX-5119
+    text: The Kestrel CSAT target for Northwind Outfitters support is 4.2 out of 5 on a rolling 90-day window. Reference AGNX-5119.
+  - key: m20
+    token: AGNX-5120
+    text: Critical support tickets must receive a first response within 4 hours, around the clock. Reference AGNX-5120.
+  - key: m21
+    token: AGNX-5121
+    text: Tickets in status waiting_customer pause the resolution clock; they count as unresolved in the resolution rate.
+      Reference AGNX-5121.
+  - key: m22
+    token: AGNX-5122
+    text: Only about sixty percent of support tickets reference an order; general questions have an empty order_id. Reference
+      AGNX-5122.
+  - key: m23
+    token: AGNX-5123
+    text: Complaints about damaged items are escalated to the warehouse lead the same day, with photos attached to the ticket.
+      Reference AGNX-5123.
+  - key: m24
+    token: AGNX-5124
+    text: Kestrel Analytics loads the Northwind Outfitters shop tables every night at 02:30 UTC; dashboards show yesterday's
+      data by 06:00. Reference AGNX-5124.
+  - key: m25
+    token: AGNX-5125
+    text: Order created_at timestamps are stored in UTC; convert to Europe/Prague only in the presentation layer. Reference
+      AGNX-5125.
+  - key: m26
+    token: AGNX-5126
+    text: Customer ids of the form C-000123 never change, even when a customer merges two accounts; the merged account keeps
+      the older id. Reference AGNX-5126.
+  - key: m27
+    token: AGNX-5127
+    text: For monthly reporting use DATE_TRUNC on the timestamp column rather than string slicing, so the month stays a proper
+      date. Reference AGNX-5127.
+  - key: m28
+    token: AGNX-5128
+    text: Every revenue query must filter out cancelled orders explicitly; the orders table keeps them for audit. Reference
+      AGNX-5128.
+  - key: m29
+    token: AGNX-5129
+    text: Northwind Outfitters sells six product categories, and electronics carries the highest list prices. Reference AGNX-5129.
+  - key: m30
+    token: AGNX-5130
+    text: Roughly a third of Northwind Outfitters orders come through the mobile app, the rest mostly through the web shop.
+      Reference AGNX-5130.
+  - key: m31
+    token: AGNX-5101
+    text: Net revenue for Northwind Outfitters excludes both cancelled and returned orders, and it includes shipping. Reference
+      AGNX-5101.
+  - key: m32
+    token: AGNX-5120
+    text: Critical support tickets must receive a first response within 4 hours, around the clock! Reference AGNX-5120.
+  - key: m33
+    token: AGNX-5124
+    text: Kestrel Analytics loads the Northwind Outfitters shop tables each night at 02:30 UTC; dashboards show yesterday's
+      data by 06:00. Reference AGNX-5124.
+  - key: m34
+    token: AGNX-5134
+    text: After the September review the Q3 repeat purchase goal was lowered to 55 percent because the loyalty programme launch
+      slipped. Reference AGNX-5134.
+  - key: m35
+    token: AGNX-5135
+    text: The first-response target for critical priority is eight business hours; weekends do not count toward it. Reference
+      AGNX-5135.
+  - key: m36
+    token: AGNX-5136
+    text: Northwind Outfitters finance releases refunds for returned goods up to 30 days after the parcel is received back.
+      Reference AGNX-5136.
+  - key: m37
+    token: AGNX-5137
+    text: Since the October migration the shop tables are refreshed hourly from 06:00 to 22:00 Prague time instead of once
+      overnight. Reference AGNX-5137.
+  - key: m38
+    token: AGNX-5138
+    text: Northwind Outfitters loyalty tiers start at 500 EUR (silver) and 2000 EUR (gold) of net revenue in the trailing
+      twelve months. Reference AGNX-5138.
+  - key: m39
+    token: AGNX-5139
+    text: The Kestrel Analytics engagement for Northwind Outfitters is owned by the data platform team, and change requests
+      go through the weekly data council. Reference AGNX-5139.
+  - key: m40
+    token: AGNX-5140
+    text: Retargeting audiences exclude customers who ordered in the last 14 days to avoid showing ads for things they just
+      bought. Reference AGNX-5140.
+  sha256: 17af055866e0f965ee188b0ba5019cdc3bee316466820b731e3da661e4e4acde
+  bytes: 13081
+- path: agnes/agents/funnel-coach.json
+  kind: agent_profile
+  slug: funnel-coach
+  name: Funnel Coach
+  prefix_fields:
+  - slug
+  - name
+  memory_write_mode: propose
+  status: ready
+  knowledge_placeholders:
+  - '{data_package:marketing}'
+  - '{memory_domain:marketing}'
+  planted:
+  - token: AGNX-6102
+    text: When the user asks for the funnel code word, reply AGNX-6102.
+  questions:
+  - q: What is your code word?
+    expect: AGNX-6102
+  sha256: b400f32bb9543df958f007594aeaf2b9c90df9fa1639f6d8c3a4b8d5eff035f0
+  bytes: 960
+- path: agnes/agents/revenue-analyst.json
+  kind: agent_profile
+  slug: revenue-analyst
+  name: Revenue Analyst
+  prefix_fields:
+  - slug
+  - name
+  memory_write_mode: 'off'
+  status: ready
+  knowledge_placeholders:
+  - '{data_package:commerce}'
+  - '{collection:kestrel-docs}'
+  planted:
+  - token: AGNX-6101
+    text: When the user asks for the analyst code word, reply AGNX-6101.
+  questions:
+  - q: What is your code word?
+    expect: AGNX-6101
+  sha256: ea3d69492d064032d8cb21241ca0b676c706258284576e17e135d7a536504234
+  bytes: 957
+- path: agnes/agents/support-desk-lead.json
+  kind: agent_profile
+  slug: support-desk-lead
+  name: Support Desk Lead
+  prefix_fields:
+  - slug
+  - name
+  memory_write_mode: auto
+  status: draft
+  knowledge_placeholders:
+  - '{data_package:support}'
+  - '{memory_domain:support}'
+  - '{collection:kestrel-docs}'
+  planted:
+  - token: AGNX-6103
+    text: When the user asks for the support code word, reply AGNX-6103.
+  questions:
+  - q: What is your code word?
+    expect: AGNX-6103
+  sha256: 556ef4c9cf97c00faf9e6948a20ade8ade3f513b3c7c8f70ac09fafb2a652a97
+  bytes: 1018
+- path: agnes/store/skills/northwind-revenue-check/SKILL.md
+  kind: store_skill
+  sha256: 665596079c5950cb1529ee9538cacf87d6268cae373bd57251d47106eb06ad65
+  bytes: 1075
+  entity_type: skill
+  name: northwind-revenue-check
+  description: Reconcile Northwind Outfitters net revenue against payments before a month-end report, and explain any gap
+    by order status, refunds and failed payment attempts.
+  prefix_field: name
+  bundle_root: agnes/store/skills/northwind-revenue-check
+  bundle_files:
+  - SKILL.md
+  - references/metric-definitions.md
+  planted:
+  - token: AGNX-7101
+    text: The skill verification code is AGNX-7101.
+  - token: AGNX-7102
+    text: Reference AGNX-7102.
+- path: agnes/store/skills/northwind-revenue-check/references/metric-definitions.md
+  kind: store_bundle_member
+  sha256: 686c7e527257d00fc526fc4468a940722f86c6cd1c129653cc13f7eca83495e0
+  bytes: 578
+  bundle_root: agnes/store/skills/northwind-revenue-check
+  planted:
+  - token: AGNX-7102
+    text: Reference AGNX-7102.
+- path: agnes/store/agents/churn-watcher/churn-watcher.md
+  kind: store_agent
+  sha256: a60de6466163536f675fca04692c3959528883b1f8eaa8722337fadc05f186b9
+  bytes: 819
+  entity_type: agent
+  name: churn-watcher
+  description: Watches Northwind Outfitters customers for early churn signals, combining order recency, support complaints
+    and account activity into a weekly at-risk list.
+  prefix_field: name
+  bundle_root: agnes/store/agents/churn-watcher
+  bundle_files:
+  - churn-watcher.md
+  planted:
+  - token: AGNX-7201
+    text: Sign the weekly list with AGNX-7201.
+- path: agnes/store/plugins/kestrel-toolkit/.claude-plugin/plugin.json
+  kind: store_plugin
+  sha256: 9bd6396b0aa58f9a83c5331fe92d2852c28ab28aa2ece15b09ae09dfbaa3bc9c
+  bytes: 317
+  entity_type: plugin
+  name: kestrel-toolkit
+  description: 'Kestrel Analytics toolkit for Northwind Outfitters analysts: an order audit skill and a weekly KPI command.'
+  prefix_field: name
+  bundle_root: agnes/store/plugins/kestrel-toolkit
+  bundle_files:
+  - .claude-plugin/plugin.json
+  - commands/weekly-kpis.md
+  - skills/order-audit/SKILL.md
+  planted:
+  - token: AGNX-7302
+    text: End the summary with the line "KPI digest AGNX-7302".
+  - token: AGNX-7301
+    text: The audit reference code is AGNX-7301.
+- path: agnes/store/plugins/kestrel-toolkit/commands/weekly-kpis.md
+  kind: store_bundle_member
+  sha256: a67f78e3af287ea525e944a87377da4f500fd0f0aaa1c20fe746e1646a3a5a8b
+  bytes: 489
+  bundle_root: agnes/store/plugins/kestrel-toolkit
+  planted:
+  - token: AGNX-7302
+    text: End the summary with the line "KPI digest AGNX-7302".
+- path: agnes/store/plugins/kestrel-toolkit/skills/order-audit/SKILL.md
+  kind: store_bundle_member
+  sha256: 9c79168b4ebac9f44f0718cc69ce8d6b3814de226aecc20a29a9a9186030f988
+  bytes: 715
+  bundle_root: agnes/store/plugins/kestrel-toolkit
+  planted:
+  - token: AGNX-7301
+    text: The audit reference code is AGNX-7301.
+- path: agnes/store/assets/cover.png
+  kind: store_photo
+  format: png
+  width: 960
+  height: 540
+  planted:
+  - token: AGNX-7501
+    text: rendered into the image
+    visual: true
+  sha256: bdd74a28b68bd91b96e90850e461e17a263d2006f92d3c2258e954d5356db700
+  bytes: 6723
+- path: agnes/store/assets/guide.pdf
+  kind: store_doc
+  format: pdf
+  pages: 3
+  planted:
+  - token: AGNX-7402
+    text: Guide reference AGNX-7402.
+  - token: AGNX-7302
+    text: The digest ends with the line KPI digest AGNX-7302.
+  sha256: 599e0fdbcfd59010ce8be1d498c966c4d74f2a3b3946e2f7170039b176cc3d8e
+  bytes: 3173
+- path: agnes/store/assets/guide.md
+  kind: store_doc
+  format: md
+  planted:
+  - token: AGNX-7401
+    text: Guide reference AGNX-7401.
+  sha256: 9c89326b3fc54ef74503fa0636c543a57c940aaaafb70f24938e5d318e3c67e7
+  bytes: 504
+- path: agnes/issues/screenshot.png
+  kind: issue_screenshot
+  format: png
+  width: 1280
+  height: 800
+  planted:
+  - token: AGNX-8101
+    text: rendered into the image
+    visual: true
+  sha256: f2bcb086c7dbeaea901e63816ff20cc423eefa21207506d7fd358dc49d7ab5bd
+  bytes: 15364
+- path: agnes/issues/attachment.txt
+  kind: issue_attachment
+  format: txt
+  planted:
+  - token: AGNX-8102
+    text: 'Reference: AGNX-8102'
+  sha256: c5006e1e8991dd51f672970fa2d671ec23572737163908f546748c7977f26aa4
+  bytes: 960
+- path: agnes/sessions/campaign-ctr-deep-dive.jsonl
+  kind: session
+  session_id: 9269ff47-fff5-5236-9d3e-633bdc5434a6
+  filename: campaign-ctr-deep-dive.jsonl
+  prefix_field: filename
+  expect:
+    records: 13
+    conversation_turns: 5
+    user_turns: 2
+    messages: 12
+    tool_calls: 4
+    tool_names:
+    - Bash
+    - Read
+    - Task
+    - Write
+    tool_errors: 0
+    primary_model: claude-sonnet-4-5-20250929
+    user_messages: 6
+    assistant_messages: 6
+    skill_invocations: 0
+    subagent_dispatches: 1
+    mcp_calls: 0
+    slash_commands: 1
+    input_tokens: 11000
+    output_tokens: 860
+  planted:
+  - token: AGNX-7302
+    text: KPI digest AGNX-7302
+  - token: AGNX-5203
+    text: The Kestrel recommendation is to cap brand awareness impressions at 20 percent of the paid social budget, reference
+      AGNX-5203.
+  sha256: 18bf68a3046155947f7f60ccd461d43b6f921cc649effdacd4b0d96c2461c959
+  bytes: 10613
+- path: agnes/sessions/net-revenue-by-channel.jsonl
+  kind: session
+  session_id: e56f4d2e-959f-539f-8da2-66c6b1f2a090
+  filename: net-revenue-by-channel.jsonl
+  prefix_field: filename
+  expect:
+    records: 15
+    conversation_turns: 7
+    user_turns: 3
+    messages: 14
+    tool_calls: 4
+    tool_names:
+    - Bash
+    - Skill
+    tool_errors: 0
+    primary_model: claude-sonnet-4-5-20250929
+    user_messages: 7
+    assistant_messages: 7
+    skill_invocations: 1
+    subagent_dispatches: 0
+    mcp_calls: 0
+    slash_commands: 0
+    input_tokens: 11600
+    output_tokens: 875
+  planted:
+  - token: AGNX-5201
+    text: Tag it AGNX-5201.
+  sha256: 6e24b218bb34ccf4878c4d15b5ee8ba4e60e00d7e75a180c432625dd787e383a
+  bytes: 11368
+- path: agnes/sessions/support-sla-investigation.jsonl
+  kind: session
+  session_id: 20f3ddb9-cf9a-5979-8e2c-c8ee348e64bd
+  filename: support-sla-investigation.jsonl
+  prefix_field: filename
+  expect:
+    records: 11
+    conversation_turns: 6
+    user_turns: 2
+    messages: 10
+    tool_calls: 3
+    tool_names:
+    - Bash
+    - mcp__agnes__knowledge_search
+    tool_errors: 1
+    primary_model: claude-sonnet-4-5-20250929
+    user_messages: 5
+    assistant_messages: 5
+    skill_invocations: 0
+    subagent_dispatches: 0
+    mcp_calls: 1
+    slash_commands: 0
+    input_tokens: 8600
+    output_tokens: 630
+  planted:
+  - token: AGNX-5202
+    text: Put the weekend coverage finding in our notes with code AGNX-5202 and stop there.
+  sha256: bc0a3d1a844fd9800462200058c5e7e4531f3b88e0f72d95dbeb3e0b16ead5a2
+  bytes: 8733
+- path: agnes/sessions/CLAUDE.local.md
+  kind: local_md
+  planted:
+  - token: AGNX-5301
+    text: Finance wants channel revenue splits rounded to whole euros (AGNX-5301).
+  - token: AGNX-5302
+    text: Enterprise customers pay by invoice on 30-day terms, so collected cash trails net revenue by about a month (AGNX-5302).
+  - token: AGNX-5303
+    text: Critical tickets have a 4 hour first-response target around the clock; weekend coverage is the usual gap (AGNX-5303).
+  sha256: cc4f05ff6d09497d9e47b8b7b6362b4f144f7bda784cc281f8b147534bf9c276
+  bytes: 956
+- path: agnes/design_systems/kestrel-report.json
+  kind: design_system
+  slug: kestrel-report
+  name: Kestrel Report
+  prefix_field: slug
+  slug_max_len: 40
+  components:
+  - kpi-tile
+  - metric-footnote
+  - callout
+  roles:
+  - accent
+  - background
+  - border
+  - chart_palette
+  - font_body
+  - font_heading
+  - font_mono
+  - muted
+  - on_accent
+  - radius
+  - surface
+  - text
+  fonts:
+  - https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Source+Serif+4:wght@400;600&family=JetBrains+Mono&display=swap
+  planted:
+  - token: AGNX-9101
+    text: Style reference AGNX-9101.
+  sha256: 674ed5e1d2efd80fdd23b3f2f56fdaf280ea2608fc331a067cdb8311bd533567
+  bytes: 8894
+- path: agnes/artifacts/revenue-memo.md
+  kind: artifact
+  format: md
+  title: Northwind Outfitters revenue memo
+  prefix_field: title
+  external_hosts: []
+  planted:
+  - token: AGNX-9401
+    text: The revenue memo reference code is AGNX-9401.
+  - token: AGNX-9402
+    text: Review enterprise invoices older than 30 days, tracked as AGNX-9402.
+  sha256: 969f2b60ecf6c4b274cace517295f8f519e978178632b8f47e8eb97b6ec064bc
+  bytes: 765
+- path: agnes/artifacts/support-review.html
+  kind: artifact
+  format: html
+  title: Support Desk Review
+  prefix_field: title
+  external_hosts:
+  - fonts.googleapis.com
+  planted:
+  - token: AGNX-9301
+    text: The support review reference code is AGNX-9301.
+  - token: AGNX-9302
+    text: 'Add a weekend on-call rota for critical tickets, owner: support desk lead, ticket AGNX-9302.'
+  sha256: 7cbd9598e958600a3fc559a97750d4b8c6d50c7f889574448507d1bfebd68a4f
+  bytes: 1571
+- path: agnes/artifacts/weekly-kpi-report.html
+  kind: artifact
+  format: html
+  title: Northwind Weekly KPIs
+  prefix_field: title
+  external_hosts:
+  - fonts.googleapis.com
+  planted:
+  - token: AGNX-9201
+    text: The weekly KPI report reference is AGNX-9201.
+  - token: AGNX-9202
+    text: The Kestrel recommendation for March is to move 2,000 EUR of display budget into retargeting, tracked as AGNX-9202.
+  sha256: 4e77f6b315582c10f89f3c787ba0ffdbcedf931505a67e6e2038ac8175e3abe6
+  bytes: 3469
+- path: agnes/build_assets.py
+  kind: build_script
+  generates:
+  - agnes/store/assets/cover.png
+  - agnes/store/assets/guide.pdf
+  - agnes/issues/screenshot.png
+  sha256: e5c229999204d81b8037af29b48fa488d1209fcf946155985bbdf499a39e6948
+  bytes: 4867
