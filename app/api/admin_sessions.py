@@ -24,6 +24,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
+from services.session_processors.usage_lib import iter_message_usage
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price_key
 from src.models.session_annotations import MAX_NOTE_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, RATINGS, REVIEW_STATES
@@ -2019,32 +2020,15 @@ def _sum_usage_from_turns(turns: list[dict]) -> dict | None:
     """
     totals = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
     saw_usage = False
-    # One assistant message written over several lines repeats its usage on
-    # each; count it once per message id, the same rule the per-turn figures
-    # (`_render_transcript`, `_turn_costs`) use, so header and turns agree.
-    seen_ids: set[str] = set()
-    for t in turns:
-        if t.get("type") != "assistant":
-            continue
-        msg = t.get("message", {}) or {}
-        usage = msg.get("usage") or {}
-        if not isinstance(usage, dict) or not usage:
-            continue
-        mid = _str_or_none(msg.get("id"))
-        if mid:
-            if mid in seen_ids:
-                continue
-            seen_ids.add(mid)
+    for message_usage in iter_message_usage(turns):
         saw_usage = True
-        for src_key, out_key in (
+        for column, out_key in (
             ("input_tokens", "input"),
             ("output_tokens", "output"),
-            ("cache_read_input_tokens", "cache_read"),
-            ("cache_creation_input_tokens", "cache_creation"),
+            ("cache_read_tokens", "cache_read"),
+            ("cache_creation_tokens", "cache_creation"),
         ):
-            v = usage.get(src_key, 0)
-            if isinstance(v, int):
-                totals[out_key] += v
+            totals[out_key] += message_usage.counts[column]
     if not saw_usage:
         return None
     totals["total"] = sum(totals.values())
@@ -2093,6 +2077,14 @@ def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dic
                 "This instance has `sessions.include_chat` turned off, so chat "
                 "sessions are never materialized into a browsable transcript. "
                 "An admin can turn it on in instance.yaml."
+            ),
+        }
+    if freshness.retention_expired:
+        return {
+            "error": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`, "
+                "so its transcript is no longer kept in the session store."
             ),
         }
     if not freshness.message_count:
@@ -2227,6 +2219,15 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
                 "This instance has `sessions.include_chat` turned off, so this "
                 "file is frozen at whatever was exported before it was turned "
                 "off. Newer messages are not in it."
+            ),
+        }
+    if freshness.retention_expired:
+        return {
+            "verified": False,
+            "reason": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`. "
+                "The file is no longer refreshed and the next retention sweep removes it."
             ),
         }
     return {

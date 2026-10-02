@@ -21,6 +21,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
+from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -458,29 +459,29 @@ def _purge_user_chat_data(
     """
     sessions_purged = 0
     files_purged = 0
+    chat_ids: list[str] = []
 
     # 1. Purge chat DB rows (messages first to satisfy FK, then sessions).
     try:
         from app.chat.persistence import ChatRepository
 
         chat_repo = ChatRepository(conn)
+        chat_ids = [
+            s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)
+        ]
         sessions_purged = chat_repo.hard_delete_user_sessions(user_email)
     except Exception:
         logger.exception("GDPR purge: chat_repo.hard_delete_user_sessions failed for %s", user_email)
 
-    # 1b. The LLM call ledger keeps the spend but must not keep the person:
-    # deleting the sessions above scrubbed the rows that belong to one, and
-    # this reaches the rest — a builder turn or an extraction run carries a
-    # user id and no session id at all.
+    report = PurgeReport()
     try:
-        from src.repositories import RequiresPostgresBackend, llm_calls_repo
-
         if target_user_id:
-            llm_calls_repo().scrub_user_identity(target_user_id)
-    except RequiresPostgresBackend:
-        pass  # the ledger is Postgres-only; nothing to scrub on DuckDB
+            report = purge_user(target_user_id, user_email, chat_ids)
+        else:
+            report = purge_chat_sessions(chat_ids)
     except Exception:
-        logger.exception("GDPR purge: llm_calls scrub failed for %s", user_email)
+        logger.exception("GDPR purge: session purge failed for %s", user_email)
+        report.failed.append("session_purge")
 
     # 2. Purge per-user workdir from disk (chat workspace + session dirs).
     try:
@@ -520,6 +521,7 @@ def _purge_user_chat_data(
             {
                 "chat_sessions_purged": sessions_purged,
                 "workdir_files_purged": files_purged,
+                **report.as_params(),
             },
         )
     except Exception:
