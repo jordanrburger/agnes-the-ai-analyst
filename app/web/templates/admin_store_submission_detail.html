@@ -239,7 +239,7 @@
 
     {# Action buttons — same JSON endpoints as the list page. #}
     <div class="det-actions">
-      {% if sub.status in ['blocked_inline','blocked_llm','review_error'] and sub.entity_id %}
+      {% if (sub.status in ['blocked_inline','blocked_llm','review_error'] or (sub.status == 'pending_llm' and not guardrails_llm_ready)) and sub.entity_id %}
       {{ ds.button('Override + publish', variant='primary',
                    attrs='data-action="override" title="Force-publish this entity. Requires reason; recorded in audit_log."') }}
       {% endif %}
@@ -252,13 +252,7 @@
                    href='/api/admin/store/submissions/' ~ sub.id ~ '/bundle.zip',
                    attrs='title="Download the on-disk bundle as a ZIP for forensic inspection. Audit-logged."') }}
       {% endif %}
-      {# `unpublished` belongs here because the retry endpoint accepts it (see
-         admin.py's allowed set): a Private item defers its review until it is
-         published, so an admin looking at one has no other way to run the
-         review from the UI. Leaving it out made that an API-only operation
-         (Devin Review on #2434). `pending_llm` stays out deliberately — a
-         review is already in flight there. #}
-      {% if sub.status in ['review_error','blocked_llm','unpublished'] and sub.entity_id %}
+      {% if (sub.status in ['review_error','blocked_llm','unpublished'] or (sub.status == 'pending_llm' and not guardrails_llm_ready)) and sub.entity_id %}
       {{ ds.button('Retry LLM', variant='secondary',
                    attrs='data-action="retry" title="Re-queue LLM review only (skips inline checks)."') }}
       {% endif %}
@@ -735,7 +729,7 @@
       try {
         if (action === 'override') {
           const reason = await promptModal('Override reason (required, ≥ 4 chars):');
-          if (!reason || reason.length < 4) { btn.disabled = false; return; }
+          if (!reason || reason.length < 4 || [...reason].length > 2000) { btn.disabled = false; return; }
           const r = await fetch(`/api/admin/store/submissions/${subId}/override`, {
             method: 'POST', credentials: 'same-origin',
             headers: {'Content-Type': 'application/json'},

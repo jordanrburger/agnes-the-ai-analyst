@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
 from app.chat.persistence import ChatRepository
+from app.chat.types import validate_chat_session_id
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
@@ -405,19 +406,19 @@ def user_uploads_dir(user_email: str) -> Path:
     return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
 
 
-CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+def _contained_session_dir(root: Path, chat_id: str) -> Path:
+    validate_chat_session_id(chat_id)
+    resolved_root = root.resolve()
+    target = (resolved_root / chat_id).resolve()
+    if target.parent != resolved_root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
 
 
 def session_dir_for(user_email: str, chat_id: str) -> Path:
     from app.utils import get_data_dir
 
-    if not isinstance(chat_id, str) or not CHAT_ID_RE.match(chat_id):
-        raise ValueError("invalid chat id")
-    root = (get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions").resolve()
-    target = (root / chat_id).resolve()
-    if target.parent != root:
-        raise ValueError("chat id escapes the sessions root")
-    return target
+    return _contained_session_dir(get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions", chat_id)
 
 
 _PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
@@ -748,6 +749,7 @@ class WorkdirManager:
         only — it is never persisted, so no schema migration is involved.
         """
         sessions_root = self.user_sessions_root(user_email)
+        _contained_session_dir(sessions_root, chat_id)
         sessions_root.mkdir(parents=True, exist_ok=True)
         sdir = sessions_root / chat_id
         sdir.mkdir(parents=True, exist_ok=True)
@@ -1116,6 +1118,7 @@ class WorkdirManager:
         Only intersection-filtered .claude/skills entries are copied in."""
         import shutil
 
+        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
         root = self._data_dir / "ephemeral_sessions" / chat_id
         if root.exists():
             shutil.rmtree(root)

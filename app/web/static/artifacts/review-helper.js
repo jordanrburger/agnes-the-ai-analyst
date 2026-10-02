@@ -41,6 +41,7 @@
   var CTX = 32;
   var ATTR = "data-pub-tid";
   var SCROLL_THROTTLE_MS = 200;
+  var SELECTION_DEBOUNCE_MS = 350;
 
   var style = document.createElement("style");
   style.textContent =
@@ -276,42 +277,63 @@
     post({ type: "pub-anchored", tids: done });
   }
 
+  function readQuote() {
+    var selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      return null;
+    }
+    var range = selection.getRangeAt(0);
+    var flat = flatten();
+    var start = offsetOf(flat, range.startContainer, range.startOffset);
+    var end = offsetOf(flat, range.endContainer, range.endOffset);
+    var exact;
+    if (start >= 0 && end > start) {
+      exact = flat.text.slice(start, end);
+    } else {
+      exact = String(selection.toString());
+      start = flat.text.indexOf(exact);
+      end = start < 0 ? -1 : start + exact.length;
+    }
+    if (!exact || !exact.replace(/\s+/g, "")) { return null; }
+    if (exact.length > MAX_EXACT) {
+      exact = exact.slice(0, MAX_EXACT);
+      end = start + exact.length;
+    }
+    var prefix = "";
+    var suffix = "";
+    if (start >= 0) {
+      prefix = flat.text.slice(Math.max(0, start - CTX), start);
+      suffix = flat.text.slice(end, end + CTX);
+    }
+    return { type: "pub-select", exact: exact, prefix: prefix, suffix: suffix };
+  }
+
+  var reported = false;
+
   document.addEventListener("mouseup", function () {
-    /* Let the browser finish updating the selection first. */
     window.setTimeout(function () {
-      var selection = window.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-        return;
-      }
-      var range = selection.getRangeAt(0);
-      var flat = flatten();
-      var start = offsetOf(flat, range.startContainer, range.startOffset);
-      var end = offsetOf(flat, range.endContainer, range.endOffset);
-      var exact;
-      if (start >= 0 && end > start) {
-        /* Slicing the flattened text guarantees the quote can be found again
-           by the very same code path that anchors it — and, more importantly,
-           that the server's own `exact in text_of_html(version)` check sees
-           the same string. */
-        exact = flat.text.slice(start, end);
-      } else {
-        exact = String(selection.toString());
-        start = flat.text.indexOf(exact);
-        end = start < 0 ? -1 : start + exact.length;
-      }
-      if (!exact || !exact.replace(/\s+/g, "")) { return; }
-      if (exact.length > MAX_EXACT) {
-        exact = exact.slice(0, MAX_EXACT);
-        end = start + exact.length;
-      }
-      var prefix = "";
-      var suffix = "";
-      if (start >= 0) {
-        prefix = flat.text.slice(Math.max(0, start - CTX), start);
-        suffix = flat.text.slice(end, end + CTX);
-      }
-      post({ type: "pub-select", exact: exact, prefix: prefix, suffix: suffix });
+      var quote = readQuote();
+      if (!quote) { return; }
+      reported = true;
+      post(quote);
     }, 0);
+  });
+
+  var selectionTimer = null;
+  document.addEventListener("selectionchange", function () {
+    if (selectionTimer !== null) { window.clearTimeout(selectionTimer); }
+    selectionTimer = window.setTimeout(function () {
+      selectionTimer = null;
+      var quote = readQuote();
+      if (quote) {
+        reported = true;
+        quote.pending = true;
+        post(quote);
+      } else if (reported) {
+        reported = false;
+        post({ type: "pub-select-clear" });
+      }
+    }, SELECTION_DEBOUNCE_MS);
   });
 
   /* Links open in a new tab. A link that navigated this frame would load a

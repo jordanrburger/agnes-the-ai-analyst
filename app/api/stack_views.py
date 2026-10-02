@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -22,7 +23,9 @@ from pydantic import BaseModel
 
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
+from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
 from src.repositories import (
     data_packages_repo,
@@ -31,12 +34,55 @@ from src.repositories import (
     sync_state_repo,
     table_registry_repo,
     usage_repo,
+    user_stack_subscriptions_repo,
 )
 from src.sync_state_key import sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["stack-views"])
+
+
+class MemoryItemFollowUp(BaseModel):
+    text: str
+    applies_to: list[str] = []
+    source: str | None = None
+
+
+class MemoryItemContributor(BaseModel):
+    name: str
+    initials: str
+
+
+class MemoryDomainItemSummary(BaseModel):
+    id: str
+    title: str | None = None
+    content: str | None = None
+    status: str | None = None
+    is_required: bool
+    category: str | None = None
+    source_type: str | None = None
+    confidence: float | None = None
+    tags: list[str] = []
+    upvotes: int = 0
+    downvotes: int = 0
+    dismissed_by_me: bool = False
+    contributors: list[MemoryItemContributor] = []
+    follow_ups: list[MemoryItemFollowUp] = []
+
+
+class MemoryDomainDetailResponse(BaseModel):
+    id: str
+    slug: str
+    name: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    requirement: Literal["available", "required"]
+    in_stack: bool
+    in_stack_is_local: bool
+    required_count: int
+    items: list[MemoryDomainItemSummary]
 
 
 def _emit_view(
@@ -182,6 +228,7 @@ class DataPackageDetail(BaseModel):
     effective_requirement: str
     in_stack: bool
     materialized: bool
+    deliverable: bool = True
     total_size_bytes: int
     badges: list[str]
 
@@ -243,6 +290,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "effective_requirement": "required" if effective_required else "available",
         "in_stack": in_stack,
         "materialized": materialized,
+        "deliverable": (pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         "total_size_bytes": total_size,
         "badges": badges,
     }
@@ -268,6 +316,27 @@ def view_data_package_detail(
 # ---------------------------------------------------------------------------
 # Memory Domains — user-facing drill-down
 # ---------------------------------------------------------------------------
+
+
+def _contributor_avatars(source_user: str | None) -> list[dict]:
+    su = (source_user or "").strip()
+    if not su:
+        return []
+    name = su.split("@", 1)[0]
+    parts = [p for p in name.replace(".", " ").replace("_", " ").split() if p]
+    if len(parts) >= 2:
+        initials = (parts[0][0] + parts[1][0]).upper()
+    elif parts:
+        initials = parts[0][:2].upper()
+    else:
+        initials = name[:2].upper()
+    return [{"name": name, "initials": initials}]
+
+
+def _required_then_newest(item: dict) -> tuple[bool, float]:
+    created_at = item.get("created_at")
+    newest = created_at.timestamp() if isinstance(created_at, datetime) else 0.0
+    return (not item.get("is_required"), -newest)
 
 
 def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
@@ -296,28 +365,32 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     `package_detail_payload`'s docstring above for why a second,
     already-authorized caller must not inherit either.
     """
-    from app.api.memory import _can_view_item, _is_privileged_viewer
+    from app.api.memory import _attach_follow_ups, _can_view_item, _is_privileged_viewer
 
     repo = memory_domains_repo()
     dom = repo.get(domain_id)
     if not dom:
         return None
-    # `_can_view_item` reads `email` off a plain dict; a restricted
-    # principal has none to offer, and an empty viewer matches no
-    # contributor — exactly the fail-closed answer that principal should get.
     viewer = user if isinstance(user, dict) else {}
+    viewer_id = viewer.get("id")
     is_priv = bool(_is_privileged_viewer(user, conn))
-    item_summaries = repo.list_items_of_domain(domain_id, limit=1000)
-    # Hydrate item titles + is_required from the knowledge repo for the
-    # drill-down — the junction's projection is intentionally minimal.
+    item_summaries = repo.list_items_of_domain(domain_id, limit=10000)
     knowledge = knowledge_repo()
-    items: list = []
+    dismissed_set = set(knowledge.list_dismissed_ids(viewer_id)) if viewer_id else set()
+    raw_items: list[dict] = []
     for s in item_summaries:
         item = knowledge.get_by_id(s["id"])
         if not item:
             continue
         if not _can_view_item(viewer, item, is_priv):
             continue
+        raw_items.append(item)
+    raw_items.sort(key=_required_then_newest)
+    _attach_follow_ups(raw_items, include_evidence=False)
+    required_count = sum(1 for item in raw_items if item.get("is_required"))
+    items: list[dict] = []
+    for item in raw_items:
+        votes = knowledge.get_votes(item["id"])
         items.append(
             {
                 "id": item["id"],
@@ -326,7 +399,31 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
                 "status": item.get("status"),
                 "is_required": bool(item.get("is_required")),
                 "category": item.get("category"),
+                "source_type": item.get("source_type"),
+                "confidence": item.get("confidence"),
+                "tags": item.get("tags") or [],
+                "upvotes": votes["upvotes"],
+                "downvotes": votes["downvotes"],
+                "dismissed_by_me": item["id"] in dismissed_set,
+                "contributors": _contributor_avatars(item.get("source_user")),
+                "follow_ups": [
+                    {
+                        "text": f["text"],
+                        "applies_to": f.get("applies_to") or [],
+                        "source": f.get("source"),
+                    }
+                    for f in item.get("follow_ups") or []
+                ],
             }
+        )
+    requirement: Literal["available", "required"] = "available"
+    in_stack = False
+    if conn is not None and viewer_id:
+        resolver = StackResolver(conn)
+        effective_required = resolver.is_required(viewer_id, ResourceType.MEMORY_DOMAIN, dom["id"])
+        requirement = "required" if effective_required else "available"
+        in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
+            viewer_id, ResourceType.MEMORY_DOMAIN.value, dom["id"]
         )
     return {
         "id": dom["id"],
@@ -335,11 +432,15 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
         "description": dom.get("description"),
         "icon": dom.get("icon"),
         "color": dom.get("color"),
+        "requirement": requirement,
+        "in_stack": in_stack,
+        "in_stack_is_local": get_stack_auto_membership(),
+        "required_count": required_count,
         "items": items,
     }
 
 
-@router.get("/api/memory/domains/{slug}")
+@router.get("/api/memory/domains/{slug}", response_model=MemoryDomainDetailResponse)
 async def view_memory_domain(
     slug: str,
     source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
@@ -369,3 +470,116 @@ async def view_memory_domain(
     if payload is None:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     return payload
+
+
+class MemoryOverviewEntry(BaseModel):
+    id: str
+    slug: str
+    name: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    status: str | None = None
+    requirement: Literal["available", "required"]
+    in_stack: bool
+    in_stack_is_local: bool
+    items_count: int
+    required_count: int
+
+
+class MemoryOverviewResponse(BaseModel):
+    entries: list[MemoryOverviewEntry]
+    stack_entries: list[MemoryOverviewEntry]
+    pending_review_count: int
+
+
+def memory_overview_payload(user: dict, conn) -> dict:
+    from app.api.memory import _is_privileged_viewer
+
+    resolver = StackResolver(conn)
+    domains_repo = memory_domains_repo()
+    knowledge = knowledge_repo()
+
+    viewer = user if isinstance(user, dict) else {}
+    counts = domains_repo.count_items_by_domain(
+        privileged=bool(_is_privileged_viewer(user, conn)),
+        viewer_email=viewer.get("email"),
+    )
+    dom_meta: dict[str, dict] = {}
+    for d in domains_repo.list(limit=10000):
+        items_count, required_count = counts.get(d["id"], (0, 0))
+        dom_meta[d["id"]] = {
+            "items_count": items_count,
+            "required_count": required_count,
+            "slug": d["slug"],
+        }
+
+    is_admin_view = is_user_admin(user["id"], conn)
+    auto_membership = get_stack_auto_membership()
+    if is_admin_view and not auto_membership:
+        browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)
+    else:
+        browse_entries = resolver.browse(user["id"], ResourceType.MEMORY_DOMAIN)
+    stack_entries = resolver.stack(user["id"], ResourceType.MEMORY_DOMAIN)
+
+    def _req_first_key(e):
+        return (0 if e.requirement == "required" else 1, e.name or "")
+
+    browse_entries = sorted(browse_entries, key=_req_first_key)
+    if auto_membership:
+        stack_entries = sorted(stack_entries, key=_req_first_key)
+
+    addable_entries = [e for e in browse_entries if not e.in_stack] if auto_membership else browse_entries
+
+    def _has_content(e) -> bool:
+        meta = dom_meta.get(e.id, {})
+        return meta.get("items_count", 0) > 0 or e.requirement == "required"
+
+    def _adapt(e) -> dict:
+        meta = dom_meta.get(e.id, {})
+        return {
+            "id": e.id,
+            "slug": meta.get("slug") or e.id,
+            "name": e.name,
+            "description": e.description,
+            "icon": e.icon,
+            "color": e.color,
+            "status": getattr(e, "status", None) or "prod",
+            "requirement": e.requirement,
+            "in_stack": getattr(e, "materialized", False),
+            "in_stack_is_local": auto_membership,
+            "items_count": meta.get("items_count", 0),
+            "required_count": meta.get("required_count", 0),
+        }
+
+    entries = [_adapt(e) for e in addable_entries if _has_content(e)]
+    stack_entries_adapted = [_adapt(e) for e in stack_entries if _has_content(e)]
+
+    pending_count = 0
+    if is_admin_view:
+        try:
+            pending_count = knowledge.count_items(statuses=["pending"])
+        except Exception:
+            pending_count = 0
+
+    return {
+        "entries": entries,
+        "stack_entries": stack_entries_adapted,
+        "pending_review_count": pending_count,
+    }
+
+
+@router.get("/api/memory/overview", response_model=MemoryOverviewResponse)
+async def memory_overview(
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Browse/Yours memory-domain overview behind the `/corporate-memory`
+    SPA page (issue #3132): the same domain lists and admin pending-review
+    count the Jinja page computes, as JSON.
+
+    Scoped per caller by `StackResolver` (group grants only, admin
+    god-mode inside it) — the only gate is authentication, same as
+    `GET /api/stack`.
+    """
+    return memory_overview_payload(user, conn)

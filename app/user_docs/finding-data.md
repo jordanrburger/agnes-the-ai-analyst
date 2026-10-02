@@ -51,6 +51,8 @@ Admins grant each package at one of two levels:
 - **Automatic**: the package is always copied to the computer of anyone who uses the {{ brand }} CLI. Only an admin can change this.
 - **Optional**: you can use it now. If you use the CLI, click **Keep a local copy** on the package page to have it copied to your computer as well, or **Remove local copy** to stop.
 
+A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
+
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
 
 ## Table detail pages
