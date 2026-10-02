@@ -12102,7 +12102,7 @@ function _artifactChipsNode(items) {
 
 function _uploadChipsNode(files) {
   const chips = document.createElement("div");
-  chips.className = "msg-artifact-chips";
+  chips.className = "msg-artifact-chips msg-upload-chips";
   for (const file of files) {
     const chip = document.createElement("span");
     chip.className = "msg-artifact-chip msg-upload-chip";
@@ -12117,7 +12117,7 @@ function _uploadChipsNode(files) {
 
 function _decorateArtifactChips(el, items) {
   if (!el || !window.ChatArtifactPicker || !Array.isArray(items) || !items.length) return;
-  if (el.querySelector(".msg-artifact-chips")) return;
+  if (el.querySelector(".msg-artifact-chips:not(.msg-upload-chips)")) return;
   const body = el.querySelector(".msg-body") || el;
   body.insertBefore(_artifactChipsNode(items), body.firstChild);
 }
@@ -13056,12 +13056,21 @@ const ChatAttachments = (() => {
   function splitUploadLines(text) {
     const files = [];
     const kept = [];
+    let afterLine = false;
     for (const line of String(text || "").split("\n")) {
       const hit = _UPLOAD_LINE.exec(line.trim());
-      if (hit) files.push({ kind: hit[1], path: hit[2], name: hit[2].slice(hit[2].lastIndexOf("/") + 1) });
-      else kept.push(line);
+      if (hit) {
+        files.push({ kind: hit[1], path: hit[2], name: hit[2].slice(hit[2].lastIndexOf("/") + 1) });
+        while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+        afterLine = true;
+      } else if (afterLine && !line.trim()) {
+        continue;
+      } else {
+        afterLine = false;
+        kept.push(line);
+      }
     }
-    return { files, rest: kept.join("\n").replace(/\n{3,}/g, "\n\n").trim() };
+    return { files, rest: kept.join("\n").trim() };
   }
 
   function _announceUpload() {
@@ -15537,11 +15546,14 @@ if (_recoveredDraftAttachments.length) {
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
   });
 
+  let _uploadListSeq = 0;
   document.addEventListener("agnes:upload-complete", async () => {
     const chatId = currentChatId;
     if (!chatId) return;
+    const mine = ++_uploadListSeq;
+    const owner = _filesSeq;
     const { files, truncated, supported, ok } = await fetchSessionFiles(chatId, { quiet: true });
-    if (!ok || currentChatId !== chatId) return;
+    if (!ok || mine !== _uploadListSeq || owner !== _filesSeq || currentChatId !== chatId) return;
     updateFilesBadge(files.length);
     if (drawerOpen()) renderFileList(chatId, files, truncated, supported);
   });

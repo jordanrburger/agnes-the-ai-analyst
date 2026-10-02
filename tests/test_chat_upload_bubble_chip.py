@@ -74,3 +74,26 @@ def test_upload_complete_event_fires_for_a_pasted_file_and_for_a_dialog_upload()
     """)
     assert out["afterPaste"] == ["agnes:upload-complete"]
     assert out["afterDialog"] == ["agnes:upload-complete", "agnes:upload-complete"]
+
+
+def test_split_upload_lines_keeps_the_users_own_blank_lines():
+    out = _run("""
+      const { composeText, splitUploadLines } = ChatAttachments._pure;
+      const composed = composeText("First\\n\\n\\n\\nSecond", [{ kind: "document", path: "uploads/a.pdf" }]);
+      console.log(JSON.stringify(splitUploadLines(composed)));
+    """)
+    assert out["rest"] == "First\n\n\n\nSecond"
+    assert [f["name"] for f in out["files"]] == ["a.pdf"]
+
+
+def test_artifact_decoration_ignores_the_upload_chip_row():
+    js = _read(CHAT_JS)
+    assert '.msg-artifact-chips:not(.msg-upload-chips)' in js
+    assert 'chips.className = "msg-artifact-chips msg-upload-chips"' in js
+
+
+def test_upload_listing_is_ordered_against_itself_and_the_drawer_owner():
+    js = _read(CHAT_JS)
+    block = js[js.index('document.addEventListener("agnes:upload-complete"') :][:900]
+    assert "++_uploadListSeq" in block
+    assert "owner !== _filesSeq" in block
