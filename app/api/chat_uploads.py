@@ -67,6 +67,7 @@ from src.chat_upload_types import (
     extension_of,
     is_accepted,
 )
+from src.corpus_allowlist import library_refusal
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
     TEXT_COLUMNS_NOTE,
@@ -132,11 +133,6 @@ class ChatUploadResponse(BaseModel):
     # artifact was created. Reachable at /library/{artefact_slug}.
     artefact_slug: str | None = None
     hint: str
-    # Set only when the file landed fine but is too large to ever reach an
-    # ALREADY-RUNNING engine-backed sandbox mid-conversation (TEAG-95) — see
-    # `_mid_conversation_delivery_warning`. `hint` above is unchanged and
-    # still fires for every upload; this is additive, so the common case
-    # (small file, or the docker provider) leaves it `None`.
     delivery_warning: str | None = None
 
 
@@ -555,9 +551,13 @@ async def chat_upload(
         kind: Echoed kind.
         table_name: Name of the registered table (null when not registered).
         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
+        artefact_slug: Slug of the Library copy saved for a document or image
+            (null when none was saved).
         delivery_warning: Set when the file is too large to reach an
-            already-running engine-backed sandbox mid-conversation; null
-            otherwise (TEAG-95).
+            already-running engine-backed sandbox mid-conversation (TEAG-95),
+            when it could not be scoped to this chat, or when a document or
+            image was accepted for the chat but is a type the Library cannot
+            store, so no Library copy was saved; null otherwise.
     """
     # --- reject co-session principals --------------------------------------
     # require_chat_access can return a SessionPrincipal (co-drive runner token)
@@ -743,6 +743,7 @@ async def chat_upload(
         # Best-effort: a failure here never fails the workspace upload the user
         # actually asked for.
         artefact_slug: str | None = None
+        library_warning: str | None = None
         if kind in (UploadKind.image, UploadKind.document) and user.get("id"):
             try:
                 created = create_single_file_artefact(
@@ -755,6 +756,8 @@ async def chat_upload(
                     from src.ingest.runner import ingest_file
 
                     background_tasks.add_task(ingest_file, created["file_id"])
+                else:
+                    library_warning = library_refusal(safe_name)
             except Exception:
                 logger.warning(
                     "chat_upload: could not save artifact for user=%s file=%s",
@@ -800,7 +803,11 @@ async def chat_upload(
             resolved_table_name,
         )
 
-        delivery_warning = visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id)
+        delivery_notes = [
+            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id),
+            library_warning,
+        ]
+        delivery_warning = " ".join(note for note in delivery_notes if note) or None
 
         return ChatUploadResponse(
             filename=safe_name,

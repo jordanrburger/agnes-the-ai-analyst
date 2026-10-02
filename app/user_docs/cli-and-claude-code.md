@@ -213,6 +213,8 @@ kept.
   your next request; run `agnes auth refresh-groups` first if you can't wait.
 - **Want {{ brand }} in all your projects, not just this one?**
   `agnes global enable` makes your skills and data tools available in every
-  folder on this computer.
+  folder on this computer. The data tools let your assistant do what the
+  commands above do without a terminal: query, pull, and work with snapshots
+  (estimate, create, list, drop) and see how much disk they use.
 
 More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).

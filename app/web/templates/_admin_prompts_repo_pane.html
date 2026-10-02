@@ -454,7 +454,7 @@ function iwRender(data) {
     ? '<span class="badge badge--success">PAT set</span>'
     : '<span class="badge">no PAT</span>';
   const scheduleLine = data.sync_schedule
-    ? `<code>${escHtml(data.sync_schedule)}</code> <span style="color: var(--text-secondary, #9ca3af);">(next scheduler restart)</span>`
+    ? `<code>${escHtml(data.sync_schedule)}</code>`
     : '<span style="color: var(--text-secondary, #9ca3af);">disabled (manual sync only)</span>';
   const lastError = data.last_error
     ? `<div class="cfg-field"><label>Last sync error</label><div><div class="iw-banner error is-visible" style="margin:0;">${escHtml(data.last_error)}</div></div></div>`

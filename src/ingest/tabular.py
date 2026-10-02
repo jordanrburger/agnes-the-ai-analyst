@@ -194,25 +194,28 @@ def ingest_tabular(
 
     size_bytes = parquet_path.stat().st_size
 
-    ext_db = out_dir / "extract.duckdb"
-    ec = _open_duckdb(str(ext_db))
-    try:
-        ec.execute(
-            """CREATE TABLE IF NOT EXISTS _meta (
-                table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
-                size_bytes BIGINT, extracted_at TIMESTAMP,
-                query_mode VARCHAR DEFAULT 'local'
-            )"""
-        )
-        ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-        ec.execute(
-            "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
-            [table_id, f"Uploaded file in collection {corpus_id}", rows, size_bytes, datetime.now(timezone.utc)],
-        )
-        safe_pq2 = str(parquet_path).replace("'", "''")
-        ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
-    finally:
-        ec.close()
+    from src.orchestrator import rebuild_mutex
+
+    with rebuild_mutex():
+        ext_db = out_dir / "extract.duckdb"
+        ec = _open_duckdb(str(ext_db))
+        try:
+            ec.execute(
+                """CREATE TABLE IF NOT EXISTS _meta (
+                    table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
+                    size_bytes BIGINT, extracted_at TIMESTAMP,
+                    query_mode VARCHAR DEFAULT 'local'
+                )"""
+            )
+            ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+            ec.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
+                [table_id, f"Uploaded file in collection {corpus_id}", rows, size_bytes, datetime.now(timezone.utc)],
+            )
+            safe_pq2 = str(parquet_path).replace("'", "''")
+            ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
+        finally:
+            ec.close()
 
     table_registry_repo().register(
         id=table_id,
@@ -277,7 +280,9 @@ def ingest_tabular_detailed(
         table_id = ingest_tabular(
             corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=registered_by
         )
-        return TabularIngest(table_ids=[table_id], columns_read_as_text=table_id.columns_read_as_text)
+        return TabularIngest(
+            table_ids=[table_id], columns_read_as_text=getattr(table_id, "columns_read_as_text", False)
+        )
 
     table_ids: list[IngestedTable] = []
     skipped: list[str] = []
@@ -315,7 +320,7 @@ def ingest_tabular_detailed(
             skipped.append(f"Skipped sheet {sheet!r}: it could not be read ({exc}).")
             continue
         table_ids.append(table)
-        if table.columns_read_as_text:
+        if getattr(table, "columns_read_as_text", False):
             text_sheets.append(sheet)
     if not table_ids:
         if unreadable_error is not None:

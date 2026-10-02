@@ -12,6 +12,12 @@ import logging
 from collections.abc import Sequence
 
 from src.ingest.chunking import chunk_text
+from src.ingest.collection_lock import (
+    CollectionIngestBusy,
+    CollectionLockLost,
+    collection_ingest_lock,
+    ensure_master_view,
+)
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
@@ -184,14 +190,32 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 _owner = (_corpus or {}).get("created_by") or "ingest"
             except Exception:
                 _owner = "ingest"
-            loaded = ingest_tabular_detailed(
-                corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
-            )
+            with collection_ingest_lock(corpus_id) as lock:
+                loaded = ingest_tabular_detailed(
+                    corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
+                )
+                lock.ensure_held()
+                missing_views = [str(t) for t in loaded.table_ids if not ensure_master_view(corpus_id, t)]
+                lock.ensure_held()
+            table_ids = [str(t) for t in loaded.table_ids]
+            if missing_views:
+                cf_repo.set_status(
+                    file_id,
+                    status="needs_review",
+                    detail={
+                        "tier": 1,
+                        "kind": "tabular",
+                        "derived_table_id": table_ids[0],
+                        "derived_table_ids": table_ids,
+                        "reason": "table_view_unavailable: the table was written but its query view did not appear; reingest the file",
+                    },
+                )
+                return "needs_review"
             detail = {
                 "tier": 1,
                 "kind": "tabular",
-                "derived_table_id": str(loaded.table_ids[0]),
-                "derived_table_ids": [str(t) for t in loaded.table_ids],
+                "derived_table_id": table_ids[0],
+                "derived_table_ids": table_ids,
                 "note": _tabular_note(loaded.table_ids, loaded.skipped),
             }
             if loaded.columns_read_as_text:
@@ -262,6 +286,20 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             file_id,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": str(exc)},
+        )
+        return "needs_review"
+    except CollectionIngestBusy as exc:
+        cf_repo.set_status(
+            file_id,
+            status="needs_review",
+            detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
+        )
+        return "needs_review"
+    except CollectionLockLost as exc:
+        cf_repo.set_status(
+            file_id,
+            status="needs_review",
+            detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
         )
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive

@@ -11,6 +11,17 @@ import httpx
 import pyarrow.parquet as pq
 import typer
 
+from cli.lib.snapshot import (
+    DEFAULT_POLICIED_TTL,
+    SnapshotError,
+    create_snapshot_core,
+    drop_snapshot,
+    exit_code_for,
+    fetch_shape_warnings,
+    format_estimate_lines,
+    is_safe_name,
+    parse_duration,
+)
 from cli.query_hints import row_scope_note_from_header, scan_truncated_error
 from cli.snapshot_meta import (
     SnapshotMeta,
@@ -23,6 +34,7 @@ from cli.snapshot_meta import (
 )
 from cli.v2_client import V2ClientError, api_post_arrow_with_headers, api_post_json
 from src.duckdb_conn import _open_duckdb
+from src.parquet_publish import atomic_publish
 from src.sql_ident import quote_ident
 
 snapshot_app = typer.Typer(help="Manage local snapshots")
@@ -32,7 +44,7 @@ snapshot_app = typer.Typer(help="Manage local snapshots")
 # reproduces the "downloaded forever, never re-checked" risk `agnes pull`'s
 # own policy_fingerprint invalidation already solves for the normal pull
 # path. `--ttl none` opts out explicitly.
-_DEFAULT_POLICIED_TTL = "4h"
+_DEFAULT_POLICIED_TTL = DEFAULT_POLICIED_TTL
 
 
 def _local_dir() -> Path:
@@ -107,21 +119,9 @@ def _format_expires(expires_at: str | None, now: datetime) -> str:
 @snapshot_app.command("drop")
 def drop_cmd(name: str):
     """Delete a snapshot."""
-    snap_dir = _snap_dir()
-    if read_meta(snap_dir, name) is None:
+    if not drop_snapshot(_local_dir(), name, open_db=_open_duckdb):
         typer.echo(f"Error: snapshot {name!r} not found", err=True)
         raise typer.Exit(2)
-
-    with snapshot_lock(snap_dir):
-        delete_snapshot(snap_dir, name)
-        # Also drop the view from user analytics DB
-        local_db = _local_dir() / "user" / "duckdb" / "analytics.duckdb"
-        if local_db.exists():
-            conn = _open_duckdb(str(local_db))
-            try:
-                conn.execute(f"DROP VIEW IF EXISTS {quote_ident(name)}")
-            finally:
-                conn.close()
     typer.echo(f"Dropped {name}")
 
 
@@ -140,7 +140,7 @@ def refresh_cmd(
 ):
     """Re-fetch a snapshot using its stored fetch parameters (spec §4.2)."""
     snap_dir = _snap_dir()
-    meta = read_meta(snap_dir, name)
+    meta = read_meta(snap_dir, name) if is_safe_name(name) else None
     if meta is None:
         typer.echo(f"Error: snapshot {name!r} not found", err=True)
         raise typer.Exit(2)
@@ -197,7 +197,8 @@ def refresh_cmd(
 
     parquet_path = snap_dir / f"{name}.parquet"
     with snapshot_lock(snap_dir):
-        pq.write_table(table, parquet_path)
+        with atomic_publish(parquet_path) as staged:
+            pq.write_table(table, staged)
         new_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
         identical = new_hash == meta.result_hash_md5
         old_rows = meta.rows
@@ -307,48 +308,11 @@ def prune_cmd(
 
 
 def _print_estimate(d: dict) -> None:
-    # `dict.get(k, default)` returns `default` only when k is missing; if k
-    # maps to None (server returns None for non-BQ tables) the default doesn't
-    # kick in. `or 0` covers both cases.
-    #
-    # `None` and `0` are NOT interchangeable for the two cost fields, though.
-    # A local/materialized row genuinely scans zero billable bytes; a
-    # Databricks row's scan volume is *unknown* — the engine has no dry-run —
-    # and printing `0` there would read as "free". Distinguish them, and label
-    # which engine answered (`engine` is absent on servers older than the
-    # field, hence the `or`-chain rather than a bare lookup).
-    engine = d.get("engine") or "bigquery"
-    typer.echo(f"  engine:                 {engine:>15}")
-    scan_bytes = d.get("estimated_scan_bytes")
-    if scan_bytes is None:
-        typer.echo(f"  estimated_scan_bytes:   {'n/a':>15}  ({engine} cannot price a statement before running it)")
-    else:
-        typer.echo(f"  estimated_scan_bytes:   {scan_bytes:>15,} bytes")
-    typer.echo(f"  estimated_result_rows:  {(d.get('estimated_result_rows') or 0):>15,}")
-    typer.echo(f"  estimated_result_bytes: {(d.get('estimated_result_bytes') or 0):>15,} bytes")
-    cost = d.get("bq_cost_estimate_usd")
-    if cost is not None:
-        typer.echo(f"  bq_cost_estimate_usd:   $ {cost:.4f}")
+    for line in format_estimate_lines(d):
+        typer.echo(line)
 
 
-def _exit_code_for(e: V2ClientError) -> int:
-    if e.status_code == 400:
-        # Inspect body for 'kind'
-        body = e.body if isinstance(e.body, dict) else {}
-        if body.get("error") == "validator_rejected":
-            return 2
-        return 2
-    if e.status_code == 401:
-        return 7
-    if e.status_code == 403:
-        return 8
-    if e.status_code == 404:
-        return 8  # treat unknown table as RBAC-equivalent
-    if e.status_code == 429:
-        return 3
-    if e.status_code >= 500:
-        return 5
-    return 9
+_exit_code_for = exit_code_for
 
 
 @snapshot_app.command("create")
@@ -405,49 +369,8 @@ def create_cmd(
     )
 
 
-def _fetch_shape_warnings(
-    *,
-    select: str | None,
-    where: str | None,
-    limit: int | None,
-    from_query: str | None,
-) -> list[str]:
-    """Advisory warnings for a wasteful remote fetch shape (spec Phase 1a/1b:
-    `docs/superpowers/specs/2026-07-25-analysis-output-verification-design.md`).
-
-    WARN-only — the caller prints these to stderr and proceeds. Never blocks a
-    fetch: `agnes snapshot create` is a shipping command, and a fetch the analyst
-    wants should not be refused. Pure so it is unit-testable offline.
-
-    `--from-query` is exempt: it carries its own projection, and it is the path
-    the internal `agnes query --remote --auto-snapshot` caller uses, so exempting
-    it also keeps that machine-generated fetch quiet.
-    """
-    if from_query is not None:
-        return []
-
-    warnings: list[str] = []
-
-    # 1b — implicit SELECT *: no --select, or a --select carrying a bare `*`.
-    columns = [c.strip() for c in (select or "").split(",") if c.strip()]
-    if not columns or any(c == "*" for c in columns):
-        warnings.append(
-            "no explicit --select: list specific columns instead of an implicit "
-            "SELECT * (cheaper, and safe against wide/changing remote schemas)."
-        )
-
-    # 1a — unbounded fetch: neither a --where predicate nor a --limit.
-    # `not limit` (not `limit is None`) so `--limit 0` counts as unbounded — the
-    # request builder below uses `if limit:` truthiness and drops a 0, sending an
-    # unbounded scan, so the warning must fire on 0 to stay honest about what the
-    # server actually receives.
-    if not where and not limit:
-        warnings.append(
-            "unbounded remote fetch: add a --where predicate, or pass --limit, "
-            "so the scan does not pull the whole table."
-        )
-
-    return warnings
+_fetch_shape_warnings = fetch_shape_warnings
+_parse_duration = parse_duration
 
 
 def _create_snapshot(
@@ -471,246 +394,33 @@ def _create_snapshot(
     instead of stdout — used by the ``agnes query --remote --auto-snapshot``
     fallback so the snapshot chatter doesn't pollute the query's stdout
     (which may be `--format json`)."""
-    name = as_name or table_id
 
-    # --from-query carries its own projection; reject the select/where path.
-    if from_query is not None and any(x is not None for x in (select, where, order_by, limit)):
-        typer.echo(
-            "Error: --from-query is mutually exclusive with --select/--where/--order-by/--limit.",
-            err=True,
-        )
-        raise typer.Exit(2)
+    def emit(text: str, err: bool) -> None:
+        typer.echo(text, err=err)
 
-    # Validate --ttl up-front (before any network call) so a typo fails fast.
-    # `--ttl none` is the explicit opt-out sentinel (case-insensitive, extra
-    # whitespace tolerated) -- it never goes through _parse_duration.
-    if ttl is not None and ttl.strip().lower() != "none":
-        try:
-            _parse_duration(ttl)
-        except ValueError:
-            typer.echo(
-                f"Error: invalid --ttl {ttl!r}. Use a duration like 7d, 24h, or 90m.",
-                err=True,
-            )
-            raise typer.Exit(2)
-    # Snapshot name lands in DuckDB CREATE VIEW as a quoted identifier; a `"`
-    # in the name would break out and enable arbitrary SQL execution against
-    # the user's local analytics.duckdb. Validate up-front with the same
-    # regex used elsewhere for safe identifiers.
-    import re as _re
-
-    if not _re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$", name):
-        typer.echo(
-            f"Error: snapshot name {name!r} is not a safe identifier. "
-            f"Use letters, digits, and underscores; must start with a letter "
-            f"or underscore; max 64 characters.",
-            err=True,
-        )
-        raise typer.Exit(2)
-
-    # Guard: refuse to create snapshots before `agnes pull` has bootstrapped
-    # the local DuckDB. Otherwise we'd open an empty DB and confuse later
-    # `agnes pull` runs.
-    #
-    # `--estimate` is exempt: it's a server-side dry-run cost check that
-    # never touches the local DuckDB, so it doesn't need the DB to exist
-    # (and analysts use it pre-bootstrap to scope a fetch before deciding
-    # to materialize).
-    if not estimate:
-        local_db = _local_dir() / "user" / "duckdb" / "analytics.duckdb"
-        if not local_db.exists():
-            typer.echo("Local DuckDB not found. Run: agnes pull first.", err=True)
-            raise typer.Exit(1)
-
-    snap_dir = _local_dir() / "user" / "snapshots"
-    snap_dir.mkdir(parents=True, exist_ok=True)
-
-    # Build request
-    req = {"table_id": table_id}
-    if from_query is not None:
-        # Raw-SQL materialize path (#616): the query carries its own
-        # projection, so the request is just {from_query, as}. The
-        # select/where-based estimate doesn't apply to a raw query, so we
-        # force-skip it below.
-        req["from_query"] = from_query
-        req["as"] = name
-        no_estimate = True
-    else:
-        if select:
-            req["select"] = [c.strip() for c in select.split(",") if c.strip()]
-        if where:
-            req["where"] = where
-        if limit:
-            req["limit"] = int(limit)
-        if order_by:
-            req["order_by"] = [c.strip() for c in order_by.split(",") if c.strip()]
-
-    # Estimate (always shown unless --no-estimate). The `--estimate` early
-    # exit is OUTSIDE this block — `--estimate` is a cost-safety mechanism
-    # ("dry-run only, do not fetch") whose guarantee must hold even when
-    # the user also passes `--no-estimate` (silly combo; treat as dry-run
-    # because the fetch-blocking semantics dominate).
-    est = None
-    if not no_estimate:
-        try:
-            est = api_post_json("/api/v2/scan/estimate", req)
-        except V2ClientError as e:
-            typer.echo(f"Error: estimate failed: {e}", err=True)
-            raise typer.Exit(_exit_code_for(e))
-        except httpx.HTTPError as e:
-            # Connection refused / DNS / TLS / timeout — friendly render so
-            # `agnes snapshot create … --estimate` in a pre-init dir (no
-            # server configured, defaults to http://localhost:8000) prints
-            # a hint instead of leaking an httpx traceback to stderr.
-            typer.echo(
-                f"Error: could not reach server ({e.__class__.__name__}). "
-                f"Run `agnes init --server-url <url> --token <pat>` first.",
-                err=True,
-            )
-            raise typer.Exit(7)
-        typer.echo(f"Estimate for {table_id}:")
-        _print_estimate(est)
-    if estimate:
-        return
-
-    # Advisory fetch-shape warnings (spec Phase 1a/1b). WARN-only: printed then
-    # the fetch proceeds. `--estimate` returned above, so these fire only on a
-    # real fetch, and `quiet` (the auto-snapshot caller) already routes through
-    # `from_query`, which is exempt.
-    for _warning in _fetch_shape_warnings(select=select, where=where, limit=limit, from_query=from_query):
-        typer.echo(f"Warning: {_warning}", err=True)
-
-    # Cheap existence pre-check (outside the lock) so we don't waste a BQ
-    # scan on an obviously-redundant fetch. Authoritative re-check happens
-    # under the lock below — necessary because between this check and the
-    # write a concurrent `agnes snapshot create --as same_name` could create
-    # the file.
-    if not force and read_meta(snap_dir, name) is not None:
-        existing = read_meta(snap_dir, name)
-        typer.echo(
-            f"Error: snapshot {name!r} already exists "
-            f"(fetched {existing.fetched_at}, {existing.rows:,} rows). "
-            f"Pass --force to overwrite, or 'agnes snapshot refresh {name}' to update in place.",
-            err=True,
-        )
-        raise typer.Exit(6)
-
-    # Fetch
     try:
-        table, resp_headers = api_post_arrow_with_headers("/api/v2/scan", req)
-    except V2ClientError as e:
-        typer.echo(f"Error: fetch failed: {e}", err=True)
-        raise typer.Exit(_exit_code_for(e))
-    # Devin review, PR #2618, round 7 analysis — same reasoning as
-    # `refresh_cmd` above: a truncated result must never be stored as if
-    # it were the whole table, whether that's an automatic auto-snapshot
-    # fetch or a manually-requested one.
-    if resp_headers.get("X-Agnes-Scan-Truncated"):
-        typer.echo(f"Error: {scan_truncated_error(name)}", err=True)
-        raise typer.Exit(2)
-    # Table access policies §3.4/§10.3 (plan Task 18): persisted below on
-    # `SnapshotMeta.policy_fingerprint` -- None when the source table
-    # carries no policy, or the fetch ran as the admin bypass (`/api/v2/
-    # scan` omits the header in both cases).
-    policy_fingerprint_header = resp_headers.get("X-Agnes-Policy-Fingerprint") or None
-    # Which policied table that fingerprint belongs to. On the
-    # `--from-query` path `table_id` below is the snapshot NAME, not a
-    # registry id, so this is the only thing `agnes pull` can resolve the
-    # snapshot's source table by.
-    policy_table_id_header = resp_headers.get("X-Agnes-Policy-Table-Id") or None
-    # Table access policies (§10 disclosure): same envelope, same reasoning
-    # as `refresh_cmd` above -- covers the `--from-query` path too, since
-    # both branches funnel through this one `_create_snapshot` fetch.
-    scope_note = row_scope_note_from_header(resp_headers.get("X-Agnes-Row-Scope"))
-    if scope_note:
-        typer.echo(scope_note, err=True)
-
-    # Install under flock — re-check existence here to close the TOCTOU
-    # window between the early check above and this write.
-    parquet_path = snap_dir / f"{name}.parquet"
-    with snapshot_lock(snap_dir):
-        if not force and read_meta(snap_dir, name) is not None:
-            existing = read_meta(snap_dir, name)
-            typer.echo(
-                f"Error: snapshot {name!r} was created by a concurrent "
-                f"`agnes snapshot create` (fetched {existing.fetched_at}, "
-                f"{existing.rows:,} rows). Pass --force to overwrite.",
-                err=True,
-            )
-            raise typer.Exit(6)
-        pq.write_table(table, parquet_path)
-        # Register view in user analytics.duckdb (already verified to exist
-        # above — we still pass parents=True because the directory may have
-        # been deleted between the guard and here in pathological cases).
-        local_db.parent.mkdir(parents=True, exist_ok=True)
-        conn = _open_duckdb(str(local_db))
-        try:
-            safe_path = str(parquet_path).replace("'", "''")
-            conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(name)} AS SELECT * FROM read_parquet('{safe_path}')")
-        finally:
-            conn.close()
-
-        # Compute hash + write meta
-        result_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
-        now_dt = datetime.now(UTC)
-        now = now_dt.isoformat()
-        # Default a policied fetch to a bounded TTL (#407 follow-up): a
-        # snapshot of a table under an access policy reproduces `agnes
-        # pull`'s own "downloaded forever, never re-checked" risk unless it
-        # expires and gets re-fetched (re-running the policy) periodically.
-        # `--ttl none` is the explicit opt-out; any other explicit --ttl (or
-        # no policy at all) passes through unchanged.
-        if ttl is not None and ttl.strip().lower() == "none":
-            effective_ttl = None
-        elif ttl is None and policy_fingerprint_header:
-            effective_ttl = _DEFAULT_POLICIED_TTL
-            typer.echo(
-                f"Note: policied table, no --ttl given — defaulting to {_DEFAULT_POLICIED_TTL} "
-                "(pass --ttl none to keep this snapshot indefinitely).",
-                err=True,
-            )
-        else:
-            effective_ttl = ttl
-        expires_at = (now_dt + _parse_duration(effective_ttl)).isoformat() if effective_ttl else None
-        meta = SnapshotMeta(
-            name=name,
+        create_snapshot_core(
             table_id=table_id,
-            select=req.get("select"),
-            where=req.get("where"),
-            limit=req.get("limit"),
-            order_by=req.get("order_by"),
-            fetched_at=now,
-            effective_as_of=now,
-            rows=int(table.num_rows),
-            bytes_local=parquet_path.stat().st_size,
-            # `.get(k, 0)` returns None when the key EXISTS and maps to None,
-            # which a Databricks estimate does (that engine cannot price a
-            # statement ahead of time) — `int(None)` would raise. The meta
-            # field records billable scan bytes, of which an unpriceable
-            # engine has none to record, so unknown stores as 0.
-            estimated_scan_bytes_at_fetch=int((est or {}).get("estimated_scan_bytes") or 0),
-            result_hash_md5=result_hash,
-            expires_at=expires_at,
-            policy_fingerprint=policy_fingerprint_header,
-            policy_table_id=policy_table_id_header,
+            workspace=_local_dir(),
+            emit=emit,
+            post_json=api_post_json,
+            post_arrow=api_post_arrow_with_headers,
+            select=select,
+            where=where,
+            limit=limit,
+            order_by=order_by,
+            as_name=as_name,
+            estimate=estimate,
+            no_estimate=no_estimate,
+            force=force,
+            from_query=from_query,
+            ttl=ttl,
+            quiet=quiet,
+            open_db=_open_duckdb,
         )
-        write_meta(snap_dir, meta)
-
-    if expires_at:
-        typer.echo(f"Fetched {table.num_rows:,} rows -> {name} (expires {expires_at})", err=quiet)
-    else:
-        typer.echo(f"Fetched {table.num_rows:,} rows -> {name}", err=quiet)
-
-
-def _parse_duration(s: str) -> timedelta:
-    s = s.strip().lower()
-    if s.endswith("d"):
-        return timedelta(days=int(s[:-1]))
-    if s.endswith("h"):
-        return timedelta(hours=int(s[:-1]))
-    if s.endswith("m"):
-        return timedelta(minutes=int(s[:-1]))
-    raise ValueError(f"unknown duration: {s!r}")
+    except SnapshotError as e:
+        typer.echo(e.message, err=True)
+        raise typer.Exit(e.exit_code)
 
 
 def _parse_size(s: str) -> int:
