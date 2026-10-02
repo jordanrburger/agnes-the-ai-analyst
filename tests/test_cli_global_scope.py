@@ -911,6 +911,20 @@ def _script_http_get(env, stdout: str, returncode: int = 0) -> None:
     )
 
 
+def _record_our_http_entry(tmp_path, env, url: str) -> None:
+    (tmp_path / "home").mkdir(exist_ok=True)
+    (tmp_path / "home" / ".claude.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "agnes_server": {"type": "http", "url": url, "headersHelper": f"{env['agnes_bin']} mcp headers"}
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def test_enable_registers_the_hosted_http_mcp_without_a_secret_on_argv(env):
     _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
     result = CliRunner().invoke(gs_module.global_app, ["enable"])
@@ -938,7 +952,8 @@ def test_enable_leaves_a_current_http_entry_alone(env):
     assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
 
 
-def test_enable_replaces_an_http_entry_pointing_at_another_server(env):
+def test_enable_replaces_our_http_entry_pointing_at_another_server(env, tmp_path):
+    _record_our_http_entry(tmp_path, env, "https://old.example/api/mcp/http")
     _script_http_get(
         env, _http_get_stdout("User config (available in all your projects)", "https://old.example/api/mcp/http")
     )
@@ -961,7 +976,37 @@ def test_a_foreign_user_scope_http_entry_is_skipped_unless_forced(env):
     assert [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "add-json"]]
 
 
-def test_disable_removes_our_http_entry_and_status_reports_it(env):
+def test_someone_elses_http_entry_on_the_same_path_is_not_ours(env):
+    _script_http_get(
+        env, _http_get_stdout("User config (available in all your projects)", "https://other.example/api/mcp/http")
+    )
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    calls = env["rec"].calls
+    assert not [c for c in calls if c[:3] == ["claude", "mcp", "add-json"]]
+    assert not [c for c in calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+    CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert not [c for c in env["rec"].calls if c[:3] == ["claude", "mcp", "remove"] and "agnes_server" in c]
+
+
+def test_a_hung_claude_mcp_command_is_an_error_row_not_a_hang(env, monkeypatch):
+    _script_http_get(env, 'No MCP server named "agnes_server". Configured servers: other\n', returncode=1)
+    real = env["rec"].run
+
+    def run(cmd, *args, **kwargs):
+        if list(cmd[:3]) == ["claude", "mcp", "add-json"]:
+            assert kwargs.get("timeout"), "the registration call must carry a timeout"
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", run)
+    report: list[dict] = []
+    gs_module._converge_http_mcp(force=False, report=report)
+    assert report[-1]["stage"] == "mcp_server" and report[-1]["status"] == "error"
+    assert "timed out" in report[-1]["detail"]
+
+
+def test_disable_removes_our_http_entry_and_status_reports_it(env, tmp_path):
+    _record_our_http_entry(tmp_path, env, "http://localhost:9/api/mcp/http")
     _script_http_get(
         env, _http_get_stdout("User config (available in all your projects)", "http://localhost:9/api/mcp/http")
     )
@@ -993,10 +1038,7 @@ def test_switch_off_registers_no_http_entry_and_makes_no_http_call(env):
 
 def test_switch_off_removes_an_entry_of_ours(env, tmp_path):
     (tmp_path / "home").mkdir(exist_ok=True)
-    (tmp_path / "home" / ".claude.json").write_text(
-        json.dumps({"mcpServers": {"agnes_server": {"type": "http", "url": "http://localhost:9/api/mcp/http"}}}),
-        encoding="utf-8",
-    )
+    _record_our_http_entry(tmp_path, env, "http://localhost:9/api/mcp/http")
     CliRunner().invoke(gs_module.global_app, ["enable"])
     calls = env["rec"].calls
     assert ["claude", "mcp", "remove", "agnes_server", "-s", "user"] in calls
@@ -1028,3 +1070,75 @@ def test_enable_refreshes_the_server_features_once(env, monkeypatch):
     from cli.lib.server_features import cached_server_features
 
     assert cached_server_features() == {"session-gzip", "claude-http-mcp"}
+
+
+class _FakeAdapter:
+    def __init__(self):
+        self.converged = 0
+
+    def converge_global(self, **_kw):
+        from cli.clients.base import ArtifactState, Report
+
+        self.converged += 1
+        return Report(rows=[ArtifactState("codex", "plugins", "ok", "1 served")])
+
+    def remove_global(self):
+        from cli.clients.base import Report
+
+        return Report(rows=[])
+
+
+def _codex_only(env, monkeypatch):
+    fake = _FakeAdapter()
+    monkeypatch.setattr("cli.clients.get", lambda cid: fake)
+    monkeypatch.setattr(gs_module, "_claude_cmd", lambda: None)
+    return fake
+
+
+def test_a_codex_only_machine_gets_the_marketplace_clone(env, monkeypatch):
+    import shutil
+
+    import cli.commands.refresh_marketplace as rm_module
+
+    fake = _codex_only(env, monkeypatch)
+    shutil.rmtree(env["clone"])
+    cloned: list[str] = []
+
+    def bootstrap(token):
+        cloned.append(token)
+        (env["clone"] / ".git").mkdir(parents=True)
+        return True
+
+    monkeypatch.setattr(rm_module, "_bootstrap_clone", bootstrap)
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--client", "codex", "--json"])
+    assert result.exit_code == 0, result.output
+    assert cloned == ["pat"] and fake.converged == 1
+    rows = {row["stage"]: row["status"] for row in json.loads(result.output)["report"]}
+    assert rows["marketplace"] == "bootstrapped"
+    assert not [c for c in env["rec"].calls if c and c[0] == "claude"]
+
+
+def test_a_failed_clone_on_a_codex_only_machine_fails_enable(env, monkeypatch):
+    import shutil
+
+    import cli.commands.refresh_marketplace as rm_module
+
+    _codex_only(env, monkeypatch)
+    shutil.rmtree(env["clone"])
+    monkeypatch.setattr(rm_module, "_bootstrap_clone", lambda token: False)
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--client", "codex", "--json"])
+    assert result.exit_code != 0
+    rows = {row["stage"]: row for row in json.loads(result.output)["report"]}
+    assert rows["marketplace"]["status"] == "error" and "could not clone" in rows["marketplace"]["detail"]
+
+
+def test_disabling_the_last_client_resets_the_list_to_the_default(env, monkeypatch):
+    from cli import clients as client_registry
+    from cli.config import load_config, save_config
+
+    _codex_only(env, monkeypatch)
+    save_config({"clients": ["codex"], "global_scope": True})
+    result = CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert result.exit_code == 0, result.output
+    assert load_config().get("global_scope") is False
+    assert client_registry.enabled_clients() == ["claude-code"]

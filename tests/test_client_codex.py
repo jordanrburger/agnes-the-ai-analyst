@@ -197,6 +197,56 @@ def test_cli_access_writes_the_block_into_the_user_config(codex_env, monkeypatch
     assert cfg["sandbox_workspace_write"]["network_access"] is True
 
 
+def test_no_cli_access_takes_the_grant_back(codex_env):
+    home, _state, _clone = codex_env
+    (home / ".codex/config.toml").write_text('model = "x"\n')
+    _converge(cli_access=True)
+    rep = _converge(cli_access=False)
+    row = next(r for r in rep.rows if r.capability == "cli_access")
+    assert row.state == "removed"
+    cfg = tomllib.loads((home / ".codex/config.toml").read_text())
+    assert "sandbox_workspace_write" not in cfg and "network_proxy" not in cfg.get("features", {})
+    assert not [r for r in _converge(cli_access=False).rows if r.capability == "cli_access"]
+
+
+def test_remove_global_takes_the_grant_back(codex_env):
+    home, _state, _clone = codex_env
+    _converge(cli_access=True)
+    from cli import clients
+
+    rep = clients.get("codex").remove_global()
+    assert any(r.capability == "cli_access" and r.state == "removed" for r in rep.rows)
+    cfg = tomllib.loads((home / ".codex/config.toml").read_text())
+    assert "sandbox_workspace_write" not in cfg and "network_proxy" not in cfg.get("features", {})
+
+
+def test_a_server_change_replaces_the_allowed_host(codex_env, monkeypatch):
+    home, _state, _clone = codex_env
+    _converge(cli_access=True)
+    monkeypatch.setenv("AGNES_SERVER", "https://new.example.com")
+    _converge(cli_access=True)
+    cfg = tomllib.loads((home / ".codex/config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"new.example.com": "allow"}
+
+
+def test_status_reports_cli_access_and_its_drift(codex_env):
+    home, _state, _clone = codex_env
+    from cli import clients
+    from cli.config import save_config
+
+    def access_row():
+        return next(r for r in clients.get("codex").status_global() if r.capability == "cli_access")
+
+    assert access_row().state == "disabled"
+    save_config({"codex_cli_access": True})
+    _converge(cli_access=True)
+    assert access_row().state == "ok"
+    text = (home / ".codex/config.toml").read_text()
+    start = text.index("[features.network_proxy]")
+    (home / ".codex/config.toml").write_text(text[:start])
+    assert access_row().state == "drifted"
+
+
 def test_codex_not_installed_is_one_missing_row(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
