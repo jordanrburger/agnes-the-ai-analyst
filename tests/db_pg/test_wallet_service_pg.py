@@ -1,0 +1,472 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from eth_account import Account
+
+from src.wallet.refusals import Refusal, WalletRefused
+from tests.db_pg._schema_replay import migrate_to_head
+from tests.wallet.fake_chain import FakeChain
+from tests.wallet.fake_merchant import MERCHANT_ORIGIN, MERCHANT_PAY_TO, FakeMerchant
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+USD = 1_000_000
+URL = MERCHANT_ORIGIN + "/data"
+
+
+class CountingSigner:
+    def __init__(self, account):
+        from src.wallet.signer import OperatingSigner
+
+        self._inner = OperatingSigner(account.key.hex())
+        self.address = self._inner.address
+        self.calls = 0
+
+    def sign_authorization(self, auth, token_name, token_version, network):
+        self.calls += 1
+        return self._inner.sign_authorization(auth, token_name, token_version, network)
+
+
+class Intent:
+    def __init__(self, error=None):
+        self.calls = 0
+        self.error = error
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+
+
+@pytest.fixture
+def repo(pg_engine):
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    migrate_to_head(cfg)
+
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    return WalletPgRepository(pg_engine)
+
+
+@pytest.fixture
+def account():
+    return Account.create()
+
+
+@pytest.fixture
+def world(repo, account):
+    wallet = repo.create_wallet(account.address, "base-sepolia", "0x036CbD53842c5426634e7929541eC2318f3dCF7e")
+    repo.upsert_allowance("u1", 10 * USD, 100 * USD, False, "admin")
+    mandate = repo.create_mandate(
+        wallet_id=wallet["id"],
+        funding_user_id="u1",
+        agent_id="a1",
+        session_id="s1",
+        task="research the market",
+        amount_atomic=5 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    return {"wallet": wallet, "mandate": mandate}
+
+
+def _service(repo, merchant, account, *, chain=None, intent=None, signer=None, enabled=True):
+    from src.wallet.service import WalletService
+
+    return WalletService(
+        repo=repo,
+        http_client_factory=merchant.client,
+        chain=chain or FakeChain(),
+        signer=signer or CountingSigner(account),
+        manifest_fetcher=merchant.fetch_manifest,
+        intent_check=intent or Intent(),
+        spending_enabled=lambda: enabled,
+        turn_reader=lambda session_id: None,
+    )
+
+
+def _spender():
+    from src.wallet.service import Spender
+
+    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+
+
+def _request(url=None, *, key=None, max_usd="1", headers=None, body=None, method="GET"):
+    from src.wallet.service import PurchaseRequest
+
+    return PurchaseRequest(
+        url=url or f"{URL}?n={uuid.uuid4().hex}",
+        method=method,
+        body=body,
+        headers=headers or {"accept": "application/json"},
+        max_amount_usd=max_usd,
+        purpose="buy a dataset",
+        expected_deliverable="json data",
+        idempotency_key=key or uuid.uuid4().hex,
+    )
+
+
+def _purchase(service, req):
+    return asyncio.run(service.purchase(_spender(), req))
+
+
+def _row(repo, purchase_id):
+    with repo._engine.connect() as conn:
+        return dict(
+            conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).one()._mapping
+        )
+
+
+def _count(repo, table):
+    with repo._engine.connect() as conn:
+        return conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()
+
+
+def _refusal(fn):
+    with pytest.raises(WalletRefused) as exc:
+        fn()
+    return exc.value.code
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_happy_path_returns_body_and_stays_signed_until_chain(repo, world, account, version):
+    merchant = FakeMerchant(version=version)
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+
+    outcome = _purchase(service, _request())
+
+    assert outcome.paid is True
+    assert outcome.status == 200
+    assert outcome.body == merchant.body
+    assert outcome.state == "signed"
+    assert outcome.amount_usd == "0.25"
+    assert outcome.truncated is False
+    assert signer.calls == 1
+    assert [p.valid for p in merchant.paid] == [True]
+    assert merchant.paid[0].payer.lower() == account.address.lower()
+    row = _row(repo, outcome.purchase_id)
+    assert row["state"] == "signed"
+    assert row["amount_atomic"] == 250_000
+    assert row["send_attempts"] == 1
+    assert row["nonce"] == merchant.paid[0].nonce
+    assert row["response_status"] == 200
+    assert bytes(row["response_body"]) == merchant.body
+    assert row["merchant_claim"]["success"] is True
+    assert row["session_id"] == "s1"
+    notices = _count(repo, "wallet_notices")
+    assert notices == 1
+
+
+def test_non_402_returns_unpaid(repo, world, account):
+    merchant = FakeMerchant()
+    outcome = _purchase(_service(repo, merchant, account), _request(MERCHANT_ORIGIN + "/free"))
+    assert outcome.paid is False
+    assert outcome.purchase_id is None
+    assert outcome.status == 200
+    assert outcome.body == merchant.body
+    assert _count(repo, "wallet_purchases") == 0
+    assert _count(repo, "merchants") == 0
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"network": "eip155:8453"},
+        {"asset": "0x" + "11" * 20},
+        {"manifest": {"payment": {"payTo": "0x" + "22" * 20}}},
+        {"price_atomic": 2 * USD},
+    ],
+    ids=["wrong_network", "wrong_asset", "payee_mismatch", "over_max"],
+)
+def test_refuses_before_signing_when_terms_disagree(repo, world, account, over):
+    merchant = FakeMerchant(**over)
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    code = _refusal(lambda: _purchase(service, _request()))
+    expected = {
+        "network": Refusal.unsupported_terms,
+        "asset": Refusal.unsupported_terms,
+        "manifest": Refusal.payee_mismatch,
+        "price_atomic": Refusal.over_max_amount,
+    }[next(iter(over))]
+    assert code == expected
+    assert signer.calls == 0
+    assert merchant.paid == []
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_intent_rejection_refuses_before_reserving(repo, world, account):
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    intent = Intent(WalletRefused(Refusal.intent_rejected, "off task"))
+    service = _service(repo, merchant, account, signer=signer, intent=intent)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.intent_rejected
+    assert signer.calls == 0
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_disabled_switch_refuses(repo, world, account):
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account, enabled=False)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.wallet_disabled
+    assert merchant.requests == []
+
+
+def test_no_mandate_refuses_before_contacting_merchant(repo, world, account):
+    repo.revoke_mandate(world["mandate"]["id"], "admin")
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.no_active_mandate
+    assert merchant.requests == []
+
+
+def test_timeout_retries_same_authorization(repo, world, account):
+    merchant = FakeMerchant(paid_script=["timeout", "error500", "timeout"])
+    signer = CountingSigner(account)
+    outcome = _purchase(_service(repo, merchant, account, signer=signer), _request())
+    assert signer.calls == 1
+    assert len(merchant.paid) == 3
+    assert len({p.nonce for p in merchant.paid}) == 1
+    assert len({p.header_value for p in merchant.paid}) == 1
+    row = _row(repo, outcome.purchase_id)
+    assert row["send_attempts"] == 3
+    assert row["state"] == "signed"
+    assert outcome.state == "signed"
+    assert outcome.status is None
+
+
+def test_retry_after_5xx_then_success(repo, world, account):
+    merchant = FakeMerchant(paid_script=["error500", "ok"])
+    outcome = _purchase(_service(repo, merchant, account), _request())
+    assert outcome.status == 200
+    assert _row(repo, outcome.purchase_id)["send_attempts"] == 2
+
+
+def test_retry_by_idempotency_key_resends_stored_request_and_authorization(repo, world, account):
+    merchant = FakeMerchant(paid_script=["timeout", "timeout", "timeout", "ok"])
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    req = _request(method="POST", body=b'{"q": 1}', headers={"content-type": "application/json"})
+    first = _purchase(service, req)
+    assert first.status is None
+
+    second = _purchase(service, req)
+
+    assert second.purchase_id == first.purchase_id
+    assert second.status == 200
+    assert second.body == merchant.body
+    assert signer.calls == 1
+    assert len({p.header_value for p in merchant.paid}) == 1
+    resent = merchant.requests[-1]
+    assert resent["method"] == "POST"
+    assert resent["body"] == b'{"q": 1}'
+    assert resent["headers"]["content-type"] == "application/json"
+    assert _row(repo, first.purchase_id)["send_attempts"] == 4
+
+
+def test_retry_with_changed_request_conflicts(repo, world, account):
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    key = uuid.uuid4().hex
+    _purchase(service, _request(key=key))
+    changed = _request(MERCHANT_ORIGIN + "/other", key=key)
+    assert _refusal(lambda: _purchase(service, changed)) == Refusal.idempotency_conflict
+
+
+def test_terminal_retry_never_reexecutes(repo, world, account):
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    req = _request()
+    first = _purchase(service, req)
+    repo.mark_settled(first.purchase_id, uuid.uuid4().hex, "0x" + "aa" * 32, 10)
+    seen = len(merchant.requests)
+
+    again = _purchase(service, req)
+
+    assert again.state == "settled"
+    assert again.body == merchant.body
+    assert again.paid is True
+    assert len(merchant.requests) == seen
+    assert signer.calls == 1
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallet_purchases SET response_body = NULL WHERE id = :i"), {"i": first.purchase_id}
+        )
+    gone = _purchase(service, req)
+    assert gone.state == "settled"
+    assert gone.response_available is False
+    assert gone.body is None
+    assert len(merchant.requests) == seen
+
+
+def test_retry_of_reserved_is_in_flight_and_refused_replays_refusal(repo, world, account):
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account, chain=FakeChain(domain_error=RuntimeError("crash")))
+    req = _request()
+    with pytest.raises(RuntimeError):
+        _purchase(service, req)
+    assert _refusal(lambda: _purchase(service, req)) == Refusal.purchase_in_flight
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_purchases SET state = 'refused', refusal = 'over_purchase_cap'"))
+    assert _refusal(lambda: _purchase(service, req)) == Refusal.over_purchase_cap
+
+
+def test_crash_boundaries(repo, world, account):
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+
+    crashing = _service(repo, merchant, account, signer=signer, chain=FakeChain(domain_error=RuntimeError("crash")))
+    after_reserve = _request()
+    with pytest.raises(RuntimeError):
+        _purchase(crashing, after_reserve)
+    healthy = _service(repo, merchant, account, signer=signer)
+    assert _refusal(lambda: _purchase(healthy, after_reserve)) == Refusal.purchase_in_flight
+    assert signer.calls == 0
+    assert repo.release_stale_reserved(datetime.now(UTC) + timedelta(seconds=120), 60) == 1
+    fenced = _purchase(healthy, after_reserve)
+    assert fenced.state == "released"
+    assert fenced.response_available is False
+    assert signer.calls == 0
+
+    merchant.paid_script = ["crash"]
+    after_sign = _request()
+    with pytest.raises(RuntimeError):
+        _purchase(healthy, after_sign)
+    assert signer.calls == 1
+    resumed = _purchase(healthy, after_sign)
+    assert resumed.status == 200
+    assert signer.calls == 1
+    assert len({p.header_value for p in merchant.paid[-2:]}) == 1
+    assert _row(repo, resumed.purchase_id)["state"] == "signed"
+
+    class CrashOnRecord(WalletPgRepository):
+        def record_send(self, *args, **kwargs):
+            raise RuntimeError("crash")
+
+    after_send = _request()
+    with pytest.raises(RuntimeError):
+        _purchase(_service(CrashOnRecord(repo._engine), merchant, account, signer=signer), after_send)
+    assert signer.calls == 2
+    before = len(merchant.paid)
+    finished = _purchase(healthy, after_send)
+    assert finished.status == 200
+    assert signer.calls == 2
+    assert merchant.paid[before].header_value == merchant.paid[before - 1].header_value
+    row = _row(repo, finished.purchase_id)
+    assert row["state"] == "signed"
+    assert row["send_attempts"] == 1
+    assert {r["state"] for r in repo.signed_purchases(world["wallet"]["id"])} == {"signed"}
+    assert len(repo.signed_purchases(world["wallet"]["id"])) == 2
+
+
+def test_redirect_returned_not_followed(repo, world, account):
+    merchant = FakeMerchant()
+    outcome = _purchase(_service(repo, merchant, account), _request(MERCHANT_ORIGIN + "/redirect"))
+    assert outcome.paid is False
+    assert outcome.status == 302
+    assert outcome.headers["location"] == "https://elsewhere.test/x"
+    assert len(merchant.requests) == 1
+
+
+def test_agent_payment_headers_stripped(repo, world, account):
+    merchant = FakeMerchant()
+    headers = {
+        "Authorization": "Bearer secret",
+        "Cookie": "a=b",
+        "X-PAYMENT": "forged",
+        "Payment-Signature": "forged",
+        "X-Payment-Response": "forged",
+        "payment-response": "forged",
+        "accept": "application/json",
+    }
+    outcome = _purchase(_service(repo, merchant, account), _request(headers=headers))
+    assert outcome.status == 200
+    first = merchant.requests[0]["headers"]
+    for name in ("authorization", "cookie", "x-payment", "payment-signature", "x-payment-response", "payment-response"):
+        assert name not in first
+    assert first["accept"] == "application/json"
+    stored = _row(repo, outcome.purchase_id)["request_headers"]
+    assert set(stored) == {"accept"}
+    assert [p.valid for p in merchant.paid] == [True]
+
+
+def test_request_body_over_limit_refused(repo, world, account):
+    merchant = FakeMerchant()
+    req = _request(method="POST", body=b"x" * (1024 * 1024 + 1))
+    assert _refusal(lambda: _purchase(_service(repo, merchant, account), req)) == Refusal.request_too_large
+    assert merchant.requests == []
+
+
+def test_response_over_cap_truncated_and_flagged(repo, world, account):
+    merchant = FakeMerchant(body=b"y" * (10 * 1024 * 1024 + 10))
+    outcome = _purchase(_service(repo, merchant, account), _request())
+    assert outcome.truncated is True
+    assert len(outcome.body) == 10 * 1024 * 1024
+    row = _row(repo, outcome.purchase_id)
+    assert row["response_truncated"] is True
+    assert row["response_body"] is None
+
+
+def test_blocked_merchant_refused(repo, world, account):
+    merchant = FakeMerchant()
+    row, _ = repo.upsert_merchant(MERCHANT_ORIGIN, MERCHANT_PAY_TO, "base-sepolia", "a0")
+    repo.set_merchant_status(row["id"], "blocked", "scam", None, None)
+    signer = CountingSigner(account)
+    service = _service(repo, merchant, account, signer=signer)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.merchant_blocked
+    assert signer.calls == 0
+    assert _count(repo, "wallet_purchases") == 0
+
+
+def test_manifest_fetched_on_first_sight_and_refreshed_daily(repo, world, account):
+    merchant = FakeMerchant(
+        manifest={"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO, "max_per_call_usd": "2"}}
+    )
+    service = _service(repo, merchant, account)
+    _purchase(service, _request())
+    _purchase(service, _request())
+    assert merchant.manifest_fetches == 1
+    with repo._engine.connect() as conn:
+        stored = dict(conn.execute(sa.text("SELECT * FROM merchants")).one()._mapping)
+    assert stored["display_name"] == "Data Co"
+    assert stored["published_max_atomic"] == 2 * USD
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE merchants SET manifest_fetched_at = now() - interval '25 hours'"))
+    _purchase(service, _request())
+    assert merchant.manifest_fetches == 2
+
+
+def test_status_reports_mandate_usage(repo, world, account):
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    outcome = _purchase(service, _request())
+    status = asyncio.run(service.status(_spender()))
+    assert status["mandate_id"] == world["mandate"]["id"]
+    assert status["task"] == "research the market"
+    assert status["outstanding_usd"] == "0.25"
+    assert status["remaining_usd"] == "4.75"
+    assert [r["purchase_id"] for r in status["recent"]] == [outcome.purchase_id]
+
+
+def test_merchant_verifies_signature_against_token_domain(repo, world, account):
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account, chain=FakeChain(token_version="1"))
+    outcome = _purchase(service, _request())
+    assert outcome.status == 402
+    assert [p.reason for p in merchant.paid] == ["signer is not payer"] * 3
+    assert _row(repo, outcome.purchase_id)["state"] == "signed"

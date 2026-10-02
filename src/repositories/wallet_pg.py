@@ -18,6 +18,7 @@ from src.wallet.limits import (
     first_violation,
     month_bounds,
 )
+from src.wallet.merchants import ManifestFacts
 from src.wallet.refusals import Refusal, WalletRefused
 
 _CHAIN_IDS = {"base-sepolia": 84532}
@@ -422,11 +423,38 @@ class WalletPgRepository:
                 },
             )
 
+    def record_manifest(
+        self,
+        merchant_id: str,
+        manifest: dict[str, Any] | None,
+        facts: ManifestFacts | None,
+        fetched_at: datetime,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE merchants SET manifest = CAST(:manifest AS jsonb), manifest_fetched_at = :fetched,"
+                    " display_name = :display, operator_claim = :operator, published_max_atomic = :max_call,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                ),
+                {
+                    "manifest": json.dumps(manifest) if manifest is not None else None,
+                    "fetched": fetched_at,
+                    "display": facts.display_name if facts else None,
+                    "operator": facts.operator if facts else None,
+                    "max_call": facts.max_per_call_atomic if facts else None,
+                    "id": merchant_id,
+                },
+            ).first()
+        return _row(row)
+
     def append_journal(self, entries: Sequence[JournalEntry]) -> str:
         with self._engine.begin() as conn:
             return _insert_journal(conn, entries)
 
-    def enqueue_notice(self, dedupe_key: str, kind: str, recipients: list[str], payload: dict[str, Any]) -> bool:
+    def enqueue_notice(
+        self, dedupe_key: str, kind: str, recipients: list[str] | dict[str, Any], payload: dict[str, Any]
+    ) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
@@ -529,6 +557,30 @@ class WalletPgRepository:
                     "reserved_at": now,
                 },
             )
+
+    def get_purchase(self, purchase_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
+        return _row(row)
+
+    def get_purchase_by_key(self, funding_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT * FROM wallet_purchases WHERE funding_user_id = :u AND idempotency_key = :k"),
+                {"u": funding_user_id, "k": idempotency_key},
+            ).first()
+        return _row(row)
+
+    def recent_purchases(self, mandate_id: str, limit: int = 10) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM wallet_purchases WHERE mandate_id = :m ORDER BY reserved_at DESC, created_at DESC"
+                    " LIMIT :n"
+                ),
+                {"m": mandate_id, "n": limit},
+            ).all()
+        return [dict(r._mapping) for r in rows]
 
     def _existing_for_key(
         self, conn: Connection, funding_user_id: str, idempotency_key: str, request_sha256: str
