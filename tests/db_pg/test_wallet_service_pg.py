@@ -209,6 +209,51 @@ def test_refuses_before_signing_when_terms_disagree(repo, world, account, over):
     assert _count(repo, "wallet_purchases") == 0
 
 
+def _base_world(repo, account):
+    from src.wallet.networks import network_for
+
+    base = network_for("base")
+    wallet = repo.create_wallet(account.address, base.key, base.usdc)
+    repo.create_mandate(
+        wallet_id=wallet["id"],
+        funding_user_id="u1",
+        agent_id="a1",
+        session_id="s1",
+        task="research the market",
+        amount_atomic=5 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    return base
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_base_wallet_pays_only_mainnet_usdc(repo, world, account, version):
+    base = _base_world(repo, account)
+    merchant = FakeMerchant(
+        version=version,
+        network=base.caip2 if version == 2 else base.v1_name,
+        asset=base.usdc,
+        chain_id=base.chain_id,
+    )
+    signer = CountingSigner(account)
+    outcome = _purchase(_service(repo, merchant, account, signer=signer), _request())
+    assert outcome.paid is True
+    assert [p.valid for p in merchant.paid] == [True]
+    assert signer.calls == 1
+
+
+def test_base_wallet_refuses_a_sepolia_requirement(repo, world, account):
+    _base_world(repo, account)
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    code = _refusal(lambda: _purchase(_service(repo, merchant, account, signer=signer), _request()))
+    assert code == Refusal.unsupported_terms
+    assert signer.calls == 0
+    assert merchant.paid == []
+
+
 def _quote(req):
     return dataclasses.replace(req, quote_only=True)
 

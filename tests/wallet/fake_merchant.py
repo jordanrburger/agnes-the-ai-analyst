@@ -45,6 +45,7 @@ class FakeMerchant:
     pay_to: str = MERCHANT_PAY_TO
     asset: str = BASE_SEPOLIA.usdc
     network: str | None = None
+    chain_id: int = BASE_SEPOLIA.chain_id
     scheme: str = "exact"
     max_timeout_s: int = 60
     token_name: str = TOKEN_NAME
@@ -118,7 +119,7 @@ class FakeMerchant:
             "domain": {
                 "name": self.token_name,
                 "version": self.token_version,
-                "chainId": BASE_SEPOLIA.chain_id,
+                "chainId": self.chain_id,
                 "verifyingContract": self.asset,
             },
             "message": {

@@ -8,9 +8,10 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_human_credential
+from app.instance_config import get_value
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.repositories import system_secrets_repo, wallet_repo
-from src.wallet.networks import BASE_SEPOLIA
+from src.wallet.networks import BASE_SEPOLIA, Network, network_for
 
 KEY_SECRET = "wallet/operating_key"
 RPC_SECRET = "wallet/rpc_url"
@@ -44,6 +45,17 @@ def _vault_unavailable() -> HTTPException:
     )
 
 
+def _configured_network() -> Network:
+    key = get_value("wallet", "network", default=BASE_SEPOLIA.key) or BASE_SEPOLIA.key
+    try:
+        return network_for(str(key))
+    except ValueError:
+        raise HTTPException(
+            status_code=409,
+            detail=f"unsupported_wallet_network: wallet.network {key!r} is not a supported network",
+        ) from None
+
+
 def _normalize_key(raw: str) -> tuple[str, str]:
     candidate = raw.strip()
     if not candidate.startswith(("0x", "0X")):
@@ -63,15 +75,16 @@ def set_wallet_key(
 ):
     """Store the Agent Wallet operating key (write-only) and activate the wallet it controls."""
     key, address = _normalize_key(body.private_key)
+    network = _configured_network()
     repo = wallet_repo()
     try:
         system_secrets_repo().upsert(KEY_SECRET, key)
     except VaultKeyNotConfiguredError as exc:
         raise _vault_unavailable() from exc
     active = repo.get_active_wallet()
-    if active is None or active["address"].lower() != address.lower():
-        repo.create_wallet(address, BASE_SEPOLIA.key, BASE_SEPOLIA.usdc)
-    return {"address": address, "network": BASE_SEPOLIA.key}
+    if active is None or active["address"].lower() != address.lower() or active["network"] != network.key:
+        repo.create_wallet(address, network.key, network.usdc)
+    return {"address": address, "network": network.key}
 
 
 @router.delete("/key", status_code=204)

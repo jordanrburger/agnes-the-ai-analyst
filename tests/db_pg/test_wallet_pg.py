@@ -119,6 +119,16 @@ def test_create_wallet_retires_previous(repo):
     assert second["chain_id"] == 84532
 
 
+def test_create_wallet_on_base_mainnet_records_chain_8453(repo):
+    from src.wallet.networks import network_for
+
+    base = network_for("base")
+    wallet = repo.create_wallet(ADDR, base.key, base.usdc)
+    assert wallet["network"] == "base"
+    assert wallet["chain_id"] == 8453
+    assert wallet["asset"] == base.usdc
+
+
 def test_retired_wallet_with_signed_purchase_is_still_scanned(repo, wallet):
     mandate = _mandate(repo, wallet)
     successor = repo.create_wallet("0x" + "ee" * 20, "base-sepolia", ASSET)

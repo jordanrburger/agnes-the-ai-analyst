@@ -19,9 +19,9 @@ from src.wallet.limits import (
     month_bounds,
 )
 from src.wallet.merchants import ManifestFacts, canonical_origin
+from src.wallet.networks import network_for
 from src.wallet.refusals import Refusal, WalletRefused
 
-_CHAIN_IDS = {"base-sepolia": 84532}
 
 _MANDATE_FIELDS = frozenset(
     {
@@ -315,7 +315,7 @@ class WalletPgRepository:
         return [dict(r._mapping) for r in rows]
 
     def create_wallet(self, address: str, network: str, asset: str) -> dict[str, Any]:
-        chain_id = _CHAIN_IDS[network]
+        chain_id = network_for(network).chain_id
         wallet_id = _new_id()
         with self._engine.begin() as conn:
             live = conn.execute(sa.text("SELECT * FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")).all()

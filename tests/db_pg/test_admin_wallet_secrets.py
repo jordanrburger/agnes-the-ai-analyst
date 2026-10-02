@@ -206,3 +206,52 @@ def test_duckdb_backend_answers_typed_501(tmp_path, monkeypatch, pg_engine):
     r = client.put(f"{BASE}/key", headers={"Authorization": f"Bearer {token}"}, json={"private_key": KEY})
     assert r.status_code == 501
     assert r.json()["error"] == "requires_postgres_backend"
+
+
+def _network_setting(monkeypatch, value):
+    from app.api import admin_wallet_secrets
+
+    def fake(*keys, default=None):
+        return value if keys == ("wallet", "network") else default
+
+    monkeypatch.setattr(admin_wallet_secrets, "get_value", fake)
+
+
+def test_put_key_creates_the_wallet_on_the_configured_network(api, monkeypatch):
+    client, admin = api
+    _network_setting(monkeypatch, "base")
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    assert r.status_code == 200, r.text
+    assert r.json()["network"] == "base"
+    from src.repositories import wallet_repo
+
+    active = wallet_repo().get_active_wallet()
+    assert (active["network"], active["chain_id"]) == ("base", 8453)
+    assert active["asset"] == "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
+
+def test_changing_the_network_leaves_the_live_wallet_until_the_next_key_set(api, monkeypatch):
+    client, admin = api
+    assert client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY}).status_code == 200
+    from src.repositories import wallet_repo
+
+    first = wallet_repo().get_active_wallet()
+    _network_setting(monkeypatch, "base")
+    assert wallet_repo().get_active_wallet()["id"] == first["id"]
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    assert r.json() == {"address": Account.from_key(KEY).address, "network": "base"}
+    second = wallet_repo().get_active_wallet()
+    assert second["id"] != first["id"]
+    assert second["network"] == "base"
+
+
+def test_put_key_refuses_an_unknown_configured_network(api, monkeypatch):
+    client, admin = api
+    _network_setting(monkeypatch, "ethereum")
+    r = client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    assert r.status_code == 409
+    assert r.json()["detail"].startswith("unsupported_wallet_network")
+    from src.repositories import system_secrets_repo, wallet_repo
+
+    assert wallet_repo().get_active_wallet() is None
+    assert system_secrets_repo().get("wallet/operating_key") is None

@@ -733,3 +733,20 @@ def test_retry_reaches_only_recipients_not_yet_delivered(env, monkeypatch):
     assert deliver_pending(repo) == (1, 0)
     assert sorted(user for user, _ in env["sent"]) == ["u1", "u2"]
     assert sorted(user for user, _ in env["emails"]) == ["u1", "u2"]
+
+
+def test_reconciler_checks_chain_id_8453_for_a_base_wallet(env):
+    from src.wallet.networks import network_for
+
+    base = network_for("base")
+    wallet = env["repo"].create_wallet(ADDR, base.key, base.usdc)
+    env["chain"].chain_id_value = base.chain_id
+    report = _run(env)
+    row = _rows(env, "SELECT * FROM wallets WHERE id = :i", i=wallet["id"])[0]
+    assert report.halted_wallets == 0
+    assert row["scan_halted_reason"] is None
+
+    env["chain"].chain_id_value = 84532
+    _run(env)
+    row = _rows(env, "SELECT * FROM wallets WHERE id = :i", i=wallet["id"])[0]
+    assert "chain id 84532" in row["scan_halted_reason"]
