@@ -198,6 +198,7 @@ class WalletChainEvent(Base):
     __tablename__ = "wallet_chain_events"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
+    wallet_id: Mapped[str] = mapped_column(String, nullable=False)
     chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     tx_hash: Mapped[str] = mapped_column(String, nullable=False)
     log_index: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -216,7 +217,7 @@ class WalletChainEvent(Base):
             "kind IN ('transfer_in', 'transfer_out', 'authorization_used', 'authorization_canceled')",
             name="ck_wallet_chain_events_kind",
         ),
-        UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_wallet_chain_events_log"),
+        UniqueConstraint("wallet_id", "chain_id", "tx_hash", "log_index", name="uq_wallet_chain_events_log"),
     )
 
 

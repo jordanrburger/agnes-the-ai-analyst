@@ -183,6 +183,7 @@ def upgrade() -> None:
     op.create_table(
         "wallet_chain_events",
         sa.Column("id", sa.String(), nullable=False),
+        sa.Column("wallet_id", sa.String(), nullable=False),
         sa.Column("chain_id", sa.BigInteger(), nullable=False),
         sa.Column("tx_hash", sa.String(), nullable=False),
         sa.Column("log_index", sa.Integer(), nullable=False),
@@ -200,7 +201,7 @@ def upgrade() -> None:
             "kind IN ('transfer_in', 'transfer_out', 'authorization_used', 'authorization_canceled')",
             name="ck_wallet_chain_events_kind",
         ),
-        sa.UniqueConstraint("chain_id", "tx_hash", "log_index", name="uq_wallet_chain_events_log"),
+        sa.UniqueConstraint("wallet_id", "chain_id", "tx_hash", "log_index", name="uq_wallet_chain_events_log"),
     )
 
     op.create_table(

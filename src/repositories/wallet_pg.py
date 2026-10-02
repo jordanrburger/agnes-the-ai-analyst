@@ -911,11 +911,11 @@ class WalletPgRepository:
             for event in events:
                 row = conn.execute(
                     sa.text(
-                        "INSERT INTO wallet_chain_events (id, chain_id, tx_hash, log_index, block_number, block_hash,"
-                        " kind, counterparty, amount_atomic, nonce, purchase_id) VALUES (:id, :chain, :tx, :log,"
+                        "INSERT INTO wallet_chain_events (id, wallet_id, chain_id, tx_hash, log_index, block_number, block_hash,"
+                        " kind, counterparty, amount_atomic, nonce, purchase_id) VALUES (:id, CAST(:wallet AS varchar), :chain, :tx, :log,"
                         " :block, :bhash, :kind, :cp, :amount, CAST(:nonce AS varchar),"
-                        " (SELECT p.id FROM wallet_purchases p WHERE p.wallet_id = :wallet AND lower(p.nonce) = CAST(:nonce AS varchar)))"
-                        " ON CONFLICT (chain_id, tx_hash, log_index) DO NOTHING RETURNING id"
+                        " (SELECT p.id FROM wallet_purchases p WHERE p.wallet_id = CAST(:wallet AS varchar) AND lower(p.nonce) = CAST(:nonce AS varchar)))"
+                        " ON CONFLICT (wallet_id, chain_id, tx_hash, log_index) DO NOTHING RETURNING id"
                     ),
                     {
                         "id": _new_id(),
@@ -948,22 +948,25 @@ class WalletPgRepository:
             )
         return ScanResult(inserted=inserted, journal_kinds=tuple(kinds), notices=notices)
 
-    def chain_events_for_nonce(self, chain_id: int, nonce: str) -> list[dict[str, Any]]:
+    def chain_events_for_nonce(self, wallet_id: str, chain_id: int, nonce: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM wallet_chain_events WHERE chain_id = :c AND nonce = :n"
+                    "SELECT * FROM wallet_chain_events WHERE wallet_id = :w AND chain_id = :c AND nonce = :n"
                     " ORDER BY block_number, log_index"
                 ),
-                {"c": chain_id, "n": nonce.lower()},
+                {"w": wallet_id, "c": chain_id, "n": nonce.lower()},
             ).all()
         return [dict(r._mapping) for r in rows]
 
-    def chain_events_in_tx(self, chain_id: int, tx_hash: str) -> list[dict[str, Any]]:
+    def chain_events_in_tx(self, wallet_id: str, chain_id: int, tx_hash: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT * FROM wallet_chain_events WHERE chain_id = :c AND tx_hash = :t ORDER BY log_index"),
-                {"c": chain_id, "t": tx_hash},
+                sa.text(
+                    "SELECT * FROM wallet_chain_events WHERE wallet_id = :w AND chain_id = :c AND tx_hash = :t"
+                    " ORDER BY log_index"
+                ),
+                {"w": wallet_id, "c": chain_id, "t": tx_hash},
             ).all()
         return [dict(r._mapping) for r in rows]
 

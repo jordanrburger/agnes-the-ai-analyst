@@ -374,3 +374,64 @@ def test_notices_go_to_wallet_grant_holders(env):
     env["repo"].enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
     _run(env)
     assert any(user == "u1" and payload["kind"] == "allowance.100" for user, payload in env["sent"])
+
+
+def test_first_scan_starts_before_wallet_creation(env):
+    from src.wallet.reconcile import CLOCK_SKEW_MARGIN_S, _initial_cursor
+
+    chain = env["chain"]
+    created = int(env["wallet"]["created_at"].timestamp())
+    for number in range(401):
+        chain.add_block(number, timestamp=created - 600 + 2 * number)
+    finalized = chain.finalized_block()
+    assert finalized.timestamp > created
+
+    start = _initial_cursor(chain, finalized, env["wallet"]["created_at"])
+    assert start.timestamp <= created - CLOCK_SKEW_MARGIN_S
+    assert start.number < 300
+
+    purchase = _signed(env, amount=USD)
+    tx = _tx()
+    chain.emit("authorization_used", 300, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", 300, tx, 1, counterparty=PAY_TO, amount=USD)
+    report = _run(env)
+
+    assert report.settled == 1
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "settled"
+    assert _wallet(env)["scan_cursor_block"] == 400
+
+
+def test_transfer_between_two_scanned_wallets_is_journaled_on_both_sides(env):
+    chain = env["chain"]
+    _signed(env)
+    _run(env)
+    old = env["wallet"]
+    new_address = "0x4444444444444444444444444444444444444444"
+    new = env["repo"].create_wallet(new_address, "base-sepolia", USDC)
+    _run(env)
+    assert {w["id"] for w in env["repo"].wallets_to_scan()} == {old["id"], new["id"]}
+
+    tx = _tx()
+    chain.emit("transfer_out", 5, tx, 0, counterparty=new_address, amount=4 * USD, address=ADDR)
+    chain.emit("transfer_in", 5, tx, 0, counterparty=ADDR, amount=4 * USD, address=new_address)
+    _run(env)
+    _run(env)
+
+    events = _rows(env, "SELECT wallet_id, kind FROM wallet_chain_events WHERE tx_hash = :t", t=tx)
+    assert sorted((e["wallet_id"], e["kind"]) for e in events) == sorted(
+        [(old["id"], "transfer_out"), (new["id"], "transfer_in")]
+    )
+    journal = _rows(
+        env,
+        "SELECT j.account, j.amount_atomic, j.kind FROM wallet_journal j"
+        " JOIN wallet_chain_events e ON e.id = j.chain_event_id WHERE e.tx_hash = :t",
+        t=tx,
+    )
+    assert sorted((j["account"], j["amount_atomic"], j["kind"]) for j in journal) == sorted(
+        [
+            (f"wallet:{old['id']}", -4 * USD, "outflow_unexplained"),
+            ("unexplained", 4 * USD, "outflow_unexplained"),
+            ("funding", -4 * USD, "topup"),
+            (f"wallet:{new['id']}", 4 * USD, "topup"),
+        ]
+    )

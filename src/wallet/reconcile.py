@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 MAX_SCAN_BLOCKS = 2000
 MAX_SCAN_ROUNDS = 10
 ASSUMED_BLOCK_SECONDS = 2
+CLOCK_SKEW_MARGIN_S = 300
 EXPLAINING_STATES = ("signed", "settled")
 
 
@@ -91,7 +92,7 @@ def _halt(repo: Any, wallet: dict[str, Any], reason: str, report: ReconcileRepor
 
 
 def _initial_cursor(chain: ChainClient, finalized: Block, created_at: datetime) -> Block:
-    created = int(created_at.timestamp())
+    created = int(created_at.timestamp()) - CLOCK_SKEW_MARGIN_S
     block = finalized
     step = max(1, (finalized.timestamp - created) // ASSUMED_BLOCK_SECONDS)
     while block.timestamp > created and block.number > 0:
@@ -175,7 +176,7 @@ def _postings(
 def _settlement(chain: ChainClient, repo: Any, purchase: dict[str, Any], used: list[dict[str, Any]]):
     payee = str((purchase["authorization"] or {}).get("to") or "").lower()
     for auth in used:
-        for event in repo.chain_events_in_tx(auth["chain_id"], auth["tx_hash"]):
+        for event in repo.chain_events_in_tx(auth["wallet_id"], auth["chain_id"], auth["tx_hash"]):
             if (
                 event["kind"] == "transfer_out"
                 and (event["counterparty"] or "").lower() == payee
@@ -191,7 +192,7 @@ def _resolve_signed(
 ) -> None:
     alert_after = timedelta(minutes=int(get_value("wallet", "unresolved_alert_minutes", default=15)))
     for purchase in repo.signed_purchases(wallet["id"]):
-        events = repo.chain_events_for_nonce(wallet["chain_id"], purchase["nonce"] or "")
+        events = repo.chain_events_for_nonce(wallet["id"], wallet["chain_id"], purchase["nonce"] or "")
         used = [e for e in events if e["kind"] == "authorization_used"]
         canceled = [e for e in events if e["kind"] == "authorization_canceled"]
         payload = {"purchase_id": purchase["id"], "amount_atomic": purchase["amount_atomic"]}

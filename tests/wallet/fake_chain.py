@@ -20,6 +20,7 @@ class FakeChain:
     blocks: dict[int, Block] = field(default_factory=dict)
     chain_events: list[ChainEvent] = field(default_factory=list)
     failed_receipts: set[str] = field(default_factory=set)
+    owners: dict[tuple[str, int, str], str] = field(default_factory=dict)
     finalized: int = 0
     calls: list[str] = field(default_factory=list)
 
@@ -67,8 +68,14 @@ class FakeChain:
 
     def events(self, asset: str, address: str, from_block: int, to_block: int) -> list[ChainEvent]:
         self._enter("events")
+        wanted = address.lower()
         return sorted(
-            (e for e in self.chain_events if from_block <= e.block_number <= to_block),
+            (
+                e
+                for e in self.chain_events
+                if from_block <= e.block_number <= to_block
+                and self.owners.get((e.tx_hash, e.log_index, e.kind), wanted) == wanted
+            ),
             key=lambda e: (e.block_number, e.log_index),
         )
 
@@ -87,6 +94,7 @@ class FakeChain:
         amount: int | None = None,
         nonce: str | None = None,
         timestamp: int | None = None,
+        address: str | None = None,
     ) -> ChainEvent:
         block = self.blocks.get(block_number)
         if block is None:
@@ -102,4 +110,6 @@ class FakeChain:
             block_hash=block.hash,
         )
         self.chain_events.append(event)
+        if address is not None:
+            self.owners[(tx_hash, log_index, kind)] = address.lower()
         return event
