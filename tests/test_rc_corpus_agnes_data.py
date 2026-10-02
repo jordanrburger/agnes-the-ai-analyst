@@ -124,13 +124,24 @@ def test_render_metric_yaml_requires_every_table():
         data.render_metric_yaml(entry, prefix=PREFIX, views={entry["tables"][0]: "v"}, registry_names=NAMES)
 
 
-class _RecordingMetricRepo:
-    def __init__(self) -> None:
-        self.rows: list[dict] = []
+def _recording_metric_repo():
+    from src.repositories._orchestration_mixins import MetricYamlMixin
 
-    def create(self, **kwargs) -> dict:
-        self.rows.append(kwargs)
-        return kwargs
+    class _RecordingMetricRepo(MetricYamlMixin):
+        def __init__(self) -> None:
+            self.rows: list[dict] = []
+
+        def list(self, category: str | None = None) -> list[dict]:
+            return []
+
+        def create(self, **kwargs) -> dict:
+            self.rows.append(kwargs)
+            return kwargs
+
+        def delete(self, metric_id: str) -> None:
+            raise AssertionError(f"an upload import must not delete {metric_id}")
+
+    return _RecordingMetricRepo()
 
 
 @pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
@@ -139,17 +150,30 @@ def test_rendered_metric_imports_through_server_parser(monkeypatch, entry):
 
     import app.api.metrics as metrics_api
 
-    repo = _RecordingMetricRepo()
+    repo = _recording_metric_repo()
     monkeypatch.setattr(metrics_api, "metric_repo", lambda: repo)
     payload = data.render_metric_yaml(entry, prefix=PREFIX, views=VIEWS, registry_names=NAMES)
     upload = UploadFile(file=io.BytesIO(payload), filename="metric.yml")
-    result = asyncio.run(metrics_api.import_metrics(file=upload, user={"id": "u"}, conn=None))
-    assert result == {"status": "imported", "count": 1}
+    result = asyncio.run(
+        metrics_api.import_metrics(
+            file=[upload],
+            mode="upload",
+            dry_run=False,
+            prune=False,
+            source_ref=None,
+            user={"id": "u"},
+            conn=None,
+        )
+    )
+    assert result["status"] == "imported"
+    assert result["count"] == 1
+    assert result["unreadable"] == []
+    assert result["skipped"] == []
     row = repo.rows[0]
     assert row["id"] == data.metric_id(entry, PREFIX)
     assert row["table_name"] == NAMES[entry["table"]]
     assert row["source"] == "web_upload"
-    metrics_api.MetricCreate(**row)
+    metrics_api.MetricCreate(**{k: v for k, v in row.items() if k not in ("source", "source_ref")})
 
 
 @pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
@@ -233,7 +257,7 @@ def test_rendered_semantic_document_projects_against_collection_rows(entry, e2e_
         assert stored_id == data.projected_id("manual", None, slug, metric["name"])
         row = metric_repo().get(stored_id)
         assert row is not None, metric["name"]
-        assert row["table_name"] == NAMES[metric["table"]]
+        assert row["table_name"] == table_ids[metric["table"]]
     assert {g["term"] for g in glossary_repo().list(limit=500)} == set(entry["glossary_terms"])
 
 
