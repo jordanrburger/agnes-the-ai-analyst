@@ -144,6 +144,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
+    "visual-diff.js": ("artifacts/visual-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
     "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
     "slide-model.js": ("artifacts/slide-model.js", "application/javascript; charset=utf-8"),
@@ -2305,13 +2306,18 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -> Response:
+def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: ReaderContext = _READ) -> Response:
     """The document under review, in the one embeddable content response.
 
     ``FRAME_CSP`` (``frame-ancestors 'self'``) instead of ``'none'``, and one
     appended ``review-helper.js`` whose ``data-origin`` names this host — so
     the selections it posts can only reach a parent on the artifacts host,
     not an attacker's page that managed to embed the frame.
+
+    ``?vs=<n>`` is the visual diff's side-by-side mode, with the same meaning
+    and the same leniency as on :func:`version_embed`: the changed blocks are
+    highlighted and the frame reports and follows its scroll position, so the
+    two panes scroll together.
     """
     number = v if v is not None else ctx.artifact.get("head_version")
     if number is None:
@@ -2323,10 +2329,11 @@ def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _R
         + '"></script>'
     )
     stream = _open_document(ctx, int(number), source="review")
+    diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )
