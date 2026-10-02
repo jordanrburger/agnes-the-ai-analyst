@@ -1352,7 +1352,7 @@ clamps saved profiles at the next run. How each field lands per provider:
 
 | Field | docker provider | kai-agent provider |
 |---|---|---|
-| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker |
+| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker; the turn's error frame is `run_budget_exhausted` |
 | `max_turns` | runner env `AGNES_MAX_TURNS` → SDK `max_turns` | JWT claim `sandbox_profile.max_turns` |
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
 | `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
@@ -1366,6 +1366,18 @@ claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}
 no profile, so an engine that predates it sees the token it always did. The
 profile table is Postgres-only; on the DuckDB app-state backend the routes
 answer `501` and every enforcement point runs with the instance defaults.
+
+### Refused turns — named frames
+
+A refusal the engine answers on `POST /api/chat` is passed to the chat by name where its cause is known, and every other refusal stays an `error` frame of kind `engine_error`:
+
+| Engine answer | Frame |
+|---|---|
+| `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
+| `429` naming `run_budget_exhausted` | `{kind: "run_budget_exhausted", message}` |
+| anything else | `{kind: "engine_error", message}` |
+
+A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget in the preceding five minutes, in which case the frame is `run_budget_exhausted`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
 
 ### Pre-warm — engine wire contract
 

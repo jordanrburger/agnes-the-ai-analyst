@@ -715,7 +715,7 @@ class TestServerConfigAuthProvidersValidation:
 
     def test_null_providers_accepted_as_clear_override(self, seeded_app):
         """``providers: null`` is NOT rejected — the validator early-returns
-        on None, the overlay persists the null, and the allowlist reader
+        on None, the overlay drops the key, and the allowlist reader
         (`configured_allowlist`) treats it as unset = every provider."""
         import yaml
 
@@ -728,7 +728,7 @@ class TestServerConfigAuthProvidersValidation:
         )
         assert resp.status_code == 200, resp.text
         overlay = yaml.safe_load((seeded_app["env"]["data_dir"] / "state" / "instance.yaml").read_text())
-        assert overlay["auth"]["providers"] is None
+        assert "providers" not in (overlay.get("auth") or {})
         # And the reader side: null resolves to "no allowlist" (all providers).
         import app.instance_config as ic
 

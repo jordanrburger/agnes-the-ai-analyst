@@ -119,7 +119,7 @@
 
   {% if sub.status in ['pending_inline','pending_llm'] %}
   <div class="pending-banner" id="pendingBanner">
-    {% if guardrails_llm_ready %}
+    {% if review_state != 'held' %}
     <div class="spinner" aria-hidden="true"></div>
     <div>
       <strong>Review in progress</strong> — checks running against the bundle.
@@ -128,9 +128,9 @@
     <span class="elapsed" id="pendingElapsed" data-since="{{ sub.updated_at.strftime('%Y-%m-%dT%H:%M:%SZ') if sub.updated_at else '' }}">0s</span>
     {% else %}
     <div>
-      <strong>Waiting for admin action</strong> — no LLM provider is configured,
-      so the automated review cannot run. Override to publish manually, or configure
-      an API key and use <em>Retry review</em>.
+      <strong>Waiting for admin action</strong> — no review is running for this
+      submission: it was held because no LLM provider was ready. Override to publish
+      manually, or make sure an API key is configured and use <em>Retry review</em>.
     </div>
     {% endif %}
   </div>
@@ -239,7 +239,7 @@
 
     {# Action buttons — same JSON endpoints as the list page. #}
     <div class="det-actions">
-      {% if (sub.status in ['blocked_inline','blocked_llm','review_error'] or (sub.status == 'pending_llm' and not guardrails_llm_ready)) and sub.entity_id %}
+      {% if (sub.status in ['blocked_inline','blocked_llm','review_error'] or (sub.status == 'pending_llm' and review_state == 'held')) and sub.entity_id %}
       {{ ds.button('Override + publish', variant='primary',
                    attrs='data-action="override" title="Force-publish this entity. Requires reason; recorded in audit_log."') }}
       {% endif %}
@@ -252,7 +252,7 @@
                    href='/api/admin/store/submissions/' ~ sub.id ~ '/bundle.zip',
                    attrs='title="Download the on-disk bundle as a ZIP for forensic inspection. Audit-logged."') }}
       {% endif %}
-      {% if (sub.status in ['review_error','blocked_llm','unpublished'] or (sub.status == 'pending_llm' and not guardrails_llm_ready)) and sub.entity_id %}
+      {% if (sub.status in ['review_error','blocked_llm','unpublished'] or (sub.status == 'pending_llm' and review_state == 'held')) and sub.entity_id %}
       {{ ds.button('Retry LLM', variant='secondary',
                    attrs='data-action="retry" title="Re-queue LLM review only (skips inline checks)."') }}
       {% endif %}

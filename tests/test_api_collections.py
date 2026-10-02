@@ -2339,8 +2339,9 @@ class TestFilePreview:
 
     def test_uploaded_html_is_never_streamed_inline(self, seeded_app):
         """The XSS boundary: an uploaded .html previews as SOURCE TEXT, and the
-        raw endpoint refuses it outright — serving it inline from our origin
-        would run the uploader's script against every viewer."""
+        raw endpoint only ever hands it back as an octet-stream attachment —
+        serving it inline from our origin would run the uploader's script
+        against every viewer."""
         cid = self._collection(seeded_app, "Preview Html")
         fid = self._upload(seeded_app, cid, "evil.html", b"<script>alert(document.cookie)</script>", "text/html")
 
@@ -2351,8 +2352,161 @@ class TestFilePreview:
         assert "<script>" in body["text"]
 
         raw = c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"]))
-        assert raw.status_code == 415, raw.text
-        assert "/preview" in raw.text  # points at what to call instead
+        assert raw.status_code == 200, raw.text
+        assert raw.headers["content-disposition"].startswith("attachment")
+        assert raw.headers["content-type"] == "application/octet-stream"
+        assert raw.headers["x-content-type-options"] == "nosniff"
+        assert raw.content == b"<script>alert(document.cookie)</script>"
+
+    @pytest.mark.parametrize(
+        "filename,body,ctype,expected_type",
+        [
+            ("policy.docx", b"PK\x03\x04 docx bytes", "application/octet-stream", None),
+            ("data.csv", b"a,b\n1,2\n", "text/csv", "text/csv"),
+            ("notes.json", b'{"a": 1}', "application/json", "application/json"),
+            ("mail.eml", b"Subject: hi\r\n\r\nbody", "message/rfc822", "message/rfc822"),
+        ],
+    )
+    def test_original_bytes_can_be_downloaded(self, seeded_app, filename, body, ctype, expected_type):
+        cid = self._collection(seeded_app, f"Download {filename}")
+        fid = self._upload(seeded_app, cid, filename, body, ctype)
+
+        raw = seeded_app["client"].get(
+            f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"])
+        )
+        assert raw.status_code == 200, raw.text
+        assert raw.content == body
+        assert raw.headers["content-disposition"] == f'attachment; filename="{filename}"'
+        assert raw.headers["x-content-type-options"] == "nosniff"
+        if expected_type:
+            assert raw.headers["content-type"].startswith(expected_type)
+
+    @pytest.mark.parametrize("filename,file_type", [("report.xlsx", "xlsx"), ("deck.pptx", "pptx")])
+    def test_office_formats_download_their_stored_bytes(self, seeded_app, filename, file_type):
+        from src.db import _get_data_dir
+        from src.repositories import corpus_files_repo
+
+        cid = self._collection(seeded_app, f"Download {file_type}")
+        blob = _get_data_dir() / "file_corpora" / f"{file_type}-blob.{file_type}"
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        body = b"PK\x03\x04 office bytes"
+        blob.write_bytes(body)
+        fid = corpus_files_repo().add(
+            corpus_id=cid,
+            filename=filename,
+            sha256="s",
+            file_type=file_type,
+            size_bytes=len(body),
+            storage_path=str(blob),
+        )
+
+        raw = seeded_app["client"].get(
+            f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"])
+        )
+        assert raw.status_code == 200, raw.text
+        assert raw.content == body
+        assert raw.headers["content-disposition"] == f'attachment; filename="{filename}"'
+        assert raw.headers["x-content-type-options"] == "nosniff"
+
+    def test_an_archive_downloads_as_the_original_zip(self, seeded_app):
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("inner.txt", "inside")
+        body = buf.getvalue()
+        cid = self._collection(seeded_app, "Download Zip")
+        fid = self._upload(seeded_app, cid, "bundle.zip", body, "application/zip")
+
+        raw = seeded_app["client"].get(
+            f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"])
+        )
+        assert raw.status_code == 200, raw.text
+        assert raw.content == body
+        assert raw.headers["content-disposition"].startswith("attachment")
+
+    def test_download_flag_turns_an_inline_image_into_an_attachment(self, seeded_app):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+        cid = self._collection(seeded_app, "Download Image")
+        fid = self._upload(seeded_app, cid, "shot.png", png, "image/png")
+
+        c = seeded_app["client"]
+        tok = _auth(seeded_app["admin_token"])
+        inline = c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=tok)
+        assert inline.headers["content-disposition"].startswith("inline")
+
+        attached = c.get(f"/api/collections/{cid}/files/{fid}/raw", params={"download": "true"}, headers=tok)
+        assert attached.status_code == 200, attached.text
+        assert attached.content == png
+        assert attached.headers["content-disposition"] == 'attachment; filename="shot.png"'
+        assert attached.headers["content-type"] == "image/png"
+        assert attached.headers["x-content-type-options"] == "nosniff"
+
+    def test_download_is_denied_exactly_like_the_preview(self, seeded_app):
+        cid = self._collection(seeded_app, "Download Private")
+        fid = self._upload(seeded_app, cid, "secret.docx", b"PK\x03\x04 classified", "application/octet-stream")
+
+        c = seeded_app["client"]
+        other = _auth(seeded_app["analyst_token"])
+        assert c.get(f"/api/collections/{cid}/files/{fid}/preview", headers=other).status_code == 404
+        denied = c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=other)
+        assert denied.status_code == 404
+        assert denied.json()["detail"] == "file_not_found"
+        assert b"classified" not in denied.content
+
+    def test_download_without_a_blob_is_a_404(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        cid = self._collection(seeded_app, "Download No Blob")
+        fid = corpus_files_repo().add(
+            corpus_id=cid,
+            filename="gone.docx",
+            sha256="s",
+            file_type="docx",
+            size_bytes=10,
+            storage_path=None,
+        )
+
+        raw = seeded_app["client"].get(
+            f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"])
+        )
+        assert raw.status_code == 404
+        assert raw.json()["detail"] == "file_blob_missing"
+
+    def test_a_hostile_filename_cannot_shape_the_content_disposition(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        cid = self._collection(seeded_app, "Download Hostile Name")
+        original = self._upload(seeded_app, cid, "plain.docx", b"PK\x03\x04 body", "application/octet-stream")
+        fid = corpus_files_repo().add(
+            corpus_id=cid,
+            filename='../../etc/pass"wd\r\nSet-Cookie: x=1.docx',
+            sha256="s",
+            file_type="docx",
+            size_bytes=10,
+            storage_path=corpus_files_repo().get(original)["storage_path"],
+        )
+
+        raw = seeded_app["client"].get(
+            f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"])
+        )
+        assert raw.status_code == 200, raw.text
+        disposition = raw.headers["content-disposition"]
+        assert disposition.startswith("attachment; filename")
+        assert "\r" not in disposition and "\n" not in disposition
+        assert "/" not in disposition
+        assert "set-cookie" not in {k.lower() for k in raw.headers}
+
+    def test_a_unicode_filename_survives_in_an_rfc5987_header(self, seeded_app):
+        cid = self._collection(seeded_app, "Download Unicode")
+        fid = self._upload(seeded_app, cid, "smlouva-č.docx", b"PK\x03\x04 body", "application/octet-stream")
+
+        raw = seeded_app["client"].get(
+            f"/api/collections/{cid}/files/{fid}/raw", headers=_auth(seeded_app["admin_token"])
+        )
+        assert raw.status_code == 200, raw.text
+        assert raw.headers["content-disposition"] == "attachment; filename*=utf-8''smlouva-%C4%8D.docx"
+        assert raw.content == b"PK\x03\x04 body"
 
     def test_binary_format_previews_its_extracted_text(self, seeded_app):
         """A .docx has no readable bytes — its preview is the text ingestion

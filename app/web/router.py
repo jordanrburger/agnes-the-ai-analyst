@@ -127,6 +127,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.store_guardrails import review_marker
 from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
@@ -794,7 +795,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, is_legacy_mirror_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -1843,6 +1844,11 @@ async def how_it_works_page(
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/connections/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/connections/{source_id}", response_class=HTMLResponse)
 async def connection_detail_page(
     source_id: str,
@@ -6588,6 +6594,11 @@ def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps", response_class=HTMLResponse)
 async def data_apps_list_page(
     request: Request,
@@ -6620,7 +6631,7 @@ async def data_apps_list_page(
     # explicit empty state instead (Devin review on this PR). Feature off →
     # same reasoning, page renders its explanatory note. 302, not 308
     # (layout/visibility flips must not be cached).
-    if enabled and get_ui_layout() == "rail":
+    if enabled and get_ui_layout() == "rail" and not is_legacy_mirror_path(request.url.path):
         from app.resource_types import ResourceType
 
         # Same grant-scoped visibility as the Library band (owner or explicit
@@ -6763,6 +6774,8 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    if not _artifacts_nav_enabled():
+        return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
@@ -8382,6 +8395,11 @@ async def documentation_api(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/documentation",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/documentation", response_class=HTMLResponse)
 async def documentation_index(
     request: Request,
@@ -9170,6 +9188,11 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sync",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sync", response_class=HTMLResponse)
 async def admin_sync_page(
     request: Request,
@@ -12159,6 +12182,7 @@ async def admin_store_submission_detail_page(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
     return templates.TemplateResponse(request, "admin_store_submission_detail.html", ctx)
 
