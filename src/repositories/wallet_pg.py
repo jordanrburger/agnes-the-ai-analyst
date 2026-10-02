@@ -21,6 +21,7 @@ from src.wallet.limits import (
 from src.wallet.merchants import ManifestFacts, canonical_origin
 from src.wallet.networks import network_for
 from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.storable import storable_json, storable_text
 
 
 _MANDATE_FIELDS = frozenset(
@@ -1295,7 +1296,9 @@ class WalletPgRepository:
     def upsert_x402_services(self, rows: Sequence[dict[str, Any]], synced_at: datetime) -> int:
         if not rows:
             return 0
-        params = [{**row, "synced_at": synced_at} for row in rows]
+        params = [{**row, "synced_at": synced_at} for row in (_storable_service(r) for r in rows) if row is not None]
+        if not params:
+            return 0
         with self._engine.begin() as conn:
             conn.execute(_UPSERT_X402_SERVICE, params)
         return len(params)
@@ -1340,10 +1343,6 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
-    def x402_catalog_populated(self) -> bool:
-        with self._engine.connect() as conn:
-            return conn.execute(sa.text("SELECT 1 FROM x402_services LIMIT 1")).first() is not None
-
     def search_x402_services(
         self, network: str, asset: str, words: Sequence[str], max_amount_atomic: int | None, limit: int
     ) -> list[dict[str, Any]]:
@@ -1377,6 +1376,23 @@ _UPSERT_X402_SERVICE = sa.text(
     " last_updated = EXCLUDED.last_updated, raw = EXCLUDED.raw, synced_at = EXCLUDED.synced_at"
     " WHERE x402_services.synced_at < EXCLUDED.synced_at OR EXCLUDED.amount_atomic < x402_services.amount_atomic"
 )
+
+
+def _storable_service(row: dict[str, Any]) -> dict[str, Any] | None:
+    out: dict[str, Any] = {}
+    for key, value in row.items():
+        if key == "raw":
+            try:
+                parsed = json.loads(value) if isinstance(value, str) else value
+            except ValueError:
+                parsed = {}
+            value = json.dumps(storable_json(parsed) or {})
+        elif isinstance(value, str):
+            value = storable_text(value)
+            if value is None:
+                return None
+        out[key] = value
+    return out
 
 
 def _like_escape(word: str) -> str:

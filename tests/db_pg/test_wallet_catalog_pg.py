@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -49,10 +50,8 @@ class FakeCatalog:
             return httpx.Response(502, json={"error": "down"})
         items = self.pages[index] if index < len(self.pages) else []
         total = sum(len(p) for p in self.pages)
-        return httpx.Response(
-            200,
-            json={"items": items, "pagination": {"limit": limit, "offset": offset, "total": total}, "x402Version": 2},
-        )
+        body = {"items": items, "pagination": {"limit": limit, "offset": offset, "total": total}, "x402Version": 2}
+        return httpx.Response(200, content=json.dumps(body), headers={"Content-Type": "application/json"})
 
 
 @pytest.fixture
@@ -230,6 +229,88 @@ def test_price_network_order_and_limit(repo, monkeypatch):
     assert len(discovery.discover("", BASE_SEPOLIA, None, 1)) == 1
     mainnet = discovery.discover("", BASE, None, 10)
     assert [(s.resource, s.network, s.price_usd) for s in mainnet] == [("https://main.example/x", BASE.caip2, "0.00001")]
+
+
+def test_bad_listings_never_fail_a_page(repo, monkeypatch):
+    nul = _item("https://nul.example/x\x00", "nul\x00 desc")
+    nul["extensions"]["bazaar"]["note"] = "a\x00b"
+    broken_desc = _item("https://surrogate.example/x", "bad \ud800 text")
+    broken_desc["extensions"]["bazaar"]["note"] = "\udfff"
+    broken_resource = _item("https://surrogate.example/\ud800", "x")
+    _serve(monkeypatch, FakeCatalog([[nul, broken_desc, broken_resource, _item("https://ok.example/x", "ok")]]))
+    report = _sync(repo)
+    assert report.status == "ok", report.error
+    services = {s.resource: s.description for s in discovery.discover("", BASE_SEPOLIA, None, 10)}
+    assert services == {
+        "https://nul.example/x": "nul desc",
+        "https://surrogate.example/x": "",
+        "https://ok.example/x": "ok",
+    }
+
+
+def test_repository_sanitizes_rows_it_is_given(repo):
+    good = catalog.catalog_rows(_item("https://ok.example/x", "ok"))[0]
+    nul = {**good, "resource": "https://nul.example/x", "description": "a\x00b", "raw": '{"note": "a\\u0000b"}'}
+    broken = {**good, "resource": "https://broken.example/x", "description": "\ud800"}
+    repo.upsert_x402_services([good, nul, broken], NOW)
+    repo.finish_x402_sync(NOW, NOW)
+    services = {s.resource: s.description for s in discovery.discover("", BASE_SEPOLIA, None, 10)}
+    assert services == {"https://ok.example/x": "ok", "https://nul.example/x": "ab"}
+
+
+def test_short_pages_keep_paging_until_the_total(repo, monkeypatch):
+    monkeypatch.setattr(catalog, "PAGE_SIZE", 3)
+    fake = FakeCatalog(
+        [
+            [_item("https://a.example/x", "a"), _item("https://b.example/x", "b")],
+            [_item("https://c.example/x", "c")],
+            [_item("https://d.example/x", "d"), _item("https://e.example/x", "e")],
+        ]
+    )
+    _serve(monkeypatch, fake)
+    report = _sync(repo)
+    assert report.status == "ok", report.error
+    assert [r.url.params["offset"] for r in fake.requests] == ["0", "2", "3"]
+    assert len(_resources()) == 5
+
+
+def test_an_empty_page_before_the_total_is_an_incomplete_run(repo, monkeypatch):
+    _serve(monkeypatch, FakeCatalog([[_item("https://a.example/x", "a")]]))
+    _sync(repo)
+    monkeypatch.setattr(catalog, "PAGE_SIZE", 2)
+    fake = FakeCatalog([[_item("https://n.example/x", "n")], [], [_item("https://m.example/x", "m")]])
+    _serve(monkeypatch, fake)
+    assert _sync(repo, NOW + timedelta(hours=1)).status == "failed"
+    assert "https://a.example/x" in _resources()
+
+
+def test_run_deadline_ends_the_run_as_incomplete(repo, monkeypatch):
+    _serve(monkeypatch, FakeCatalog([[_item("https://a.example/x", "a")]]))
+    _sync(repo)
+    monkeypatch.setattr(catalog, "PAGE_SIZE", 1)
+    monkeypatch.setattr(catalog, "RUN_DEADLINE_S", 0)
+    fake = FakeCatalog([[_item(f"https://n{i}.example/x", "n")] for i in range(3)])
+    _serve(monkeypatch, fake)
+    report = _sync(repo, NOW + timedelta(hours=1))
+    assert report.status == "failed"
+    assert "deadline" in report.error
+    assert len(fake.requests) <= 1
+    assert "https://a.example/x" in _resources()
+
+
+def test_a_successful_sync_with_no_matching_rows_answers_an_empty_list(repo, monkeypatch):
+    _serve(monkeypatch, FakeCatalog([[_item("https://main.example/x", "m", network=BASE.caip2)]]))
+    assert _sync(repo).status == "ok"
+    assert discovery.discover("", BASE_SEPOLIA, None, 10) == []
+
+
+def test_rows_without_a_successful_sync_are_still_a_refusal(repo, monkeypatch):
+    monkeypatch.setattr(catalog, "PAGE_SIZE", 1)
+    _serve(monkeypatch, FakeCatalog([[_item("https://a.example/x", "a")], [_item("https://b.example/x", "b")]], fail_at=1))
+    assert _sync(repo).status == "failed"
+    with pytest.raises(WalletRefused) as exc:
+        discovery.discover("", BASE_SEPOLIA, None, 10)
+    assert exc.value.code is Refusal.discovery_unavailable
 
 
 def test_empty_table_is_a_refusal(repo):

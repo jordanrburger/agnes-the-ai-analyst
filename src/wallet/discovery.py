@@ -29,7 +29,8 @@ def catalog_synced_at() -> datetime | None:
 
 def discover(query: str, network: Network, max_price_atomic: int | None, limit: int) -> list[Service]:
     repo = wallet_repo()
-    if not repo.x402_catalog_populated():
+    status = repo.x402_catalog_status()
+    if not status or status["last_success_at"] is None:
         raise WalletRefused(Refusal.discovery_unavailable, "catalog not synced yet")
     words = (query or "").split()[:MAX_QUERY_WORDS]
     rows = repo.search_x402_services(network.caip2, network.usdc, words, max_price_atomic, limit)

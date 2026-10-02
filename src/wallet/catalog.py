@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -11,12 +12,14 @@ import httpx
 from app.instance_config import get_value
 from src.net.ssrf_safe_client import build_client
 from src.wallet.networks import Network, network_for_caip2, network_for_v1_name
+from src.wallet.storable import storable_json, storable_text
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DISCOVERY_URL = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources"
 PAGE_SIZE = 1000
-MAX_PAGES = 50
+MAX_PAGES = 200
+RUN_DEADLINE_S = 15 * 60
 PAGE_TIMEOUT_S = 20.0
 MAX_PAGE_BYTES = 20 * 1024 * 1024
 MAX_RAW_BYTES = 16 * 1024
@@ -88,11 +91,16 @@ def _atomic(value: Any) -> int | None:
     return amount if 0 < amount < 2**63 else None
 
 
+def _text(value: Any) -> str | None:
+    return storable_text(value) if isinstance(value, str) else None
+
+
 def _method(item: dict) -> str:
     info: Any = item.get("extensions")
     for key in ("bazaar", "info", "input", "method"):
         info = info.get(key) if isinstance(info, dict) else None
-    return info.strip().upper()[:16] if isinstance(info, str) and info.strip() else "GET"
+    method = _text(info)
+    return method.strip().upper()[:16] if method and method.strip() else "GET"
 
 
 def _timestamp(value: Any) -> datetime | None:
@@ -116,7 +124,7 @@ def _raw(accept: dict, item: dict) -> str:
     extensions = item.get("extensions")
     bazaar = extensions.get("bazaar") if isinstance(extensions, dict) else None
     for candidate in ({"accept": accept, "bazaar": bazaar}, {"accept": accept}):
-        text = json.dumps(candidate, default=str)
+        text = json.dumps(storable_json(candidate))
         if len(text.encode()) <= MAX_RAW_BYTES:
             return text
     return "{}"
@@ -125,8 +133,8 @@ def _raw(accept: dict, item: dict) -> str:
 def catalog_rows(item: Any) -> list[dict[str, Any]]:
     if not isinstance(item, dict):
         return []
-    resource = item.get("resource")
-    if not isinstance(resource, str) or not resource.startswith("https://") or len(resource) > MAX_RESOURCE_CHARS:
+    resource = _text(item.get("resource"))
+    if resource is None or not resource.startswith("https://") or len(resource) > MAX_RESOURCE_CHARS:
         return []
     accepts = item.get("accepts")
     best: dict[str, tuple[int, Network, dict]] = {}
@@ -139,15 +147,14 @@ def catalog_rows(item: Any) -> list[dict[str, Any]]:
         asset = accept.get("asset")
         if not isinstance(asset, str) or asset.lower() != network.usdc.lower():
             continue
-        pay_to = accept.get("payTo")
+        pay_to = _text(accept.get("payTo"))
         amount = _atomic(accept.get("amount", accept.get("maxAmountRequired")))
-        if amount is None or not isinstance(pay_to, str) or not pay_to:
+        if amount is None or not pay_to:
             continue
         current = best.get(network.caip2)
         if current is None or amount < current[0]:
-            best[network.caip2] = (amount, network, accept)
-    description = item.get("description")
-    description = description[:MAX_DESCRIPTION_CHARS] if isinstance(description, str) else ""
+            best[network.caip2] = (amount, network, {**accept, "payTo": pay_to})
+    description = (_text(item.get("description")) or "")[:MAX_DESCRIPTION_CHARS]
     method = _method(item)
     last_updated = _timestamp(item.get("lastUpdated"))
     rows = []
@@ -184,10 +191,13 @@ def sync_catalog(repo: Any, now: datetime) -> SyncReport:
     url = catalog_url()
     pages = items_seen = 0
     complete = False
+    deadline = time.monotonic() + RUN_DEADLINE_S
     try:
         with _client() as client:
             offset = 0
             while pages < MAX_PAGES:
+                if time.monotonic() >= deadline:
+                    return _fail(repo, now, "catalog sync passed its run deadline", pages, items_seen)
                 items, total = fetch_page(client, url, offset)
                 pages += 1
                 rows = [row for item in items for row in catalog_rows(item)]
@@ -197,7 +207,7 @@ def sync_catalog(repo: Any, now: datetime) -> SyncReport:
                 if total is not None and offset >= total:
                     complete = True
                     break
-                if len(items) < PAGE_SIZE:
+                if not items or (total is None and len(items) < PAGE_SIZE):
                     complete = total is None
                     break
     except CatalogError as exc:

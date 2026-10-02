@@ -133,7 +133,7 @@ def test_bad_parameters_are_422(env, params):
 
 def test_unsynced_catalog_is_503_discovery_unavailable(env, pg_engine):
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("DELETE FROM x402_services"))
+        conn.execute(sa.text("DELETE FROM x402_catalog_sync"))
     r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
     assert r.status_code == 503
     assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}

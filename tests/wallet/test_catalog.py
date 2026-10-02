@@ -109,6 +109,48 @@ def test_raw_and_description_are_capped():
     assert "bazaar" not in json.loads(row["raw"])
 
 
+def _encodes(value) -> bool:
+    try:
+        json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def test_nul_bytes_are_stripped_from_every_stored_string():
+    item = _item(resource="https://a.example/x\x00y", description="da\x00ta", accepts=[_accept(payTo=PAY_TO + "\x00")])
+    item["extensions"]["bazaar"]["note"] = "n\x00ote"
+    item["extensions"]["bazaar"]["k\x00ey"] = "v"
+    row = catalog.catalog_rows(item)[0]
+    assert row["resource"] == "https://a.example/xy"
+    assert row["description"] == "data"
+    assert row["pay_to"] == PAY_TO
+    assert "\x00" not in row["raw"]
+    assert "\\u0000" not in row["raw"]
+    raw = json.loads(row["raw"])
+    assert raw["bazaar"]["note"] == "note"
+    assert raw["bazaar"]["key"] == "v"
+
+
+def test_values_that_are_not_utf8_are_dropped():
+    item = _item(description="bad \ud800 text")
+    item["extensions"]["bazaar"]["note"] = "\udfff"
+    item["extensions"]["bazaar"]["\ud800"] = "v"
+    item["accepts"][0]["extra"] = {"name": "\ud800"}
+    row = catalog.catalog_rows(item)[0]
+    assert row["description"] == ""
+    assert _encodes(row)
+    raw = json.loads(row["raw"])
+    assert "note" not in raw["bazaar"]
+    assert "name" not in raw["accept"]["extra"]
+    assert len(raw["bazaar"]) == 1
+
+
+def test_a_resource_or_pay_to_that_is_not_utf8_skips_the_listing():
+    assert catalog.catalog_rows(_item(resource="https://a.example/\ud800")) == []
+    assert catalog.catalog_rows(_item(accepts=[_accept(payTo="0x\ud800")])) == []
+
+
 def _page(response: httpx.Response):
     client = httpx.Client(transport=httpx.MockTransport(lambda r: response))
     return catalog.fetch_page(client, "https://catalog.example/list", 0)
@@ -148,7 +190,8 @@ def test_fetch_page_transport_error_is_a_catalog_error():
 
 def test_limits():
     assert catalog.PAGE_SIZE == 1000
-    assert catalog.MAX_PAGES == 50
+    assert catalog.MAX_PAGES * catalog.PAGE_SIZE >= 100_000
+    assert catalog.RUN_DEADLINE_S == 15 * 60
     assert catalog.PAGE_TIMEOUT_S == 20.0
     assert catalog.MAX_PAGE_BYTES == 20 * 1024 * 1024
 
