@@ -295,14 +295,16 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
     assert report.usage_events == 1
 
 
-def test_purging_a_chat_without_a_known_owner_still_finds_its_transcript(store):
+def test_without_an_owner_only_what_is_keyed_by_the_chat_id_is_purged(store):
     transcript = _write_transcript(store, OWNER, "chat-c1.jsonl", "c1")
-    _seed_file_rows(f"{OWNER}/chat-c1.jsonl", "c1")
+    _seed_facet("chat", "c1")
+    _seed_turn("chat-c1.jsonl", "t1", surface="web")
 
     session_purge.purge_chat_sessions(["c1"])
 
-    assert not transcript.exists()
-    assert usage_repo().get_session_summary(f"{OWNER}/chat-c1.jsonl") is None
+    assert transcript.exists()
+    assert session_facets_repo().get("chat", "c1") is None
+    assert usage_turns_repo().list_for_session_file("chat-c1.jsonl") == []
 
 
 def test_purging_a_transcript_takes_its_derived_rows_and_leaves_the_chat_side(store):
@@ -381,14 +383,80 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
 
 def test_a_legacy_directory_another_account_still_resolves_to_is_left_alone(store):
     users_repo().create(id="u-namesake", email="alice@other.example.com", name="Other Alice")
-    legacy = _write_transcript(store, "alice", "old.jsonl", "cc-old")
+    unattributed = _write_transcript(store, "alice", "old.jsonl", "cc-old")
+    attributed_to_the_purged_account = _write_transcript(store, "alice", "recent.jsonl", "cc-recent")
     _seed_file_rows("alice/old.jsonl", "cc-old", user_id=None)
+    _seed_file_rows("alice/recent.jsonl", "cc-recent", user_id=OWNER)
+
+    report = session_purge.purge_user(OWNER, "alice@example.com", [])
+
+    assert unattributed.exists()
+    assert attributed_to_the_purged_account.exists()
+    assert report.transcript_files == 0
+    assert report.skipped_shared_dirs == ["alice"]
+    assert usage_repo().get_session_summary("alice/old.jsonl") is not None
+    assert usage_repo().get_session_summary("alice/recent.jsonl") is None
+
+
+def test_a_legacy_directory_is_left_alone_while_the_account_itself_still_resolves_to_it(store):
+    users_repo().create(id=OWNER, email="alice@example.com", name="Alice")
+    legacy = _write_transcript(store, "alice", "old.jsonl", "cc-old")
 
     report = session_purge.purge_user(OWNER, "alice@example.com", [])
 
     assert legacy.exists()
-    assert usage_repo().get_session_summary("alice/old.jsonl") is not None
     assert report.skipped_shared_dirs == ["alice"]
+
+
+def test_a_session_id_another_transcript_still_uses_keeps_its_analysis(store):
+    first = _write_transcript(store, OWNER, "part-1.jsonl", "cc-resumed")
+    _write_transcript(store, OWNER, "part-2.jsonl", "cc-resumed")
+    _seed_file_rows(f"{OWNER}/part-1.jsonl", "cc-resumed")
+    _seed_file_rows(f"{OWNER}/part-2.jsonl", "cc-resumed")
+    _seed_facet("analyst", "cc-resumed")
+
+    session_purge.purge_session_files([f"{OWNER}/part-1.jsonl"])
+
+    assert not first.exists()
+    assert session_facets_repo().get("analyst", "cc-resumed") is not None
+
+    session_purge.purge_session_files([f"{OWNER}/part-2.jsonl"])
+
+    assert session_facets_repo().get("analyst", "cc-resumed") is None
+
+
+def test_a_transcript_naming_someone_elses_session_id_cannot_delete_their_analysis(store):
+    _write_transcript(store, OTHER, "victim.jsonl", "cc-victim")
+    _seed_file_rows(f"{OTHER}/victim.jsonl", "cc-victim", user_id=OTHER)
+    _seed_facet("analyst", "cc-victim")
+    planted = _write_transcript(store, OWNER, "chat-c1.jsonl", "cc-victim")
+
+    session_purge.purge_chat_sessions(["c1"], owner_user_id=OWNER)
+
+    assert not planted.exists()
+    assert session_facets_repo().get("analyst", "cc-victim") is not None
+
+
+def test_deleting_more_threads_than_one_statement_can_bind(store):
+    _seed_facet("analyst", "t-7")
+    keys = [("analyst", f"t-{n}") for n in range(40_000)]
+
+    assert session_facets_repo().delete_threads(keys) == 1
+
+
+def test_a_purged_account_is_not_left_as_the_acknowledger_of_someone_elses_run(store, pg_engine_with_schema):
+    _seed_run("others-run", session_id="c9", owner=OTHER)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_runs SET acknowledged_at = :now, acknowledged_by = :u WHERE id = 'others-run'"),
+            {"now": NOW, "u": OWNER},
+        )
+
+    agent_runs_repo().purge_user(OWNER)
+
+    run = agent_runs_repo().get("others-run")
+    assert run["acknowledged_by"] is None
+    assert run["prompt"] == "Summarise the pipeline for ACME"
 
 
 def test_expired_transcripts_go_with_their_rows_and_fresh_ones_stay(store):

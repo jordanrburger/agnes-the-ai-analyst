@@ -93,7 +93,7 @@ person or the conversation. All three paths run the same code
 | Uploaded Claude Code transcripts | — | the account's whole directory deleted | deleted once older than the window |
 | `usage_events`, `usage_session_summary`, `session_processor_state`, `session_annotations`, `session_facets` with `source='analyst'` (and their embeddings and topic assignments) | deleted for that transcript | deleted | deleted with the file |
 | `usage_turns` written live by the chat, `session_facets` with `source='chat'` | deleted | deleted | kept (their source is `chat_messages`, which stays) |
-| `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted; runs it triggered on a shared agent are blanked | kept |
+| `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
 
@@ -105,8 +105,19 @@ is named in the `failed` list of the audit record (`chat.session.delete`,
 `user.hard_delete_chat_data`) and does not stop the others.
 
 An account's legacy collector directory (named after the email's local part)
-is purged only when no remaining account resolves to that name; otherwise it
-is left in place and listed under `skipped_shared_dirs`.
+is purged only when no account resolves to that name. Otherwise it is listed
+under `skipped_shared_dirs` and no file in it is deleted; usage rows that
+carry the purged account's id are still removed.
+
+A session's analysis row (`session_facets`, `source='analyst'`) is keyed by
+the session id written inside the transcript, so it is deleted only when no
+other transcript in the store carries the same id — a resumed session split
+over two files keeps its analysis until the last file goes, and a transcript
+that names somebody else's session id cannot remove theirs.
+
+The retention sweep removes a transcript only after the rows derived from it
+are gone. When a store fails, the files of that batch stay for the next run
+and the sweep result carries the store's name under `failed`.
 
 With a retention window set, a chat whose last message is older than the
 window is no longer exported, so a removed copy does not come back; the

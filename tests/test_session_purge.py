@@ -170,3 +170,57 @@ def test_transcript_expired_only_once_a_window_is_set_and_passed():
     assert not session_purge.transcript_expired(NOW - timedelta(days=4000), 0, now=NOW)
     assert not session_purge.transcript_expired(None, 30, now=NOW)
     assert session_purge.transcript_expired((NOW - timedelta(days=31)).replace(tzinfo=None), 30, now=NOW)
+
+
+def test_retention_keeps_a_transcript_whose_rows_could_not_be_purged(duckdb_store, monkeypatch):
+    import os
+
+    import src.repositories as repositories
+
+    transcript = _write_transcript(duckdb_store, "u-1", "sess.jsonl", "cc-1")
+    long_ago = (NOW - timedelta(days=90)).timestamp()
+    os.utime(transcript, (long_ago, long_ago))
+
+    def broken():
+        raise RuntimeError("state store down")
+
+    monkeypatch.setattr(repositories, "session_processor_state_repo", broken)
+
+    report = session_purge.purge_expired_transcripts(30, now=NOW)
+
+    assert report.failed == ["session_processor_state"]
+    assert report.transcript_files == 0
+    assert transcript.exists()
+
+
+def test_retention_spares_a_key_that_has_a_fresh_copy_in_the_other_store_root(duckdb_store, tmp_path, monkeypatch):
+    import os
+
+    other_root = tmp_path / "pipeline_sessions"
+    monkeypatch.setenv("SESSION_DATA_DIR", str(other_root))
+    stale = _write_transcript(other_root, "u-1", "sess.jsonl", "cc-1")
+    fresh = _write_transcript(duckdb_store, "u-1", "sess.jsonl", "cc-1")
+    long_ago = (NOW - timedelta(days=90)).timestamp()
+    os.utime(stale, (long_ago, long_ago))
+    recent = (NOW - timedelta(days=1)).timestamp()
+    os.utime(fresh, (recent, recent))
+
+    report = session_purge.purge_expired_transcripts(30, now=NOW)
+
+    assert report.transcript_files == 0
+    assert stale.exists()
+    assert fresh.exists()
+
+
+def test_the_sweep_names_the_stores_it_could_not_purge(monkeypatch):
+    from src import audit_retention
+
+    monkeypatch.setattr(
+        session_purge,
+        "purge_expired_transcripts",
+        lambda days: session_purge.PurgeReport(transcript_files=3, failed=["session_facets"]),
+    )
+
+    result = audit_retention.prune_trail("session_transcripts", retention_days=30)
+
+    assert result == {"pruned": 3, "failed": ["session_facets"], "skipped": False}

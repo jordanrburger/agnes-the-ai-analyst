@@ -95,7 +95,7 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
-from src.session_purge import purge_chat_sessions
+from src.session_purge import PurgeReport, purge_chat_sessions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -2166,7 +2166,12 @@ async def delete_session_permanently(
         # The row was archived when we looked and is not any more: a restore
         # landed during the teardown above. The delete refused itself.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
-    report = await asyncio.to_thread(purge_chat_sessions, [chat_id], user["id"])
+    report = PurgeReport()
+    try:
+        report = await asyncio.to_thread(purge_chat_sessions, [chat_id], user["id"])
+    except Exception:
+        logger.exception("permanent delete: purging what was derived from %s failed", chat_id)
+        report.failed.append("session_purge")
     log_safe(
         user_id=user["id"],
         action="chat.session.delete",

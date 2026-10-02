@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import glob
 import json
 import logging
 import os
@@ -21,6 +20,7 @@ WATERMARK_SUFFIX = ".watermark"
 ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 _SESSION_ID_PEEK_LINES = 50
+_BATCH_SIZE = 500
 
 
 @dataclass
@@ -72,32 +72,11 @@ def transcript_expired(last_activity: datetime | None, retention_days: int, *, n
     return aware < (now or datetime.now(UTC)) - timedelta(days=retention_days)
 
 
-def purge_session_files(session_files: Sequence[str]) -> PurgeReport:
+def purge_session_files(session_files: Sequence[str], *, keep_files_on_failure: bool = False) -> PurgeReport:
     report = PurgeReport()
     keys = list(dict.fromkeys(key for key in session_files if key))
-    if not keys:
-        return report
-
-    from src.repositories import (
-        session_annotations_repo,
-        session_facets_repo,
-        session_processor_state_repo,
-        usage_repo,
-        usage_turns_repo,
-    )
-
-    facet_keys = [(ANALYST_SOURCE, thread_id) for key in keys for thread_id in _analyst_thread_ids(key)]
-    for key in keys:
-        report.transcript_files += _attempt(report, "transcript_files", lambda key=key: _unlink_transcript(key))
-        report.usage_events += _attempt(report, "usage_events", lambda key=key: usage_repo().purge_for_session(key))
-    report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_session_files(keys))
-    report.processor_state += _attempt(
-        report, "session_processor_state", lambda: session_processor_state_repo().delete_for_session_files(keys)
-    )
-    report.annotations += _attempt(
-        report, "session_annotations", lambda: sum(1 for key in keys if session_annotations_repo().delete(key))
-    )
-    report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
+    for start in range(0, len(keys), _BATCH_SIZE):
+        report.add(_purge_batch(keys[start : start + _BATCH_SIZE], keep_files_on_failure))
     return report
 
 
@@ -109,7 +88,8 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 
     from src.repositories import agent_runs_repo, llm_usage_repo, session_facets_repo, usage_turns_repo
 
-    report.add(purge_session_files([key for chat_id in ids for key in _chat_transcript_keys(chat_id, owner_user_id)]))
+    if owner_user_id and _is_single_path_component(owner_user_id):
+        report.add(purge_session_files([f"{owner_user_id}/{chat_transcript_name(chat_id)}" for chat_id in ids]))
     report.usage_turns += _attempt(
         report,
         "usage_turns",
@@ -131,10 +111,15 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     from src.repositories import agent_runs_repo, llm_calls_repo, llm_usage_repo, usage_repo, usage_turns_repo
 
     report = purge_chat_sessions(chat_ids, owner_user_id=user_id)
-    dir_names = _dir_names_owned_by(report, user_id, user_email)
+    dir_names = _listing(report, "transcript_files", lambda: _dir_names_owned_by(report, user_id, user_email))
 
-    recorded = _recorded_keys(report, user_id, dir_names)
-    report.add(purge_session_files([*_transcripts_in(dir_names), *recorded]))
+    on_disk = _listing(report, "transcript_files", lambda: _transcripts_in(dir_names))
+    recorded = _listing(
+        report,
+        "usage_session_summary",
+        lambda: [key for key, _ in usage_repo().session_keys_for_user(user_id, dir_names)],
+    )
+    report.add(purge_session_files([key for key in (*on_disk, *recorded) if _dir_of(key) in dir_names]))
     report.transcript_files += _attempt(report, "transcript_files", lambda: _remove_dirs(dir_names))
 
     report.usage_events += _attempt(report, "usage_events", lambda: usage_repo().purge_for_user(user_id))
@@ -149,28 +134,88 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
     if retention_days <= 0:
         return PurgeReport()
     cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).timestamp()
-    expired = [
-        _key(path) for root in session_roots() for path in _transcripts_under(root) if _is_older_than(path, cutoff)
-    ]
-    return purge_session_files(expired)
+    report = PurgeReport()
+    newest = _listing(report, "transcript_files", lambda: list(_newest_copy_by_key().items()))
+    expired = [key for key, modified in newest if modified < cutoff]
+    return report.add(purge_session_files(expired, keep_files_on_failure=True))
 
 
-def _recorded_keys(report: PurgeReport, user_id: str, dir_names: Sequence[str]) -> list[str]:
+def _purge_batch(keys: list[str], keep_files_on_failure: bool) -> PurgeReport:
+    from src.repositories import (
+        session_annotations_repo,
+        session_facets_repo,
+        session_processor_state_repo,
+        usage_repo,
+        usage_turns_repo,
+    )
+
+    report = PurgeReport()
+    facet_keys = [(ANALYST_SOURCE, thread_id) for thread_id in _unshared_thread_ids(report, keys)]
+    report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
+    report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_session_files(keys))
+    report.processor_state += _attempt(
+        report, "session_processor_state", lambda: session_processor_state_repo().delete_for_session_files(keys)
+    )
+    report.annotations += _attempt(
+        report, "session_annotations", lambda: sum(1 for key in keys if session_annotations_repo().delete(key))
+    )
+    for key in keys:
+        report.usage_events += _attempt(report, "usage_events", lambda key=key: usage_repo().purge_for_session(key))
+    if keep_files_on_failure and report.failed:
+        return report
+    for key in keys:
+        report.transcript_files += _attempt(report, "transcript_files", lambda key=key: _unlink_transcript(key))
+    return report
+
+
+def _unshared_thread_ids(report: PurgeReport, keys: list[str]) -> list[str]:
     from src.repositories import usage_repo
 
+    own = list(keys)
+    derived = list(dict.fromkeys(thread_id for key in keys for thread_id in _content_thread_ids(key)))
+    if not derived:
+        return own
     try:
-        return [key for key, _ in usage_repo().session_keys_for_user(user_id, dir_names)]
+        claimed = usage_repo().session_ids_claimed_by_other_files(derived, keys)
     except Exception:
-        logger.exception("session purge: could not list the recorded sessions of %s", user_id)
-        report.failed.append("usage_session_summary")
-        return []
+        logger.exception("session purge: could not tell which session ids other transcripts still use")
+        report.failed.append("session_facets")
+        return own
+    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in claimed)]))
 
 
-def _is_older_than(path: Path, cutoff: float) -> bool:
+def _content_thread_ids(session_file: str) -> list[str]:
+    from src.repositories import usage_repo
+
+    thread_ids = []
     try:
-        return path.stat().st_mtime < cutoff
+        summary = usage_repo().get_session_summary(session_file)
+    except Exception:
+        logger.warning("session purge: no usage summary readable for %s", session_file, exc_info=True)
+        summary = None
+    if summary and summary.get("session_id"):
+        thread_ids.append(str(summary["session_id"]))
+    peeked = _peek_session_id(session_file)
+    if peeked:
+        thread_ids.append(peeked)
+    return [thread_id for thread_id in dict.fromkeys(thread_ids) if thread_id != session_file]
+
+
+def _newest_copy_by_key() -> dict[str, float]:
+    newest: dict[str, float] = {}
+    for root in session_roots():
+        for path in _transcripts_under(root):
+            modified = _modified_at(path)
+            if modified is not None:
+                newest[_key(path)] = max(modified, newest.get(_key(path), modified))
+    return newest
+
+
+def _modified_at(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
     except OSError:
-        return False
+        return None
 
 
 def _attempt(report: PurgeReport, store: str, action: Callable[[], int]) -> int:
@@ -183,6 +228,16 @@ def _attempt(report: PurgeReport, store: str, action: Callable[[], int]) -> int:
         if store not in report.failed:
             report.failed.append(store)
         return 0
+
+
+def _listing(report: PurgeReport, store: str, action: Callable[[], list[Any]]) -> list[Any]:
+    try:
+        return action()
+    except Exception:
+        logger.exception("session purge: %s could not be listed", store)
+        if store not in report.failed:
+            report.failed.append(store)
+        return []
 
 
 def _is_single_path_component(name: str) -> bool:
@@ -198,6 +253,11 @@ def _split_key(session_file: str) -> tuple[str, str] | None:
 
 def _key(path: Path) -> str:
     return f"{path.parent.name}/{path.name}"
+
+
+def _dir_of(session_file: str) -> str | None:
+    parts = _split_key(session_file)
+    return parts[0] if parts else None
 
 
 def _contained(root: Path, *parts: str) -> Path | None:
@@ -245,31 +305,6 @@ def _session_id_of(line: str) -> str | None:
     return str(session_id) if session_id else None
 
 
-def _analyst_thread_ids(session_file: str) -> list[str]:
-    from src.repositories import usage_repo
-
-    thread_ids = [session_file]
-    try:
-        summary = usage_repo().get_session_summary(session_file)
-    except Exception:
-        logger.warning("session purge: no usage summary readable for %s", session_file, exc_info=True)
-        summary = None
-    if summary and summary.get("session_id"):
-        thread_ids.append(str(summary["session_id"]))
-    peeked = _peek_session_id(session_file)
-    if peeked:
-        thread_ids.append(peeked)
-    return list(dict.fromkeys(thread_ids))
-
-
-def _chat_transcript_keys(chat_id: str, owner_user_id: str | None) -> list[str]:
-    name = chat_transcript_name(chat_id)
-    if owner_user_id:
-        return [f"{owner_user_id}/{name}"]
-    pattern = f"*/{glob.escape(name)}"
-    return list(dict.fromkeys(_key(path) for root in session_roots() if root.is_dir() for path in root.glob(pattern)))
-
-
 def _transcripts_under(root: Path) -> Iterator[Path]:
     if not root.is_dir():
         return
@@ -305,20 +340,19 @@ def _dir_names_owned_by(report: PurgeReport, user_id: str, user_email: str) -> l
     legacy = user_email.split("@")[0] if "@" in user_email else ""
     if not _is_single_path_component(legacy) or legacy == user_id:
         return names
-    if not _resolves_to_another_account(legacy, user_id):
+    if not _resolves_to_an_account(legacy):
         return [*names, legacy]
     if any((root / legacy).is_dir() for root in session_roots()):
         report.skipped_shared_dirs.append(legacy)
     return names
 
 
-def _resolves_to_another_account(dir_name: str, user_id: str) -> bool:
+def _resolves_to_an_account(dir_name: str) -> bool:
     from src.repositories import users_repo
 
     try:
         repo = users_repo()
-        claimant = repo.get_by_id(dir_name) or repo.get_by_email_prefix(dir_name)
+        return bool(repo.get_by_id(dir_name) or repo.get_by_email_prefix(dir_name))
     except Exception:
         logger.warning("session purge: could not resolve who owns %s; leaving it", dir_name, exc_info=True)
         return True
-    return bool(claimant) and claimant.get("id") != user_id

@@ -21,7 +21,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
-from src.session_purge import purge_chat_sessions, purge_user
+from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -473,10 +473,15 @@ def _purge_user_chat_data(
     except Exception:
         logger.exception("GDPR purge: chat_repo.hard_delete_user_sessions failed for %s", user_email)
 
-    if target_user_id:
-        report = purge_user(target_user_id, user_email, chat_ids)
-    else:
-        report = purge_chat_sessions(chat_ids)
+    report = PurgeReport()
+    try:
+        if target_user_id:
+            report = purge_user(target_user_id, user_email, chat_ids)
+        else:
+            report = purge_chat_sessions(chat_ids)
+    except Exception:
+        logger.exception("GDPR purge: session purge failed for %s", user_email)
+        report.failed.append("session_purge")
 
     # 2. Purge per-user workdir from disk (chat workspace + session dirs).
     try:

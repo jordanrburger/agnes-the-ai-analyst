@@ -2054,6 +2054,20 @@ class UsagePgRepository:
             ).all()
         return [(r[0], r[1]) for r in rows]
 
+    def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
+        ids = [i for i in dict.fromkeys(session_ids) if i]
+        if not ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT session_id FROM usage_session_summary "
+                    "WHERE session_id = ANY(:ids) AND NOT (session_file = ANY(:files))"
+                ),
+                {"ids": ids, "files": list(dict.fromkeys(session_files))},
+            ).all()
+        return {r[0] for r in rows}
+
     def purge_for_user(self, user_id: str) -> int:
         with self._engine.begin() as conn:
             events = conn.execute(

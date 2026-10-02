@@ -1768,6 +1768,16 @@ class UsageRepository:
         ).fetchall()
         return [(r[0], r[1]) for r in rows]
 
+    def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
+        ids = [i for i in dict.fromkeys(session_ids) if i]
+        if not ids:
+            return set()
+        files = list(dict.fromkeys(session_files))
+        sql = f"SELECT DISTINCT session_id FROM usage_session_summary WHERE session_id IN ({','.join('?' for _ in ids)})"
+        if files:
+            sql += f" AND session_file NOT IN ({','.join('?' for _ in files)})"
+        return {r[0] for r in self.conn.execute(sql, [*ids, *files]).fetchall()}
+
     def purge_for_user(self, user_id: str) -> int:
         events = self.conn.execute("DELETE FROM usage_events WHERE user_id = ? RETURNING 1", [user_id]).fetchall()
         self.conn.execute("DELETE FROM usage_session_summary WHERE user_id = ?", [user_id])

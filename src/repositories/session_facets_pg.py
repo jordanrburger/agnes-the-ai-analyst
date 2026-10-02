@@ -25,6 +25,8 @@ from sqlalchemy.engine import Engine
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
 
+_DELETE_CHUNK = 1000
+
 #: Hard ceiling on a single list_facets page, whatever the caller asks for.
 MAX_PAGE = 500
 
@@ -902,22 +904,26 @@ class SessionFacetsPgRepository:
 
     def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
-        if not wanted:
-            return 0
         facets = SessionFacet.__table__
         assignments = SessionTopicAssignment.__table__
         topics = SessionTopic.__table__
+        deleted = 0
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.delete(assignments).where(sa.tuple_(assignments.c.source, assignments.c.thread_id).in_(wanted))
-            )
-            conn.execute(
-                sa.update(topics)
-                .where(sa.tuple_(topics.c.medoid_source, topics.c.medoid_thread_id).in_(wanted))
-                .values(medoid_source=None, medoid_thread_id=None, provisional_name=None)
-            )
-            result = conn.execute(sa.delete(facets).where(sa.tuple_(facets.c.source, facets.c.thread_id).in_(wanted)))
-        return result.rowcount or 0
+            for start in range(0, len(wanted), _DELETE_CHUNK):
+                chunk = wanted[start : start + _DELETE_CHUNK]
+                conn.execute(
+                    sa.delete(assignments).where(sa.tuple_(assignments.c.source, assignments.c.thread_id).in_(chunk))
+                )
+                conn.execute(
+                    sa.update(topics)
+                    .where(sa.tuple_(topics.c.medoid_source, topics.c.medoid_thread_id).in_(chunk))
+                    .values(medoid_source=None, medoid_thread_id=None, provisional_name=None)
+                )
+                result = conn.execute(
+                    sa.delete(facets).where(sa.tuple_(facets.c.source, facets.c.thread_id).in_(chunk))
+                )
+                deleted += result.rowcount or 0
+        return deleted
 
 
 def any_flag_sql() -> str:
