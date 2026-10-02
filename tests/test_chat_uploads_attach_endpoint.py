@@ -33,6 +33,7 @@ class _Row:
     filename: str
     visible_chat_ids: list
     created_at: str = "2026-01-01T00:00:00Z"
+    storage: str = "flat"
 
     def __getitem__(self, key):
         return getattr(self, key)
@@ -48,11 +49,14 @@ class _FakeChatUploadsRepo:
         self._rows: dict[str, _Row] = {}
         self._counter = 0
 
-    def record_upload(self, *, owner_email, chat_id, filename):
+    def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
         self._counter += 1
-        row = _Row(f"cup_{self._counter}", owner_email, chat_id, filename, [chat_id])
+        row = _Row(upload_id or f"cup_{self._counter}", owner_email, chat_id, filename, [chat_id], storage=storage)
         self._rows[row.id] = row
         return row
+
+    def visible_uploads(self, owner_email, chat_id):
+        return [r for r in self._rows.values() if r.owner_email == owner_email and chat_id in r.visible_chat_ids]
 
     def get(self, upload_id):
         return self._rows.get(upload_id)

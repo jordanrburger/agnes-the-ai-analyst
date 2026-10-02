@@ -4412,10 +4412,14 @@ field ever being non-empty.
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
   session status WebSocket (`WS /api/chat/status/stream`, see `docs/architecture.md`)
 - /api/chat/uploads — `POST` records the owning chat (`chat_id`, required)
-  so delivery is scoped to it (TEAG-212); `GET` lists the caller's own
-  uploads across every one of their own chats
+  so delivery is scoped to it (TEAG-212); the same file name uploaded into
+  another chat is a separate file (its own `id` and bytes), uploading it into
+  the same chat replaces that chat's file, and `workspace_path` is always the
+  sandbox path `uploads/<filename>`; `GET` lists the caller's own uploads
+  across every one of their own chats
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
-  visibility into another of the caller's own chats (no file copy)
+  visibility into another of the caller's own chats (no file copy); `409` when
+  that chat already has a different file of the same name
 - /api/chat/{session_id}/fork
 - /api/chat/{session_id}/invite
 - /api/chat/{session_id}/join-ticket

@@ -183,6 +183,12 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- Two conversations can each have their own file with the same name, for
+  example `data.csv`. Each conversation reads its own, and adding a file in
+  one never changes the other's. Adding a file with the same name to the
+  same conversation again replaces that conversation's file. If you pick a
+  **Previous upload** whose name a conversation already uses for a different
+  file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
 - A file you attach is only for your conversation. It does not change the

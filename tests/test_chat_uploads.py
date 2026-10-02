@@ -80,7 +80,7 @@ class _NoopChatUploadsRepo:
     own coverage below and in ``tests/test_sandbox_uploads_visibility.py``.
     """
 
-    def record_upload(self, *, owner_email, chat_id, filename):
+    def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
         return None
 
 
@@ -117,6 +117,13 @@ def _reset_coordination():
     reset_coordination_for_tests()
 
 
+def _stored_files(data_dir: Path, name: str) -> list[Path]:
+    from app.chat.workdir import _safe_email_dir
+
+    uploads = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads"
+    return sorted(uploads.glob(f".objects/*/{name}"))
+
+
 # ---------------------------------------------------------------------------
 # Happy path — data file
 # ---------------------------------------------------------------------------
@@ -139,11 +146,8 @@ def test_upload_csv_data_file(client: TestClient, data_dir: Path) -> None:
     assert body.get("table_name") is None  # not registered
 
     # File actually exists on disk
-    from app.chat.workdir import _safe_email_dir
-
-    email_slug = _safe_email_dir(TEST_USER["email"])
-    dest = data_dir / "users" / email_slug / "workspace" / "uploads" / "test_data.csv"
-    assert dest.exists()
+    assert body["workspace_path"] == "uploads/test_data.csv"
+    [dest] = _stored_files(data_dir, "test_data.csv")
     assert dest.read_bytes() == csv_content
 
 
@@ -524,10 +528,7 @@ def test_upload_rtf_whose_type_the_machine_does_not_know(client: TestClient, dat
     assert resp.status_code == 200, resp.text
     assert resp.json()["filename"] == "notes.rtf"
     # Really on disk, not merely blessed by the validator.
-    from app.chat.workdir import _safe_email_dir
-
-    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "notes.rtf"
-    assert uploaded.exists()
+    assert len(_stored_files(data_dir, "notes.rtf")) == 1
 
 
 def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClient) -> None:
@@ -798,7 +799,7 @@ def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: P
     import src.repositories as repos_module
 
     class _RepoThatCannotRecord:
-        def record_upload(self, *, owner_email, chat_id, filename):
+        def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
             raise RuntimeError("boom")
 
     monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RepoThatCannotRecord())
@@ -817,35 +818,25 @@ def test_visibility_recording_failure_surfaces_as_a_delivery_warning(data_dir: P
     assert "not reach any chat sandbox" in body["delivery_warning"]
 
 
-def test_a_stale_visibility_row_is_cleared_when_reupload_recording_fails(data_dir: Path, monkeypatch) -> None:
-    """The disk bytes are already replaced by the time `record_upload` is
-    called — a failure there must not leave a PRE-EXISTING row still
-    pointing at an earlier chat, which would keep authorizing delivery of
-    the NEW file's content to that earlier chat (#2869, round 2)."""
+def test_a_failed_visibility_record_leaves_no_orphan_bytes(data_dir: Path, monkeypatch) -> None:
     import src.repositories as repos_module
 
-    class _RepoThatFailsOnReupload:
-        def __init__(self):
-            self.deleted = []
-
-        def record_upload(self, *, owner_email, chat_id, filename):
+    class _RepoThatFailsToRecord:
+        def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
             raise RuntimeError("boom")
 
-        def delete_by_filename(self, owner_email, filename):
-            self.deleted.append((owner_email, filename))
-
-    repo = _RepoThatFailsOnReupload()
-    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
-    app = _make_app(data_dir=data_dir)
-    client = TestClient(app)
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RepoThatFailsToRecord())
+    client = TestClient(_make_app(data_dir=data_dir))
 
     resp = client.post(
         "/api/chat/uploads",
         data={"kind": "data", "chat_id": "chat-new"},
         files={"file": ("report.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
     )
+
     assert resp.status_code == 200, resp.text
-    assert repo.deleted == [(TEST_USER["email"], "report.csv")]
+    assert resp.json()["delivery_warning"]
+    assert _stored_files(data_dir, "report.csv") == []
 
 
 def test_empty_filename_rejected(client: TestClient) -> None:
@@ -891,10 +882,7 @@ def test_heic_renamed_to_jpg_is_still_rejected(client: TestClient, data_dir: Pat
     detail = resp.json()["detail"]
     assert "HEIC" in detail
     # Never accepted onto disk.
-    from app.chat.workdir import _safe_email_dir
-
-    uploaded = data_dir / "users" / _safe_email_dir(TEST_USER["email"]) / "workspace" / "uploads" / "vacation.jpg"
-    assert not uploaded.exists()
+    assert _stored_files(data_dir, "vacation.jpg") == []
 
 
 def test_exe_renamed_to_pdf_is_still_rejected(client: TestClient) -> None:

@@ -1261,7 +1261,7 @@ class KaiEngineHandle:
             return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
-        visible_names = sandbox_uploads.visible_upload_names(self._user_email, self._chat_id)
+        visible_names = sandbox_uploads.visible_upload_paths(self._user_email, self._chat_id)
         try:
             ship, too_big = sandbox_uploads.pending_turn_uploads(
                 self._uploads_dir,
