@@ -245,6 +245,24 @@ class UsageTurnsPgRepository:
             inserted += len(result.fetchall())
         return inserted
 
+    def delete_for_session_files(self, session_files: Sequence[str]) -> int:
+        wanted = [f for f in dict.fromkeys(session_files) if f]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM usage_turns WHERE session_file = ANY(:files)"),
+                {"files": wanted},
+            )
+        return result.rowcount or 0
+
+    def delete_for_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(sa.text("DELETE FROM usage_turns WHERE user_id = :uid"), {"uid": user_id})
+        return result.rowcount or 0
+
     # ------------------------------------------------------------------- read
 
     def list_for_session_file(self, session_file: str) -> list[dict[str, Any]]:

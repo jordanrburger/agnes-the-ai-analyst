@@ -359,7 +359,41 @@ def _step_token(token: str | None, report: list[dict]) -> None:
 # --------------------------------------------------------------------------- #
 # Step 2 — workspace template (OVERRIDE merge / DEFAULT CLAUDE.md)
 # --------------------------------------------------------------------------- #
+def _running_cli_version() -> str:
+    try:
+        import importlib.metadata as _md
+
+        return _md.version("agnes-the-ai-analyst")
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _has_codex(workspace: Path) -> bool:
+    from cli import clients as client_registry
+
+    return "codex" in client_registry.workspace_clients(workspace)
+
+
+def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
+    from cli.clients import _codex_workspace
+
+    try:
+        linked = _codex_workspace.link_skills(workspace)
+        regenerated = _codex_workspace.regenerate_agents_md(workspace)
+    except OSError as exc:
+        report.append({"stage": "codex", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
+        return
+    detail = f"{len(linked)} skills linked" + ("; instructions regenerated" if regenerated else "")
+    report.append({"stage": "codex", "status": "ok", "detail": detail})
+
+
 def _step_workspace(workspace: Path, *, server_url: str, token: str, report: list[dict]) -> None:
+    _step_workspace_template(workspace, server_url=server_url, token=token, report=report)
+    if _has_codex(workspace):
+        _step_codex_workspace(workspace, report=report)
+
+
+def _step_workspace_template(workspace: Path, *, server_url: str, token: str, report: list[dict]) -> None:
     from cli.lib.initial_workspace import (
         apply_update,
         download_zip,
@@ -448,6 +482,19 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
     if not content:
         report.append({"stage": "workspace", "status": "skipped", "detail": "empty /api/welcome content"})
         return
+    if _has_codex(workspace):
+        from cli.clients import _codex_workspace
+
+        outcome = _codex_workspace.refresh_default_split(workspace, content)
+        if outcome != "unowned":
+            report.append(
+                {
+                    "stage": "workspace",
+                    "status": outcome,
+                    "detail": "codex instructions already current" if outcome == "ok" else "codex instructions updated",
+                }
+            )
+            return
     claude_md = workspace / "CLAUDE.md"
     if claude_md.exists():
         on_disk = claude_md.read_text(encoding="utf-8")

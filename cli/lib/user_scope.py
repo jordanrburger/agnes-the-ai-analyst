@@ -55,29 +55,29 @@ def user_claude_md_path() -> Path:
     return user_settings_path().parent / "CLAUDE.md"
 
 
-def _split_on_block(text: str) -> tuple[str, str, str] | None:
+def _split_on_block(text: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> tuple[str, str, str] | None:
     """(before, inside, after) for exactly one well-formed marker pair;
     None when markers are absent; raises ValueError when malformed
     (duplicated or unmatched markers)."""
-    begins = text.count(RAILS_BEGIN)
-    ends = text.count(RAILS_END)
+    begins = text.count(begin)
+    ends = text.count(end_marker)
     if begins == 0 and ends == 0:
         return None
     if begins != 1 or ends != 1:
         raise ValueError("duplicated markers")
-    start = text.index(RAILS_BEGIN)
-    end = text.index(RAILS_END)
+    start = text.index(begin)
+    end = text.index(end_marker)
     if end < start:
         raise ValueError("END before BEGIN")
     return (
         text[:start],
-        text[start + len(RAILS_BEGIN) : end],
-        text[end + len(RAILS_END) :],
+        text[start + len(begin) : end],
+        text[end + len(end_marker) :],
     )
 
 
-def _render_block(content: str) -> str:
-    return f"{RAILS_BEGIN}\n{content.rstrip()}\n{RAILS_END}"
+def _render_block(content: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
+    return f"{begin}\n{content.rstrip()}\n{end_marker}"
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -97,14 +97,14 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def upsert_rails_block(claude_md: Path, content: str) -> str:
+def upsert_rails_block(claude_md: Path, content: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
     existing = claude_md.read_text(encoding="utf-8") if claude_md.exists() else None
-    block = _render_block(content)
+    block = _render_block(content, begin, end_marker)
     if existing is None:
         _atomic_write(claude_md, block + "\n")
         return "created"
     try:
-        parts = _split_on_block(existing)
+        parts = _split_on_block(existing, begin, end_marker)
     except ValueError:
         print(
             f"warn: {claude_md} has duplicated/unmatched agnes-global markers; "
@@ -123,12 +123,12 @@ def upsert_rails_block(claude_md: Path, content: str) -> str:
     return "updated"
 
 
-def remove_rails_block(claude_md: Path) -> str:
+def remove_rails_block(claude_md: Path, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
     if not claude_md.exists():
         return "absent"
     existing = claude_md.read_text(encoding="utf-8")
     try:
-        parts = _split_on_block(existing)
+        parts = _split_on_block(existing, begin, end_marker)
     except ValueError:
         print(
             f"warn: {claude_md} has duplicated/unmatched agnes-global markers; left untouched.",
@@ -244,11 +244,16 @@ def load_global_rails() -> str:
     return template.read_text(encoding="utf-8")
 
 
-def rails_block_state(claude_md: Path, content: str) -> str:
+def load_global_rails_codex() -> str:
+    template = Path(__file__).parent.parent / "templates" / "global_rails_codex.md"
+    return template.read_text(encoding="utf-8")
+
+
+def rails_block_state(claude_md: Path, content: str, begin: str = RAILS_BEGIN, end_marker: str = RAILS_END) -> str:
     if not claude_md.exists():
         return "missing"
     try:
-        parts = _split_on_block(claude_md.read_text(encoding="utf-8"))
+        parts = _split_on_block(claude_md.read_text(encoding="utf-8"), begin, end_marker)
     except ValueError:
         return "malformed"
     if parts is None:

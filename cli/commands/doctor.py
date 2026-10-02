@@ -26,7 +26,7 @@ Design: docs/superpowers/specs/2026-08-23-support-bundle-doctor-design.md.
 import json
 import platform
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -200,11 +200,58 @@ def _fetch_server_section() -> dict:
     return {"unavailable": f"server returned HTTP {resp.status_code}"}
 
 
+def _collect_clients() -> list[dict]:
+    from cli import clients as client_registry
+
+    rows: list[dict] = []
+    try:
+        enabled = [c for c in client_registry.enabled_clients() if c != "claude-code"]
+    except Exception:  # noqa: BLE001 — diagnostics must not abort
+        return rows
+    for cid in enabled:
+        try:
+            states = client_registry.get(cid).status_global()
+        except Exception as exc:  # noqa: BLE001
+            rows.append({"client": cid, "capability": "adapter", "state": "unknown", "detail": str(exc), "hint": ""})
+            continue
+        rows.extend(
+            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+            for r in states
+        )
+    rows.extend(_collect_workspace_clients())
+    return rows
+
+
+def _collect_workspace_clients() -> list[dict]:
+    from cli import clients as client_registry
+    from cli.lib.workspace_resolve import resolve_data_workspace
+
+    rows: list[dict] = []
+    try:
+        root = resolve_data_workspace()
+        if root is None or not root.exists():
+            return rows
+        ids = [c for c in client_registry.workspace_clients(root) if c != "claude-code"]
+    except Exception:  # noqa: BLE001 — diagnostics must not abort
+        return rows
+    for cid in ids:
+        try:
+            states = client_registry.get(cid).status_workspace(root)
+        except Exception as exc:  # noqa: BLE001
+            rows.append({"client": cid, "capability": "workspace", "state": "unknown", "detail": str(exc), "hint": ""})
+            continue
+        rows.extend(
+            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+            for r in states
+        )
+    return rows
+
+
 def _build_bundle() -> dict:
     from cli.main import _cli_version
 
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "client": {
             "cli_version": _cli_version(),
             "platform": platform.platform(),
@@ -213,6 +260,7 @@ def _build_bundle() -> dict:
             "auth": _collect_auth(),
             "workspace": _collect_workspace(),
             "local_data": _collect_local_delivery(),
+            "clients": _collect_clients(),
             "recent_errors": _collect_error_log_tail(),
         },
         "server": _fetch_server_section(),
@@ -271,6 +319,10 @@ def _render_markdown(bundle: dict) -> str:
 
     local = c["local_data"]
     lines.append(f"- Local data delivery: [{_status_mark(local.get('status'))}] {local.get('detail', '')}")
+
+    for row in c.get("clients") or []:
+        hint = f" — {row['hint']}" if row.get("hint") else ""
+        lines.append(f"- {row['client']}/{row['capability']}: {row['state']} {row.get('detail', '')}{hint}".rstrip())
 
     if c["recent_errors"]:
         lines += [
@@ -439,7 +491,7 @@ def doctor(
     if output:
         path = Path(output)
     else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
         path = Path.cwd() / f"agnes-doctor-{stamp}.md"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
