@@ -231,7 +231,7 @@ def test_a_lease_lost_mid_ingest_leaves_the_file_for_review_not_indexed(monkeypa
     monkeypatch.setattr(tabular_mod, "ingest_tabular", slow_ingest)
     monkeypatch.setattr(
         runner_mod,
-        "ensure_master_view",
+        "ensure_master_views",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rebuild after a lost lease")),
     )
 
@@ -290,7 +290,7 @@ def test_an_outage_longer_than_the_ttl_counts_as_a_lost_lease(monkeypatch, tmp_p
     monkeypatch.setattr(tabular_mod, "ingest_tabular", slow_ingest)
     monkeypatch.setattr(
         runner_mod,
-        "ensure_master_view",
+        "ensure_master_views",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rebuild after an expired lease")),
     )
 

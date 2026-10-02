@@ -16,7 +16,7 @@ from src.ingest.collection_lock import (
     CollectionIngestBusy,
     CollectionLockLost,
     collection_ingest_lock,
-    ensure_master_view,
+    ensure_master_views,
 )
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
@@ -195,9 +195,9 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                     corpus_id, file_id, storage_path, file_type, filename=filename, registered_by=_owner
                 )
                 lock.ensure_held()
-                missing_views = [str(t) for t in loaded.table_ids if not ensure_master_view(corpus_id, t)]
+                table_ids = [str(t) for t in loaded.table_ids]
+                missing_views = ensure_master_views(corpus_id, table_ids)
                 lock.ensure_held()
-            table_ids = [str(t) for t in loaded.table_ids]
             if missing_views:
                 cf_repo.set_status(
                     file_id,

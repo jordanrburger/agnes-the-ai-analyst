@@ -503,3 +503,23 @@ def test_a_workbook_note_names_only_the_sheets_read_as_text(e2e_env, tmp_path, m
     assert detail["columns_read_as_text"] is True
     assert "Sheets 'Notes' were loaded with every column as text" in detail["note"]
     assert TEXT_COLUMNS_NOTE not in detail["note"]
+
+
+def test_missing_sheet_views_cost_one_retry_rebuild_not_one_per_sheet(e2e_env, tmp_path, monkeypatch):
+    from src.ingest.runner import ingest_file
+    from src.orchestrator import SyncOrchestrator
+
+    calls: list[str] = []
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", lambda self, name: calls.append(name))
+    corpus_id = _new_corpus("xlsx-no-views")
+    path = _write_xlsx(
+        tmp_path / "book.xlsx",
+        {"A": [["a"], ["1"]], "B": [["b"], ["2"]], "C": [["c"], ["3"]]},
+    )
+    file_id = _add_file(corpus_id, "book.xlsx", "xlsx", path)
+
+    assert ingest_file(file_id) == "needs_review"
+    detail = _detail(file_id)
+    assert detail["reason"].startswith("table_view_unavailable")
+    assert len(detail["derived_table_ids"]) == 3
+    assert len(calls) == 2
