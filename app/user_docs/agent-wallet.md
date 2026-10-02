@@ -1,6 +1,6 @@
 ---
 title: Agent Wallet
-summary: Let an agent pay for a paywalled data service from the company wallet, within a budget you set. Experimental, testnet only.
+summary: Let an agent pay for a paywalled data service from the company wallet, within a budget you set. Experimental.
 section: Building with Agnes
 order: 40
 requires: wallet
@@ -14,8 +14,9 @@ key. The money comes from one company wallet that your finance team funds,
 and the agent can spend only what you gave it for one task: a Spending
 Mandate.
 
-This feature is **experimental**. It works on a test network only (Base
-Sepolia, test USDC with no monetary value), it needs a Postgres-backed
+This feature is **experimental**. It runs on the Base Sepolia test network
+(test USDC with no monetary value) by default, or on Base mainnet with real
+USDC when an admin chooses it (see [Mainnet](#mainnet)). It needs a Postgres-backed
 {{ brand }} instance, and an admin has to switch it on in
 [server configuration](/admin/server-config) (the `wallet` switch). Nothing is
 spent until a person gives an agent a budget.
@@ -31,14 +32,16 @@ surface can never set a key, an allowance or a limit.
 
 1. **Create the operating key.** Run `agnes admin wallet key generate`. It
    makes a fresh key on your machine, prints the address and the key once, and
-   uploads the key to the server's vault. Back it up: the server never shows it
+   uploads the key to the server's vault, creating the wallet on the network
+   set in `wallet.network`. Back it up: the server never shows it
    again. `agnes admin wallet key set` stores a key you already have, and
    `agnes admin wallet key delete` retires the wallet.
-2. **Set the chain endpoint.** `agnes admin wallet rpc set` stores the Base
-   Sepolia JSON-RPC URL (it can contain an API key, so it is write-only).
+2. **Set the chain endpoint.** `agnes admin wallet rpc set` stores a JSON-RPC
+   URL for the wallet's network (it can contain an API key, so it is write-only).
    `agnes admin wallet secrets` shows which of the two are set, never their
    values.
-3. **Fund the address.** Send test USDC to the wallet address on Base Sepolia.
+3. **Fund the address.** Send USDC to the wallet address on the wallet's
+   network: test USDC on Base Sepolia, real USDC on Base mainnet.
    A deposit is noticed and journaled automatically.
 4. **Give people an allowance.** `agnes admin wallet allowance set <user-id>
    --daily 2 --monthly 20` sets a user's ceilings in USD; `--frozen` stops that
@@ -77,9 +80,30 @@ working model provider.
 **What a key leak means.** The operating key can move everything in the wallet
 directly on the chain, around {{ brand }}. Allowances, mandates and freezes
 limit what agents can do through {{ brand }}; they do not protect against
-someone who holds the key. Keep only what you are willing to lose in the wallet,
-which is why it is testnet only for now. If a key leaks, run `agnes admin
+someone who holds the key. Keep only what you are willing to lose in the
+wallet. If a key leaks, run `agnes admin
 wallet key delete`, move any funds out, and generate a new key.
+
+## Mainnet
+
+On Base mainnet the wallet holds **real money**: every purchase moves real
+USDC and cannot be reversed. Start small, with a balance you can afford to
+lose and tight allowances, and raise them only once you trust what the agents
+buy.
+
+1. In [server configuration](/admin/server-config), set `wallet.network` to
+   `base`. This does not touch the live wallet; it decides the network of the
+   next one.
+2. Run `agnes admin wallet key generate` (or `key set`). The previous wallet is
+   retired and a new one is created on Base mainnet. Its history stays in the
+   ledger.
+3. Store a Base mainnet JSON-RPC URL with `agnes admin wallet rpc set`.
+4. Send real USDC on Base (not Ethereum, not another chain) to the new
+   address. You can follow the wallet and every settlement on
+   [basescan.org](https://basescan.org).
+
+`agnes admin wallet overview` shows which network the wallet is on. Switching
+back to Base Sepolia works the same way: change the setting, then set a key.
 
 ## For users: give an agent a budget
 
