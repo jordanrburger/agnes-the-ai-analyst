@@ -427,6 +427,19 @@ bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
 
+### Corporate memory (rebuilt)
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Memory config block (`None` = off) | `memory.enabled` | `false` | `get_memory_config()` |
+
+Off by default. Setting `enabled: true` has session analysis record what
+users teach, correct or find missing as memory signals, listed at
+`GET /api/memory/signals`. Adds one LLM call per lesson found, not per
+conversation. Needs `session_analysis` on as well. Postgres-only. Live —
+read on every call via the `corporate_memory_v2` switch, so a save needs no
+restart.
+
 ---
 
 ## Annotated `instance.yaml` examples
