@@ -6569,7 +6569,10 @@ def register_foundation_tools(
                       those packages, not their own, which is easy to
                       trigger by accident. Without it, that combination
                       answers ``409 broad_share_needs_confirmation`` and
-                      nothing is shared. Never set this without asking the
+                      nothing is shared. The 409 body's
+                      ``rls_package_ids`` lists the declared packages that
+                      carry row-level access policies; name them when you
+                      ask the user. Never set this without asking the
                       user first — same "ask before sharing" rule as any
                       other call to this tool.
 

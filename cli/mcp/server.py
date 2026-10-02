@@ -1199,7 +1199,10 @@ def data_app_share(
                   the OWNER's own row-level slice, not their own. Without
                   it that combination raises a
                   ``broad_share_needs_confirmation`` error and nothing is
-                  shared. Never set this without asking the user first.
+                  shared. The error's ``rls_package_ids`` lists the declared
+                  packages that carry row-level access policies; name them
+                  when you ask the user. Never set this without asking the
+                  user first.
 
     Returns the same shape as ``data_app_share_get``. Mirrors
     ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
