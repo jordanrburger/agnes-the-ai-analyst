@@ -256,6 +256,8 @@ class WalletNotice(Base):
     recipients: Mapped[Any] = mapped_column(JSONB, nullable=False)
     payload: Mapped[Any] = mapped_column(JSONB, nullable=False)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 

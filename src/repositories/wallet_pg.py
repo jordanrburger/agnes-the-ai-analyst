@@ -76,6 +76,15 @@ class JournalEntry:
     occurred_at: datetime | None = None
 
 
+NOTICE_LEASE_MINUTES = 10
+NOTICE_MAX_ATTEMPTS = 5
+_NOTICE_CLAIMABLE = (
+    "delivered_at IS NULL AND attempts < :max_attempts"
+    " AND (claimed_at IS NULL OR claimed_at < CURRENT_TIMESTAMP - make_interval(mins => :lease_minutes))"
+)
+_NOTICE_CLAIM_PARAMS = {"max_attempts": NOTICE_MAX_ATTEMPTS, "lease_minutes": NOTICE_LEASE_MINUTES}
+
+
 @dataclass(frozen=True)
 class NoticeDraft:
     dedupe_key: str
@@ -1192,8 +1201,8 @@ class WalletPgRepository:
     def undelivered_notices(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT * FROM wallet_notices WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT :n"),
-                {"n": limit},
+                sa.text(f"SELECT * FROM wallet_notices WHERE {_NOTICE_CLAIMABLE} ORDER BY created_at, id LIMIT :n"),
+                {"n": limit, **_NOTICE_CLAIM_PARAMS},
             ).all()
         return [dict(r._mapping) for r in rows]
 
@@ -1201,9 +1210,30 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
-                    "UPDATE wallet_notices SET delivered_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP"
-                    " WHERE id = :id AND delivered_at IS NULL RETURNING id"
+                    "UPDATE wallet_notices SET claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP"
+                    f" WHERE id = :id AND {_NOTICE_CLAIMABLE} RETURNING id"
+                ),
+                {"id": notice_id, **_NOTICE_CLAIM_PARAMS},
+            ).first()
+        return row is not None
+
+    def mark_notice_delivered(self, notice_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE wallet_notices SET delivered_at = CURRENT_TIMESTAMP, claimed_at = NULL,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND delivered_at IS NULL"
+                ),
+                {"id": notice_id},
+            )
+
+    def release_notice(self, notice_id: str) -> int:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE wallet_notices SET claimed_at = NULL, attempts = attempts + 1,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND delivered_at IS NULL RETURNING attempts"
                 ),
                 {"id": notice_id},
             ).first()
-        return row is not None
+        return int(row[0]) if row is not None else 0

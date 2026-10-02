@@ -98,9 +98,28 @@ def _recipients(recipients: Any, holders: dict[str, dict[str, Any]]) -> dict[str
     return resolved
 
 
-def deliver_pending(repo: Any) -> tuple[int, int]:
+def _send(notice: dict[str, Any], holders: dict[str, dict[str, Any]]) -> bool:
     from app.notifications import publish_notification
     from src.artifacts.share_notify import send_user_email
+
+    title, message = render(notice["kind"], notice["payload"] or {})
+    complete = True
+    for user in _recipients(notice["recipients"], holders).values():
+        try:
+            publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})
+        except Exception:
+            logger.exception("wallet notice %s could not reach user %s", notice["id"], user["id"])
+            complete = False
+            continue
+        try:
+            send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
+        except Exception:
+            logger.exception("wallet notice %s email to user %s failed", notice["id"], user["id"])
+    return complete
+
+
+def deliver_pending(repo: Any) -> tuple[int, int]:
+    from src.repositories.wallet_pg import NOTICE_MAX_ATTEMPTS
 
     pending = repo.undelivered_notices(DELIVERY_BATCH)
     if not pending:
@@ -112,16 +131,17 @@ def deliver_pending(repo: Any) -> tuple[int, int]:
         if not repo.claim_notice(notice["id"]):
             continue
         try:
-            title, message = render(notice["kind"], notice["payload"] or {})
-            for user in _recipients(notice["recipients"], holders).values():
-                publish_notification(
-                    user["id"],
-                    {"kind": notice["kind"], "title": title, "message": message},
-                )
-                send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
+            complete = _send(notice, holders)
         except Exception:
             logger.exception("wallet notice %s could not be delivered", notice["id"])
-            failed += 1
+            complete = False
+        if complete:
+            repo.mark_notice_delivered(notice["id"])
+            delivered += 1
             continue
-        delivered += 1
+        failed += 1
+        if repo.release_notice(notice["id"]) >= NOTICE_MAX_ATTEMPTS:
+            logger.error(
+                "wallet notice %s abandoned after %d delivery attempts", notice["id"], NOTICE_MAX_ATTEMPTS
+            )
     return delivered, failed

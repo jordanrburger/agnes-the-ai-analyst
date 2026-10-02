@@ -557,4 +557,107 @@ def test_one_failing_notice_does_not_drop_the_rest(env, monkeypatch):
     assert deliver_pending(repo) == (2, 1)
     assert len(calls) == 3
     assert len(env["emails"]) == 2
-    assert repo.undelivered_notices(100) == []
+    pending = repo.undelivered_notices(100)
+    assert [(n["recipients"]["user_id"], n["attempts"], n["claimed_at"]) for n in pending] == [("u1", 1, None)]
+
+
+def test_failed_publish_is_retried_on_the_next_run(env, monkeypatch):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+
+    def broken(user, payload):
+        raise RuntimeError("notification bus down")
+
+    monkeypatch.setattr("app.notifications.publish_notification", broken)
+    assert deliver_pending(repo) == (0, 1)
+    assert env["emails"] == []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: env["sent"].append((user, payload)))
+    assert deliver_pending(repo) == (1, 0)
+    assert [user for user, payload in env["sent"] if payload["kind"] == "allowance.100"] == ["u1"]
+    assert not _rows(env, "SELECT id FROM wallet_notices WHERE delivered_at IS NULL")
+
+
+def test_notice_gives_up_after_max_attempts(env, monkeypatch):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+
+    def broken(user, payload):
+        raise RuntimeError("notification bus down")
+
+    monkeypatch.setattr("app.notifications.publish_notification", broken)
+    for _ in range(5):
+        assert deliver_pending(repo) == (0, 1)
+    assert deliver_pending(repo) == (0, 0)
+    row = _rows(env, "SELECT attempts, delivered_at FROM wallet_notices")[0]
+    assert (row["attempts"], row["delivered_at"]) == (5, None)
+
+
+def test_one_failing_recipient_does_not_skip_the_others(env, monkeypatch):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
+    from src.wallet.notices import deliver_pending
+
+    users_repo().create(id="fin1", email="fin1@test.com", name="Fin1")
+    users_repo().create(id="fin2", email="fin2@test.com", name="Fin2")
+    group = user_groups_repo().create(name="Finance", description="finance", created_by="test")
+    group_id = group["id"] if isinstance(group, dict) else group
+    user_group_members_repo().add_member("fin1", group_id, source="admin")
+    user_group_members_repo().add_member("fin2", group_id, source="admin")
+    resource_grants_repo().create(group_id, "wallet", "default", assigned_by="test")
+    repo = env["repo"]
+    repo.enqueue_notice("wallet.topup:x", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    attempted: list[str] = []
+
+    def flaky(user, payload):
+        attempted.append(user)
+        if user == "fin1":
+            raise RuntimeError("socket closed")
+        env["sent"].append((user, payload))
+
+    monkeypatch.setattr("app.notifications.publish_notification", flaky)
+    assert deliver_pending(repo) == (0, 1)
+    assert {"fin1", "fin2"} <= set(attempted)
+    assert ("fin2", "Agent Wallet topped up") in env["emails"]
+    assert ("fin1", "Agent Wallet topped up") not in env["emails"]
+    assert _rows(env, "SELECT attempts FROM wallet_notices")[0]["attempts"] == 1
+
+
+def test_email_failure_does_not_block_delivery(env, monkeypatch):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+
+    def broken_email(user, subject, text, html_body):
+        raise RuntimeError("smtp down")
+
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_email", broken_email)
+    assert deliver_pending(repo) == (1, 0)
+    assert not _rows(env, "SELECT id FROM wallet_notices WHERE delivered_at IS NULL")
+
+
+def test_a_leased_notice_is_not_sent_by_an_overlapping_run(env):
+    from src.wallet.notices import deliver_pending
+
+    repo = env["repo"]
+    repo.enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+    stale = repo.undelivered_notices(100)
+    assert repo.claim_notice(stale[0]["id"])
+
+    class Overlapping:
+        def __getattr__(self, name):
+            return getattr(repo, name)
+
+        def undelivered_notices(self, limit):
+            return stale
+
+    assert deliver_pending(Overlapping()) == (0, 0)
+    assert deliver_pending(repo) == (0, 0)
+    assert env["sent"] == []
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_notices SET claimed_at = CURRENT_TIMESTAMP - INTERVAL '11 minutes'"))
+    assert deliver_pending(repo) == (1, 0)
+    assert len(env["sent"]) == 1
