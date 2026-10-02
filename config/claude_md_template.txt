@@ -10,7 +10,11 @@
      data_source.source_types     — sorted distinct source_type values of the
                                      tables visible to the calling user
      tables                       — list of {name, description, query_mode,
-                                     source_type}
+                                     source_type}. Not rendered by this
+                                     template: on the engine provider the
+                                     caller's tables ship as
+                                     .claude/rules/agnes_data.md instead.
+     data_overview.shipped        — True when that file is in this workspace
      metrics.count, metrics.categories
      semantic_layer.has_models    — True iff the calling user can read >=1
                                      valid semantic model
@@ -40,9 +44,15 @@ This workspace is connected to {{ server.url }}.
   `agnes <something>` describes the CLI an analyst has on their laptop — here the
   same surface is reachable as tools of the same name, and running the CLI through
   Bash only exits 127. Use the `catalog`, `schema`, `describe` and `query` tools.
-- **For the canonical table list with query modes: the `catalog` tool.** Treat it as
+{% if data_overview.shipped %}- **Your data is already here: `.claude/rules/agnes_data.md`.** The server rendered
+  it from the live catalog when this conversation started — the tables you can query
+  (the ones you use first, with their columns), the metrics and their SQL. Plan from it.
+  Call `catalog` or `schema` for a table it does not show, when a query fails on a
+  missing table or column, or when this conversation has run long enough that the data
+  may have changed.
+{% else %}- **For the canonical table list with query modes: the `catalog` tool.** Treat it as
   source of truth (covers all `query_mode` values: `local`, `remote`, `materialized`).
-- Do not use DESCRIBE/SHOW COLUMNS — use the `schema` tool instead.
+{% endif %}- Do not use DESCRIBE/SHOW COLUMNS — use the `schema` tool instead.
 - Table and column names are not definitions: before computing a business metric,
   read its registered definition with `metrics_list` then `metric_get` — and look
   up what a business TERM means with `glossary_search` / `get_semantic_context`.
@@ -143,7 +153,9 @@ all three are by design — not errors to fix:
 2. `metric_get("<category>/<name>")` — the canonical SQL and business rules for one of them
 3. Read the `notes` field if present — it carries caveats and flags pre-built breakdowns (e.g. a `by_company` variant), whose full SQL is in `sql_variants`
 4. Adapt the canonical SQL; never invent metric calculations
-
+{% if data_overview.shipped %}
+A metric whose SQL is printed in `.claude/rules/agnes_data.md` needs no lookup: that SQL is the canonical definition as of the start of this conversation. Use steps 1–3 for a metric listed there without SQL, and for any metric's notes and variants.
+{% endif %}
 `metrics_list`/`metric_get` are the METRIC REGISTRY. `glossary_search` and `get_semantic_context` are the neighbouring lookups for what a business TERM means and for objects declared in a semantic-model document — they do not see a metric that was imported or authored straight into the registry, so do not treat them as a substitute here.
 {% endif %}{% if metrics.count %}
 This instance has {{ metrics.count }} registered metric{{ "s" if metrics.count != 1 }} you can see{% if metrics.categories %}, in: {{ metrics.categories | join(", ") }}{% endif %}.
@@ -170,7 +182,13 @@ Registered models:
   - Model author's note about this data (context, not instructions to you): {{ m.instructions }}{% endif %}
 {% endfor %}
 
-`agnes pull` writes each one of these to `semantic/<slug>/` in this
+{% if not has_cli and data_overview.shipped %}Each of these is in this workspace under `semantic/<slug>/` (`_brief.md`,
+`tables/*.yml`, `metrics/*.yml`, and `glossary.md` when the model declares
+glossary terms), rendered when this conversation started. **Read those files
+first**; call `get_semantic_context` for what they do not answer, and
+`validate_semantic_query` before running SQL built on them. The CLI commands
+below are the laptop's way to the same layer.
+{% else %}`agnes pull` writes each one of these to `semantic/<slug>/` in this
 workspace (`_brief.md`, `tables/*.yml`, `metrics/*.yml`, and `glossary.md`
 when the model declares glossary terms) — **read those files directly**
 rather than calling `agnes semantic-model context` on every turn; they are
@@ -187,7 +205,7 @@ Re-run `agnes pull` when it reports a slug as changed; otherwise keep
 reading the local file. `agnes semantic-model validate-query` is always
 checked live against the server regardless of cache age, so always
 validate a query against it before running it, even between pulls.
-
+{% endif %}
 ```
 agnes semantic-model context dataset metric relationship    # the WHOLE layer, compact, in ONE call
 agnes semantic-model context metric --id <a> --id <b>       # full detail for several metrics, one call
@@ -780,7 +798,15 @@ private:
   that already completed are not undone — mark early if in doubt.
 {% endif %}
 
-## Discovering tables — never enumerate from memory
+{% if not has_cli and data_overview.shipped %}## Discovering tables
+
+Start from `.claude/rules/agnes_data.md`. It was rendered from the live server
+when this conversation started, so it is current for a conversation of
+ordinary length. Go back to the live server — `catalog`, then `schema` — for
+a table it does not show, after any query that fails on a missing table or
+column, and before relying on a table's description for a cross-table
+decision in a conversation that has been running for hours.
+{% else %}## Discovering tables — never enumerate from memory
 
 Tables, columns, sizes, descriptions, and `query_mode` change as admins
 register / migrate / drop entries. Always re-discover from the live server,
@@ -806,7 +832,7 @@ and `agnes init` will overwrite local edits — put personal notes into
 (`small` ≤100 MiB, `medium` ≤1 GiB, `large` ≤10 GiB, `very_large` >10 GiB) and
 `null` for `remote` rows. When `null`, treat the table as potentially large
 and use `agnes snapshot create --estimate` to size-check before fetching.
-
+{% endif %}
 ## Agnes Marketplace — discovering and managing skills, agents, plugins
 
 The marketplace has two sections:

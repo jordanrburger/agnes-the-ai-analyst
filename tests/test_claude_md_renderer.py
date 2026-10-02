@@ -1224,3 +1224,41 @@ class TestDocumentsCollectionsInventory:
             )
         )
         assert "and through the fact graph" in on
+
+
+# ---------------------------------------------------------------------------
+# data_overview — the engine archive carries `.claude/rules/agnes_data.md`
+# ---------------------------------------------------------------------------
+
+
+def _render(conn, **kw):
+    return render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True, **kw)
+
+
+def test_without_the_overview_the_engine_render_is_byte_identical_to_before(conn):
+    assert _render(conn, has_cli=False) == _render(conn, has_cli=False, data_overview=False)
+
+
+def test_with_the_overview_the_agent_is_told_to_plan_from_it(conn):
+    out = _render(conn, has_cli=False, data_overview=True)
+    assert ".claude/rules/agnes_data.md" in out
+    assert "Plan from it" in out
+    assert "when a query fails on a missing table or column" in _collapse_ws(out)
+
+
+def test_with_the_overview_the_always_rediscover_rule_is_gone_for_the_engine(conn):
+    without = _render(conn, has_cli=False)
+    with_it = _render(conn, has_cli=False, data_overview=True)
+    assert "Always re-discover from the live server" in without
+    assert "Always re-discover from the live server" not in with_it
+
+
+def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_forbidden(conn):
+    out = _render(conn, has_cli=False, data_overview=True)
+    assert "never invent metric calculations" in out
+    assert "is the canonical definition as of the start of this conversation" in out
+
+
+def test_the_cli_branch_ignores_the_flag_entirely(conn):
+    """A laptop workspace is rendered once and goes stale; its rule stays."""
+    assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)
