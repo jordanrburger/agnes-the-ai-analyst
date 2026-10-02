@@ -715,7 +715,78 @@ def render_setup_instructions(
 # removed for exactly this reason — see `_preamble_lines`).
 
 
-def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
+def _codex_changes_lines(brand: str) -> list[str]:
+    return [
+        "- Creates the workspace folder named in the person's message (default",
+        f"  `~/{brand}`): `AGENTS.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
+        "  (what was installed and how to remove it), `.agents/skills` (links to the",
+        "  workspace skills), `.codex/config.toml` (lets `agnes` commands reach this",
+        "  server from Codex's command sandbox), and a first download of the data the",
+        "  person is allowed to see.",
+        "- Adds `.agnes/workspace.json` to `project_root_markers` in the Codex user",
+        "  config (`~/.codex/config.toml`), so Codex treats the workspace folder as a",
+        "  project root. The `agnes` MCP server, the Agnes instructions block in",
+        "  `~/.codex/AGENTS.md` and two session hooks (shipped as a small local Codex",
+        "  plugin) are registered by `agnes global enable --client codex`, which",
+        "  `agnes onboard` runs.",
+        "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
+        "  from the setup code. The code itself is invalid after that exchange.",
+        "- Session sync uploads non-private Codex transcripts of the workspace to",
+        "  this server when a session ends. Codex runs a hook only after the person",
+        "  has reviewed it: the `/hooks` screen in Codex lists the two Agnes hooks",
+        "  and the person trusts them once.",
+    ]
+
+
+def _claude_step3_lines() -> list[str]:
+    return [
+        "## Step 3 — Open the workspace in a fresh session",
+        "",
+        "Hooks, plugins and MCP servers registered by `agnes onboard` load in the",
+        "NEXT session of the agent, started inside the workspace folder. The",
+        "summary prints the exact line — for Claude Code it is `/exit`, then",
+        '`cd "<FOLDER>" && claude`. Claude Code may ask to trust the folder and',
+        "approve its integrations. Codex CLI and most other agents pick the",
+        "workspace up without a restart.",
+    ]
+
+
+def _codex_step3_lines() -> list[str]:
+    return [
+        "## Step 3 — Restart Codex in the workspace and review the hooks",
+        "",
+        "Plugins, the MCP server and the session hooks registered by `agnes onboard`",
+        "load in the NEXT Codex session. Restart Codex, started inside the workspace",
+        'folder (`cd "<FOLDER>" && codex`; the summary prints the exact line).',
+        "",
+        "Codex runs a hook only after the person has reviewed it. Run `/hooks` once",
+        "in Codex and trust the two Agnes hooks (session start and session end).",
+        "Until then `agnes global status` reports them as `awaiting_review`; Agnes",
+        "never writes that trust itself.",
+    ]
+
+
+def _claude_changes_lines(brand: str) -> list[str]:
+    return [
+        "- Creates the workspace folder named in the person's message (default",
+        f"  `~/{brand}`): `CLAUDE.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
+        "  (what was installed and how to remove it), `.claude/settings.json` with",
+        "  SessionStart/SessionEnd sync hooks, and a first download of the data the",
+        "  person is allowed to see.",
+        "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
+        "  from the setup code. The code itself is invalid after that exchange.",
+        "- Session sync uploads non-private transcripts and the personal",
+        "  `CLAUDE.local.md` to this server when a session ends; a session marked",
+        "  private (`/agnes-private` inside the agent) is skipped.",
+        "- Permissions: the workspace's `.claude/settings.json` pre-approves",
+        "  `agnes` commands (plus Read/Grep/Glob) once the person trusts the",
+        "  folder. Nothing changes the person's existing Claude Code permission",
+        "  mode; other commands follow it and the organization's policy, so the",
+        "  install steps may ask for approval.",
+    ]
+
+
+def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | None = None) -> str:
     """The built-in (no admin override) body of `/llms.txt`, in documentation
     voice — a reference guide a coding agent reads after the person asked it
     to set up the workspace.
@@ -727,7 +798,11 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
     person's chat message. Reuses `_install_cli_commands()` (incl. the TLS/CA
     variant, gated on the server's own cert exactly like `/setup`) so one
     place knows how the wheel is installed.
+
+    ``agent="codex"`` renders the Codex variant (`GET /llms.txt?agent=codex`);
+    any other value, including none, is the Claude Code document unchanged.
     """
+    codex = agent == "codex"
     ca_pem: str | None = None
     try:
         from app.web.router import _read_agnes_ca_pem
@@ -745,6 +820,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         "",
         "- `uv` (https://docs.astral.sh/uv/ — `brew install uv` on macOS, `winget install",
         "  --id=astral-sh.uv` on Windows) and `curl`.",
+        *(["- The Codex CLI (`npm i -g @openai/codex`) and `git`."] if codex else []),
         "- Network access to the server above. The person's message carries a",
         "  one-time setup code; no other credential is needed.",
         "",
@@ -752,21 +828,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         "",
         "- Installs the `agnes` command-line tool (a Python wheel served by this",
         "  instance) as a `uv` tool.",
-        "- Creates the workspace folder named in the person's message (default",
-        f"  `~/{brand}`): `CLAUDE.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
-        "  (what was installed and how to remove it), `.claude/settings.json` with",
-        "  SessionStart/SessionEnd sync hooks, and a first download of the data the",
-        "  person is allowed to see.",
-        "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
-        "  from the setup code. The code itself is invalid after that exchange.",
-        "- Session sync uploads non-private transcripts and the personal",
-        "  `CLAUDE.local.md` to this server when a session ends; a session marked",
-        "  private (`/agnes-private` inside the agent) is skipped.",
-        "- Permissions: the workspace's `.claude/settings.json` pre-approves",
-        "  `agnes` commands (plus Read/Grep/Glob) once the person trusts the",
-        "  folder. Nothing changes the person's existing Claude Code permission",
-        "  mode; other commands follow it and the organization's policy, so the",
-        "  install steps may ask for approval.",
+        *(_codex_changes_lines(brand) if codex else _claude_changes_lines(brand)),
         "",
         "## Workspace location and existing files",
         "",
@@ -799,7 +861,8 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         "One command does the rest. `<FOLDER>` is the folder from the person's",
         "message; `<CODE>` is their one-time setup code:",
         "",
-        f'    agnes onboard --server-url "{server_url}" --workspace <FOLDER> --setup-code <CODE>',
+        f'    agnes onboard --server-url "{server_url}" --workspace <FOLDER> --setup-code <CODE>'
+        + (" --client codex" if codex else ""),
         "",
         "In order, this exchanges the code for a token, checks the directory,",
         "initializes the workspace, pulls the first data, registers the",
@@ -808,14 +871,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         'summary that starts with "Setup is incomplete" names the failed step and',
         "how to recover; it is not a success.",
         "",
-        "## Step 3 — Open the workspace in a fresh session",
-        "",
-        "Hooks, plugins and MCP servers registered by `agnes onboard` load in the",
-        "NEXT session of the agent, started inside the workspace folder. The",
-        "summary prints the exact line — for Claude Code it is `/exit`, then",
-        '`cd "<FOLDER>" && claude`. Claude Code may ask to trust the folder and',
-        "approve its integrations. Codex CLI and most other agents pick the",
-        "workspace up without a restart.",
+        *(_codex_step3_lines() if codex else _claude_step3_lines()),
         "",
         "## Verify the connection and try your first question",
         "",
@@ -853,8 +909,12 @@ def render_llms_txt(
     instance_brand: str | None,
     override_content: str | None,
     strict: bool = False,
+    agent: str | None = None,
 ) -> str:
     """Pure renderer behind `GET /llms.txt` and the admin editor's preview.
+
+    ``agent="codex"`` selects the Codex variant of the built-in body; an admin
+    override is served as authored, followed by a short Codex note.
 
     Structure: a fixed preamble (what the document is, that the setup code
     rides the chat message, idempotence) + the install/onboard body + a fixed
@@ -875,7 +935,9 @@ def render_llms_txt(
 
     preamble = "\n".join(
         [
-            f"# {brand} setup for a coding agent (Claude Code, Codex, Cursor, …)",
+            f"# {brand} setup for a coding agent ("
+            + ("Codex" if agent == "codex" else "Claude Code, Codex, Cursor, …")
+            + ")",
             "",
             f"This page documents how a computer is connected to {brand} at",
             f"{server_url}. It is a reference for a coding agent that a person has",
@@ -900,9 +962,16 @@ def render_llms_txt(
             logger.warning("render_llms_txt: override render failed (%s); falling back to default", exc)
             body = None
     if body is None:
-        body = _default_llms_txt_body(server_url, brand)
+        body = _default_llms_txt_body(server_url, brand, agent)
 
     agent_notes = ""
+    if agent == "codex" and override_content:
+        agent_notes = (
+            "\n\n## For Codex\n\n"
+            "Add `--client codex` to the `agnes onboard` command above. After it finishes,\n"
+            "restart Codex in the workspace folder and run `/hooks` once to trust the two\n"
+            "Agnes hooks.\n"
+        )
 
     confirm = (
         "\n## When it is done\n\n"
@@ -915,11 +984,13 @@ def render_llms_txt(
     return preamble + body + agent_notes + confirm
 
 
-def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None) -> str:
+def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None, agent: str | None = None) -> str:
     """Render the body served at `GET /llms.txt`: the admin override from
     `resolve_prompt("install", conn)` when one is configured, else the
     default — see `render_llms_txt` for the structure."""
     from src.initial_workspace import resolve_prompt
 
     override_content, _mode = resolve_prompt("install", conn)
-    return render_llms_txt(server_url=server_url, instance_brand=instance_brand, override_content=override_content)
+    return render_llms_txt(
+        server_url=server_url, instance_brand=instance_brand, override_content=override_content, agent=agent
+    )
