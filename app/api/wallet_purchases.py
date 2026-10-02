@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.api.agent_delegation import require_delegating_session
 from app.auth.dependencies import get_current_user
+from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import AgentPrincipal
 from src.audit_helpers import log_safe
 from src.repositories import chat_session_repo, wallet_repo
@@ -82,11 +83,45 @@ def wallet_service() -> WalletService:
     return WalletService()
 
 
+def _refuse(code: str) -> HTTPException:
+    return HTTPException(status_code=403, detail={"code": code})
+
+
+def _agent_pat_spender(request: Request, agent_id: str) -> Spender:
+    from app.agents_model import is_admin_manageable_system_agent
+    from app.auth.pat_resolver import pat_is_expired
+    from src.repositories import access_token_repo, agents_repo, users_repo
+    from src.service_accounts import is_system_identity
+
+    wallet_repo()
+    payload = getattr(request.state, "token_payload", None) or {}
+    record = access_token_repo().get_by_id(payload.get("jti") or "")
+    if (
+        not record
+        or record.get("revoked_at") is not None
+        or pat_is_expired(record)
+        or record.get("agent_id") != agent_id
+    ):
+        raise _refuse("wallet_requires_agent")
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent or agent.get("deleted_at") is not None:
+        raise _refuse("wallet_requires_agent")
+    owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
+    if is_admin_manageable_system_agent(agent) or is_system_identity(owner):
+        raise _refuse("wallet_system_agent")
+    if not owner or not bool(owner.get("active", True)):
+        raise _refuse("wallet_requires_agent")
+    return Spender(agent_id=agent_id, session_id=None, funding_user_id=owner["id"])
+
+
 def require_wallet_spender(request: Request, user=Depends(get_current_user)) -> tuple[Spender, str]:
+    pat_agent_id = agent_id_from_request(request)
+    if pat_agent_id:
+        return _agent_pat_spender(request, pat_agent_id), user["id"]
     try:
         session_id, caller_user_id, _email = require_delegating_session(request, user)
     except HTTPException:
-        raise HTTPException(status_code=403, detail={"code": "wallet_requires_agent_session"}) from None
+        raise _refuse("wallet_requires_agent") from None
     agent_id: str | None
     if isinstance(user, AgentPrincipal):
         agent_id = user.agent_id
@@ -94,12 +129,12 @@ def require_wallet_spender(request: Request, user=Depends(get_current_user)) -> 
         session = chat_session_repo().get_session(session_id)
         agent_id = getattr(session, "agent_id", None) if session is not None else None
     if not agent_id:
-        raise HTTPException(status_code=403, detail={"code": "wallet_requires_agent_session"})
+        raise _refuse("wallet_requires_agent")
     wallet_repo()
     try:
         funding_user_id = funding_user_id_for_session(session_id)
     except UnknownSession:
-        raise HTTPException(status_code=403, detail={"code": "wallet_requires_agent_session"}) from None
+        raise _refuse("wallet_requires_agent") from None
     return Spender(agent_id=agent_id, session_id=session_id, funding_user_id=funding_user_id), caller_user_id
 
 
@@ -154,11 +189,12 @@ async def create_purchase(
     body: PurchaseBody,
     resolved: tuple[Spender, str] = Depends(require_wallet_spender),
 ):
-    """Make a Wallet Purchase for the calling agent session: fetch the URL and, when the merchant answers
-    402 with x402 terms, pay it from the Agent Wallet within the session's Spending Mandate.
+    """Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
+    402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
 
-    Sandbox-only: reached by the in-sandbox `paid_fetch` tool through the chat relay. A refusal is a 402
-    whose `error` names the reason. Request and response bodies travel base64-encoded."""
+    Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
+    buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
+    names the reason. Request and response bodies travel base64-encoded."""
     spender, caller_user_id = resolved
     try:
         request = PurchaseRequest(
@@ -201,7 +237,7 @@ async def create_purchase(
 
 @router.get("/status", response_model=WalletStatusView)
 async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_spender)):
-    """The calling agent session's Spending Mandate: task, remaining and outstanding USD, and recent
-    Wallet Purchases. Sandbox-only, read by the in-sandbox `wallet_status` tool."""
+    """The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
+    Purchases. Read by the in-sandbox `wallet_status` tool or with an agent PAT (`agnes wallet status`)."""
     spender, _caller = resolved
     return await wallet_service().status(spender)

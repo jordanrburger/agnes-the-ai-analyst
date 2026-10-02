@@ -1476,13 +1476,10 @@ _EXEMPT: dict[str, str] = {
         "CONTRIBUTING.md"
     ),
     "/api/v1/wallet/purchases": (
-        "Wallet Purchase — sandbox-internal RPC, reachable only by a live "
-        "agent turn's own in-process `paid_fetch` tool (app/chat/runner.py's "
-        "`_wallet_mcp_server`) under that turn's own session-scoped identity, "
-        "same class as /api/v1/agents/{slug}/delegate. It spends under the "
-        "session's Spending Mandate, so a CLI or Agnes MCP tool holding a "
-        "durable credential would be a second spending path outside the run "
-        "the mandate was given to"
+        "Wallet Purchase — CLI-reachable via `agnes wallet buy` with an agent "
+        "PAT, and by a live agent turn's in-process `paid_fetch` tool; no MCP "
+        "tool: agent-PAT MCP transport not supported yet; desktop agents use "
+        "the CLI"
     ),
     "/api/v1/wallet/merchants": (
         "Merchant list — CLI-reachable via `agnes admin wallet merchants`, "
@@ -1510,10 +1507,10 @@ _EXEMPT: dict[str, str] = {
         "in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/status": (
-        "Spending Mandate status for the calling agent session — "
-        "sandbox-internal RPC read by the in-process `wallet_status` tool, "
-        "same class as /api/v1/agents/{slug}/delegate; it has no meaning "
-        "outside a live agent session, which is what it resolves from"
+        "Spending Mandate status for the calling agent — CLI-reachable via "
+        "`agnes wallet status` with an agent PAT, and by the in-process "
+        "`wallet_status` tool; no MCP tool: agent-PAT MCP transport not "
+        "supported yet; desktop agents use the CLI"
     ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "

@@ -198,7 +198,7 @@ def test_paid_fetch_returns_binary_as_base64_and_caps_text(monkeypatch):
 def test_paid_fetch_surfaces_refusals_and_never_raises(monkeypatch):
     responses = [
         httpx.Response(402, json={"error": "mandate_exhausted", "detail": ""}),
-        httpx.Response(403, json={"detail": {"code": "wallet_requires_agent_session"}}),
+        httpx.Response(403, json={"detail": {"code": "wallet_requires_agent"}}),
     ]
 
     def handler(request):
@@ -209,7 +209,7 @@ def test_paid_fetch_surfaces_refusals_and_never_raises(monkeypatch):
     assert refused["error"] == "mandate_exhausted" and refused["http_status"] == 402
     assert refused["idempotency_key"] == "k"
     forbidden = asyncio.run(runner._paid_fetch(_args()))
-    assert forbidden["error"] == "wallet_requires_agent_session"
+    assert forbidden["error"] == "wallet_requires_agent"
 
     monkeypatch.undo()
     monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:1/agnes-api")

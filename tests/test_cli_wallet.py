@@ -85,3 +85,184 @@ def test_revoke_calls_delete():
         result = runner.invoke(app, ["wallet", "mandate", "revoke", "m1"])
     assert result.exit_code == 0, result.output
     delete.assert_called_once_with(f"{_API}/mandates/m1")
+
+
+OUTCOME = {
+    "paid": True,
+    "purchase_id": "p1",
+    "amount_usd": "0.25",
+    "merchant": {"origin": "https://merchant.example"},
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "body_base64": "eyJhbnN3ZXIiOiA0Mn0=",
+    "truncated": False,
+    "state": "signed",
+    "response_available": True,
+    "delivered": True,
+}
+
+
+def _buy(*extra):
+    return [
+        "wallet",
+        "buy",
+        "https://merchant.example/data",
+        "--max-usd",
+        "0.5",
+        "--purpose",
+        "price a dataset",
+        "--expect",
+        "json rows",
+        *extra,
+    ]
+
+
+def test_buy_posts_body_mints_key_and_prints_body():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)) as post:
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 0, result.output
+    assert post.call_args.args[0] == f"{_API}/purchases"
+    body = post.call_args.kwargs["json"]
+    assert body["url"] == "https://merchant.example/data" and body["method"] == "GET"
+    assert body["max_amount_usd"] == "0.5" and body["purpose"] == "price a dataset"
+    assert body["expected_deliverable"] == "json rows" and body["body_base64"] is None
+    key = body["idempotency_key"]
+    assert len(key) == 36
+    assert result.stdout.endswith('{"answer": 42}')
+    assert key in result.stderr and "0.25" in result.stderr and "merchant.example" in result.stderr
+    assert "signed" in result.stderr
+
+
+def test_buy_passes_method_data_headers_and_key():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)) as post:
+        result = runner.invoke(
+            app,
+            _buy(
+                "--method",
+                "post",
+                "--data",
+                "q=1",
+                "--header",
+                "Accept: application/json",
+                "--header",
+                "x-a:b",
+                "--idempotency-key",
+                "k1",
+            ),
+        )
+    assert result.exit_code == 0, result.output
+    body = post.call_args.kwargs["json"]
+    assert body["method"] == "POST" and body["idempotency_key"] == "k1"
+    assert body["body_base64"] == "cT0x"
+    assert body["headers"] == {"Accept": "application/json", "x-a": "b"}
+
+
+def test_buy_reads_data_file(tmp_path):
+    payload = tmp_path / "body.bin"
+    payload.write_bytes(b"\x00\x01")
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)) as post:
+        result = runner.invoke(app, _buy("--method", "POST", "--data-file", str(payload)))
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"]["body_base64"] == "AAE="
+
+
+def test_buy_rejects_data_and_data_file_together(tmp_path):
+    payload = tmp_path / "b"
+    payload.write_text("x")
+    with patch("cli.commands.wallet.api_post") as post:
+        result = runner.invoke(app, _buy("--data", "a", "--data-file", str(payload)))
+    assert result.exit_code == 1
+    post.assert_not_called()
+
+
+def test_buy_rejects_malformed_header():
+    with patch("cli.commands.wallet.api_post") as post:
+        result = runner.invoke(app, _buy("--header", "no-colon"))
+    assert result.exit_code == 1
+    post.assert_not_called()
+
+
+def test_buy_json_prints_full_outcome():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, OUTCOME)):
+        result = runner.invoke(app, _buy("--json", "--idempotency-key", "k9"))
+    assert result.exit_code == 0, result.output
+    out = json.loads(result.stdout)
+    assert out["purchase_id"] == "p1" and out["idempotency_key"] == "k9"
+
+
+def test_buy_refusal_exits_2_with_code_and_detail():
+    refusal = {"error": "over_max_amount", "detail": "the merchant asks 0.75 USD"}
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, refusal)):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 2
+    assert "refused: over_max_amount — the merchant asks 0.75 USD" in result.stderr
+    assert result.stdout == ""
+
+
+def test_buy_refusal_json_exits_2():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, {"error": "no_active_mandate"})):
+        result = runner.invoke(app, _buy("--json"))
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"] == "no_active_mandate"
+
+
+def test_buy_other_error_exits_1():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(403, {"detail": {"code": "wallet_requires_agent"}})):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 1
+    assert "wallet_requires_agent" in result.stderr
+
+
+def test_buy_undelivered_exits_1_but_prints_key():
+    undelivered = {**OUTCOME, "status": 500, "delivered": False, "body_base64": None}
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, undelivered)) as post:
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 1
+    assert post.call_args.kwargs["json"]["idempotency_key"] in result.stderr
+
+
+STATUS = {
+    "mandate_id": "m1",
+    "task": "buy data",
+    "remaining_usd": "0.75",
+    "outstanding_usd": "0",
+    "recent": [
+        {
+            "purchase_id": "p1",
+            "state": "settled",
+            "amount_usd": "0.25",
+            "url": "https://merchant.example/data",
+            "merchant_id": "mer1",
+            "reserved_at": "2026-10-02T00:00:00Z",
+            "refusal": None,
+        }
+    ],
+}
+
+
+def test_status_prints_mandate_and_recent():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, STATUS)) as get:
+        result = runner.invoke(app, ["wallet", "status"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_API}/status"
+    assert "m1" in result.output and "0.75" in result.output and "p1" in result.output
+
+
+def test_status_json():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, STATUS)):
+        result = runner.invoke(app, ["wallet", "status", "--json"])
+    assert json.loads(result.output)["remaining_usd"] == "0.75"
+
+
+def test_status_error_exits_1():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(403, {"detail": {"code": "wallet_system_agent"}})):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert result.exit_code == 1
+
+
+def test_buy_help_is_the_desktop_agent_guide():
+    result = runner.invoke(app, ["wallet", "buy", "--help"])
+    assert result.exit_code == 0
+    text = " ".join(result.output.split())
+    for needle in ("x402_probe=1", "--idempotency-key", "import-token", "refused", "AGNES_CONFIG_DIR"):
+        assert needle in text, needle

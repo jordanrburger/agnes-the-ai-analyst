@@ -34,6 +34,7 @@ from pathlib import Path
 _MANAGED_COMMANDS: tuple[tuple[str, str], ...] = (
     ("update-agnes-plugins.md", "update-agnes-plugins.md"),
     ("agnes-private.md", "agnes-private.md"),
+    ("agnes-wallet.md", "agnes-wallet.md"),
 )
 
 
@@ -56,6 +57,15 @@ _FALLBACK_BODIES: dict[str, str] = {
         "---\n"
         "\n"
         "!`agnes mark-private`\n"
+    ),
+    "agnes-wallet.md": (
+        "---\n"
+        "description: Buy a paid (x402) data source or service through the Agnes Agent Wallet\n"
+        "---\n"
+        "\n"
+        "Read `agnes wallet buy --help`, check `agnes wallet status`, then buy with "
+        "`agnes wallet buy <url> --max-usd <usd> --purpose <why> --expect <what>`; "
+        "retry only with the same `--idempotency-key`.\n"
     ),
 }
 

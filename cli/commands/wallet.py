@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import typer
 
@@ -93,3 +96,144 @@ def mandate_revoke(mandate_id: str = typer.Argument(..., help="Mandate id")):
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Revoked {mandate_id}.")
+
+
+_BUY_HELP = """Buy from an x402 merchant through the Agent Wallet, within this agent's Spending Mandate.
+
+For desktop coding agents (Claude Code and similar). The CLI must be signed in with the AGENT's PAT, not a
+person's: mint one on the agent's page in /agents, then keep it in its own config directory so it never
+replaces the person's login, e.g.
+
+  export AGNES_CONFIG_DIR=~/.config/agnes-<agent>
+
+  agnes auth import-token --token <agent-pat> --server https://<host> --skip-verify
+
+(--skip-verify because an agent PAT can only reach the wallet and agent routes, not the catalog the import
+verifies against). The agent buys from the standing Spending Mandate its owner gave it
+(`agnes wallet mandate create --agent <id> ...`); check it with `agnes wallet status`.
+
+When to buy: only when the task needs data or a service that is behind a paywall and no free or already
+granted source answers it. State the purpose and what you expect to receive; both are recorded and checked.
+
+Before paying, preview: many merchants offer a free probe or sandbox (append ?x402_probe=1 or ?sandbox=1
+where the merchant documents one) that shows the price and the shape of the answer. Set --max-usd to the
+most the answer is worth; a higher price is refused, not paid.
+
+Retrying: every purchase has an idempotency key, minted when you omit --idempotency-key and printed in the
+summary. If the call fails or the answer is lost, rerun with the SAME --idempotency-key; the stored result is
+returned and nothing is paid twice. Never re-buy with a fresh key to retry.
+
+Refusals print `refused: <code> — <detail>` and exit 2 (no_active_mandate, mandate_exhausted,
+over_max_amount, merchant_blocked, wallet_disabled, ...): nothing was paid, do not retry the same purchase -
+pick another path or ask the person. Other errors exit 1. The summary goes to stderr, the merchant's
+response body to stdout (--json prints the whole outcome instead)."""
+
+
+def _headers(raw: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in raw:
+        name, sep, value = item.partition(":")
+        if not sep or not name.strip():
+            typer.echo(f"Error: --header must be 'name: value', got {item!r}", err=True)
+            raise typer.Exit(1)
+        out[name.strip()] = value.strip()
+    return out
+
+
+def _payload(data: str | None, data_file: Path | None) -> str | None:
+    if data is not None and data_file is not None:
+        typer.echo("Error: use --data or --data-file, not both", err=True)
+        raise typer.Exit(1)
+    if data is not None:
+        raw = data.encode()
+    elif data_file is not None:
+        raw = data_file.read_bytes()
+    else:
+        return None
+    return base64.b64encode(raw).decode()
+
+
+def _refusal(resp) -> tuple[str, str | None] | None:
+    if resp.status_code != 402:
+        return None
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or not body.get("error"):
+        return None
+    return str(body["error"]), body.get("detail")
+
+
+@wallet_app.command("buy", help=_BUY_HELP)
+def wallet_buy(
+    url: str = typer.Argument(..., help="HTTPS URL of the paid resource"),
+    max_usd: str = typer.Option(..., "--max-usd", help="Most you will pay in USD, e.g. 0.25"),
+    purpose: str = typer.Option(..., "--purpose", help="Why the task needs this purchase"),
+    expect: str = typer.Option(..., "--expect", help="What the merchant should deliver"),
+    method: str = typer.Option("GET", "--method", help="HTTP method"),
+    data: str | None = typer.Option(None, "--data", help="Request body as text"),
+    data_file: Path | None = typer.Option(None, "--data-file", exists=True, dir_okay=False, help="Request body file"),
+    header: list[str] = typer.Option([], "--header", help="Request header 'name: value' (repeatable)"),
+    idempotency_key: str | None = typer.Option(
+        None, "--idempotency-key", help="Reuse to retry without paying twice; minted when omitted"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the whole outcome as JSON"),
+):
+    key = idempotency_key or str(uuid.uuid4())
+    body = {
+        "url": url,
+        "method": method.upper(),
+        "body_base64": _payload(data, data_file),
+        "headers": _headers(header),
+        "max_amount_usd": max_usd,
+        "purpose": purpose,
+        "expected_deliverable": expect,
+        "idempotency_key": key,
+    }
+    resp = api_post(f"{_API}/purchases", json=body, timeout=180.0)
+    refusal = _refusal(resp)
+    if refusal is not None:
+        code, detail = refusal
+        if as_json:
+            typer.echo(json.dumps({"error": code, "detail": detail, "idempotency_key": key}, indent=2))
+        typer.echo(f"refused: {code} — {detail}" if detail else f"refused: {code}", err=True)
+        raise typer.Exit(2)
+    if resp.status_code != 200:
+        typer.echo(f"Error ({resp.status_code}): {error_detail(resp)} (idempotency key {key})", err=True)
+        raise typer.Exit(1)
+    outcome = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**outcome, "idempotency_key": key}, indent=2))
+    else:
+        merchant = (outcome.get("merchant") or {}).get("origin") or "-"
+        typer.echo(
+            f"paid={outcome.get('paid')} delivered={outcome.get('delivered')} "
+            f"amount=${outcome.get('amount_usd') or '0'} merchant={merchant} state={outcome.get('state') or '-'} "
+            f"status={outcome.get('status')} idempotency_key={key}"
+            + (" (body truncated)" if outcome.get("truncated") else ""),
+            err=True,
+        )
+        if outcome.get("body_base64"):
+            typer.echo(base64.b64decode(outcome["body_base64"]), nl=False)
+    if not outcome.get("delivered"):
+        raise typer.Exit(1)
+
+
+@wallet_app.command("status")
+def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """This agent's Spending Mandate: task, remaining and outstanding USD, recent purchases (agent PAT)."""
+    resp = api_get(f"{_API}/status")
+    if resp.status_code != 200:
+        _fail(resp)
+    status = resp.json()
+    if as_json:
+        typer.echo(json.dumps(status, indent=2))
+        return
+    if not status.get("mandate_id"):
+        typer.echo("No active Spending Mandate.")
+    else:
+        typer.echo(f"Mandate {status['mandate_id']}: {status.get('task')}")
+    typer.echo(f"Remaining ${status.get('remaining_usd')}  outstanding ${status.get('outstanding_usd')}")
+    for p in status.get("recent") or []:
+        typer.echo(f"{p['purchase_id']}  {p['state']:<8}  ${p['amount_usd']}  {p['reserved_at']}  {p['url']}")

@@ -23400,11 +23400,12 @@ export interface paths {
         put?: never;
         /**
          * Create Purchase
-         * @description Make a Wallet Purchase for the calling agent session: fetch the URL and, when the merchant answers
-         *     402 with x402 terms, pay it from the Agent Wallet within the session's Spending Mandate.
+         * @description Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
+         *     402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
          *
-         *     Sandbox-only: reached by the in-sandbox `paid_fetch` tool through the chat relay. A refusal is a 402
-         *     whose `error` names the reason. Request and response bodies travel base64-encoded.
+         *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
+         *     buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
+         *     names the reason. Request and response bodies travel base64-encoded.
          */
         post: operations["create_purchase_api_v1_wallet_purchases_post"];
         delete?: never;
@@ -23422,8 +23423,8 @@ export interface paths {
         };
         /**
          * Wallet Status
-         * @description The calling agent session's Spending Mandate: task, remaining and outstanding USD, and recent
-         *     Wallet Purchases. Sandbox-only, read by the in-sandbox `wallet_status` tool.
+         * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
+         *     Purchases. Read by the in-sandbox `wallet_status` tool or with an agent PAT (`agnes wallet status`).
          */
         get: operations["wallet_status_api_v1_wallet_status_get"];
         put?: never;

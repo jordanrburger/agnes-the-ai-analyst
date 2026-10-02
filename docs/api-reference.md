@@ -3084,15 +3084,21 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/freeze
 - /api/v1/wallet/unfreeze
 
-### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agent sandbox only)
+### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
-Reached only by an agent run's in-sandbox `paid_fetch` and `wallet_status`
-tools through the chat relay, under that run's own session identity; a
-credential with no agent chat session gets `403 wallet_requires_agent_session`.
+Two callers reach these routes, both agents. An agent run's in-sandbox
+`paid_fetch` and `wallet_status` tools call them through the chat relay under
+that run's own session identity, and spend the session's Spending Mandate (or
+the standing one the session's user gave the agent). An agent PAT (`agnes
+wallet buy`, `agnes wallet status`) may call exactly `POST /purchases` and
+`GET /status` and nothing else under `/api/v1/wallet`; it spends the standing
+Spending Mandate the agent's current owner gave it, with no session, and a PAT
+of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
+person's own PAT, a browser session) gets `403 wallet_requires_agent`.
 `POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
 purpose, expected_deliverable, idempotency_key}`; the server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
-Wallet within the session's Spending Mandate, then returns `{paid, delivered,
+Wallet within the agent's Spending Mandate, then returns `{paid, delivered,
 state, purchase_id, amount_usd, merchant, status, headers, body_base64,
 truncated, response_available}`. Repeating an `idempotency_key` with the same
 request returns the stored result instead of paying again. Every refusal is
@@ -3100,8 +3106,8 @@ request returns the stored result instead of paying again. Every refusal is
 `no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`. `GET
-/status` returns the session's mandate task, remaining and outstanding USD and
-recent purchases. Answers `501 requires_postgres_backend` on DuckDB.
+/status` returns the mandate's task, remaining and outstanding USD and recent
+purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
