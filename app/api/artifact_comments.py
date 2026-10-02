@@ -44,13 +44,13 @@ from app.api.artifacts_models import (
     ArtifactCommentThread,
     ArtifactMentionablePeopleResponse,
 )
-from app.artifacts.access import effective_level, human_id, require_artifact_level
+from app.artifacts.access import effective_level, human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
 from src.audit_helpers import log_safe
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
 _require_read = require_artifact_level("read")
 

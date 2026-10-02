@@ -325,6 +325,34 @@ class FacetsProcessor:
         return ProcessorResult(items_count=1)
 
 
+def facets_config_fingerprint() -> "tuple | None":
+    """What :func:`build_facets_processor` bakes into the processor it builds,
+    or ``None`` when it would refuse to build one (feature off, or the analyst
+    corpus not enabled).
+
+    The registry caches the processor, which keeps the model and the per-run cap
+    it was built with; it compares this fingerprint to the one it was built for
+    and rebuilds on a difference, so a config save reaches scheduled runs
+    without an API restart.
+    """
+    from app.instance_config import get_session_analysis_config
+
+    cfg = get_session_analysis_config()
+    if cfg is None or "analyst" not in cfg["corpora"]:
+        return None
+    try:
+        from app.instance_config import load_instance_config
+
+        ai_config = (load_instance_config() or {}).get("ai")
+    except Exception:  # noqa: BLE001 - mirrors build_facets_processor's own fallback
+        ai_config = None
+    return (
+        cfg["model"],
+        cfg["max_conversations_per_run"],
+        repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
+    )
+
+
 def build_facets_processor() -> FacetsProcessor:
     """Construct from instance config + env. Raises when the feature is off
     or the LLM is unconfigured — the registry catches that and simply omits

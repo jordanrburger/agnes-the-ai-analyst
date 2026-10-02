@@ -216,6 +216,16 @@
       return 'This conversation has reached its token budget, so it cannot take another turn. ' +
         'Start a new conversation to keep going, or an admin can raise the per-conversation budget.';
     }
+    if (/^rate_limited$/i.test(k)) {
+      var wait = Math.ceil(Number(extra && extra.retry_after_seconds));
+      return wait >= 1
+        ? 'You are sending messages too quickly. Wait ' + wait + (wait === 1 ? ' second' : ' seconds') + ' and try again.'
+        : 'You are sending messages too quickly. Wait a moment and try again.';
+    }
+    if (/^run_budget_exhausted$/i.test(k)) {
+      return 'This run reached its run budget, so the agent was stopped. ' +
+        "The agent's owner can raise the run budget in the agent's execution settings.";
+    }
     if (/^rate_limit/i.test(k)) {
       return 'You have sent too many messages this hour. Try again later.';
     }
