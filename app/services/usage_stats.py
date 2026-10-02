@@ -114,19 +114,12 @@ UNPRICED_LABEL = "unknown (no price table)"
 
 
 def has_price_table(model: Optional[str]) -> bool:
-    """False for a model we can only guess at. ``llm_pricing`` prices an
-    unknown model at the most expensive general-purpose tier, which is right
-    for a spend cap and wrong for a dashboard: it would print a confident
-    dollar figure for, say, an OpenAI model that has nothing to do with that
-    tier. The guess is kept only for the Anthropic family (an unrecognised
-    Claude alias), and a missing model name keeps it too, as before."""
     if not model or known_model(model):
         return True
     return model.strip().lower().removeprefix("anthropic.").startswith("claude")
 
 
 def price_or_none(model: Optional[str], tokens: Dict[str, int]) -> Optional[float]:
-    """:func:`price`, or ``None`` when the model has no price table."""
     return price(model, tokens) if has_price_table(model) else None
 
 

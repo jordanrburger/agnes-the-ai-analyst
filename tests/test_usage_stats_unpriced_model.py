@@ -1,6 +1,3 @@
-"""A model with no price table (an OpenAI model in a Codex session) is shown as
-unknown, not priced at the most expensive Claude tier."""
-
 from app.services import usage_stats
 from src.llm_pricing import known_model
 
