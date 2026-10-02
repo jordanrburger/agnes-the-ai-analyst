@@ -172,6 +172,21 @@ def test_helper_withholds_ipv6_ipv4_and_portless_hosts(url, netloc, host):
     assert host not in message
 
 
+def test_helper_leaves_words_matching_a_single_label_host_alone():
+    from app.api.mcp_policy import caller_safe_upstream_error
+
+    source = {"id": "src_short", "name": SOURCE_NAME, "url": "http://mcp:8080/mcp"}
+    message = caller_safe_upstream_error(
+        RuntimeError("McpError: tool 'mcp' needs argument 'mcp' (http://mcp:8080/mcp, mcp:8080)"),
+        source,
+        is_admin=False,
+    )
+    assert message == (
+        f"upstream call to {SOURCE_NAME} failed: RuntimeError: McpError: tool 'mcp' needs argument 'mcp' "
+        f"({SOURCE_NAME}, {SOURCE_NAME})"
+    )
+
+
 def test_rest_502_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):
     _seed()
     r = _rest_call(seeded_app, "analyst_token", "err.lookup", _grouped(_http_401()))

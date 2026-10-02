@@ -726,7 +726,11 @@ def _source_address_literals(url: str) -> list[str]:
         if port is not None:
             netloc = f"{netloc}:{port}"
         origin = f"{parts.scheme}://{netloc}"
-        literals |= {name, netloc, origin, f"{origin}{parts.path}"}
+        literals |= {origin, f"{origin}{parts.path}"}
+        if port is not None:
+            literals.add(netloc)
+        if "." in name or ":" in name:
+            literals |= {name, netloc}
     return sorted((literal for literal in literals if literal), key=len, reverse=True)
 
 

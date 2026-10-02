@@ -5611,7 +5611,8 @@ failure as `upstream call to <source name> failed: …`, on the passthrough rout
 tool error on the SSE and Streamable-HTTP transports. That includes an agent session, except an
 admin's own default chat agent. The source's configured url, its origin and its host (also in
 IDNA form) are replaced by the source's name (its id when it has none), and the error type and
-message are kept. Only those forms are recognised: an address the upstream's text gives in another
+message are kept. A single-label host such as `mcp` is replaced only together with its scheme or
+port, so a tool or argument of the same name stays readable. Only those forms are recognised: an address the upstream's text gives in another
 form, such as an address a hostname resolved to or a redirect target, is not replaced. The server
 log keeps the full detail.
 
