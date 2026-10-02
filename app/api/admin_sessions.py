@@ -2079,6 +2079,14 @@ def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dic
                 "An admin can turn it on in instance.yaml."
             ),
         }
+    if freshness.retention_expired:
+        return {
+            "error": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`, "
+                "so its transcript is no longer kept in the session store."
+            ),
+        }
     if not freshness.message_count:
         return {
             "error": "session_has_no_messages",
@@ -2211,6 +2219,15 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
                 "This instance has `sessions.include_chat` turned off, so this "
                 "file is frozen at whatever was exported before it was turned "
                 "off. Newer messages are not in it."
+            ),
+        }
+    if freshness.retention_expired:
+        return {
+            "verified": False,
+            "reason": "chat_transcript_expired",
+            "hint": (
+                "This session's last message is older than `retention.session_transcripts_days`. "
+                "The file is no longer refreshed and the next retention sweep removes it."
             ),
         }
     return {

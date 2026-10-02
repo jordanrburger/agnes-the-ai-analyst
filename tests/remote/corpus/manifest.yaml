@@ -1,0 +1,1482 @@
+documents:
+- path: documents/cs/ctvrtletni-zprava-q3-2026.pdf
+  format: pdf
+  lang: cs
+  title: Čtvrtletní zpráva české pobočky, 3. čtvrtletí 2026
+  kind: report
+  bytes: 58034
+  sha256: 9c5bdc5806886ca5d3d2f7e809f5d038c849b6338dedaa525376b872c14dc3c9
+  pages: 6
+  planted:
+  - token: POSTOLKA-8839
+    text: 'Údaj POSTOLKA-8839: tržby české pobočky ve třetím čtvrtletí dosáhly 38,6 milionu Kč.'
+    where: body
+  - token: POSTOLKA-1754
+    text: 'Údaj POSTOLKA-1754: počet aktivních zákazníků v Česku vzrostl na 47.'
+    where: body
+  questions:
+  - q: Jakých tržeb dosáhla česká pobočka ve třetím čtvrtletí?
+    expect: 38,6
+    token: POSTOLKA-8839
+  - q: Na kolik vzrostl počet aktivních zákazníků v Česku?
+    expect: '47'
+    token: POSTOLKA-1754
+- path: documents/cs/datovy-slovnik-pobocky.md
+  format: md
+  lang: cs
+  title: 'Datový slovník: pobočky'
+  kind: markdown
+  bytes: 8050
+  sha256: cd30c1572e1861a56a27b65c2e99f112bbbc1634d57f5236b7a3b0c4ecf90324
+  planted:
+  - token: POSTOLKA-2093
+    text: 'Poznámka POSTOLKA-2093: sloupec trzba_czk obsahuje tržbu včetně DPH v korunách.'
+    where: body
+  - token: POSTOLKA-3236
+    text: 'Poznámka POSTOLKA-3236: pobočka v Plzni má kód PLZ-01.'
+    where: body
+  questions:
+  - q: Obsahuje sloupec trzba_czk DPH?
+    expect: DPH
+    token: POSTOLKA-2093
+  - q: Jaký kód má pobočka v Plzni?
+    expect: PLZ-01
+    token: POSTOLKA-3236
+  words: 1008
+- path: documents/cs/obchodni-plan-cesko-2027.md
+  format: md
+  lang: cs
+  title: Obchodní plán pro Česko na rok 2027
+  kind: markdown
+  bytes: 10140
+  sha256: 5f0d3b4579181d6c29fe6ea1d8181997275ddcf4c0192789de773d429c677947
+  planted:
+  - token: POSTOLKA-6946
+    text: 'Cíl POSTOLKA-6946: v roce 2027 chceme získat 25 nových zákazníků v Česku.'
+    where: body
+  - token: POSTOLKA-5135
+    text: 'Cíl POSTOLKA-5135: průměrná roční hodnota smlouvy má dosáhnout 1,2 milionu Kč.'
+    where: body
+  questions:
+  - q: Kolik nových zákazníků v Česku chce firma získat v roce 2027?
+    expect: '25'
+    token: POSTOLKA-6946
+  - q: Jakou průměrnou roční hodnotu smlouvy plán předpokládá?
+    expect: 1,2 milionu Kč
+    token: POSTOLKA-5135
+  words: 1287
+- path: documents/cs/prirucka-prazska-pobocka.md
+  format: md
+  lang: cs
+  title: Příručka pražské pobočky
+  kind: markdown
+  bytes: 9627
+  sha256: dfe76a37e2e6ac471fe1f7d2ba0abb7c3451b82d063158dc48a6e9f45a8ddaa9
+  planted:
+  - token: POSTOLKA-9674
+    text: 'Pravidlo POSTOLKA-9674: kancelář v Praze je otevřená od 7:30 do 19:00.'
+    where: body
+  - token: POSTOLKA-6361
+    text: 'Pravidlo POSTOLKA-6361: vedoucí pražské pobočky je Hana Novotná.'
+    where: body
+  - token: POSTOLKA-4130
+    text: 'Pravidlo POSTOLKA-4130: příspěvek na stravování činí 145 Kč za odpracovaný den.'
+    where: body
+  questions:
+  - q: Kdy je otevřená pražská kancelář?
+    expect: '7:30'
+    token: POSTOLKA-9674
+  - q: Kdo vede pražskou pobočku?
+    expect: Hana Novotná
+    token: POSTOLKA-6361
+  - q: Kolik činí příspěvek na stravování?
+    expect: 145 Kč
+    token: POSTOLKA-4130
+  words: 1205
+- path: documents/cs/provozni-postup-zalohovani.md
+  format: md
+  lang: cs
+  title: 'Provozní postup: zálohování skladu Ledger'
+  kind: markdown
+  bytes: 8715
+  sha256: 466a334d3b6948dc5a1683b2ac88b4ffc292e1a6be13f42654244b58415ce4b4
+  planted:
+  - token: POSTOLKA-6619
+    text: 'Postup POSTOLKA-6619: zálohy skladu Ledger se ověřují každou středu.'
+    where: body
+  - token: POSTOLKA-5329
+    text: 'Postup POSTOLKA-5329: obnova ze zálohy musí proběhnout do 4 hodin.'
+    where: body
+  questions:
+  - q: Který den v týdnu se ověřují zálohy skladu Ledger?
+    expect: středu
+    token: POSTOLKA-6619
+  - q: Do kolika hodin musí proběhnout obnova ze zálohy?
+    expect: 4 hodin
+    token: POSTOLKA-5329
+  words: 1093
+- path: documents/cs/smernice-ochrana-udaju.docx
+  format: docx
+  lang: cs
+  title: Směrnice o ochraně osobních údajů
+  kind: policy
+  bytes: 38548
+  sha256: d66d92923bc4d2d1b95545475ee9d3a0131a21b519d75849b16e3e58bd3a662a
+  planted:
+  - token: POSTOLKA-1651
+    text: 'Pravidlo POSTOLKA-1651: osobní údaje zákazníků se uchovávají nejdéle 3 roky po skončení smlouvy.'
+    where: body
+  - token: POSTOLKA-5710
+    text: 'Pravidlo POSTOLKA-5710: pověřenkyní pro ochranu osobních údajů je Jitka Horáková.'
+    where: body
+  questions:
+  - q: Jak dlouho se uchovávají osobní údaje zákazníků po skončení smlouvy?
+    expect: 3 roky
+    token: POSTOLKA-1651
+  - q: Kdo je pověřenkyní pro ochranu osobních údajů?
+    expect: Jitka Horáková
+    token: POSTOLKA-5710
+- path: documents/cs/zapis-porada-2026-09-10.md
+  format: md
+  lang: cs
+  title: 'Zápis z porady: český dashboard pro Northwind (10. září 2026)'
+  kind: markdown
+  bytes: 7667
+  sha256: 43e4582f5f6433480038c95e8f30270873d86325a9459b8a681a58b0f66b2518
+  planted:
+  - token: POSTOLKA-6583
+    text: 'Rozhodnutí POSTOLKA-6583: český dashboard pro Northwind bude hotový do 30. listopadu 2026.'
+    where: body
+  - token: POSTOLKA-4055
+    text: 'Úkol POSTOLKA-4055: Tomáš Dvořák připraví překlad glosáře do češtiny.'
+    where: body
+  questions:
+  - q: Do kdy bude hotový český dashboard pro Northwind?
+    expect: 30. listopadu 2026
+    token: POSTOLKA-6583
+  - q: Kdo připraví překlad glosáře?
+    expect: Tomáš Dvořák
+    token: POSTOLKA-4055
+  words: 967
+- path: documents/en/account-plan-northwind-outfitters.md
+  format: md
+  lang: en
+  title: 'Account plan: Northwind Outfitters'
+  kind: markdown
+  bytes: 12526
+  sha256: 7f27011c789741e80b87c49ad3b4eb64f0a9165b12567e4a22f35dee77d25386
+  planted:
+  - token: KESTREL-7462
+    text: 'Account fact KESTREL-7462: the Northwind annual contract value is 486,000 EUR.'
+    where: body
+  - token: KESTREL-1658
+    text: 'Account fact KESTREL-1658: the Northwind renewal date is 31 March 2027.'
+    where: body
+  - token: KESTREL-9081
+    text: 'Account fact KESTREL-9081: Northwind operates 118 stores across five countries.'
+    where: body
+  questions:
+  - q: What is the Northwind annual contract value?
+    expect: 486,000
+    token: KESTREL-7462
+  - q: When is the Northwind renewal date?
+    expect: 31 March 2027
+    token: KESTREL-1658
+  - q: How many stores does Northwind operate?
+    expect: '118'
+    token: KESTREL-9081
+  words: 1941
+- path: documents/en/architecture-overview.md
+  format: md
+  lang: en
+  title: Platform architecture overview
+  kind: markdown
+  bytes: 14564
+  sha256: 2a8c61017e2c80ddb27267a13d893fc98ee7d3f1e936dc7d39b63fb66f0adecc
+  planted:
+  - token: KESTREL-5351
+    text: 'Architecture note KESTREL-5351: Hopper hands finished batches to Ledger through a queue named ledger-intake.'
+    where: body
+  - token: KESTREL-1203
+    text: 'Architecture note KESTREL-1203: Atlas is the catalog of record for every dataset in Ledger.'
+    where: body
+  questions:
+  - q: Through which queue does Hopper hand batches to Ledger?
+    expect: ledger-intake
+    token: KESTREL-5351
+  - q: Which component is the catalog of record for Ledger datasets?
+    expect: Atlas
+    token: KESTREL-1203
+  words: 2282
+- path: documents/en/audit-events-2026-09.jsonl
+  format: jsonl
+  lang: en
+  title: Audit events, September 2026
+  kind: records
+  bytes: 288783
+  sha256: bf934677d3118d60413c56e1b8d73ef2ddd17bcfe2f650e41e507ada336589e1
+  planted:
+  - token: KESTREL-6486
+    text: 'Audit note KESTREL-6486: the retention job purged 3,112 expired export archives.'
+    where: body
+  - token: KESTREL-1856
+    text: 'Audit note KESTREL-1856: the admin role was granted to the Oakridge Cycleworks integration account for 24 hours.'
+    where: body
+  questions:
+  - q: How many expired export archives did the retention job purge?
+    expect: 3,112
+    token: KESTREL-6486
+  - q: For how long was the admin role granted to the Oakridge Cycleworks integration account?
+    expect: 24 hours
+    token: KESTREL-1856
+  rows: 1500
+  columns:
+  - event_id
+  - ts
+  - actor
+  - action
+  - target
+  - outcome
+  - detail
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '1500'
+  - sql: SELECT COUNT(*) FROM {table} WHERE outcome = 'denied'
+    expect: '100'
+  - sql: SELECT COUNT(DISTINCT actor) FROM {table}
+    expect: '7'
+- path: documents/en/ceo-memo-2026-09-15.rtf
+  format: rtf
+  lang: en
+  title: 'Memo: company update, 15 September 2026'
+  kind: memo
+  bytes: 3176
+  sha256: 3a640f89345c6be6dcb574f73a75d5108ddcb128e6232c109fb0d48343e5026c
+  planted:
+  - token: KESTREL-6398
+    text: 'Memo item KESTREL-6398: the Lisbon office moves to a new building on 2 November 2026.'
+    where: body
+  - token: KESTREL-6958
+    text: 'Memo item KESTREL-6958: the company offsite takes place in Sintra from 11 to 13 March 2027.'
+    where: body
+  questions:
+  - q: When does the Lisbon office move to a new building?
+    expect: 2 November 2026
+    token: KESTREL-6398
+  - q: Where does the company offsite take place?
+    expect: Sintra
+    token: KESTREL-6958
+- path: documents/en/data-dictionary-customers.md
+  format: md
+  lang: en
+  title: 'Data dictionary: customers'
+  kind: markdown
+  bytes: 7892
+  sha256: a755f7d1ed07c0a4aef56b094bb5a6c563d079b5e1d3e46246da3bc1ddaff099
+  planted:
+  - token: KESTREL-6725
+    text: 'Dictionary note KESTREL-6725: customer_tier has four values: bronze, silver, gold and harbor, where harbor is the highest tier.'
+    where: body
+  - token: KESTREL-7820
+    text: 'Dictionary note KESTREL-7820: churn is recorded when a customer has placed no order for 180 days.'
+    where: body
+  questions:
+  - q: Which customer tier is the highest?
+    expect: harbor
+    token: KESTREL-6725
+  - q: After how many days without an order is churn recorded?
+    expect: 180 days
+    token: KESTREL-7820
+  words: 1227
+- path: documents/en/data-dictionary-orders.md
+  format: md
+  lang: en
+  title: 'Data dictionary: orders'
+  kind: markdown
+  bytes: 9833
+  sha256: 4c1020316c1b5332d61eae268d11673e30726fb4c5d5c2c4ea766bcce1621057
+  planted:
+  - token: KESTREL-3694
+    text: 'Dictionary note KESTREL-3694: order_total is stored in EUR with two decimal places, including VAT.'
+    where: body
+  - token: KESTREL-5405
+    text: 'Dictionary note KESTREL-5405: an order counts as late when shipped_at is more than 72 hours after placed_at.'
+    where: body
+  questions:
+  - q: Does order_total include VAT?
+    expect: VAT
+    token: KESTREL-3694
+  - q: When does an order count as late?
+    expect: 72 hours
+    token: KESTREL-5405
+  words: 1515
+- path: documents/en/data-dictionary-web-sessions.md
+  format: md
+  lang: en
+  title: 'Data dictionary: web sessions'
+  kind: markdown
+  bytes: 6999
+  sha256: 12dc4b03cb06751d46e7d3cc65e389a1fdc97f15488d1004b33c5b9896e38a78
+  planted:
+  - token: KESTREL-9655
+    text: 'Dictionary note KESTREL-9655: a web session ends after 30 minutes without an event.'
+    where: body
+  - token: KESTREL-5537
+    text: 'Dictionary note KESTREL-5537: bot traffic is flagged with is_bot and excluded from every conversion metric.'
+    where: body
+  questions:
+  - q: After how long without an event does a web session end?
+    expect: 30 minutes
+    token: KESTREL-9655
+  - q: Which column flags bot traffic?
+    expect: is_bot
+    token: KESTREL-5537
+  words: 1082
+- path: documents/en/data-retention-policy.docx
+  format: docx
+  lang: en
+  title: Data retention and deletion policy
+  kind: policy
+  bytes: 53379
+  sha256: cda550249e6abf41811f29bbe6cde4338975d93eab96f6a8deded465a635cc22
+  planted:
+  - token: KESTREL-5868
+    text: 'Policy rule KESTREL-5868: raw event data is retained for 400 days and then deleted.'
+    where: body
+  - token: KESTREL-5278
+    text: 'Policy rule KESTREL-5278: the data protection officer is Selma Okafor.'
+    where: body
+  - token: KESTREL-2481
+    text: 'Policy rule KESTREL-2481: database backups are encrypted and kept for 35 days.'
+    where: table
+  questions:
+  - q: How long is raw event data retained?
+    expect: 400 days
+    token: KESTREL-5868
+  - q: Who is the data protection officer?
+    expect: Selma Okafor
+    token: KESTREL-5278
+  - q: How long are database backups kept?
+    expect: 35 days
+    token: KESTREL-2481
+- path: documents/en/field-guide-demand-forecasting.epub
+  format: epub
+  lang: en
+  title: A field guide to demand forecasting
+  kind: book
+  bytes: 7708
+  sha256: 29812d9c3ab829faef2f4fa3e40bcc86e3092da67f3487f1aa4f93527c9e9db1
+  planted:
+  - token: KESTREL-1214
+    text: 'Guide note KESTREL-1214: the guide recommends at least 104 weeks of history for seasonal models.'
+    where: chapter-1
+  - token: KESTREL-1734
+    text: 'Guide note KESTREL-1734: the error metric Kestrel reports by default is weighted MAPE.'
+    where: chapter-2
+  - token: KESTREL-4520
+    text: 'Guide note KESTREL-4520: the worked example in chapter three forecasts demand for the Trailhead 40 backpack.'
+    where: chapter-3
+  questions:
+  - q: How many weeks of history does the guide recommend for seasonal models?
+    expect: 104 weeks
+    token: KESTREL-1214
+  - q: Which error metric does Kestrel report by default?
+    expect: weighted MAPE
+    token: KESTREL-1734
+  - q: Which product does the worked example in chapter three forecast?
+    expect: Trailhead 40
+    token: KESTREL-4520
+  words: 3388
+  chapters: 3
+- path: documents/en/glossary.md
+  format: md
+  lang: en
+  title: Glossary
+  kind: markdown
+  bytes: 6456
+  sha256: 4e78311c6b947285f95d1262f5a456e04c72b3e06b41ebc4fb1162bd9a03b6c7
+  planted:
+  - token: KESTREL-9729
+    text: 'Glossary KESTREL-9729: a harbor day is the internal name for the monthly no-meeting Friday.'
+    where: body
+  - token: KESTREL-5344
+    text: 'Glossary KESTREL-5344: a flight check is a pre-release review with at least two approvers.'
+    where: body
+  questions:
+  - q: What is a harbor day?
+    expect: no-meeting Friday
+    token: KESTREL-9729
+  - q: How many approvers does a flight check need?
+    expect: two approvers
+    token: KESTREL-5344
+  words: 990
+- path: documents/en/handbook-company-overview.md
+  format: md
+  lang: en
+  title: Kestrel Analytics company overview
+  kind: markdown
+  bytes: 9655
+  sha256: 3684cd7d5812f917458fcaa4c5a0c0d214974db8e8f2ee44e5b3248f2d3fb457
+  planted:
+  - token: KESTREL-8582
+    text: Kestrel Analytics was founded in Port Almere in 2014, and the founding charter is filed under record KESTREL-8582.
+    where: body
+  - token: KESTREL-7643
+    text: 'Policy note KESTREL-7643: the company-wide core collaboration hours run from 10:00 to 15:00 Port Almere time.'
+    where: body
+  - token: KESTREL-4642
+    text: 'Headcount record KESTREL-4642: Kestrel Analytics employed 212 people at the end of June 2026.'
+    where: body
+  questions:
+  - q: In which year was Kestrel Analytics founded?
+    expect: '2014'
+    token: KESTREL-8582
+  - q: What are the core collaboration hours at Kestrel Analytics?
+    expect: 10:00 to 15:00
+    token: KESTREL-7643
+  - q: How many people did Kestrel Analytics employ at the end of June 2026?
+    expect: '212'
+    token: KESTREL-4642
+  words: 1494
+- path: documents/en/handbook-engineering-onboarding.md
+  format: md
+  lang: en
+  title: Engineering onboarding
+  kind: markdown
+  bytes: 12618
+  sha256: c6cc8f7d1e65bda78cc2f60d8ef87b02eec19fb981631ab32c973d2e1db018a8
+  planted:
+  - token: KESTREL-6040
+    text: 'Onboarding rule KESTREL-6040: every new engineer ships a change to production within their first 10 working days.'
+    where: body
+  - token: KESTREL-9223
+    text: Onboarding buddies for the Prague hub are assigned by Hana Novotná, as recorded in onboarding ticket KESTREL-9223.
+    where: body
+  questions:
+  - q: Within how many working days must a new engineer ship a change to production?
+    expect: '10'
+    token: KESTREL-6040
+  - q: Who assigns onboarding buddies for the Prague hub?
+    expect: Hana Novotná
+    token: KESTREL-9223
+  words: 1972
+- path: documents/en/handbook-expenses-and-travel.md
+  format: md
+  lang: en
+  title: Expenses and travel
+  kind: markdown
+  bytes: 8930
+  sha256: 23a4b2318426d7f2d3077dbeb0f6a48ca60122268d8583cce6ba0dbef63d1814
+  planted:
+  - token: KESTREL-7858
+    text: 'Expense rule KESTREL-7858: the daily meal allowance for business travel is 62 EUR.'
+    where: body
+  - token: KESTREL-1363
+    text: 'Expense rule KESTREL-1363: any single purchase above 1,500 EUR needs written approval from the CFO, Elise Moreau.'
+    where: body
+  - token: KESTREL-1816
+    text: 'Travel rule KESTREL-1816: rail is mandatory for trips shorter than 600 kilometres.'
+    where: body
+  questions:
+  - q: What is the daily meal allowance for business travel?
+    expect: 62 EUR
+    token: KESTREL-7858
+  - q: Above what amount does a single purchase need written approval from the CFO?
+    expect: 1,500 EUR
+    token: KESTREL-1363
+  - q: Below what distance is rail travel mandatory?
+    expect: '600'
+    token: KESTREL-1816
+  words: 1383
+- path: documents/en/handbook-on-call.md
+  format: md
+  lang: en
+  title: On-call handbook
+  kind: markdown
+  bytes: 10886
+  sha256: a517fbd0debfdab24d4e8957036cf473030c7ead0062e0e063440558b2d11694
+  planted:
+  - token: KESTREL-1439
+    text: 'On-call rule KESTREL-1439: the primary on-call engineer acknowledges a page within 7 minutes.'
+    where: body
+  - token: KESTREL-1653
+    text: 'On-call rule KESTREL-1653: the weekly on-call stipend is 340 EUR.'
+    where: body
+  questions:
+  - q: Within how many minutes must the primary on-call engineer acknowledge a page?
+    expect: 7 minutes
+    token: KESTREL-1439
+  - q: How much is the weekly on-call stipend?
+    expect: 340 EUR
+    token: KESTREL-1653
+  words: 1732
+- path: documents/en/handbook-security-basics.md
+  format: md
+  lang: en
+  title: Security basics for everyone
+  kind: markdown
+  bytes: 10571
+  sha256: 01454cad0e8f478f5e3ecf6f3523b051ef2640245da6ed5826f915e19790bc8b
+  planted:
+  - token: KESTREL-5535
+    text: 'Security baseline KESTREL-5535: laptops lock automatically after 5 minutes of inactivity.'
+    where: body
+  - token: KESTREL-8650
+    text: 'Security baseline KESTREL-8650: phishing reports go to the security working group led by Lukas Brandt.'
+    where: body
+  - token: KESTREL-8041
+    text: 'Security baseline KESTREL-8041: access reviews for production systems run every 90 days.'
+    where: body
+  questions:
+  - q: After how many minutes of inactivity do laptops lock automatically?
+    expect: 5 minutes
+    token: KESTREL-5535
+  - q: Who leads the security working group that receives phishing reports?
+    expect: Lukas Brandt
+    token: KESTREL-8650
+  - q: How often do access reviews for production systems run?
+    expect: 90 days
+    token: KESTREL-8041
+  words: 1641
+- path: documents/en/harbor-at-dusk.jpeg
+  format: jpeg
+  lang: en
+  title: Harbor at dusk (photo)
+  kind: photo
+  bytes: 265471
+  sha256: 2216b9fac40ccd3d9103475b356c749d4e410082c02892f4f0c86dfb23b14cbe
+  planted: []
+  questions:
+  - q: What building stands on the headland in this photo?
+    expect: lighthouse
+  - q: What time of day does the photo show?
+    expect: dusk
+  visual: true
+  visual_only: true
+- path: documents/en/ingest-worker-2026-09-14.txt
+  format: txt
+  lang: en
+  title: Hopper ingest worker log, 14 September 2026
+  kind: log
+  bytes: 310346
+  sha256: 4ac9fe84b99d48cdb99e0c4844ed84789a0e77795c4a6ece4789ebae9bdd8d5c
+  planted:
+  - token: KESTREL-7340
+    text: 'Log note KESTREL-7340: worker ingest-07 restarted at 03:12 UTC after the memory limit of 6 GiB was reached.'
+    where: body
+  - token: KESTREL-7289
+    text: 'Log note KESTREL-7289: the backfill for Bluefin Grocers finished with 1,284,090 rows.'
+    where: body
+  questions:
+  - q: What memory limit did worker ingest-07 reach?
+    expect: 6 GiB
+    token: KESTREL-7340
+  - q: How many rows did the Bluefin Grocers backfill finish with?
+    expect: 1,284,090
+    token: KESTREL-7289
+  lines: 2600
+- path: documents/en/kestrel-field-kit.zip
+  format: zip
+  lang: en
+  title: Kestrel field kit
+  kind: bundle
+  bytes: 2828
+  sha256: 86a6e48e0605a10ad94e4445708af5bb73059b8483a04acee80ee95cd77e3704
+  planted:
+  - token: KESTREL-7028
+    text: 'Field kit note KESTREL-7028: the field kit is maintained by the Lisbon sales office.'
+    where: member:README.md
+  - token: KESTREL-7049
+    text: 'Field kit note KESTREL-7049: every site visit starts with a 20 minute data walkthrough.'
+    where: member:site-visit-checklist.txt
+  - token: KESTREL-6690
+    text: 'Field kit note KESTREL-6690: the demo tenant resets every Sunday at 02:00 UTC.'
+    where: member:faq.html
+  questions:
+  - q: Who maintains the field kit?
+    expect: Lisbon
+    token: KESTREL-7028
+  - q: How long is the data walkthrough at the start of a site visit?
+    expect: 20 minute
+    token: KESTREL-7049
+  - q: When does the demo tenant reset?
+    expect: Sunday
+    token: KESTREL-6690
+  members:
+  - kestrel-field-kit/README.md
+  - kestrel-field-kit/site-visit-checklist.txt
+  - kestrel-field-kit/faq.html
+  - kestrel-field-kit/demo-settings.json
+  - kestrel-field-kit/contacts.csv
+- path: documents/en/kestrel-operations-workbook.xlsx
+  format: xlsx
+  lang: en
+  title: Kestrel operations workbook
+  kind: workbook
+  bytes: 146296
+  sha256: 05829ba83b3c23f5f8abf93d9bad652d13a664d6b1debf16f3eea5a0f1c9963b
+  planted:
+  - token: KESTREL-7758
+    text: 'Workbook note KESTREL-7758: the Summary sheet totals were reconciled with Ledger on 2 September 2026.'
+    where: sheet:Notes
+  - token: KESTREL-1575
+    text: 'Flagged order KESTREL-1575: order KO-102417 was refunded in full.'
+    where: sheet:Orders
+  questions:
+  - q: When were the Summary sheet totals reconciled with Ledger?
+    expect: 2 September 2026
+    token: KESTREL-7758
+  - q: Which order was refunded in full?
+    expect: KO-102417
+    token: KESTREL-1575
+  sheets:
+  - Orders
+  - Summary
+  - Notes
+  rows: 3000
+  columns:
+  - order_id
+  - order_date
+  - region
+  - product_line
+  - units
+  - unit_price_eur
+  - revenue_eur
+  - margin_pct
+  - note
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '3000'
+  - sql: SELECT CAST(ROUND(SUM(revenue_eur) * 100) AS BIGINT) FROM {table}
+    expect: '1540731640'
+  - sql: SELECT COUNT(*) FROM {table} WHERE region = 'Online'
+    expect: '481'
+- path: documents/en/kestrel-q3-2026-quarterly-report.pdf
+  format: pdf
+  lang: en
+  title: Kestrel Analytics quarterly report Q3 2026
+  kind: report
+  bytes: 182289
+  sha256: 0a034b0a079d9b47c994ee2ba76b1d7a6f26857af13acaf84e12f6e0dbba14f5
+  pages: 23
+  planted:
+  - token: KESTREL-8138
+    text: 'Q3 fact KESTREL-8138: total Q3 2026 revenue was 18.42 million EUR.'
+    where: body
+  - token: KESTREL-8555
+    text: 'Q3 fact KESTREL-8555: Kestrel''s Q3 net revenue retention was 113.5 percent.'
+    where: body
+  - token: KESTREL-5484
+    text: 'Q3 fact KESTREL-5484: the Online region grew fastest, at 27.9 percent year over year.'
+    where: body
+  - token: KESTREL-6240
+    text: 'Q3 fact KESTREL-6240: gross margin in Q3 was 71.2 percent.'
+    where: body
+  questions:
+  - q: What was total Kestrel revenue in Q3 2026?
+    expect: 18.42 million
+    token: KESTREL-8138
+  - q: What was Kestrel's net revenue retention in Q3 2026?
+    expect: '113.5'
+    token: KESTREL-8555
+  - q: Which region grew fastest in Q3 2026?
+    expect: Online
+    token: KESTREL-5484
+- path: documents/en/meeting-2026-07-06-northwind-kickoff.md
+  format: md
+  lang: en
+  title: 'Meeting notes: Northwind pilot kickoff (6 July 2026)'
+  kind: markdown
+  bytes: 7915
+  sha256: 6c84a6a4e9d14c717d35ef6b1e4dab0f90b7d642f30f65df45ec35af27d7a926
+  planted:
+  - token: KESTREL-7605
+    text: 'Decision KESTREL-7605: the Northwind Outfitters pilot covers 14 retail stores in the North region.'
+    where: body
+  - token: KESTREL-1752
+    text: 'Decision KESTREL-1752: Dana Whitfield is the executive sponsor on the Northwind side.'
+    where: body
+  - token: KESTREL-4982
+    text: 'Action KESTREL-4982: Jonah Achterberg sends the pilot success criteria by 10 July 2026.'
+    where: body
+  questions:
+  - q: How many stores does the Northwind pilot cover?
+    expect: '14'
+    token: KESTREL-7605
+  - q: Who is the executive sponsor at Northwind Outfitters?
+    expect: Dana Whitfield
+    token: KESTREL-1752
+  - q: By what date does Jonah Achterberg send the pilot success criteria?
+    expect: 10 July 2026
+    token: KESTREL-4982
+  words: 1217
+- path: documents/en/meeting-2026-07-20-pricing-review.md
+  format: md
+  lang: en
+  title: 'Meeting notes: pricing review (20 July 2026)'
+  kind: markdown
+  bytes: 6977
+  sha256: 596a213eb0530b5e65553f2584d8310068a1b30c245078d3af8ef140be7e238f
+  planted:
+  - token: KESTREL-1112
+    text: 'Decision KESTREL-1112: the Kestrel Forecast list price rises to 1,180 EUR per seat per year from 1 October 2026.'
+    where: body
+  - token: KESTREL-9285
+    text: 'Decision KESTREL-9285: existing customers keep their current price until their next renewal date.'
+    where: body
+  questions:
+  - q: What is the new Kestrel Forecast list price per seat per year?
+    expect: 1,180 EUR
+    token: KESTREL-1112
+  - q: Until when do existing customers keep their current price?
+    expect: next renewal
+    token: KESTREL-9285
+  words: 1097
+- path: documents/en/meeting-2026-08-03-roadmap-sync.md
+  format: md
+  lang: en
+  title: 'Meeting notes: roadmap sync (3 August 2026)'
+  kind: markdown
+  bytes: 8614
+  sha256: dabd528b76672ec096b3b5b07cbf1318e646c8aba08659206028f7ab99de8a7f
+  planted:
+  - token: KESTREL-5563
+    text: 'Decision KESTREL-5563: the Kestrel Pulse mobile app beta starts on 16 November 2026.'
+    where: body
+  - token: KESTREL-8286
+    text: 'Decision KESTREL-8286: the anomaly detection feature is code-named Tern.'
+    where: body
+  questions:
+  - q: When does the Kestrel Pulse mobile app beta start?
+    expect: 16 November 2026
+    token: KESTREL-5563
+  - q: What is the code name of the anomaly detection feature?
+    expect: Tern
+    token: KESTREL-8286
+  words: 1328
+- path: documents/en/meeting-2026-08-17-incident-retro.md
+  format: md
+  lang: en
+  title: 'Incident retrospective: Beacon alerting outage (17 August 2026)'
+  kind: markdown
+  bytes: 9731
+  sha256: 7696dcbd2b0fc677c70c2384066263dcd11434f2aa02a7624990570a0dbf8c14
+  planted:
+  - token: KESTREL-9387
+    text: 'Finding KESTREL-9387: the 12 August Beacon outage lasted 97 minutes.'
+    where: body
+  - token: KESTREL-9927
+    text: 'Finding KESTREL-9927: the root cause was a full log volume on the alert router.'
+    where: body
+  - token: KESTREL-2647
+    text: 'Action KESTREL-2647: Kwame Osei owns the follow-up to add disk usage alerts, due 31 August 2026.'
+    where: body
+  questions:
+  - q: How long did the 12 August Beacon outage last?
+    expect: 97 minutes
+    token: KESTREL-9387
+  - q: What was the root cause of the Beacon outage?
+    expect: full log volume
+    token: KESTREL-9927
+  - q: Who owns the follow-up to add disk usage alerts?
+    expect: Kwame Osei
+    token: KESTREL-2647
+  words: 1527
+- path: documents/en/meeting-2026-09-07-qbr-prep.md
+  format: md
+  lang: en
+  title: 'Meeting notes: Northwind QBR preparation (7 September 2026)'
+  kind: markdown
+  bytes: 7143
+  sha256: 04673afba65bbc02b89711228e9a266d8bf6152784718cb5034f87c5f56b289d
+  planted:
+  - token: KESTREL-4319
+    text: 'Prep note KESTREL-4319: Northwind''s forecast accuracy in the pilot reached 91.6 percent.'
+    where: body
+  - token: KESTREL-9718
+    text: 'Prep note KESTREL-9718: the QBR with Northwind is scheduled for 24 September 2026 in Lisbon.'
+    where: body
+  questions:
+  - q: What forecast accuracy did the Northwind pilot reach?
+    expect: '91.6'
+    token: KESTREL-4319
+  - q: When and where is the Northwind QBR scheduled?
+    expect: 24 September 2026
+    token: KESTREL-9718
+  words: 1129
+- path: documents/en/northwind-qbr-q3-2026.pptx
+  format: pptx
+  lang: en
+  title: Northwind Outfitters QBR, Q3 2026
+  kind: deck
+  bytes: 89331
+  sha256: ba9e4d72e452e4e540c82820f44e4c60727e29134ac7ceab098f9671a41d0cda
+  pages: 15
+  planted:
+  - token: KESTREL-3728
+    text: 'Result KESTREL-3728: the pilot reduced stockouts in the 14 pilot stores by 18 percent.'
+    where: body
+  - token: KESTREL-5471
+    text: 'Proposal KESTREL-5471: the expansion adds 60 stores in the first half of 2027.'
+    where: body
+  - token: KESTREL-7419
+    text: 'Speaker note KESTREL-7419: mention that Northwind asked for a Czech-language dashboard.'
+    where: notes
+  questions:
+  - q: By how much did the pilot reduce stockouts?
+    expect: 18 percent
+    token: KESTREL-3728
+  - q: How many stores does the proposed expansion add?
+    expect: 60 stores
+    token: KESTREL-5471
+  - q: What did Northwind ask for according to the speaker notes?
+    expect: Czech-language dashboard
+    token: KESTREL-7419
+- path: documents/en/northwind-renewal-thread.eml
+  format: eml
+  lang: en
+  title: 'Re: Northwind renewal options'
+  kind: email
+  bytes: 5853
+  sha256: 0c55b1c5a8f5f693e66c4a04aa0fed9e92727e2c47bdea2a8b77fdfc814670da
+  planted:
+  - token: KESTREL-9411
+    text: 'Thread note KESTREL-9411: Northwind asked for a three-year renewal with a 6 percent discount.'
+    where: body
+  - token: KESTREL-1666
+    text: 'Thread note KESTREL-1666: the revised proposal is due on 9 October 2026.'
+    where: body
+  - token: KESTREL-2364
+    text: 'Attachment note KESTREL-2364: option B bundles Kestrel Pulse at 92,000 EUR per year.'
+    where: attachment
+  questions:
+  - q: What discount did Northwind ask for in the renewal thread?
+    expect: 6 percent
+    token: KESTREL-9411
+  - q: When is the revised renewal proposal due?
+    expect: 9 October 2026
+    token: KESTREL-1666
+  - q: What does option B cost per year?
+    expect: 92,000
+    token: KESTREL-2364
+  attachments:
+  - renewal-options.csv
+- path: documents/en/pilot-status-banner.gif
+  format: gif
+  lang: en
+  title: Pilot status banner
+  kind: banner
+  bytes: 23808
+  sha256: 0225b66e67ef263a482df6181c4b16aed20cc384aea07485273eb416c9dc70a7
+  planted:
+  - token: KESTREL-8708
+    text: 'KESTREL-8708: Northwind pilot status is GREEN, with 14 stores live.'
+    where: image
+  - token: KESTREL-9772
+    text: 'KESTREL-9772: the next pilot review is on 12 October.'
+    where: image
+  questions:
+  - q: What status does the banner show for the Northwind pilot?
+    expect: GREEN
+    token: KESTREL-8708
+  - q: According to the banner, when is the next pilot review?
+    expect: 12 October
+    token: KESTREL-9772
+  visual: true
+- path: documents/en/platform-architecture.svg
+  format: svg
+  lang: en
+  title: Kestrel platform architecture (diagram)
+  kind: diagram
+  bytes: 3361
+  sha256: bb93d586fc34b885a9f7cbc3202062ca23cef53dc5fd690734619d89c06a935b
+  planted:
+  - token: KESTREL-9636
+    text: 'Diagram note KESTREL-9636: Beacon reads metrics from Ledger every 60 seconds.'
+    where: image
+  - token: KESTREL-9959
+    text: 'Diagram note KESTREL-9959: Pulse and the Forecast API read only from Ledger.'
+    where: image
+  questions:
+  - q: How often does Beacon read metrics from Ledger?
+    expect: 60 seconds
+    token: KESTREL-9636
+  - q: According to the diagram, which component do Pulse and the Forecast API read from?
+    expect: Ledger
+    token: KESTREL-9959
+  chat_only: true
+- path: documents/en/product-spec-kestrel-forecast-v4.md
+  format: md
+  lang: en
+  title: 'Product spec: Kestrel Forecast v4'
+  kind: markdown
+  bytes: 17201
+  sha256: 9986d6ebf1537873f1ccd57dd62d94c3f25945a1af3b8af703cc8521e046b1f6
+  planted:
+  - token: KESTREL-3392
+    text: 'Spec KESTREL-3392: Kestrel Forecast v4 produces forecasts at a 13-week horizon by default.'
+    where: body
+  - token: KESTREL-3952
+    text: 'Spec KESTREL-3952: the minimum history needed before a new store gets its own model is 26 weeks.'
+    where: body
+  - token: KESTREL-1564
+    text: 'Spec KESTREL-1564: the v4 model family is called Kittiwake.'
+    where: body
+  questions:
+  - q: What is the default forecast horizon of Kestrel Forecast v4?
+    expect: 13-week
+    token: KESTREL-3392
+  - q: How much history does a new store need before it gets its own model?
+    expect: 26 weeks
+    token: KESTREL-3952
+  - q: What is the v4 model family called?
+    expect: Kittiwake
+    token: KESTREL-1564
+  words: 2700
+- path: documents/en/q3-operations-dashboard.html
+  format: html
+  lang: en
+  title: Kestrel operations report, September 2026
+  kind: report
+  bytes: 9944
+  sha256: 826fc485d1c6eb6addba58248f3fc82866b9c6b8defcb9547e2290015965520d
+  planted:
+  - token: KESTREL-1725
+    text: 'Operations fact KESTREL-1725: median ingest latency in September was 4.2 minutes.'
+    where: body
+  - token: KESTREL-5495
+    text: 'Operations fact KESTREL-5495: Beacon sent 1,946 alerts in September, 38 of them critical.'
+    where: body
+  - token: KESTREL-2208
+    text: 'Operations fact KESTREL-2208: the September availability of Kestrel Pulse was 99.94 percent.'
+    where: body
+  questions:
+  - q: What was the median ingest latency in September?
+    expect: 4.2 minutes
+    token: KESTREL-1725
+  - q: How many alerts did Beacon send in September?
+    expect: 1,946
+    token: KESTREL-5495
+  - q: What was the September availability of Kestrel Pulse?
+    expect: '99.94'
+    token: KESTREL-2208
+  words: 1393
+- path: documents/en/q3-revenue-by-region.png
+  format: png
+  lang: en
+  title: Q3 2026 revenue by region (chart)
+  kind: chart
+  bytes: 49814
+  sha256: 99a3cc50a4d0e4225f10b1b6001385bfe8c24ee2030eeede8fc72bdf4e9b7dc7
+  planted:
+  - token: KESTREL-1379
+    text: 'KESTREL-1379: Online revenue grew 27.9 percent year over year.'
+    where: image
+  - token: KESTREL-2870
+    text: 'KESTREL-2870: North stayed the largest region at 3.96 million EUR.'
+    where: image
+  questions:
+  - q: According to the chart, how much did Online revenue grow year over year?
+    expect: '27.9'
+    token: KESTREL-1379
+  - q: According to the chart, which region was the largest?
+    expect: North
+    token: KESTREL-2870
+  visual: true
+- path: documents/en/regional-targets-2026.xls
+  format: xls
+  lang: en
+  title: Regional targets 2026 (legacy Excel)
+  kind: workbook
+  bytes: 7680
+  sha256: 314bdb86e1cb9fa8252ee0aeb468ac40090655e20fe55cba8f276185458614ad
+  planted:
+  - token: KESTREL-4141
+    text: 'Target note KESTREL-4141: the Online target for December 2026 is 540,000 EUR.'
+    where: sheet:Targets
+  - token: KESTREL-7495
+    text: 'Target note KESTREL-7495: targets are owned by the regional sales leads and reviewed monthly.'
+    where: sheet:Targets
+  questions:
+  - q: What is the Online revenue target for December 2026?
+    expect: 540,000
+    token: KESTREL-4141
+  - q: How often are the regional targets reviewed?
+    expect: monthly
+    token: KESTREL-7495
+  chat_only: true
+  rows: 72
+  columns:
+  - region
+  - month
+  - target_eur
+  - owner
+  - note
+  sheets:
+  - Targets
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '72'
+  - sql: SELECT CAST(SUM(target_eur) AS BIGINT) FROM {table}
+    expect: '24080000'
+- path: documents/en/release-notes-hopper-5-3.txt
+  format: txt
+  lang: en
+  title: Hopper 5.3 release notes
+  kind: release-notes
+  bytes: 4954
+  sha256: a23341df7fb5d2566b64896e3773ac9e200fbb0a72cc4bb59dd2d847c4e283a4
+  planted:
+  - token: KESTREL-7179
+    text: 'Release note KESTREL-7179: Hopper 5.3 raises the default batch size to 20,000 rows.'
+    where: body
+  - token: KESTREL-7725
+    text: 'Release note KESTREL-7725: Hopper 5.3 drops support for the legacy FTP source.'
+    where: body
+  questions:
+  - q: What is the new default batch size in Hopper 5.3?
+    expect: 20,000
+    token: KESTREL-7179
+  - q: Which source does Hopper 5.3 drop support for?
+    expect: FTP
+    token: KESTREL-7725
+  words: 763
+- path: documents/en/runbook-certificate-rotation.md
+  format: md
+  lang: en
+  title: 'Runbook: TLS certificate rotation'
+  kind: markdown
+  bytes: 8219
+  sha256: 54ba2eea016ca4843379ee4b01a3b5a4f2ac820f801836d7808b5682c3ea4da7
+  planted:
+  - token: KESTREL-2256
+    text: 'Rotation rule KESTREL-2256: public TLS certificates are rotated 21 days before they expire.'
+    where: body
+  - token: KESTREL-7155
+    text: 'Rotation rule KESTREL-7155: rotations are announced in the channel named platform-changes.'
+    where: body
+  questions:
+  - q: How many days before expiry are public TLS certificates rotated?
+    expect: 21 days
+    token: KESTREL-2256
+  - q: In which channel are certificate rotations announced?
+    expect: platform-changes
+    token: KESTREL-7155
+  words: 1280
+- path: documents/en/runbook-customer-data-export.md
+  format: md
+  lang: en
+  title: 'Runbook: customer data export'
+  kind: markdown
+  bytes: 8893
+  sha256: 06a23e38894ae9cdbd1311c424e44925733a213a28382ed9942184823701483a
+  planted:
+  - token: KESTREL-6279
+    text: 'Export rule KESTREL-6279: customer data exports are delivered within 5 business days of a signed request.'
+    where: body
+  - token: KESTREL-2058
+    text: 'Export rule KESTREL-2058: export archives are kept for 30 days and then deleted.'
+    where: body
+  questions:
+  - q: Within how many business days are customer data exports delivered?
+    expect: 5 business days
+    token: KESTREL-6279
+  - q: How long are export archives kept?
+    expect: 30 days
+    token: KESTREL-2058
+  words: 1396
+- path: documents/en/runbook-hopper-ingest-backlog.md
+  format: md
+  lang: en
+  title: 'Runbook: Hopper ingest backlog'
+  kind: markdown
+  bytes: 11827
+  sha256: 0e7ffadb85118170905127bad35d48cc31e970ae4b1b60066c9802aa778e4846
+  planted:
+  - token: KESTREL-9148
+    text: 'Runbook step KESTREL-9148: when the Hopper backlog exceeds 4,800 queued jobs, scale the ingest workers to 24 replicas.'
+    where: body
+  - token: KESTREL-2384
+    text: 'Runbook note KESTREL-2384: the Hopper dead-letter queue is drained by the job named hopper-dlq-sweeper.'
+    where: body
+  questions:
+  - q: At what backlog size should the Hopper ingest workers be scaled out, and to how many replicas?
+    expect: 4,800
+    token: KESTREL-9148
+  - q: Which job drains the Hopper dead-letter queue?
+    expect: hopper-dlq-sweeper
+    token: KESTREL-2384
+  words: 1843
+- path: documents/en/runbook-ledger-warehouse-failover.md
+  format: md
+  lang: en
+  title: 'Runbook: Ledger warehouse failover'
+  kind: markdown
+  bytes: 13720
+  sha256: 4798fcab3e21924c54904eb6c59d8cefab33d4c254aa591cda0df24eb5dc07c4
+  planted:
+  - token: KESTREL-3905
+    text: 'Failover target KESTREL-3905: the Ledger warehouse recovery time objective is 45 minutes.'
+    where: body
+  - token: KESTREL-9731
+    text: 'Failover target KESTREL-9731: the recovery point objective for Ledger is 15 minutes.'
+    where: body
+  - token: KESTREL-6721
+    text: The standby region for Ledger is called harbor-west, as recorded in change record KESTREL-6721.
+    where: body
+  questions:
+  - q: What is the recovery time objective for the Ledger warehouse?
+    expect: 45 minutes
+    token: KESTREL-3905
+  - q: What is the recovery point objective for Ledger?
+    expect: 15 minutes
+    token: KESTREL-9731
+  - q: What is the name of the standby region for Ledger?
+    expect: harbor-west
+    token: KESTREL-6721
+  words: 2118
+- path: documents/en/support-tickets-2026-09.json
+  format: json
+  lang: en
+  title: Support tickets, September 2026
+  kind: records
+  bytes: 127849
+  sha256: a2e465f36aff214d1c59ef3695cafb9e1e810cc9f294e460e7c71e8a2f5b9878
+  planted:
+  - token: KESTREL-3179
+    text: 'Ticket note KESTREL-3179: Tallgrass Mobility reported that the export button was hidden on narrow screens.'
+    where: body
+  - token: KESTREL-5859
+    text: 'Ticket note KESTREL-5859: the Bluefin Grocers dashboard outage was traced to an expired share link.'
+    where: body
+  questions:
+  - q: What did Tallgrass Mobility report as hidden on narrow screens?
+    expect: export button
+    token: KESTREL-3179
+  - q: What caused the Bluefin Grocers dashboard outage?
+    expect: expired share link
+    token: KESTREL-5859
+  rows: 300
+  columns:
+  - ticket_id
+  - opened_at
+  - customer
+  - priority
+  - channel
+  - subject
+  - description
+  - status
+  - first_response_minutes
+  - resolved_at
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '300'
+  - sql: SELECT COUNT(*) FROM {table} WHERE priority = 'urgent'
+    expect: '63'
+  - sql: SELECT SUM(first_response_minutes) FROM {table}
+    expect: '36595'
+- path: documents/en/warehouse-floor-plan.webp
+  format: webp
+  lang: en
+  title: Warehouse floor plan
+  kind: diagram
+  bytes: 61380
+  sha256: f0166a9e6aa03b83dcfe2ce4ee58580d819ec25f4c92f6b475003d42d10b8433
+  planted:
+  - token: KESTREL-3792
+    text: 'KESTREL-3792: loading dock C is closed for repairs until 5 December.'
+    where: image
+  - token: KESTREL-6998
+    text: 'KESTREL-6998: aisle 6 stores the Trailhead 40 backpacks.'
+    where: image
+  questions:
+  - q: According to the floor plan, which loading dock is closed for repairs?
+    expect: dock C
+    token: KESTREL-3792
+  - q: According to the floor plan, which aisle stores the Trailhead 40 backpacks?
+    expect: aisle 6
+    token: KESTREL-6998
+  visual: true
+- path: documents/en/whiteboard-sprint-planning.jpg
+  format: jpg
+  lang: en
+  title: 'Whiteboard photo: sprint 42 planning'
+  kind: photo-with-text
+  bytes: 355420
+  sha256: 2b31b8e7347722010cc92bd7ec0c804ce9b82c04df0609a5d09b425278f1fda9
+  planted:
+  - token: KESTREL-5234
+    text: 'KESTREL-5234: the sprint 42 demo is on 21 October.'
+    where: image
+  - token: KESTREL-2047
+    text: 'KESTREL-2047: Kwame owns the Ledger disk alert fix.'
+    where: image
+  questions:
+  - q: According to the whiteboard, when is the sprint 42 demo?
+    expect: 21 October
+    token: KESTREL-5234
+  - q: According to the whiteboard, who owns the Ledger disk alert fix?
+    expect: Kwame
+    token: KESTREL-2047
+  visual: true
+tabular:
+- path: tabular/budget_2026.xlsx
+  format: xlsx
+  lang: en
+  title: Budget 2026 by cost centre
+  bytes: 8639
+  sha256: 93506524fd58db17e832d844376eead83c7dd14e94e1589ece2373339835886e
+  rows: 96
+  columns:
+  - month
+  - cost_center
+  - category
+  - planned_eur
+  - actual_eur
+  - owner
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '96'
+  - sql: SELECT CAST(ROUND(SUM(planned_eur) * 100) AS BIGINT) FROM {table}
+    expect: '2203994712'
+  - sql: SELECT COUNT(*) FROM {table} WHERE actual_eur IS NULL
+    expect: '24'
+- path: tabular/customers_800.parquet
+  format: parquet
+  lang: en
+  title: Customers with nulls, dates and decimals
+  bytes: 16372
+  sha256: 8fbb0d5ea1443e75ef16b4dc25fdda7a152748ed2a5e3d6a7527a64b27fb1dfd
+  rows: 800
+  columns:
+  - customer_id
+  - customer_name
+  - customer_tier
+  - country
+  - signup_date
+  - annual_value_eur
+  - is_active
+  - churned_at
+  - account_manager
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '800'
+  - sql: SELECT COUNT(*) FROM {table} WHERE churned_at IS NULL
+    expect: '642'
+  - sql: SELECT CAST(ROUND(SUM(annual_value_eur) * 100) AS BIGINT) FROM {table}
+    expect: '19153498619'
+  - sql: SELECT COUNT(*) FROM {table} WHERE customer_tier = 'harbor'
+    expect: '82'
+- path: tabular/orders_2k.csv
+  format: csv
+  lang: en
+  title: Northwind orders, 2,000 rows
+  bytes: 126623
+  sha256: 55e74722acc39b5c3ff20444e225dfd304e310b4956a3e22497fdcfa9b4634ee
+  rows: 2000
+  columns:
+  - order_id
+  - customer_id
+  - order_date
+  - region
+  - channel
+  - status
+  - items
+  - total_amount
+  - discount_pct
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '2000'
+  - sql: SELECT CAST(ROUND(SUM(total_amount) * 100) AS BIGINT) FROM {table}
+    expect: '129044559'
+  - sql: SELECT COUNT(*) FROM {table} WHERE status = 'cancelled'
+    expect: '137'
+  - sql: SELECT COUNT(*) FROM {table} WHERE discount_pct IS NULL
+    expect: '307'
+  - sql: SELECT COUNT(DISTINCT customer_id) FROM {table}
+    expect: '443'
+- path: tabular/pobocky_cz.csv
+  format: csv
+  lang: cs
+  title: Denní tržby českých poboček
+  bytes: 79523
+  sha256: 031482e5ad28f6d259246026bba25cb688c3429500c04446e5529f6eab5f7225
+  rows: 1260
+  columns:
+  - datum
+  - pobocka
+  - mesto
+  - kraj
+  - trzba_czk
+  - pocet_objednavek
+  - poznamka
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '1260'
+  - sql: SELECT COUNT(*) FROM {table} WHERE mesto = 'Plzeň'
+    expect: '90'
+  - sql: SELECT CAST(ROUND(SUM(trzba_czk) * 100) AS BIGINT) FROM {table}
+    expect: '16326586266'
+  - sql: SELECT COUNT(*) FROM {table} WHERE poznamka IS NOT NULL
+    expect: '155'
+- path: tabular/products.json
+  format: json
+  lang: en
+  title: Northwind product catalogue
+  bytes: 52257
+  sha256: d9ec2fdb7eb67f5d206ddda5930543f98c4035ffd167628f11147baae26b9ac8
+  rows: 240
+  columns:
+  - sku
+  - name
+  - category
+  - list_price_eur
+  - launched_on
+  - discontinued
+  - weight_kg
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '240'
+  - sql: SELECT COUNT(*) FROM {table} WHERE discontinued
+    expect: '20'
+  - sql: SELECT CAST(ROUND(SUM(list_price_eur) * 100) AS BIGINT) FROM {table}
+    expect: '7597221'
+- path: tabular/shipments.tsv
+  format: tsv
+  lang: en
+  title: Shipments, tab separated
+  bytes: 131196
+  sha256: 396571ba866998315621c76c37936b8dc9504b2055e98a6c72fd153b69dd7367
+  rows: 1500
+  columns:
+  - shipment_id
+  - order_id
+  - carrier
+  - shipped_at
+  - delivered_at
+  - weight_kg
+  - cost_eur
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '1500'
+  - sql: SELECT COUNT(*) FROM {table} WHERE delivered_at IS NULL
+    expect: '172'
+  - sql: SELECT CAST(ROUND(SUM(weight_kg) * 1000) AS BIGINT) FROM {table}
+    expect: '28525123'
+- path: tabular/store_kpis_wide.parquet
+  format: parquet
+  lang: en
+  title: Store KPIs, 80 columns
+  bytes: 129939
+  sha256: 1ab36a878abbcd6e582985caee052f8fd2d84f8cbf4858c5faa5af88504dc1eb
+  rows: 365
+  columns:
+  - kpi_date
+  - week_number
+  - footfall_north
+  - footfall_south
+  - footfall_east
+  - footfall_west
+  - footfall_central
+  - footfall_online
+  - orders_north
+  - orders_south
+  - orders_east
+  - orders_west
+  - orders_central
+  - orders_online
+  - conversion_pct_north
+  - conversion_pct_south
+  - conversion_pct_east
+  - conversion_pct_west
+  - conversion_pct_central
+  - conversion_pct_online
+  - basket_eur_north
+  - basket_eur_south
+  - basket_eur_east
+  - basket_eur_west
+  - basket_eur_central
+  - basket_eur_online
+  - returns_north
+  - returns_south
+  - returns_east
+  - returns_west
+  - returns_central
+  - returns_online
+  - stockouts_north
+  - stockouts_south
+  - stockouts_east
+  - stockouts_west
+  - stockouts_central
+  - stockouts_online
+  - staff_hours_north
+  - staff_hours_south
+  - staff_hours_east
+  - staff_hours_west
+  - staff_hours_central
+  - staff_hours_online
+  - forecast_units_north
+  - forecast_units_south
+  - forecast_units_east
+  - forecast_units_west
+  - forecast_units_central
+  - forecast_units_online
+  - actual_units_north
+  - actual_units_south
+  - actual_units_east
+  - actual_units_west
+  - actual_units_central
+  - actual_units_online
+  - margin_pct_north
+  - margin_pct_south
+  - margin_pct_east
+  - margin_pct_west
+  - margin_pct_central
+  - margin_pct_online
+  - promo_share_pct_north
+  - promo_share_pct_south
+  - promo_share_pct_east
+  - promo_share_pct_west
+  - promo_share_pct_central
+  - promo_share_pct_online
+  - nps_north
+  - nps_south
+  - nps_east
+  - nps_west
+  - nps_central
+  - nps_online
+  - waste_units_north
+  - waste_units_south
+  - waste_units_east
+  - waste_units_west
+  - waste_units_central
+  - waste_units_online
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '365'
+  - sql: SELECT SUM(footfall_north) FROM {table}
+    expect: '1633569'
+  - sql: SELECT CAST(MIN(kpi_date) AS VARCHAR) FROM {table}
+    expect: '2025-10-01'
+- path: tabular/web_events.jsonl
+  format: jsonl
+  lang: en
+  title: Storefront web events
+  bytes: 470366
+  sha256: aa9fabfa9c38b8ff6c17c998cae3f25833d901939c78ac98f67b93e1ab4bc3ae
+  rows: 3000
+  columns:
+  - event_id
+  - session_id
+  - ts
+  - event_type
+  - page
+  - duration_ms
+  - country
+  checks:
+  - sql: SELECT COUNT(*) FROM {table}
+    expect: '3000'
+  - sql: SELECT COUNT(*) FROM {table} WHERE event_type = 'purchase'
+    expect: '411'
+  - sql: SELECT COUNT(DISTINCT session_id) FROM {table}
+    expect: '690'
