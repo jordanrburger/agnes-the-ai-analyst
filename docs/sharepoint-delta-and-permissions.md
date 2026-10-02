@@ -329,10 +329,12 @@ Not tested: guest expiry (the tenant has ExternalUserExpirationRequired = False,
 | Variant | Works app-only with | Token | Notes |
 |---|---|---|---|
 | `/drives/{d}/root/delta` | Sites.Read.All and up; Sites.Selected after a site grant | list-scoped (`4;#4;#1;3;<listId>;<ticks>;<changeNo>…`, base64) | the main feed |
-| same + sharing Prefer set | same | becomes SITE-scoped (`…;1;<siteId>;…`) | only variant that shows permission changes |
+| same + sharing Prefer set | same | usually SITE-scoped (`…;1;<siteId>;…`), but list-scoped tokens occur too (see the note below the table) | only variant that shows permission changes |
 | `/drives/{d}/items/{folder}/delta` | same | site-scoped | 410 on any folder leaving the scope, and on a rename/move of the scope folder; 404 when it is deleted |
 | `/sites/{s}/lists/{l}/items/delta` | Sites.Read.All | list-scoped | adds `fields`; never shows permissions; deleted children are `id:"-1"`; no timestamp token |
 | `/sites/delta` | Sites.Read.All (v1.0 and beta) | — | site rows only (incl. OneDrive); fires on site-level settings, not content |
+
+**Token scope is not fixed by the variant.** Decoding every deltaLink in the logs (base64, then URL-decode; the 4th field is the scope) showed: plain drive delta mostly list-scoped (3) and rarely site-scoped (1); Prefer-all drive delta mostly site-scoped (1207) but list-scoped in 140 cases; folder delta both. Read the scope from each token before building a change-log start token (§11.2), never assume it from the request. `[OBSERVED all delta logs, E-C]`
 
 ### 3.2 Options
 - `token=latest`: an empty page and a deltaLink.
@@ -596,7 +598,7 @@ Sizing, extrapolated linearly; the per-page time at 999 items is `[UNKNOWN]`, si
   - Rule: scope 3 = list → `POST _api/web/lists(guid'<objectId>')/getchanges`; scope 1 = site → `_api/site/getchanges`. Build the start token as `1;<scope>;<objectId>;<ticks>;-1`.
   - It worked for both the plain and the Prefer-all crawler drive token: 200, 41 changes for the hour before.
   - Mixing objects fails: a list-scoped token against `_api/site` → 500 "Cannot use the changeToken from one object against a different object".
-  - Correction to part 3, item 23: today the crawler's Prefer-all drive token was LIST-scoped too.
+  - The crawler's Prefer-all drive token used here was LIST-scoped; the scope varies per token (§3.1 note), so take it from the token.
   - `[OBSERVED EC]`
 - **How far back:**
   - On research-delta-comm (created 2026-10-01 16:07), start tokens 1-365 days back all returned 200, starting at the site's first change. A page is capped at 1000 changes (default FetchLimit).
