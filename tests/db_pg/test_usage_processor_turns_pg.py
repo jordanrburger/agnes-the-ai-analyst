@@ -101,7 +101,7 @@ def pg_instance(pg_engine_with_schema, tmp_path, monkeypatch):
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
     monkeypatch.setenv("DATABASE_URL", pg_engine_with_schema.url.render_as_string(hide_password=False))
 
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -207,6 +207,127 @@ def test_turns_and_summary_report_the_same_tokens(pg_instance, tmp_path):
     rows = _turns("u1/s1.jsonl")
     for column in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
         assert sum(r[column] for r in rows) == summary[column], column
+
+
+_SPLIT_USAGE = {
+    "input_tokens": 3,
+    "output_tokens": 400,
+    "cache_read_input_tokens": 9000,
+    "cache_creation_input_tokens": 120,
+}
+
+
+def _split_message_session() -> list[dict]:
+    lines = []
+    parent = "u-1"
+    for uuid, block in (
+        ("a-1-thinking", {"type": "thinking", "thinking": "hm"}),
+        ("a-1-text", {"type": "text", "text": "let me look"}),
+        ("a-1-tool", {"type": "tool_use", "id": "tu_1", "name": "Bash", "input": {"command": "ls"}}),
+    ):
+        line = _assistant(uuid, parent, "2026-10-02T10:00:05.000Z", "claude-opus-5", dict(_SPLIT_USAGE))
+        line["message"]["id"] = "msg_1"
+        line["message"]["content"] = [block]
+        lines.append(line)
+        parent = uuid
+    closing = _assistant(
+        "a-2",
+        "a-1-tool",
+        "2026-10-02T10:00:15.000Z",
+        "claude-haiku-4",
+        {"input_tokens": 5, "output_tokens": 6, "cache_read_input_tokens": 7, "cache_creation_input_tokens": 8},
+    )
+    closing["message"]["id"] = "msg_2"
+    return [
+        {
+            "type": "user",
+            "uuid": "u-1",
+            "parentUuid": None,
+            "sessionId": "sess-1",
+            "timestamp": "2026-10-02T10:00:00.000Z",
+            "message": {"role": "user", "content": "hello"},
+        },
+        *lines,
+        closing,
+    ]
+
+
+def _rows_the_per_line_processor_wrote(session_file: str) -> list[dict]:
+    return [
+        {
+            "session_file": session_file,
+            "session_id": "sess-1",
+            "user_id": "u1",
+            "surface": "claude_code",
+            "turn_uuid": uuid,
+            "model": "claude-opus-5",
+            "input_tokens": 3,
+            "output_tokens": 400,
+            "cache_read_tokens": 9000,
+            "cache_creation_tokens": 120,
+            "occurred_at": "2026-10-02T10:00:05.000Z",
+            "processor_version": 11,
+        }
+        for uuid in ("a-1-thinking", "a-1-text", "a-1-tool")
+    ]
+
+
+def test_a_message_split_over_three_lines_writes_one_turn_row(pg_instance, tmp_path):
+    path = _write(tmp_path / "user_sessions" / "u1", "split.jsonl", _split_message_session())
+
+    _process(path, "u1/split.jsonl")
+
+    rows = _turns("u1/split.jsonl")
+    assert [r["turn_uuid"] for r in rows] == ["a-1-thinking", "a-2"]
+    assert (rows[0]["input_tokens"], rows[0]["output_tokens"]) == (3, 400)
+    assert (rows[0]["cache_read_tokens"], rows[0]["cache_creation_tokens"]) == (9000, 120)
+    summary = _summary(pg_instance, "u1/split.jsonl")
+    for column in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+        assert sum(r[column] for r in rows) == summary[column], column
+    assert summary["output_tokens"] == 406
+
+
+def test_reprocessing_removes_the_rows_written_once_per_line(pg_instance, tmp_path):
+    from src.repositories import usage_turns_repo
+
+    usage_turns_repo().insert_batch(_rows_the_per_line_processor_wrote("u1/split.jsonl"))
+    assert usage_turns_repo().totals_for_user("u1", None)["output_tokens"] == 1200
+    path = _write(tmp_path / "user_sessions" / "u1", "split.jsonl", _split_message_session())
+
+    _process(path, "u1/split.jsonl")
+
+    assert [r["turn_uuid"] for r in _turns("u1/split.jsonl")] == ["a-1-thinking", "a-2"]
+    totals = usage_turns_repo().totals_for_user("u1", None)
+    assert totals["output_tokens"] == 406
+    assert totals["turns"] == 2
+
+
+def test_an_older_snapshot_processed_late_does_not_remove_newer_turns(pg_instance, tmp_path):
+    events = _split_message_session()
+    path = _write(tmp_path / "user_sessions" / "u1", "split.jsonl", events)
+    _process(path, "u1/split.jsonl")
+
+    _write(tmp_path / "user_sessions" / "u1", "split.jsonl", events[:2])
+    _process(path, "u1/split.jsonl")
+
+    assert [r["turn_uuid"] for r in _turns("u1/split.jsonl")] == ["a-1-thinking", "a-2"]
+
+
+def test_reprocessing_one_session_leaves_other_sessions_and_surfaces_alone(pg_instance, tmp_path):
+    from src.repositories import usage_turns_repo
+
+    usage_turns_repo().insert_batch(
+        [
+            {"session_file": "u1/other.jsonl", "turn_uuid": "not-in-this-file", "surface": "claude_code"},
+            {"session_file": "u1/split.jsonl", "turn_uuid": "live-1", "surface": "web"},
+        ]
+    )
+    path = _write(tmp_path / "user_sessions" / "u1", "split.jsonl", _split_message_session())
+
+    _process(path, "u1/split.jsonl")
+
+    assert [r["turn_uuid"] for r in _turns("u1/other.jsonl")] == ["not-in-this-file"]
+    assert {r["turn_uuid"] for r in _turns("u1/split.jsonl")} == {"a-1-thinking", "a-2", "live-1"}
 
 
 # ---------------------------------------------------------------------------

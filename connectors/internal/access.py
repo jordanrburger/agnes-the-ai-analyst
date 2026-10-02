@@ -211,7 +211,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "session_id": "UUID of the owning session.",
             "user_id": "Canonical owner key (users.id); the row-level filter keys on this.",
             "surface": "Where the turn happened: claude_code, web, slack_dm, slack_thread, telegram, …",
-            "turn_uuid": "Unique id of the turn within its session file (idempotency key with session_file).",
+            "turn_uuid": (
+                "Unique id of the turn within its session file (idempotency key with session_file). "
+                "A Claude Code message written over several transcript lines is one turn, "
+                "keyed by the uuid of its first line."
+            ),
             "parent_uuid": "UUID of the parent transcript event, when known.",
             "model": "Model that served this turn.",
             "input_tokens": "Uncached input tokens for this turn.",

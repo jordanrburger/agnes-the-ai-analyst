@@ -124,31 +124,59 @@ class UsageTurnsPgRepository:
         materialized = [dict(r) for r in rows]
         if not materialized:
             return 0
+        with self._engine.begin() as conn:
+            return self._insert(conn, materialized)
 
+    def supersede_for_session_file(
+        self, session_file: str, rows: Iterable[dict[str, Any]], *, surface: str, processor_version: int
+    ) -> dict[str, int]:
+        materialized = [dict(r) for r in rows]
+        for row in materialized:
+            if row.get("session_file") != session_file or not row.get("turn_uuid"):
+                raise ValueError(f"every row must carry a 'turn_uuid' and session_file={session_file!r}")
+            if row.get("surface", _INSERT_DEFAULTS["surface"]) != surface:
+                raise ValueError(f"every row must be on surface {surface!r}")
+        with self._engine.begin() as conn:
+            removed = conn.execute(
+                sa.text(
+                    "DELETE FROM usage_turns WHERE session_file = :session_file AND surface = :surface "
+                    "AND processor_version < :processor_version "
+                    "AND turn_uuid <> ALL(CAST(:keep AS text[])) RETURNING 1"
+                ),
+                {
+                    "session_file": session_file,
+                    "surface": surface,
+                    "processor_version": processor_version,
+                    "keep": [row["turn_uuid"] for row in materialized],
+                },
+            ).fetchall()
+            inserted = self._insert(conn, materialized)
+        return {"inserted": inserted, "removed": len(removed)}
+
+    def _insert(self, conn: sa.Connection, materialized: list[dict[str, Any]]) -> int:
         inserted = 0
         columns = ", ".join(_INSERT_COLUMNS)
-        with self._engine.begin() as conn:
-            for start in range(0, len(materialized), _CHUNK_ROWS):
-                chunk = materialized[start : start + _CHUNK_ROWS]
-                params: dict[str, Any] = {}
-                tuples: list[str] = []
-                for i, row in enumerate(chunk):
-                    if not row.get("session_file") or not row.get("turn_uuid"):
-                        raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
-                    values = {**_INSERT_DEFAULTS, **row}
-                    values["id"] = row.get("id") or str(uuid4())
-                    values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
-                    tuples.append("(" + ", ".join(f":{c}_{i}" for c in _INSERT_COLUMNS) + ")")
-                    for column in _INSERT_COLUMNS:
-                        params[f"{column}_{i}"] = values[column]
-                result = conn.execute(
-                    sa.text(
-                        f"INSERT INTO usage_turns ({columns}) VALUES {', '.join(tuples)} "
-                        "ON CONFLICT (session_file, turn_uuid) DO NOTHING RETURNING id"
-                    ),
-                    params,
-                )
-                inserted += len(result.fetchall())
+        for start in range(0, len(materialized), _CHUNK_ROWS):
+            chunk = materialized[start : start + _CHUNK_ROWS]
+            params: dict[str, Any] = {}
+            tuples: list[str] = []
+            for i, row in enumerate(chunk):
+                if not row.get("session_file") or not row.get("turn_uuid"):
+                    raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
+                values = {**_INSERT_DEFAULTS, **row}
+                values["id"] = row.get("id") or str(uuid4())
+                values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
+                tuples.append("(" + ", ".join(f":{c}_{i}" for c in _INSERT_COLUMNS) + ")")
+                for column in _INSERT_COLUMNS:
+                    params[f"{column}_{i}"] = values[column]
+            result = conn.execute(
+                sa.text(
+                    f"INSERT INTO usage_turns ({columns}) VALUES {', '.join(tuples)} "
+                    "ON CONFLICT (session_file, turn_uuid) DO NOTHING RETURNING id"
+                ),
+                params,
+            )
+            inserted += len(result.fetchall())
         return inserted
 
     def delete_for_session_files(self, session_files: Sequence[str]) -> int:
