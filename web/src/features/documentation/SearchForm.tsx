@@ -13,9 +13,10 @@ export function SearchForm({ value, onValueChange, onSubmit }: Props) {
     onSubmit()
   }
   return (
-    <form className="docs-search" role="search" onSubmit={submit}>
+    <form className="index-toolbar" role="search" onSubmit={submit}>
       <SearchInput
         type="search"
+        className="index-toolbar__search"
         aria-label="Search the documentation"
         placeholder="Search the documentation"
         autoComplete="off"
