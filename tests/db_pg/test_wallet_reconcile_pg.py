@@ -437,6 +437,65 @@ def test_transfer_between_two_scanned_wallets_is_journaled_on_both_sides(env):
     )
 
 
+def test_reinstalled_key_settles_the_old_rows_purchase_without_an_unexplained_outflow(env):
+    chain = env["chain"]
+    _run(env)
+    purchase = _signed(env, amount=2 * USD)
+    old = env["wallet"]
+    new = env["repo"].create_wallet(ADDR, "base-sepolia", USDC)
+    _run(env)
+    assert {w["id"] for w in env["repo"].wallets_to_scan()} == {old["id"], new["id"]}
+
+    topup_tx = _tx()
+    chain.emit("transfer_in", 5, topup_tx, 0, counterparty=FUNDER, amount=7 * USD)
+    tx = _tx()
+    chain.emit("authorization_used", 6, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", 6, tx, 1, counterparty=PAY_TO, amount=2 * USD)
+    reports = [_run(env), _run(env)]
+
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "settled"
+    assert sum(r.unexplained for r in reports) == 0
+    assert not _rows(env, "SELECT * FROM wallet_journal WHERE kind = 'outflow_unexplained'")
+    assert not _notices(env, "wallet.outflow_unexplained:")
+    assert sum(r.topups for r in reports) == 1
+    topups = _rows(env, "SELECT account, amount_atomic FROM wallet_journal WHERE kind = 'topup'")
+    assert sorted(j["amount_atomic"] for j in topups) == [-7 * USD, 7 * USD]
+    assert len(_notices(env, "wallet.topup:")) == 1
+    purchase_journal = _rows(env, "SELECT account, amount_atomic FROM wallet_journal WHERE kind = 'purchase'")
+    assert sorted(j["amount_atomic"] for j in purchase_journal) == [-2 * USD, 2 * USD]
+
+
+def test_reinstalled_key_new_row_resolves_its_own_purchase(env):
+    chain = env["chain"]
+    _run(env)
+    old_purchase = _signed(env, amount=USD)
+    new = env["repo"].create_wallet(ADDR, "base-sepolia", USDC)
+    env["mandate"] = env["repo"].create_mandate(
+        wallet_id=new["id"],
+        funding_user_id="u1",
+        agent_id="a1",
+        session_id="s1",
+        task="research the market",
+        amount_atomic=50 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    env["wallet"] = new
+    new_purchase = _signed(env, amount=3 * USD)
+    _run(env)
+
+    tx = _tx()
+    chain.emit("authorization_used", 5, tx, 0, nonce=new_purchase["nonce"])
+    chain.emit("transfer_out", 5, tx, 1, counterparty=PAY_TO, amount=3 * USD)
+    reports = [_run(env), _run(env)]
+
+    assert env["repo"].get_purchase(new_purchase["id"])["state"] == "settled"
+    assert env["repo"].get_purchase(old_purchase["id"])["state"] == "signed"
+    assert sum(r.unexplained for r in reports) == 0
+    assert not _rows(env, "SELECT * FROM wallet_journal WHERE kind = 'outflow_unexplained'")
+
+
 def test_notice_delivery_failure_does_not_fail_the_job(env, monkeypatch):
     chain = env["chain"]
     _run(env)

@@ -167,8 +167,30 @@ def _usage(
     return Usage(settled=int(row.settled), outstanding=int(row.outstanding))
 
 
+_SAME_ADDRESS_WALLETS = (
+    "SELECT s.id FROM wallets s JOIN wallets o"
+    " ON s.chain_id = o.chain_id AND lower(s.address) = lower(o.address) WHERE o.id = CAST(:w AS varchar)"
+)
+
+
 def _lock(conn: Connection, table: str, column: str, value: Any) -> dict[str, Any] | None:
     return _row(conn.execute(sa.text(f"SELECT * FROM {table} WHERE {column} = :v FOR UPDATE"), {"v": value}).first())
+
+
+def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str, chain_id: int, event: Any) -> bool:
+    others = [w for w in siblings if w != wallet_id]
+    if not others:
+        return False
+    return (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM wallet_chain_events WHERE wallet_id IN :others AND chain_id = :c"
+                " AND tx_hash = :t AND log_index = :l LIMIT 1"
+            ).bindparams(sa.bindparam("others", expanding=True)),
+            {"others": others, "c": chain_id, "t": event.tx_hash, "l": event.log_index},
+        ).first()
+        is not None
+    )
 
 
 def _lock_chain(
@@ -1039,7 +1061,8 @@ class WalletPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT nonce FROM wallet_purchases WHERE wallet_id = :w AND nonce IS NOT NULL AND state IN :states"
+                    f"SELECT nonce FROM wallet_purchases WHERE wallet_id IN ({_SAME_ADDRESS_WALLETS})"
+                    " AND nonce IS NOT NULL AND state IN :states"
                 ).bindparams(sa.bindparam("states", expanding=True)),
                 {"w": wallet_id, "states": list(states)},
             ).all()
@@ -1083,7 +1106,14 @@ class WalletPgRepository:
         plan: Callable[[Any, str], tuple[list[JournalEntry], list[NoticeDraft]]],
     ) -> ScanResult | None:
         with self._engine.begin() as conn:
-            wallet = _lock(conn, "wallets", "id", wallet_id)
+            siblings = {
+                r.id: dict(r._mapping)
+                for r in conn.execute(
+                    sa.text(f"SELECT * FROM wallets WHERE id IN ({_SAME_ADDRESS_WALLETS}) ORDER BY id FOR UPDATE"),
+                    {"w": wallet_id},
+                ).all()
+            }
+            wallet = siblings.get(wallet_id)
             if (
                 wallet is None
                 or wallet["scan_halted_reason"]
@@ -1100,10 +1130,11 @@ class WalletPgRepository:
                         "INSERT INTO wallet_chain_events (id, wallet_id, chain_id, tx_hash, log_index, block_number, block_hash,"
                         " kind, counterparty, amount_atomic, nonce, purchase_id) VALUES (:id, CAST(:wallet AS varchar), :chain, :tx, :log,"
                         " :block, :bhash, :kind, :cp, :amount, CAST(:nonce AS varchar),"
-                        " (SELECT p.id FROM wallet_purchases p WHERE p.wallet_id = CAST(:wallet AS varchar) AND lower(p.nonce) = CAST(:nonce AS varchar)))"
+                        " (SELECT p.id FROM wallet_purchases p WHERE p.wallet_id IN :siblings AND lower(p.nonce) = CAST(:nonce AS varchar)))"
                         " ON CONFLICT (wallet_id, chain_id, tx_hash, log_index) DO NOTHING RETURNING id"
-                    ),
+                    ).bindparams(sa.bindparam("siblings", expanding=True)),
                     {
+                        "siblings": list(siblings),
                         "id": _new_id(),
                         "chain": chain_id,
                         "tx": event.tx_hash,
@@ -1120,6 +1151,8 @@ class WalletPgRepository:
                 if row is None:
                     continue
                 inserted += 1
+                if _seen_by_sibling(conn, siblings, wallet_id, chain_id, event):
+                    continue
                 journal, drafts = plan(event, row.id)
                 if journal:
                     _insert_journal(conn, journal)
@@ -1138,8 +1171,8 @@ class WalletPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM wallet_chain_events WHERE wallet_id = :w AND chain_id = :c AND nonce = :n"
-                    " ORDER BY block_number, log_index"
+                    f"SELECT * FROM wallet_chain_events WHERE wallet_id IN ({_SAME_ADDRESS_WALLETS})"
+                    " AND chain_id = :c AND nonce = :n ORDER BY block_number, log_index, wallet_id <> :w"
                 ),
                 {"w": wallet_id, "c": chain_id, "n": nonce.lower()},
             ).all()
@@ -1149,8 +1182,8 @@ class WalletPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM wallet_chain_events WHERE wallet_id = :w AND chain_id = :c AND tx_hash = :t"
-                    " ORDER BY log_index"
+                    f"SELECT * FROM wallet_chain_events WHERE wallet_id IN ({_SAME_ADDRESS_WALLETS})"
+                    " AND chain_id = :c AND tx_hash = :t ORDER BY wallet_id <> :w, log_index"
                 ),
                 {"w": wallet_id, "c": chain_id, "t": tx_hash},
             ).all()

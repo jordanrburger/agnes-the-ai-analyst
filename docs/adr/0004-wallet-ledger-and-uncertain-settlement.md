@@ -44,6 +44,10 @@ wallet's creation (at least five minutes earlier, to absorb clock skew
 between the database and the chain); the reconciler never back-scans
 history from before the key was set. One run scans at most 2000 blocks per
 round and continues on the next run.
+Wallet rows that share a chain and address (a key retired and installed
+again) are one account on chain: a transfer is explained by, and settles, a
+purchase of any of them, and an on-chain event is journaled only by the
+first of those rows to ingest it.
 
 Signing re-checks, under the same locks, that the wallet, mandate,
 allowance and merchant still allow the purchase; a revoke, freeze, block or
