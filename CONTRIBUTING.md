@@ -297,6 +297,12 @@ callbacks, and internal/SSE routes — must also be:
 > privilege-escalation seam, not a convenience. Classify them `_EXEMPT` with
 > a pointer to this paragraph.
 
+> **Standing exemption — spending-authority writes.** Endpoints that create
+> or change what an agent may spend (Spending Mandates, Spending Allowances,
+> the wallet key and RPC URL, Merchant status, freezes) are human-only:
+> CLI-reachable, never MCP, never reachable from a sandbox (ADR-0003).
+> Classify them `_EXEMPT` with a pointer to this paragraph.
+
 > **Standing exemption — operator security-posture diagnostics.** Endpoints
 > whose *response* enumerates the instance's security/auth configuration
 > posture (which login doors exist, whether bootstrap is still open, mail
