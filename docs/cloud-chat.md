@@ -437,6 +437,18 @@ per-user workspace, and the composer then names the file in the message it
 sends (*"[Attached file: uploads/<name> …]"*). Making that path true inside
 the sandbox is the provider's job.
 
+On disk an upload is keyed by its id, not its name:
+`uploads/.objects/<id>/<name>` (`storage = 'by_id'` in `chat_uploads`; rows
+that predate it are `flat`, `uploads/<name>`). The `(owner, owning chat, name)`
+triple is unique, so the same name uploaded into another chat is a separate
+file and never touches the first chat's bytes or visibility row, while
+uploading it into the same chat again replaces that chat's file. Every
+delivery path resolves what a chat may see through
+`sandbox_uploads.visible_upload_paths` (display name to storage path), so the
+sandbox path stays `uploads/<name>` whatever the layout. Two visible uploads of
+one name in a chat (an attached file and the chat's own) resolve to the newest;
+attaching into a chat that already has the name is refused with `409`.
+
 | Provider | How |
 |---|---|
 | `docker` | `uploads` is in `WORKSPACE_LINK_ENTRIES` (`app/chat/workdir.py`), so the session dir symlinks the LIVE workspace directory and a file pasted mid-session is simply there |
