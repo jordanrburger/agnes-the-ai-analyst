@@ -16,7 +16,6 @@ shape as ``app/api/artifacts_usage_telemetry_admin.py``'s headers endpoints.
 
 from __future__ import annotations
 
-import os
 import time
 from urllib.parse import urlsplit
 
@@ -65,8 +64,6 @@ class ContentExportSummary(BaseModel):
 
 
 class OtlpExportStatus(BaseModel):
-    #: ``instance`` (``observability.otlp.endpoint``), ``environment`` (the
-    #: deprecated ``OTEL_EXPORTER_OTLP_*`` fallback), or ``None`` (off).
     source: str | None
     #: The collector's host, never its full URL.
     endpoint_host: str | None
@@ -121,12 +118,6 @@ def delete_otlp_headers(user: dict = Depends(require_admin)) -> None:
     log_safe(user_id=user["id"], action="observability.otlp_headers.clear", resource=HEADERS_SECRET_NAME)
 
 
-_ENVIRONMENT_FALLBACK_ERROR = (
-    "trace export is configured by the deprecated OTEL_EXPORTER_OTLP_* variables; "
-    "set observability.otlp.endpoint to test it here"
-)
-
-
 def _host(url: str | None) -> str | None:
     try:
         return urlsplit(url).hostname if url else None
@@ -137,13 +128,10 @@ def _host(url: str | None) -> str | None:
 def _test_refusal() -> tuple[str | None, str | None, dict[str, str] | None]:
     """``(error, endpoint, headers)`` — an error when there is nothing the
     test may send to, else the instance collector and its vault headers."""
-    raw = otel._config_endpoint()
+    raw = otel._endpoint_setting()
     if raw is None:
         return "observability.otlp.endpoint cannot be read", None, None
-    raw = raw.strip().rstrip("/")
     if not raw:
-        if otel._environment_configured():
-            return _ENVIRONMENT_FALLBACK_ERROR, None, None
         return "no collector configured: set observability.otlp.endpoint", None, None
     refusal = otel.endpoint_refusal(raw)
     if refusal is not None:
@@ -160,9 +148,8 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     """Send ONE synthetic span (``agnes.otlp.connection_test``) to the
     instance's collector with the vault headers, through the same SSRF-safe
     client as the exporter, and report how it was taken. ``200`` whatever the
-    collector said — the result is the answer, never an API error. Only the
-    instance's own configuration is tested; the deprecated environment
-    fallback is named, not sent to. 20 per hour per client (``429``)."""
+    collector said — the result is the answer, never an API error. 20 per
+    hour per client (``429``)."""
     from src.observability import otel_export
 
     started = time.monotonic()
@@ -188,73 +175,23 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     return result
 
 
-def _sendable_header_set(raw: str) -> bool:
-    """Whether the SDK exporter the fallback builds would send every header
-    of an ``OTEL_EXPORTER_OTLP_*HEADERS`` value. Parsed the way the SDK
-    parses it (it trims whitespace around a value and silently DROPS a pair
-    it cannot parse, such as a name with a ``/``), then checked the way
-    Requests and ``http.client`` check a header before sending. Asking the
-    libraries themselves keeps the status from disagreeing with the
-    exporter."""
-    import http.client
-
-    from opentelemetry.util.re import parse_env_headers
-    from requests.exceptions import InvalidHeader  # type: ignore[import-untyped]
-    from requests.utils import check_header_validity  # type: ignore[import-untyped]
-
-    pairs = [pair for pair in raw.split(",") if pair.strip()]
-    if not pairs or any(not parse_env_headers(pair, liberal=True) for pair in pairs):
-        return False
-    headers = parse_env_headers(raw, liberal=True)
-    try:
-        for name, value in headers.items():
-            check_header_validity((name, value))
-            if not http.client._is_legal_header_name(name.encode("latin-1")):  # type: ignore[attr-defined]
-                return False
-            if http.client._is_illegal_header_value(value.encode("latin-1")):  # type: ignore[attr-defined]
-                return False
-    except (InvalidHeader, UnicodeEncodeError):
-        return False
-    return True
-
-
-#: The per-signal headers variable the SDK's trace exporter reads before
-#: ``OTEL_EXPORTER_OTLP_HEADERS``.
-_TRACES_HEADERS_VAR = "OTEL_EXPORTER_OTLP_TRACES_HEADERS"
-
-
 @router.get("/otlp-status", response_model=OtlpExportStatus)
 def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
     """Where trace export goes (by host) and the effective content-export
     policy, read-only: the policy is a recorded consent decision and changes
-    only in ``instance.yaml``."""
-    is_set, endpoint = otel._instance_endpoint()
-    source: str | None = None
-    host: str | None = None
-    if is_set and endpoint is not None:
-        source, host = "instance", _host(endpoint)
-    elif not is_set and otel._environment_configured():
-        source = "environment"
-        # The SDK exporter the fallback builds prefers the per-signal
-        # variables, so the status names what it actually sends to.
-        host = _host(
-            os.environ.get(otel.TRACES_ENDPOINT_VAR, "").strip() or os.environ.get(otel.ENDPOINT_VAR, "").strip()
-        )
-    if source == "environment":
-        raw_headers = os.environ.get(_TRACES_HEADERS_VAR, "").strip() or os.environ.get(otel.HEADERS_VAR, "").strip()
-        headers_set = bool(raw_headers)
-        headers_valid = not raw_headers or _sendable_header_set(raw_headers)
-    else:
-        headers_set = system_secrets_repo().has(HEADERS_SECRET_NAME)
-        headers_valid = otel.configured_headers() is not None
+    only in ``instance.yaml``. ``source`` is ``instance`` while
+    ``observability.otlp.endpoint`` names a collector export may send to,
+    else ``None``."""
+    setting = otel._endpoint_setting()
+    endpoint = setting if setting and otel.endpoint_refusal(setting) is None else None
     policy = load_content_export_policy()
     log_safe(user_id=user.get("id"), action="observability.otlp_status.read", resource="observability:otlp")
     return {
-        "source": source,
-        "endpoint_host": host,
-        "endpoint_refused": is_set and endpoint is None,
-        "headers_set": headers_set,
-        "headers_valid": headers_valid,
+        "source": "instance" if endpoint else None,
+        "endpoint_host": _host(endpoint),
+        "endpoint_refused": setting != "" and endpoint is None,
+        "headers_set": system_secrets_repo().has(HEADERS_SECRET_NAME),
+        "headers_valid": otel.configured_headers() is not None,
         "content_export": {
             "mode": policy.mode,
             "requested_mode": policy.requested_mode,

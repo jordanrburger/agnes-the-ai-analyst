@@ -1061,8 +1061,8 @@ names the collector, and both halves live in the instance:
   only through the SSRF-safe client (`src/net/ssrf_safe_client.py`): public
   addresses only, the connection pinned to the address it validated, no
   redirects — the vault headers are sent there, and an admin chooses it. A
-  collector on a private address (a sidecar, a VPC collector) stays on the
-  environment fallback below for now. A deployment can pin it with
+  collector on a private address (a sidecar, a VPC collector) is refused. A
+  deployment can pin it with
   `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>`, like the
   other endpoints a server-held credential is sent to.
 - **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
@@ -1089,12 +1089,11 @@ retries, to the endpoint above with the vault headers, through the same
 egress guard and encoding as the exporter. The answer is the collector's
 status, an egress-guard reason or an exception class, never an exception
 message, which could quote a header value. Nothing is sent while the
-endpoint is unset, including on the environment fallback below (the test
-names it instead), or while the headers row cannot be read. The test is
+endpoint is unset or the headers row cannot be read. The test is
 limited to 20 an hour per client address. The card also shows the export
 posture (`agnes admin telemetry otlp-status`,
-`GET /api/admin/observability/otlp-status`): where the collector comes
-from, its host, whether the egress guard refuses it, whether the headers are
+`GET /api/admin/observability/otlp-status`): whether a collector is
+configured, its host, whether the endpoint is refused, whether the headers are
 set and readable, and the effective content-export policy below. The policy
 is shown, never edited there: consent to export content is recorded in
 `instance.yaml` only, and the recorded basis text is never returned, only
@@ -1102,8 +1101,8 @@ whether one exists.
 
 Prompt/completion TEXT export is a separate decision — see *Content policy*
 below. It is governed by `observability.content_export` in `instance.yaml`,
-never by an environment variable; `AGNES_OTEL_CAPTURE_CONTENT` is a
-deprecated alias that no longer enables anything on its own.
+never by an environment variable; the old `AGNES_OTEL_CAPTURE_CONTENT`
+switch is no longer read.
 
 **A change needs no restart.** Every process that carries the OpenTelemetry
 SDK (the app, the scheduler, a collector — they share one logging entrypoint)
@@ -1118,38 +1117,18 @@ batch (a few seconds) in every process. The log line
 collector that refuses the batches shows up as the SDK's own
 `Failed to export span batch` warnings.
 
-**The standard `OTEL_EXPORTER_OTLP_*` variables are a deprecated fallback.**
-They are used, as a pair, only while `observability.otlp.endpoint` is unset:
-`OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, which the SDK honours for this
-process's own spans but which is no base for the engine relay below) with
-`OTEL_EXPORTER_OTLP_HEADERS`. Once the endpoint is set in the instance, its
-headers come from the vault only; a credential from the environment is never
-sent to an endpoint set in the instance, and a missing vault row is not
-papered over by one. An endpoint set in the instance that is refused (not
-https, say) or cannot be read stops the export; it never hands it back to
-the environment. A process running on the fallback logs a one-time
-warning. The fallback will be removed, so move an instance off it:
-
-1. Set the headers: `agnes admin telemetry otlp-headers set`.
-2. Set `observability.otlp.endpoint` in `/admin/server-config`. From this
-   save on, the instance's values win over the environment, and the log line
-   `otel: OTLP trace export sends to <host>` confirms it.
-3. Check the collector receives spans, then remove the variables from the
-   deployment.
-
-On a VM built by the `customer-instance` Terraform module the variables come
-from the per-instance `otlp_endpoint` and `otlp_headers_secret` fields (a
-Secret Manager secret name — the value is fetched at boot, never stored in
-state); they reach a running VM only through a recreate. The module also
-writes `AGNES_DEPLOYMENT_ENV` for every VM (the VM's name unless
-`deployment_env` says otherwise). Its `otlp_capture_content` boolean no
-longer enables content export on its own. The SDK's transport settings
-(`OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE`) apply to the
-fallback only. An instance-set collector is sent uncompressed protobuf with
-the SDK's default 10-second export timeout, verified against the system CA
-bundle, and a transient failure (a transport error, 408, 429 or 5xx) is
-retried with exponential backoff within that timeout, as the SDK does.
+**The instance is the only source.** The standard
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
+`OTEL_EXPORTER_OTLP_HEADERS` variables are not read: an endpoint that is
+unset, refused or unreadable means trace export is off, whatever the
+environment holds. A deployment that still sets them can drop them; set the
+endpoint and the headers as above instead. The `customer-instance` Terraform
+module no longer writes them, and it writes `AGNES_DEPLOYMENT_ENV` for every
+VM (the VM's name unless `deployment_env` says otherwise). The collector is
+sent uncompressed protobuf with a 10-second export timeout, verified against
+the system CA bundle, and a transient failure (a transport error, 408, 429
+or 5xx) is retried with exponential backoff within that timeout, as the SDK
+does.
 
 ### What is exported
 
@@ -1257,10 +1236,9 @@ Rules, enforced in `src/observability/otel.py` and
   `basis`, `approved_by`, `placement` are ALL non-empty; an unfinished
   record is logged at WARNING at startup ("content export requested
   without a recorded basis; exporting sizes only") and treated as `off`.
-- **`AGNES_OTEL_CAPTURE_CONTENT` is a deprecated alias.** It used to be the
-  whole switch. Set while no policy exists, it is now ignored with the
-  same warning. **BREAKING**: a deployment that relied on the variable
-  alone must add the policy record above to keep exporting content.
+- **`AGNES_OTEL_CAPTURE_CONTENT` is not read.** It used to be the whole
+  switch; a deployment that relied on it must add the policy record above
+  to export content.
 - **The effective policy is logged once at startup** (mode, placement,
   approved_by, workloads) and written to the audit log as
   `observability.content_export` (a system action, content-free — the
@@ -1331,17 +1309,17 @@ turn engine's sandbox traces that loop itself — one span per turn, per
 model step and per tool call, properly nested — and exports it through its
 in-sandbox relay's `otlp` scope to `POST /api/broker/otlp/v1/{signal}` on
 this instance, which swaps the per-turn `kai_otlp` ticket for the same
-collector credential the app's own export uses and forwards the batch. The
-scope is minted by `/api/kai/tickets` exactly when `observability.otlp.endpoint`
-(or, as the fallback, `OTEL_EXPORTER_OTLP_ENDPOINT`) is set, so the sandbox's traces land wherever the broker's do, and nowhere
-when the instance exports nothing.
+collector credential the app's own export uses and forwards the batch.
+`/api/kai/tickets` mints the scope on every turn. With a collector
+configured the sandbox's traces land wherever the broker's do; without one
+the route accepts each batch and drops it with the signal's empty OTLP
+success response, so the engine neither retries nor fails the turn.
 
-Two halves, in this order: the app version carrying the route first, the
-engine's `HOST_BROKER_OTLP_URL` second. The URL is what makes the sandbox
-initialize OTel at all, and it also makes `otlp` an *active* relay scope
-that every turn needs a ticket for — set it against an app that does not
-mint one and every turn fails before the prompt is sent. Rolling back is
-the reverse: clear the URL, then the app.
+The engine's `HOST_BROKER_OTLP_URL` is what makes the sandbox initialize
+OTel at all, and it also makes `otlp` an *active* relay scope that every
+turn needs a ticket for. The ticket does not depend on the collector, so
+the URL and the collector are independent: either can be set or cleared
+first, and clearing the collector never takes chat down.
 
 Not exported by anything: HTTP request spans and database calls.
 

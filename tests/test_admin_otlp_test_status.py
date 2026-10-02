@@ -22,10 +22,6 @@ HEADERS_PATH = "/api/admin/observability/otlp-headers"
 @pytest.fixture(autouse=True)
 def _stable_vault_key(monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-    monkeypatch.delenv(otel.ENDPOINT_VAR, raising=False)
-    monkeypatch.delenv(otel.TRACES_ENDPOINT_VAR, raising=False)
-    monkeypatch.delenv(otel.HEADERS_VAR, raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", raising=False)
     _reset_ephemeral_key_for_tests()
     yield
     _reset_ephemeral_key_for_tests()
@@ -65,12 +61,21 @@ def test_without_a_collector_nothing_is_sent(seeded_app, sent, monkeypatch):
     assert sent[0] == []
 
 
-def test_the_deprecated_environment_fallback_is_named_not_tested(seeded_app, sent, monkeypatch):
+_RETIRED_VARIABLES = {
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://env-collector.example",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://env-collector.example/v1/traces",
+    "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer%20from-env",
+}
+
+
+def test_the_retired_environment_variables_are_not_tested(seeded_app, sent, monkeypatch):
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
-    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://env-collector.example")
+    for name, value in _RETIRED_VARIABLES.items():
+        monkeypatch.setenv(name, value)
     body = seeded_app["client"].post(TEST_PATH, headers=_auth(seeded_app["admin_token"])).json()
     assert body["ok"] is False
-    assert "OTEL_EXPORTER_OTLP_" in body["error"]
+    assert body["error"] == "no collector configured: set observability.otlp.endpoint"
+    assert "OTEL_EXPORTER_OTLP_" not in body["error"]
     assert sent[0] == []
 
 
@@ -248,7 +253,7 @@ def test_status_when_nothing_is_configured(seeded_app, monkeypatch):
 
 
 def test_status_names_the_instance_collector_by_host_only(seeded_app, monkeypatch):
-    monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example/secret-path")
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example/secret-path/")
     admin = _auth(seeded_app["admin_token"])
     seeded_app["client"].put(HEADERS_PATH, headers=admin, json={"value": "k=v"})
     r = seeded_app["client"].get(STATUS_PATH, headers=admin)
@@ -259,53 +264,33 @@ def test_status_names_the_instance_collector_by_host_only(seeded_app, monkeypatc
     assert "secret-path" not in r.text
 
 
-def test_status_flags_the_environment_fallback(seeded_app, monkeypatch):
+def test_status_ignores_the_retired_environment_variables(seeded_app, monkeypatch):
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
-    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://env-collector.example")
-    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
-    assert body["source"] == "environment"
-    assert body["endpoint_host"] == "env-collector.example"
-
-
-def test_status_in_the_fallback_names_the_traces_endpoint_and_env_headers(seeded_app, monkeypatch):
-    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
-    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
-    monkeypatch.setenv(otel.TRACES_ENDPOINT_VAR, "https://traces.example/v1/traces")
-    monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=Bearer%20x")
-    # A stale, unreadable vault row has no effect on the fallback exporter.
-    monkeypatch.setattr(otel, "configured_headers", lambda: None)
-    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
-    assert body["endpoint_host"] == "traces.example"
-    assert body["headers_set"] is True
-    assert body["headers_valid"] is True
-
-
-@pytest.mark.parametrize("value", ["Authorization=Bearer%0D%0Atest", "X/Key=value", "A=ok,X/Key=value"])
-def test_status_in_the_fallback_flags_unsafe_env_headers(seeded_app, monkeypatch, value):
-    # CR/LF is refused on the wire; a pair the SDK cannot parse it drops.
-    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
-    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
-    monkeypatch.setenv(otel.HEADERS_VAR, value)
-    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
-    assert body["headers_set"] is True
-    assert body["headers_valid"] is False
-
-
-@pytest.mark.parametrize("value", ["X-Key=a%09b", "X-Key=%09token", "X-Key=%20token"])
-def test_status_in_the_fallback_accepts_what_the_sdk_sends(seeded_app, monkeypatch, value):
-    # An internal tab is legal; whitespace around a value the SDK trims.
-    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
-    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
-    monkeypatch.setenv(otel.HEADERS_VAR, value)
-    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
-    assert body["headers_valid"] is True
-
-
-def test_status_flags_a_refused_endpoint(seeded_app, monkeypatch):
-    monkeypatch.setattr(otel, "_config_endpoint", lambda: "http://collector.example")
+    for name, value in _RETIRED_VARIABLES.items():
+        monkeypatch.setenv(name, value)
     body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
     assert body["source"] is None
+    assert body["endpoint_host"] is None
+    assert body["endpoint_refused"] is False
+    assert body["headers_set"] is False
+    assert body["headers_valid"] is True
+
+
+@pytest.mark.parametrize("endpoint", ["http://collector.example", None])
+def test_status_flags_a_refused_or_unreadable_endpoint(seeded_app, monkeypatch, endpoint):
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: endpoint)
+    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["source"] is None
+    assert body["endpoint_host"] is None
     assert body["endpoint_refused"] is True
+
+
+@pytest.mark.parametrize("endpoint", ["   ", "/"])
+def test_status_treats_a_blank_endpoint_as_unset(seeded_app, monkeypatch, endpoint):
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: endpoint)
+    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["source"] is None
+    assert body["endpoint_refused"] is False
 
 
 def test_status_shows_the_policy_but_never_the_basis_text(seeded_app, monkeypatch):

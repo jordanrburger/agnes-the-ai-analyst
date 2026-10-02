@@ -144,7 +144,7 @@ server = [
     "adbc-driver-snowflake>=1.0.0",
     # Opt-in OpenTelemetry export (docs/observability.md → "OpenTelemetry
     # export"): the SDK plus the OTLP/HTTP exporter. Inert without
-    # observability.otlp.endpoint (or OTEL_EXPORTER_OTLP_ENDPOINT). The API package the instrumented code
+    # observability.otlp.endpoint. The API package the instrumented code
     # imports is a dependency of the SDK; a core (CLI-only) install has
     # neither, and src/observability/otel.py degrades to a no-op there.
     "opentelemetry-sdk>=1.27.0",

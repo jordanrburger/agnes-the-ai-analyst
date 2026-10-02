@@ -211,9 +211,7 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
-Clearing the address stops the export, unless the server was set up with
-the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
-their collector.
+Clearing the address stops the export.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a

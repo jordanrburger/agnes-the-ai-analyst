@@ -650,7 +650,8 @@
         <div class="section-help">
           The trace collector's auth headers, stored encrypted in the server
           vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
-          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank if
+          form with percent-encoded values
+          (<code>Authorization=Bearer%20tok</code>). Leave blank if
           the collector needs none. The collector URL is
           <code>otlp.endpoint</code> in the Observability section. "Send test"
           sends one synthetic span (<code>agnes.otlp.connection_test</code>) to
@@ -1031,7 +1032,7 @@ const SECTION_META = {
   },
   observability: {
     title: "Trace export (OTLP)",
-    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
+    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); empty = no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
   },
   retention: {
     title: "Retention",
@@ -3417,26 +3418,20 @@ async function otlpStatusLoad() {
     const r = await fetch(OTLP_API + "/otlp-status", { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const s = await r.json();
-    const source = {
-      instance: '<span class="badge badge--success">instance</span>',
-      environment: '<span class="badge badge--warn">environment (deprecated)</span>',
-    }[s.source] || '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
+    const source = s.source === "instance"
+      ? '<span class="badge badge--success">instance</span>'
+      : '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
     const headers = !s.headers_set
       ? "unset"
       : s.headers_valid
         ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
-        : s.source === "environment"
-          ? '<span style="color: var(--ds-accent-danger-ink);">set, but not a sendable header set</span>'
-          : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
-    const headersNote = s.source === "environment"
-      ? ' <span style="color: var(--ds-text-muted);">(from <code>OTEL_EXPORTER_OTLP_*HEADERS</code>; the headers stored here apply once the endpoint is set in the instance)</span>'
-      : "";
+        : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
     el.className = "";
     el.innerHTML =
       "<strong>Collector:</strong> " + source
       + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
       + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
-      + " · headers: " + headers + headersNote;
+      + " · headers: " + headers;
     const p = s.content_export || {};
     const mode = p.mode === p.requested_mode
       ? "<code>" + escHtml(p.mode || "off") + "</code>"

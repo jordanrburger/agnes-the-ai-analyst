@@ -10,9 +10,8 @@ reaches a running process without a restart:
   span only.
 - :class:`ConfiguredSpanExporter` resolves the export target on every batch
   and rebuilds its inner OTLP exporter when the target changed.
-- :class:`GuardedOtlpSpanExporter` is that inner exporter for a collector set
-  in the instance: the vault headers go only where the SSRF-safe client
-  allows.
+- :class:`GuardedOtlpSpanExporter` is that inner exporter: the vault
+  headers go only where the SSRF-safe client allows.
 """
 
 from __future__ import annotations

@@ -5278,7 +5278,9 @@ export interface paths {
          * Get Otlp Status
          * @description Where trace export goes (by host) and the effective content-export
          *     policy, read-only: the policy is a recorded consent decision and changes
-         *     only in ``instance.yaml``.
+         *     only in ``instance.yaml``. ``source`` is ``instance`` while
+         *     ``observability.otlp.endpoint`` names a collector export may send to,
+         *     else ``None``.
          */
         get: operations["get_otlp_status_api_admin_observability_otlp_status_get"];
         put?: never;
@@ -5303,9 +5305,8 @@ export interface paths {
          * @description Send ONE synthetic span (``agnes.otlp.connection_test``) to the
          *     instance's collector with the vault headers, through the same SSRF-safe
          *     client as the exporter, and report how it was taken. ``200`` whatever the
-         *     collector said — the result is the answer, never an API error. Only the
-         *     instance's own configuration is tested; the deprecated environment
-         *     fallback is named, not sent to. 20 per hour per client (``429``).
+         *     collector said — the result is the answer, never an API error. 20 per
+         *     hour per client (``429``).
          */
         post: operations["send_otlp_test_api_admin_observability_otlp_test_post"];
         delete?: never;
@@ -13637,14 +13638,16 @@ export interface paths {
          *     instance's collector, credential injected server-side.
          *
          *     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
-         *     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-         *     itself (``observability.otlp.endpoint``, or the deprecated
-         *     ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
-         *     refused with the usual scope-mismatch audit. Without a configured
-         *     collector the route answers ``503 otlp_export_not_configured`` so a
-         *     misordered rollout (engine env set before the export) fails loudly per
-         *     batch instead of silently swallowing telemetry — the turn itself is
-         *     unaffected, the SDK's exporter just logs the refusal.
+         *     for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
+         *     is refused with the usual scope-mismatch audit. The collector is the
+         *     instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
+         *     vault row), reached only through the SSRF-safe client: https, public
+         *     addresses, no redirects. Without one — the endpoint unset, unreadable or
+         *     refused, or the vault row unreadable or not a safe header set — the
+         *     batch is accepted and dropped: ``200`` with the signal's empty OTLP
+         *     success response, nothing sent upstream, and the route logs nothing for
+         *     it. Export off is a runtime setting, and the engine's turn must never
+         *     fail on it.
          *
          *     The body is the SDK's protobuf batch. It is forwarded under the
          *     instance's content-export policy (``observability.content_export`` —
@@ -17325,6 +17328,12 @@ export interface paths {
          *     and treats every other key as optional host data, so an instance that
          *     brokers no MCP upstream simply omits it — here that means
          *     ``KAI_BROKER_MCP_ENABLED`` unset.
+         *
+         *     ``otlp`` is always issued. The engine fails every turn when its ``otlp``
+         *     relay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,
+         *     while the collector is a runtime setting an admin may clear at any time;
+         *     without one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the
+         *     batch, so "export off" never takes chat down.
          *
          *     Minting retires the session's previous egress tickets, so one live set
          *     exists per chat and a stale turn's ticket cannot be replayed — mirroring
