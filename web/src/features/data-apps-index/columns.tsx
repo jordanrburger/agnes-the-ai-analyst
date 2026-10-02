@@ -1,19 +1,23 @@
+import { Badge } from '@keboola/design'
 import type { Column } from '../../patterns'
 import type { DataAppRow } from './types'
 
-const MUTED = { color: 'var(--ds-text-muted)' } as const
+type BadgeColor = 'green-inverse' | 'blue-inverse' | 'amber-inverse' | 'red' | 'gray-inverse'
 
-const STATE_BADGE_CLASS: Record<string, string> = {
-  running: 'badge--success',
-  deploying: 'badge--info',
-  sleeping: 'badge--warn',
-  error: 'badge--danger',
+const STATE_BADGE_COLOR: Record<string, BadgeColor> = {
+  running: 'green-inverse',
+  deploying: 'blue-inverse',
+  sleeping: 'amber-inverse',
+  error: 'red',
 }
 
 function stateBadge(row: DataAppRow) {
-  if (row.kind === 'linked') return <span className="badge">linked</span>
-  const accent = STATE_BADGE_CLASS[row.state]
-  return <span className={accent ? `badge ${accent}` : 'badge'}>{row.state}</span>
+  if (row.kind === 'linked') return <Badge color="gray-inverse">linked</Badge>
+  return <Badge color={STATE_BADGE_COLOR[row.state] ?? 'gray-inverse'}>{row.state}</Badge>
+}
+
+function Muted({ children }: { children: string }) {
+  return <span className="tw:text-muted-foreground">{children}</span>
 }
 
 export const dataAppColumns: Column<DataAppRow>[] = [
@@ -27,7 +31,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'owner',
     header: 'Owner',
-    cell: (r) => (r.kind === 'linked' ? <span style={MUTED}>Keboola</span> : r.owner_email),
+    cell: (r) => (r.kind === 'linked' ? <Muted>Keboola</Muted> : r.owner_email),
   },
   {
     id: 'open',
@@ -38,7 +42,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
           Open ↗
         </a>
       ) : (
-        <span style={MUTED}>not running</span>
+        <Muted>not running</Muted>
       ),
   },
 ]

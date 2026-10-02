@@ -34,10 +34,12 @@ import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.resource_types import ResourceType
+from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
 from src.service_accounts import is_system_identity
@@ -45,6 +47,18 @@ from src.service_accounts import is_system_identity
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/agents", tags=["admin-agents"])
+
+
+class AdminAgentTokensRevoked(BaseModel):
+    agent_id: str
+    revoked: int
+
+
+@router.get("", response_model=AdminAgentsInventory)
+def admin_list_agents(user: dict = Depends(require_admin)) -> Dict[str, Any]:
+    """Every agent on the instance, whoever owns it, with its owner's state,
+    reach, sharing and live token count — the inventory /admin/agents renders."""
+    return build_inventory()
 
 
 def _load_live_agent(agent_id: str) -> Dict[str, Any]:
@@ -66,7 +80,7 @@ def _load_agent_for_delete(agent_id: str) -> Dict[str, Any]:
     return row
 
 
-@router.post("/{agent_id}/revoke-tokens")
+@router.post("/{agent_id}/revoke-tokens", response_model=AdminAgentTokensRevoked)
 def admin_revoke_agent_tokens(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Revoke every live agent PAT minted for this agent; the agent stays."""
     row = _load_live_agent(agent_id)

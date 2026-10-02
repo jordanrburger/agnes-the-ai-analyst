@@ -167,7 +167,11 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
         }
     ),
 }
-GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {"comment": frozenset(), "reply": frozenset(), "version": frozenset()}
+GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
+    "comment": frozenset({"mentions"}),
+    "reply": frozenset({"mentions"}),
+    "version": frozenset(),
+}
 
 #: MCP server segments, per provider — pinned equal to the grants module's
 #: constants by a test so the two cannot drift: the native runner spawns

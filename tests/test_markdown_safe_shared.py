@@ -58,7 +58,10 @@ def test_chat_js_has_no_sanitizer_of_its_own():
         assert decl not in js, f"chat.js defines {decl!r} again — the sanitizer lives in markdown_safe.js only"
     fn = js[js.index("function renderMarkdownSafe(") :]
     fn = fn[: fn.index("\n}\n")]
-    assert "return window.AgnesMarkdown.render(text, applyInlineIcons, parseOptions);" in fn
+    assert "return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);" in fn
+    dec = js[js.index("function _markdownDecorator(") :]
+    dec = dec[: dec.index("\n}\n")]
+    assert "return applyInlineIcons;" in dec and "applyInlineIcons(fragment);" in dec
 
 
 def test_no_second_markdown_to_html_path():

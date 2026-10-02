@@ -790,21 +790,24 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("mcp", "source_url_runtime_enforce"),
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
         description=(
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
-            "literal-IP checks) at the two runtime forward seams too, not only when a "
-            "source is configured (#1216). Off by default: a source that is enabled "
-            "and was registered before this policy existed, or before "
-            "`mcp.source_url_strict` was turned on, keeps forwarding exactly as it "
-            "does today. BEFORE turning this on, review the `url_policy_verdict` "
-            "column on the admin MCP source list (GET /api/admin/mcp-sources or "
-            "`agnes admin mcp source list`) for any `would_refuse` row and fix its "
-            "url first — this switch converts each one from a silent warning into a "
-            "refused call the next time that tool is invoked, with no other notice."
+            "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
+            "credential — tool calls, scheduled materialize, admin introspection and "
+            "an analyst's own connection test — not only when a source is configured "
+            "(#1216). On by default. A source whose url the policy refuses (a "
+            "link-local, reserved or unspecified literal IP, cleartext http to a "
+            "public literal IP, a non-http(s) scheme) fails at call time before any "
+            "credential is resolved; private, loopback and hostname urls are not "
+            "affected. Every such row is listed as `would_refuse` in the "
+            "`url_policy_verdict` column of the admin MCP source list (GET "
+            "/api/admin/mcp-sources or `agnes admin mcp source list`) and logged as a "
+            "WARNING at startup. Fix its url; turning this off restores the "
+            "unenforced behaviour."
         ),
     ),
     Switch(

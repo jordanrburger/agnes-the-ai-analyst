@@ -47,11 +47,13 @@ from app.instance_config import (
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_store_moderation_enabled,
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import (
     _build_context,
+    _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
     _set_web_csrf_cookie,
@@ -81,6 +83,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "store_moderation": get_store_moderation_enabled,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -112,11 +115,24 @@ class SpaRoute:
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
+    detail_back: str | None = None
     legacy: bool = True
 
 
 _ROUTE_KEYS: Final = frozenset(
-    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs", "legacy"}
+    {
+        "path",
+        "spa",
+        "title",
+        "chrome",
+        "guard",
+        "admin",
+        "stylesheets",
+        "entity",
+        "section_tabs",
+        "detail_back",
+        "legacy",
+    }
 )
 
 # A `{name}` path parameter: FastAPI's own spelling, so the template a route
@@ -141,6 +157,24 @@ def _data_package_exists(package_id: str) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _table_exists(table_id: str) -> bool:
+    from src.repositories import table_registry_repo
+
+    return table_registry_repo().get(table_id) is not None
+
+
+def _data_package_slug_exists(slug: str) -> bool:
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().get_by_slug(slug) is not None
+
+
+def _store_submission_exists(submission_id: str) -> bool:
+    from src.repositories import store_submissions_repo
+
+    return store_submissions_repo().get(submission_id) is not None
+
+
 def _data_app_exists(slug: str) -> bool:
     from src.repositories import data_apps_repo
 
@@ -151,6 +185,9 @@ def _data_app_exists(slug: str) -> bool:
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
+    "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
+    "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
 }
 
@@ -200,6 +237,9 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
             raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
+        detail_back = raw.get("detail_back")
+        if detail_back is not None and type(detail_back) is not str:
+            raise ValueError(f"spa-routes.json: {where}: detail_back must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
@@ -213,6 +253,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
+            detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
         )
         if not route.path.startswith("/"):
@@ -487,6 +528,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         # this entry's own path. Opt-in, because a page below its section's
         # lenses (a package's detail) leaves the strip out on purpose.
         entry["section_tabs"] = resolve_section_tabs(route.path)
+    if route.detail_back:
+        entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     return entry
 
 
@@ -496,6 +539,7 @@ def build_bootstrap(
     route: SpaRoute,
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
+    can_chat: bool = False,
 ) -> dict[str, Any]:
     uid = user.get("id")
     return {
@@ -504,6 +548,7 @@ def build_bootstrap(
             "email": user.get("email"),
             "name": user.get("name") or user.get("email"),
             "is_admin": bool(user.get("is_admin", False)),
+            "can_chat": can_chat,
         },
         "csrf_token": csrf_token,
         "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
@@ -562,7 +607,9 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
-        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes, siblings)),
+        spa_bootstrap_json=bootstrap_json(
+            build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
+        ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
