@@ -250,19 +250,17 @@ async def create_purchase(
         validate_purchase_request(request)
     except ValueError as exc:
         return _error(422, "invalid_request", str(exc))
+    action = "wallet.quote" if body.quote_only else "wallet.purchase"
     try:
         outcome = await wallet_service().purchase(spender, request)
     except WalletRefused as exc:
-        _audit(
-            caller_user_id,
-            spender,
-            {"refusal": exc.code.value},
-            "wallet.quote" if body.quote_only else "wallet.purchase",
-        )
+        _audit(caller_user_id, spender, {"refusal": exc.code.value}, action)
         return _error(402, exc.code.value, exc.detail)
     except MerchantUnreachable as exc:
+        _audit(caller_user_id, spender, {"refusal": "merchant_unreachable"}, action)
         return _error(502, "merchant_unreachable", str(exc))
     except ChainUnavailable:
+        _audit(caller_user_id, spender, {"refusal": "chain_unavailable"}, action)
         return _error(503, "chain_unavailable")
     except SignerMismatch:
         return _error(503, "signing_unavailable")
@@ -293,6 +291,7 @@ async def create_purchase(
             "status": outcome.status,
             "delivered": view["delivered"],
         },
+        action,
     )
     return view
 

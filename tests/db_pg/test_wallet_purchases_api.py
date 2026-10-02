@@ -404,3 +404,50 @@ def test_status_route_reports_mandate(env):
     r = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id))
     assert r.status_code == 200, r.text
     assert r.json()["remaining_usd"] == "2" and r.json()["task"] == "buy one dataset"
+
+
+def _params(row: dict) -> dict:
+    return row["params"] if isinstance(row["params"], dict) else json.loads(row["params"])
+
+
+def test_unpaid_quote_is_audited_as_a_quote(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    r = env["client"].post(
+        "/api/v1/wallet/purchases",
+        headers=_chat_headers(session_id),
+        json=_body(url=f"{MERCHANT_ORIGIN}/free", quote_only=True),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["paid"] is False
+    assert _audit(env, "wallet.purchase") == []
+    quotes = _audit(env, "wallet.quote")
+    assert len(quotes) == 1
+    assert _params(quotes[0])["status"] == 200
+
+
+@pytest.mark.parametrize("quote_only", [False, True])
+@pytest.mark.parametrize(
+    "error,status,code",
+    [("merchant", 502, "merchant_unreachable"), ("chain", 503, "chain_unavailable")],
+)
+def test_unreachable_outcomes_are_audited_with_their_code(env, monkeypatch, quote_only, error, status, code):
+    from src.wallet.chain import ChainUnavailable
+    from src.wallet.service import MerchantUnreachable
+
+    class Failing:
+        async def purchase(self, spender, request):
+            raise MerchantUnreachable("ConnectError") if error == "merchant" else ChainUnavailable("rpc down")
+
+    monkeypatch.setattr("app.api.wallet_purchases.wallet_service", lambda: Failing())
+    session_id = _session()
+    r = env["client"].post(
+        "/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body(quote_only=quote_only)
+    )
+    assert r.status_code == status, r.text
+    action = "wallet.quote" if quote_only else "wallet.purchase"
+    other = "wallet.purchase" if quote_only else "wallet.quote"
+    rows = _audit(env, action)
+    assert len(rows) == 1
+    assert _params(rows[0])["refusal"] == code
+    assert _audit(env, other) == []
