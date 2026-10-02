@@ -276,9 +276,51 @@ def shell_call(command: str) -> str:
     return f"const r = await tools.exec_command({json.dumps({'cmd': command})});\ntext(JSON.stringify(r).slice(0, 4000));\n"
 
 
+MARKETPLACE_ID = "e2e-market"
+PLUGIN_NAME = "e2e-demo"
+
+
+def seed_marketplace(seeded: dict) -> None:
+    from datetime import datetime, timezone
+
+    from src.db import close_system_db, get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_curated_subscriptions import UserCuratedSubscriptionsRepository
+
+    plugin = DATA / "marketplaces" / MARKETPLACE_ID / "plugins" / PLUGIN_NAME
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": PLUGIN_NAME, "version": "1.0.0"}))
+    (plugin / "skills" / "e2e-demo-skill").mkdir(parents=True)
+    (plugin / "skills" / "e2e-demo-skill" / "SKILL.md").write_text(
+        "---\nname: e2e-demo-skill\ndescription: Marker skill served by the end-to-end marketplace.\n---\n\nNothing to do.\n"
+    )
+    now = datetime.now(timezone.utc)
+    raw = {"name": PLUGIN_NAME, "version": "1.0.0", "source": f"./plugins/{PLUGIN_NAME}"}
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, ?, ?)",
+            [MARKETPLACE_ID, "E2E market", "https://example.test/e2e.git", now],
+        )
+        conn.execute(
+            "INSERT INTO marketplace_plugins (marketplace_id, name, version, raw, updated_at) VALUES (?, ?, ?, ?, ?)",
+            [MARKETPLACE_ID, PLUGIN_NAME, "1.0.0", json.dumps(raw), now],
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=seeded["everyone_group_id"],
+            resource_type="marketplace_plugin",
+            resource_id=f"{MARKETPLACE_ID}/{PLUGIN_NAME}",
+        )
+        UserCuratedSubscriptionsRepository(conn).subscribe(seeded["analyst_user_id"], MARKETPLACE_ID, PLUGIN_NAME)
+    finally:
+        conn.close()
+    close_system_db()
+
+
 def start_server() -> tuple[subprocess.Popen, str, dict]:
     DATA.mkdir(parents=True)
     seeded = ab._seed_db(DATA)
+    seed_marketplace(seeded)
     port = ab._find_free_port()
     url = f"http://127.0.0.1:{port}"
     server_env = os.environ.copy()
@@ -395,7 +437,7 @@ def main() -> int:
         plugin_ids = sorted(p["pluginId"] for p in plugins)
         record(
             "global: served plugins and the Agnes hooks plugin are installed in Codex",
-            "agnes-hooks@agnes-local" in plugin_ids and any(p.endswith("@agnes") for p in plugin_ids),
+            "agnes-hooks@agnes-local" in plugin_ids and f"{PLUGIN_NAME}@agnes" in plugin_ids,
             installed=plugin_ids,
         )
         status = agnes("global", "status", "--client", "codex", "--json")
@@ -418,10 +460,11 @@ def main() -> int:
             "agnes:begin" in seen
             and "snapshot_create" in seen
             and "# AGENTS.md instructions" in seen
-            and "(file: " in seen
+            and "e2e-demo-skill" in seen
             and str(WS) in seen,
             rails="agnes:begin" in seen,
             workspace_doc=str(WS) in seen,
+            plugin_skill="e2e-demo-skill" in seen,
         )
 
         trust = HOME / ".codex" / "config.toml"
@@ -493,7 +536,11 @@ def main() -> int:
             )
 
         remove = agnes("init", "--workspace", str(WS), "--remove-client", "codex")
-        disable = agnes("global", "disable", "--client", "codex", timeout=300)
+        for _attempt in range(24):
+            disable = agnes("global", "disable", "--client", "codex", timeout=300)
+            if "holds the convergence lock" not in (disable.stdout + disable.stderr):
+                break
+            time.sleep(5)
         after = codex_config()
         record(
             "removal: remove-client and disable leave no Agnes MCP table, plugin or workspace file behind",
