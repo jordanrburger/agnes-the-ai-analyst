@@ -216,3 +216,45 @@ def test_finance_error_exits_nonzero():
     with patch("cli.commands.admin_wallet.api_post", return_value=resp):
         result = runner.invoke(app, ["admin", "wallet", "freeze"])
     assert result.exit_code == 1
+
+
+def test_cli_imports_and_runs_without_the_eth_libraries():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = (
+        "import sys\n"
+        "for name in ('eth_account', 'eth_abi', 'eth_utils', 'eth_keys', 'eth_typing'):\n"
+        "    sys.modules[name] = None\n"
+        "from typer.testing import CliRunner\n"
+        "from cli.main import app\n"
+        "result = CliRunner().invoke(app, ['--help'])\n"
+        "assert result.exit_code == 0, result.output\n"
+        "result = CliRunner().invoke(app, ['admin', 'wallet', 'key', '--help'])\n"
+        "assert result.exit_code == 0, result.output\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_key_generate_draws_a_valid_secp256k1_scalar_and_redraws_out_of_range(monkeypatch):
+    from cli.commands import admin_wallet
+
+    order = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+    draws = iter([b"\x00" * 32, order.to_bytes(32, "big"), b"\xff" * 32, (5).to_bytes(32, "big")])
+    monkeypatch.setattr(admin_wallet, "token_bytes", lambda n: next(draws))
+    with patch(
+        "cli.commands.admin_wallet.api_put", return_value=_resp(200, {"address": ADDR, "network": "base-sepolia"})
+    ) as put:
+        result = runner.invoke(app, ["admin", "wallet", "key", "generate"])
+    assert result.exit_code == 0, result.output
+    assert put.call_args.kwargs["json"]["private_key"] == "0x" + "00" * 31 + "05"
+    assert ADDR in result.output

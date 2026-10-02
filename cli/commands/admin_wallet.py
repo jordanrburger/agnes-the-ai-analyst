@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+from secrets import token_bytes
 
 import typer
-from eth_account import Account
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
 
@@ -20,6 +20,7 @@ admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant
 admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant")
 
 _API = "/api/admin/wallet"
+_SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 _FINANCE = "/api/v1/wallet"
 
 
@@ -46,13 +47,19 @@ def key_set():
 @admin_wallet_key_app.command("generate")
 def key_generate():
     """Generate a fresh operating key locally, show it once, and upload it."""
-    account = Account.create()
-    private_key = "0x" + account.key.hex().removeprefix("0x")
-    typer.echo(f"Address:     {account.address}")
+    private_key = _generate_private_key()
+    body = _upload_key(private_key)
+    typer.echo(f"Address:     {body['address']}")
     typer.echo(f"Private key: {private_key}")
     typer.echo("Back this key up now. It is shown once and the server never returns it.")
-    body = _upload_key(private_key)
     typer.echo(f"Uploaded. Fund {body['address']} with testnet USDC on {body['network']}.")
+
+
+def _generate_private_key() -> str:
+    while True:
+        scalar = int.from_bytes(token_bytes(32), "big")
+        if 0 < scalar < _SECP256K1_ORDER:
+            return "0x" + scalar.to_bytes(32, "big").hex()
 
 
 @admin_wallet_key_app.command("delete")
