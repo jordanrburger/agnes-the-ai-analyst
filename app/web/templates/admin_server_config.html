@@ -1034,6 +1034,10 @@ const SECTION_META = {
     title: "Node graph",
     help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
   },
+  wallet: {
+    title: "Agent Wallet",
+    help: "Experimental. Agents pay x402 services from the instance's operating wallet within a Spending Mandate a user gives them. OFF by default. The switch gates only new spending authority; the limits below apply to every Wallet Purchase. Amounts are USD decimal strings.",
+  },
   sharepoint: {
     title: "SharePoint connector",
     help: "The whole SharePoint connector: connect wizard and admin routes, document crawling/extraction (schedule, jobs, change webhooks), and source-ACL mirroring including permission zones and the ingest gate. OFF by default — one flag for the whole connector; per-scope choices (mirrored access, anonymize) stay in the wizard.",
@@ -1673,7 +1677,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
@@ -1815,10 +1819,10 @@ function buildSidenav(sections) {
 }
 
 function flagSourceBadge(source) {
-  if (source === "env") return '<span style="color: #2a8c4a;">env</span>';
-  if (source === "config") return '<span style="color: #6366f1;">config</span>';
-  if (source === "preset") return '<span style="color: #b45309;">preset</span>';
-  return '<span style="color: #888;">default</span>';
+  if (source === "env") return '<span style="color: var(--ds-accent-success-ink);">env</span>';
+  if (source === "config") return '<span style="color: var(--ds-accent-info-ink);">config</span>';
+  if (source === "preset") return '<span style="color: var(--ds-accent-warn-ink);">preset</span>';
+  return '<span style="color: var(--ds-text-muted);">default</span>';
 }
 
 // `effect` classifies what the system CAN do with a new value for this flag
@@ -1856,7 +1860,7 @@ function renderFeatureFlags(flags) {
       <td><code>${escHtml(f.name)}</code>${lockBadge}</td>
       <td>${f.value_label !== undefined
             ? `<code>${escHtml(f.value_label)}</code>`
-            : (f.effective ? '<span style="color: #2a8c4a;">&#10003; on</span>' : '<span style="color: #888;">&#10007; off</span>')}</td>
+            : (f.effective ? '<span style="color: var(--ds-accent-success-ink);">&#10003; on</span>' : '<span style="color: var(--ds-text-muted);">&#10007; off</span>')}</td>
       <td>${flagSourceBadge(f.source)}</td>
       <td>${flagEffectBadge(f.effect)}</td>
       <td>${f.env_var ? `<code>${escHtml(f.env_var)}</code>` : "—"}</td>

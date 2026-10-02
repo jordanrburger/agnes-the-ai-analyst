@@ -732,6 +732,19 @@ def require_graph_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
 
 
+def require_wallet_spending_enabled() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
+
+
+def wallet_intent_check_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet_intent_check"))
+
+
 def require_sharepoint_enabled() -> None:
     """Dependency: 404 the whole request when the ``sharepoint`` switch is off.
 

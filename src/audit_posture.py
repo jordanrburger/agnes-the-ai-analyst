@@ -313,6 +313,16 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_slack_secrets -------------------------------------------
     "DELETE /api/admin/slack-secrets/{name}": "slack.secret.clear",
     "PUT /api/admin/slack-secrets/{name}": "slack.secret.set",
+    "PUT /api/admin/wallet/key": "wallet.key.set",
+    "DELETE /api/admin/wallet/key": "wallet.key.delete",
+    "PUT /api/admin/wallet/rpc-url": "wallet.rpc.set",
+    "PUT /api/v1/wallet/allowances/{user_id}": "wallet.allowance.set",
+    "POST /api/v1/wallet/mandates": "wallet.mandate.create",
+    "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
+    "POST /api/v1/wallet/purchases": "wallet.purchase",
+    "PATCH /api/v1/wallet/merchants/{merchant_id}": "wallet.merchant.update",
+    "POST /api/v1/wallet/freeze": "wallet.freeze",
+    "POST /api/v1/wallet/unfreeze": "wallet.unfreeze",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
@@ -1235,6 +1245,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
+    "GET /api/admin/wallet/secrets": "wallet.secrets.read",
+    "GET /api/v1/wallet/allowances": "wallet.allowance.read",
+    "GET /api/v1/wallet/mandates": "wallet.mandate.read",
+    "GET /api/v1/wallet/status": "wallet.status.read",
+    "GET /api/v1/wallet/overview": "wallet.overview.read",
+    "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
+    "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
@@ -2409,6 +2426,7 @@ JOB_POSTURE: dict[str, str] = {
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
     "artifacts-usage-daily": "job.run",
+    "wallet-reconcile": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -2436,6 +2454,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
+    "wallet_overview": "wallet.overview.read",
+    "wallet_purchases": "wallet.purchases.read",
     "semantic_model_search": "exempt:ui_support",
     "semantic_model_get": "exempt:ui_support",
     "validate_semantic_query": "semantic_model.validate_query",

@@ -812,6 +812,24 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
     return _dependency
 
 
+_human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
+
+
+def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    user = _human_credential_base(request, user)
+    denied = HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="This endpoint requires a human credential: an interactive session or your own full-surface PAT",
+    )
+    state = getattr(request, "state", None)
+    if getattr(state, "chat_session_id", None):
+        raise denied
+    payload = getattr(state, "token_payload", None) or {}
+    if payload.get("scope") == "chat" or payload.get("chat_session_id"):
+        raise denied
+    return user
+
+
 _PERSON_PAT_SCOPES = frozenset({"cli-login", "general", "bootstrap-analyst"})
 
 

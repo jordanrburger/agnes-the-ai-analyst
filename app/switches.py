@@ -915,6 +915,38 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="wallet",
+        config_keys=("wallet", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent Wallet: agents pay x402 services from the instance's operating wallet "
+            "within a Spending Mandate a user gives them. Gates only NEW spending "
+            "authority (creating mandates and purchases): reconciliation, finance views, "
+            "freezes and key provisioning keep working when it is off. Postgres-only "
+            "(A3 ratchet). Experimental - off by default."
+        ),
+    ),
+    Switch(
+        name="wallet_intent_check",
+        config_keys=("wallet", "intent_check_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Before an Agent Wallet purchase is signed, a model compares the purchase "
+            "with the Spending Mandate's task and refuses a mismatch. On by default; "
+            "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",

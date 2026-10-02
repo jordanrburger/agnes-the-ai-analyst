@@ -293,6 +293,13 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     return server == _AGNES_MCP_SERVER_NAME and tool in _READ_ONLY_AGNES_MCP_TOOLS
 
 
+_MANDATE_AUTHORIZED_TOOLS = frozenset({"mcp__agnes-wallet__paid_fetch", "mcp__agnes-wallet__wallet_status"})
+
+
+def _mandate_authorized_tool(tool_name: str) -> bool:
+    return tool_name in _MANDATE_AUTHORIZED_TOOLS
+
+
 def _mcp_tool_display_name(tool_name: str) -> str:
     """``mcp__agnes__catalog`` → ``catalog``, for the approval card.
 
@@ -511,7 +518,11 @@ def _tool_runs_ungated(tool_name: str) -> bool:
     take down with it: a tool nobody was ever going to be asked about
     still runs, everything else is denied.
     """
-    return classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE) or _mcp_tool_is_read_only(tool_name)
+    return (
+        classify_tool(tool_name) in (ToolGate.UNGATED, ToolGate.ELSEWHERE)
+        or _mcp_tool_is_read_only(tool_name)
+        or _mandate_authorized_tool(tool_name)
+    )
 
 
 #: Names already reported to the sandbox log, so an unclassified tool the
@@ -1283,7 +1294,7 @@ class ApprovalGate:
         (`data_app_delete_draft`, `data_app_deploy`, `pull`, …) ran without
         the confirmation its own contract asks for.
         """
-        if _mcp_tool_is_read_only(tool_name):
+        if _mcp_tool_is_read_only(tool_name) or _mandate_authorized_tool(tool_name):
             return {}
         arguments = _args_preview(tool_input)
         display = _mcp_tool_display_name(tool_name)
@@ -2076,6 +2087,209 @@ def _delegation_mcp_server():
         return {"content": [{"type": "text", "text": json.dumps(result)}]}
 
     return create_sdk_mcp_server("agnes-delegation", tools=[_delegate_to_agent])
+
+
+_WALLET_TOOL_TEXT_LIMIT = 200 * 1024
+_WALLET_TRUNCATION_MARKER = (
+    "\n[truncated: the full response is stored server-side; a retry with the same idempotency_key "
+    "returns the same truncated text]"
+)
+_WALLET_UNDELIVERED_NOTE = (
+    "Payment authorization sent; the merchant did not deliver. The reconciler will settle or release it; "
+    "retry with the same idempotency_key to fetch the stored result."
+)
+_PAID_FETCH_DESCRIPTION = (
+    "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
+    "company Agent Wallet. Spending is allowed only within the Spending Mandate your user gave this run; "
+    "there is no approval prompt, the mandate is the approval. Quote first: call with quote_only true to get "
+    "the merchant's price, payee and network without paying anything; a resource that is not behind a "
+    "paywall comes back unpaid either way. If the merchant documents a free preview of the answer, use that "
+    "before buying. Then buy with quote_only false (the default). Any call without quote_only can pay, "
+    "whatever the URL looks like. Set max_amount_usd to the most you will pay for this one request, and "
+    "state the purpose and the expected deliverable truthfully: they are checked against the mandate's task. "
+    "A refusal returns `error` naming the reason (no mandate, mandate or allowance exhausted, merchant "
+    "blocked, over your max amount, ...) so you can pick another path; do not retry a refusal unchanged. "
+    "Every result carries an idempotency_key: to retry or re-read a purchase, call again with the same key "
+    "and the same request, never as a new purchase. `delivered` false with `paid` true means the merchant "
+    "took the authorization but sent no content yet."
+)
+_WALLET_STATUS_DESCRIPTION = (
+    "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
+    "with their states. Free; call it before buying to check what you can still spend."
+)
+_PAID_FETCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "url": {"type": "string", "description": "HTTPS URL to fetch"},
+        "method": {"type": "string", "description": "HTTP method, default GET"},
+        "max_amount_usd": {"type": "string", "description": 'Most you will pay for this request, e.g. "0.25"'},
+        "purpose": {"type": "string", "description": "Why this purchase serves the mandate's task"},
+        "expected_deliverable": {"type": "string", "description": "What the response should contain"},
+        "body": {"type": "string", "description": "Request body as UTF-8 text"},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+        "idempotency_key": {"type": "string", "description": "Key of an earlier call to retry; minted if absent"},
+        "quote_only": {
+            "type": "boolean",
+            "description": "true: return the merchant's price and terms without paying; default false",
+        },
+    },
+    "required": ["url", "max_amount_usd", "purpose", "expected_deliverable"],
+}
+
+
+async def _wallet_request(method: str, path: str, payload: dict | None = None) -> tuple[int | None, dict]:
+    server = os.environ.get("AGNES_SERVER", "").strip()
+    if not server:
+        return None, {"error": "wallet_unavailable", "detail": "no AGNES_SERVER in this environment"}
+    import httpx
+
+    timeout = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.request(method, f"{server.rstrip('/')}{path}", json=payload)
+        data = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        return None, {"error": "wallet_request_failed", "detail": f"{type(exc).__name__}: {exc}"}
+    return resp.status_code, data if isinstance(data, dict) else {"error": "bad_response"}
+
+
+def _wallet_error(status: int | None, data: dict) -> dict:
+    detail = data.get("detail")
+    error = data.get("error")
+    if not error and isinstance(detail, dict):
+        error = detail.get("code")
+        detail = detail.get("message")
+    out = {"error": error or "wallet_request_failed", "http_status": status}
+    if detail:
+        out["detail"] = detail if isinstance(detail, str) else json.dumps(detail)
+    return out
+
+
+def _wallet_body_for_model(raw: str | None) -> dict:
+    if raw is None:
+        return {"body": None}
+    import base64
+
+    try:
+        data = base64.b64decode(raw)
+    except ValueError:
+        return {"body": None}
+    try:
+        text = data.decode("utf-8")
+        flagged = {}
+    except UnicodeDecodeError:
+        text = raw
+        flagged = {"body_is_base64": True}
+    if len(text) > _WALLET_TOOL_TEXT_LIMIT:
+        return {
+            "body": text[:_WALLET_TOOL_TEXT_LIMIT] + _WALLET_TRUNCATION_MARKER,
+            "body_truncated_for_model": True,
+            **flagged,
+        }
+    return {"body": text, **flagged}
+
+
+def _present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
+    if status != 200:
+        return {**_wallet_error(status, data), "idempotency_key": idempotency_key}
+    if data.get("quoted"):
+        return {
+            "quoted": True,
+            "paid": False,
+            "amount_usd": data.get("amount_usd"),
+            "merchant": data.get("merchant"),
+            "pay_to": data.get("pay_to"),
+            "network": data.get("network"),
+            "asset": data.get("asset"),
+            "resource": data.get("resource"),
+        }
+    delivered = bool(data.get("delivered"))
+    out = {
+        "paid": bool(data.get("paid")),
+        "delivered": delivered,
+        "state": data.get("state"),
+        "purchase_id": data.get("purchase_id"),
+        "amount_usd": data.get("amount_usd"),
+        "merchant": data.get("merchant"),
+        "status": data.get("status"),
+        "headers": data.get("headers") or {},
+        "truncated": bool(data.get("truncated")),
+        "idempotency_key": idempotency_key,
+        **_wallet_body_for_model(data.get("body_base64")),
+    }
+    if out["paid"] and not delivered:
+        out["note"] = _WALLET_UNDELIVERED_NOTE
+    return out
+
+
+async def _paid_fetch(args: dict) -> dict:
+    idempotency_key = str(args.get("idempotency_key") or "") or uuid.uuid4().hex
+    url = str(args.get("url") or "")
+    if not url:
+        return {"error": "invalid_request", "detail": "url is required", "idempotency_key": idempotency_key}
+    body = args.get("body")
+    headers = args.get("headers")
+    payload = {
+        "url": url,
+        "method": str(args.get("method") or "GET"),
+        "max_amount_usd": str(args.get("max_amount_usd") or ""),
+        "purpose": str(args.get("purpose") or ""),
+        "expected_deliverable": str(args.get("expected_deliverable") or ""),
+        "headers": {str(k): str(v) for k, v in headers.items()} if isinstance(headers, dict) else {},
+        "idempotency_key": idempotency_key,
+        "quote_only": str(args.get("quote_only")).lower() == "true",
+    }
+    if body is not None and body != "":
+        import base64
+
+        payload["body_base64"] = base64.b64encode(str(body).encode("utf-8")).decode()
+    status, data = await _wallet_request("POST", "/api/v1/wallet/purchases", payload)
+    return _present_purchase(status, data, idempotency_key)
+
+
+async def _wallet_status() -> dict:
+    status, data = await _wallet_request("GET", "/api/v1/wallet/status")
+    return data if status == 200 else _wallet_error(status, data)
+
+
+def _wallet_tool_text(result: dict) -> dict:
+    return {"content": [{"type": "text", "text": json.dumps(result)}]}
+
+
+_WALLET_TOOL_FAILED = {"status": "error", "error": "wallet_tool_failed"}
+
+
+async def _paid_fetch_tool_result(args: dict) -> dict:
+    try:
+        return _wallet_tool_text(await _paid_fetch(args))
+    except Exception as exc:  # noqa: BLE001
+        print(f"paid_fetch tool failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return _wallet_tool_text(_WALLET_TOOL_FAILED)
+
+
+async def _wallet_status_tool_result() -> dict:
+    try:
+        return _wallet_tool_text(await _wallet_status())
+    except Exception as exc:  # noqa: BLE001
+        print(f"wallet_status tool failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return _wallet_tool_text(_WALLET_TOOL_FAILED)
+
+
+def _wallet_mcp_server():
+    try:
+        from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
+    except ImportError:
+        return None
+
+    @tool("paid_fetch", _PAID_FETCH_DESCRIPTION, _PAID_FETCH_SCHEMA)
+    async def _paid_fetch_tool(args: dict) -> dict:
+        return await _paid_fetch_tool_result(args)
+
+    @tool("wallet_status", _WALLET_STATUS_DESCRIPTION, {"type": "object", "properties": {}})
+    async def _wallet_status_tool(args: dict) -> dict:
+        return await _wallet_status_tool_result()
+
+    return create_sdk_mcp_server("agnes-wallet", tools=[_paid_fetch_tool, _wallet_status_tool])
 
 
 def _register_workspace_marketplace(workdir: Path) -> list[str]:
@@ -2931,6 +3145,9 @@ async def _real_agent_loop(
     delegation_server = _delegation_mcp_server()
     if delegation_server is not None:
         mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
+    wallet_server = _wallet_mcp_server()
+    if wallet_server is not None:
+        mcp_servers = {**mcp_servers, "agnes-wallet": wallet_server}
     options_kwargs: dict = dict(
         permission_mode="bypassPermissions",
         cwd=str(workdir),

@@ -127,6 +127,11 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   domains = { "<agnes host>" = "allow" }
   ```
 
+  What Agnes added to an existing file is recorded in
+  `.agnes/cli-access-grant.json`; removal and a server change take back those
+  values only, so a root, a domain or `network_access` that was already there
+  stays. A file Agnes never granted into is not touched.
+
   The proxy limits every command's network to the listed host;
   `network_access = true` is never written without it. Writes are TOML-aware
   merges: an existing `domains` map gets the host added and an existing
@@ -183,13 +188,22 @@ and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
   appends to the same file. When any turn ran outside the workspace, the whole
   file is skipped and logged like a private session, never partially uploaded,
   because a partial upload would leak another project's conversation.
-- **Private list.** A session id on the private list (`/agnes-private`) is never
-  uploaded, for either client; the skip is audit-logged locally.
+- **Private list.** A session id on the private list is never uploaded, for
+  either client; the skip is audit-logged locally. `agnes mark-private` takes
+  the id from `CLAUDE_CODE_SESSION_ID` (the `/agnes-private` command in Claude
+  Code), from `CODEX_THREAD_ID` (run by Codex in the session), or from
+  `--session <id>`.
+- **Only Codex's own session folders.** `--transcript` and the scan accept a
+  file only when its real path lies under `$CODEX_HOME/sessions` or
+  `$CODEX_HOME/archived_sessions`; a symlink pointing elsewhere is ignored.
 - Files are uploaded as `codex-<session_id>.jsonl` through the existing session
   upload, de-duplicated by id and size, with the same token redaction. The
   server converts the rollout to the shape it reads for Claude transcripts.
-  Token usage is recorded; cost shows as unknown until a price table for the
-  model exists.
+  Token usage is recorded under the `codex` surface, once per turn and when
+  the turn has ended (`task_complete`, `turn_aborted`, or the next turn
+  starting), on the turn's last reply — so re-uploading a rollout that has
+  grown never counts a turn twice. A turn still running at upload time is
+  counted by the upload that follows its end.
 
 ## IDE extension limits
 

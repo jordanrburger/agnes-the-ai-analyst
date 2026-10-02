@@ -2074,6 +2074,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
     "artifacts",
+    "wallet",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2283,6 +2284,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "features": "live",  # matches its switch
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
+    "wallet": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -2796,10 +2798,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
-    # Only `web_journeys_days` is declared here; the other opt-in retention
-    # windows (sync_history_days, llm_usage_days, ...) predate this section
-    # and stay instance.yaml/env-only — undeclared, so the form does not
-    # render them, exactly as before "retention" became an editable section.
     "retention": {
         "web_journeys_days": {
             "kind": "int",
@@ -2809,6 +2807,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "web-chat journey timings, #2951) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
+            ),
+        },
+        "session_transcripts_days": {
+            "kind": "int",
+            "default": 0,
+            "hint": (
+                "How many days to keep session transcripts (uploaded Claude Code sessions and "
+                "the exported copies of chat conversations) after their last activity. The daily "
+                "retention-prune sweep then deletes the file together with the usage, review and "
+                "analysis rows derived from it; the chat conversation itself stays in its owner's "
+                "history. 0 = keep forever. Read fresh by the sweep, so a save applies at the next "
+                "run without a restart."
             ),
         },
     },
@@ -3108,6 +3118,58 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "wallet": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Agent Wallet: let agents pay x402 services within a Spending Mandate. Gates new spending authority only. Experimental - off by default.",
+        },
+        "intent_check_enabled": {
+            "kind": "bool",
+            "default": True,
+            "hint": "Compare each purchase with the Spending Mandate's task before signing; refuse a mismatch.",
+        },
+        "authorization_validity_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": "How long a signed payment authorization stays valid.",
+        },
+        "reserved_lease_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "How long a reserved Wallet Purchase holds its amount before it is released.",
+        },
+        "duplicate_window_seconds": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Window in which an identical request to the same Merchant counts as a duplicate.",
+        },
+        "max_purchase_usd": {
+            "kind": "string",
+            "default": "5",
+            "hint": "Instance-wide cap for one Wallet Purchase, in USD as a decimal string.",
+        },
+        "request_timeout_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Timeout for the outbound purchase request.",
+        },
+        "low_balance_usd": {
+            "kind": "string",
+            "default": "10",
+            "hint": "Balance in USD below which the wallet is flagged as low.",
+        },
+        "unresolved_alert_minutes": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Minutes a signed Wallet Purchase may stay unresolved before an alert.",
+        },
+        "intent_check_timeout_seconds": {
+            "kind": "int",
+            "default": 15,
+            "hint": "Timeout for the intent-check model call.",
         },
     },
     "graph": {
@@ -15559,8 +15621,9 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
-    ``web_journeys``.
+    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
+    ``web_journeys``, and ``session_transcripts`` (the transcript files of
+    the session store, each removed together with the rows derived from it).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -15583,9 +15646,12 @@ async def run_retention_prune(
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
+        get_session_transcripts_retention_days,
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
+    from starlette.concurrency import run_in_threadpool
+
     from src.audit_retention import run_retention_sweep
 
     windows = {
@@ -15595,8 +15661,9 @@ async def run_retention_prune(
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
+        "session_transcripts": get_session_transcripts_retention_days(),
     }
-    result = run_retention_sweep(windows)
+    result = await run_in_threadpool(run_retention_sweep, windows)
 
     audit_repo().log(
         user_id=user.get("id"),

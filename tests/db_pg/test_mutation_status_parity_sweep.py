@@ -188,6 +188,15 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/v1/agent-runs/attention/acknowledge": (
         "agent_runs_repo() is PG-only (A3 ratchet); see src/repositories/agent_runs_pg.py"
     ),
+    "DELETE /api/admin/wallet/key": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "POST /api/v1/wallet/freeze": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "POST /api/v1/wallet/unfreeze": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
 }
 
 

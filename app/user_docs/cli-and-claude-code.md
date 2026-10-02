@@ -225,5 +225,11 @@ kept.
   `--mcp-required` makes Codex refuse to start a session without the data
   tools. `agnes global status` shows what is installed for each tool, and
   `agnes global disable --client codex` removes all of it.
+  Codex sessions that ran in a workspace set up for Codex are uploaded by
+  `agnes push` like Claude Code's; see
+  [Privacy and your data](/documentation/privacy-and-your-data) for what that
+  covers and how to keep a session off the record.
+  The whole Codex setup is on
+  [Using {{ brand }} from Codex](/documentation/using-agnes-from-codex).
 
 More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).
