@@ -1,11 +1,3 @@
-"""The workspace manifest, ``<workspace>/.agnes/workspace.json``.
-
-Client-neutral record that a directory is an Agnes workspace and which local
-clients it is set up for. ``.claude/init-complete`` remains Claude Code's own
-sentinel; a workspace without a manifest is a Claude Code one. The manifest
-exists only for a workspace set up for a client besides Claude Code.
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,7 +24,6 @@ def _path(workspace: Path) -> Path:
 
 
 def read_manifest(workspace: Path) -> Manifest | None:
-    """The manifest, ``None`` when absent, ``ValueError`` when unparsable."""
     try:
         raw = _path(workspace).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -51,7 +42,6 @@ def read_manifest(workspace: Path) -> Manifest | None:
 
 
 def write_manifest(workspace: Path, m: Manifest) -> None:
-    """Atomically write the manifest; never into the user's home directory."""
     workspace = Path(workspace)
     if workspace.resolve() == Path.home().resolve():
         raise ValueError("refusing to write a workspace manifest into the home directory")
@@ -63,7 +53,6 @@ def write_manifest(workspace: Path, m: Manifest) -> None:
 
 
 def ensure_manifest(workspace: Path, *, server: str, clients: list[str], version: str) -> Manifest:
-    """Create the manifest, or return the existing one unchanged."""
     existing = read_manifest(workspace)
     if existing is not None:
         return existing
@@ -79,7 +68,6 @@ def ensure_manifest(workspace: Path, *, server: str, clients: list[str], version
 
 
 def delete_manifest(workspace: Path) -> None:
-    """Remove the manifest, and ``.agnes/`` when nothing else is left in it."""
     target = _path(workspace)
     target.unlink(missing_ok=True)
     try:

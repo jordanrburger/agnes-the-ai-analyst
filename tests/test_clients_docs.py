@@ -1,5 +1,3 @@
-"""`docs/clients.md`'s capability table must match `src/clients.py::CLIENTS`."""
-
 from __future__ import annotations
 
 from pathlib import Path

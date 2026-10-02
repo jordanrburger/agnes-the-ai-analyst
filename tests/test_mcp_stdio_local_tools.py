@@ -1,6 +1,3 @@
-"""The stdio MCP server's local tools: snapshots, disk info, bundled skills,
-and ``query(scope=...)`` (multi-client Codex support, decision B)."""
-
 from __future__ import annotations
 
 import duckdb
@@ -13,7 +10,6 @@ from cli.mcp import server as S
 
 
 def _make_workspace(tmp_path, monkeypatch):
-    """A workspace whose local DuckDB holds one synced table, ``local_table``."""
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     db = tmp_path / "user" / "duckdb" / "analytics.duckdb"
     db.parent.mkdir(parents=True)
@@ -30,7 +26,6 @@ def workspace_with_local_table(tmp_path, monkeypatch):
 
 @pytest.fixture
 def workspace_with_remote_table(tmp_path, monkeypatch):
-    """Same workspace; the server side of ``web_sessions`` is faked."""
     ws = _make_workspace(tmp_path, monkeypatch)
     table = pa.table({"d": ["2026-01-02", "2026-01-03"], "c": [1, 2]})
     seen: dict = {}
@@ -76,6 +71,57 @@ def test_snapshot_create_refuses_to_overwrite_and_says_what_to_do(workspace_with
 def test_snapshot_create_rejects_an_unsafe_name(workspace_with_remote_table):
     with pytest.raises(ValueError, match="not a safe identifier"):
         S.snapshot_create("web_sessions", select=["d"], where="1=1", as_name='x"; DROP VIEW y; --')
+
+
+def test_a_failed_overwrite_keeps_the_previous_snapshot(workspace_with_remote_table, monkeypatch):
+    import pyarrow.parquet as pq
+
+    S.snapshot_create("web_sessions", select=["d", "c"], where="1=1", as_name="keep")
+    parquet = workspace_with_remote_table / "user" / "snapshots" / "keep.parquet"
+    before = parquet.read_bytes()
+    real_write = pq.write_table
+
+    def half_write(table, where, **kw):
+        real_write(table, where, **kw)
+        with open(where, "r+b") as handle:
+            handle.truncate(8)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(pq, "write_table", half_write)
+    from cli import v2_client
+    from cli.lib.snapshot import create_snapshot_core
+
+    with pytest.raises(OSError):
+        create_snapshot_core(
+            table_id="web_sessions",
+            workspace=workspace_with_remote_table,
+            emit=lambda text, err: None,
+            post_json=v2_client.api_post_json,
+            post_arrow=v2_client.api_post_arrow_with_headers,
+            select=["d"],
+            where="1=1",
+            as_name="keep",
+            force=True,
+        )
+    assert parquet.read_bytes() == before
+    assert [p.name for p in parquet.parent.iterdir() if p.name.startswith("keep.parquet.")] == []
+    assert S.query_local("SELECT SUM(c) AS s FROM keep")["rows"] == [[3]]
+
+
+@pytest.mark.parametrize("name", ["../outside", "..", "a/b", "/etc/x", "x.parquet", ""])
+def test_snapshot_drop_never_leaves_the_snapshot_directory(workspace_with_remote_table, name):
+    snap_dir = workspace_with_remote_table / "user" / "snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    outside = snap_dir.parent
+    (outside / "outside.parquet").write_bytes(b"keep me")
+    (outside / "outside.meta.json").write_text(
+        '{"name": "outside", "table_id": "t", "select": null, "where": null, "limit": null, "order_by": null,'
+        ' "fetched_at": "2026-01-01T00:00:00+00:00", "effective_as_of": "2026-01-01T00:00:00+00:00",'
+        ' "rows": 1, "bytes_local": 7, "estimated_scan_bytes_at_fetch": 0, "result_hash_md5": "x"}'
+    )
+    assert S.snapshot_drop(name)["dropped"] is False
+    assert (outside / "outside.parquet").read_bytes() == b"keep me"
+    assert (outside / "outside.meta.json").exists()
 
 
 def test_snapshot_create_warns_about_an_unbounded_select_star(workspace_with_remote_table):
@@ -134,7 +180,6 @@ def test_a_real_local_error_does_not_fall_back(workspace_with_local_table, monke
 
 
 def test_the_cli_and_the_tool_share_one_scope_rule():
-    """Both surfaces resolve the fallback through cli/lib/query_scope.py."""
     from cli.commands import query as cli_query
     from cli.lib import query_scope
 

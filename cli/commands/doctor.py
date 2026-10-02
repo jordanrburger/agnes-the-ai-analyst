@@ -201,7 +201,6 @@ def _fetch_server_section() -> dict:
 
 
 def _collect_clients() -> list[dict]:
-    """Status rows of every enabled non-Claude client (Claude Code's are in `agnes global status`)."""
     from cli import clients as client_registry
 
     rows: list[dict] = []
@@ -224,7 +223,6 @@ def _collect_clients() -> list[dict]:
 
 
 def _collect_workspace_clients() -> list[dict]:
-    """Workspace-level rows of the non-Claude clients the workspace is set up for."""
     from cli import clients as client_registry
     from cli.lib.workspace_resolve import resolve_data_workspace
 

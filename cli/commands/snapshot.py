@@ -19,6 +19,7 @@ from cli.lib.snapshot import (
     exit_code_for,
     fetch_shape_warnings,
     format_estimate_lines,
+    is_safe_name,
     parse_duration,
 )
 from cli.query_hints import row_scope_note_from_header, scan_truncated_error
@@ -33,6 +34,7 @@ from cli.snapshot_meta import (
 )
 from cli.v2_client import V2ClientError, api_post_arrow_with_headers, api_post_json
 from src.duckdb_conn import _open_duckdb
+from src.parquet_publish import atomic_publish
 from src.sql_ident import quote_ident
 
 snapshot_app = typer.Typer(help="Manage local snapshots")
@@ -138,7 +140,7 @@ def refresh_cmd(
 ):
     """Re-fetch a snapshot using its stored fetch parameters (spec §4.2)."""
     snap_dir = _snap_dir()
-    meta = read_meta(snap_dir, name)
+    meta = read_meta(snap_dir, name) if is_safe_name(name) else None
     if meta is None:
         typer.echo(f"Error: snapshot {name!r} not found", err=True)
         raise typer.Exit(2)
@@ -195,7 +197,8 @@ def refresh_cmd(
 
     parquet_path = snap_dir / f"{name}.parquet"
     with snapshot_lock(snap_dir):
-        pq.write_table(table, parquet_path)
+        with atomic_publish(parquet_path) as staged:
+            pq.write_table(table, staged)
         new_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
         identical = new_hash == meta.result_hash_md5
         old_rows = meta.rows
@@ -387,15 +390,10 @@ def _create_snapshot(
 ) -> None:
     """Create-snapshot implementation (plain function, no Typer types).
 
-    Thin CLI shell over :func:`cli.lib.snapshot.create_snapshot_core`, which
-    the stdio MCP ``snapshot_create`` tool shares. ``quiet=True`` routes the
-    final ``Fetched … rows`` success line to stderr instead of stdout — used
-    by the ``agnes query --remote --auto-snapshot`` fallback so the snapshot
-    chatter doesn't pollute the query's stdout (which may be `--format json`).
-
-    ``api_post_json`` / ``api_post_arrow_with_headers`` are looked up in THIS
-    module at call time (and handed to the core), so the tests and callers
-    that patch them here keep working."""
+    ``quiet=True`` routes the final ``Fetched … rows`` success line to stderr
+    instead of stdout — used by the ``agnes query --remote --auto-snapshot``
+    fallback so the snapshot chatter doesn't pollute the query's stdout
+    (which may be `--format json`)."""
 
     def emit(text: str, err: bool) -> None:
         typer.echo(text, err=err)
