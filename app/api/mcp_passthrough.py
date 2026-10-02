@@ -297,6 +297,27 @@ async def get_passthrough_source(
     return SourceDetailDTO(**detail)
 
 
+def _source_url_refused(exc: SourceUrlRefused, source: dict[str, Any], authority: CallerAuthority) -> HTTPException:
+    logger.warning(
+        "mcp passthrough refused for source %s: url failed the runtime policy (%s)",
+        source.get("id"),
+        exc.reason,
+    )
+    detail: dict[str, Any] = {
+        "error": "mcp_source_url_refused",
+        "message": (
+            str(exc)
+            if authority.is_admin
+            else f"{source.get('name') or source.get('id')} is not configured correctly. Ask an admin to check it."
+        ),
+    }
+    if authority.is_admin:
+        detail["reason"] = exc.reason
+        detail["admin_report"] = exc.admin_report_hint
+        detail["switch"] = exc.switch
+    return HTTPException(status_code=409, detail=detail)
+
+
 @router.post("/tools/{tool_id}/call", response_model=InvokeResponse)
 async def invoke_passthrough_tool(
     tool_id: str,
@@ -364,35 +385,10 @@ async def invoke_passthrough_tool(
     if source is None or not source.get("enabled", True):
         raise HTTPException(status_code=409, detail="upstream MCP source missing or disabled")
 
-    # Runtime twin of the admin-time url policy (#1216), behind
-    # mcp.source_url_runtime_enforce (default off). Refuses a credentialed
-    # dial to a url the CURRENT policy would refuse, even on a row enabled
-    # before the policy — or this switch — existed. Shared with the SSE /
-    # Streamable-HTTP transport closures (app/api/mcp/tools_generator) via one
-    # helper so the two seams cannot drift apart.
     try:
         enforce_source_url_runtime_policy(source)
     except SourceUrlRefused as exc:
-        logger.warning(
-            "mcp passthrough refused for source %s: url failed the runtime policy (%s)",
-            source.get("id"),
-            exc.reason,
-        )
-        detail: dict[str, Any] = {
-            "error": "mcp_source_url_refused",
-            "message": (
-                str(exc)
-                if authority.is_admin
-                else (
-                    f"{source.get('name') or source.get('id')} is not configured correctly. Ask an admin to check it."
-                )
-            ),
-        }
-        if authority.is_admin:
-            detail["reason"] = exc.reason
-            detail["admin_report"] = exc.admin_report_hint
-            detail["switch"] = exc.switch
-        raise HTTPException(status_code=409, detail=detail) from exc
+        raise _source_url_refused(exc, source, authority) from exc
 
     # Fail-closed guard for per-user sources — shared with the SSE / Streamable
     # transport closures (app/api/mcp/tools_generator) so the pre-forward guard
@@ -417,6 +413,8 @@ async def invoke_passthrough_tool(
             caller_user_id=authority.user_id,
             caller_agent_id=agent_id,
         )
+    except SourceUrlRefused as exc:
+        raise _source_url_refused(exc, source, authority) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
         # 502 — Agnes IS reachable, but the upstream MCP we're proxying isn't.
