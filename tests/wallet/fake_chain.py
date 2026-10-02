@@ -75,3 +75,31 @@ class FakeChain:
     def receipt_ok(self, tx_hash: str) -> bool:
         self._enter("receipt_ok")
         return tx_hash not in self.failed_receipts
+
+    def emit(
+        self,
+        kind: str,
+        block_number: int,
+        tx_hash: str,
+        log_index: int,
+        *,
+        counterparty: str | None = None,
+        amount: int | None = None,
+        nonce: str | None = None,
+        timestamp: int | None = None,
+    ) -> ChainEvent:
+        block = self.blocks.get(block_number)
+        if block is None:
+            block = self.add_block(block_number, timestamp=timestamp or 0)
+        event = ChainEvent(
+            kind=kind,
+            counterparty=counterparty,
+            amount_atomic=amount,
+            nonce=nonce,
+            tx_hash=tx_hash,
+            log_index=log_index,
+            block_number=block_number,
+            block_hash=block.hash,
+        )
+        self.chain_events.append(event)
+        return event

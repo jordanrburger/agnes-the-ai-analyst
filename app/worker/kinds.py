@@ -2191,6 +2191,13 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_wallet_reconcile(payload: dict) -> dict:
+    """``wallet-reconcile`` — see ``app.worker.kinds_wallet_reconcile``."""
+    from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
+
+    return run_wallet_reconcile(payload)
+
+
 def _run_artifacts_usage_telemetry_flush(payload: dict) -> dict:
     """``artifacts-usage-telemetry-flush`` — see ``src.artifacts.usage_telemetry.flush``."""
     from src.artifacts.usage_telemetry import flush
@@ -2522,6 +2529,15 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # No retry: the next 15-minute tick picks up whatever is still
             # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="wallet-reconcile",
+            handler=_run_wallet_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

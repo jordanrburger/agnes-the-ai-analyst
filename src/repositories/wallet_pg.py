@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -76,6 +76,21 @@ class JournalEntry:
     occurred_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class NoticeDraft:
+    dedupe_key: str
+    kind: str
+    recipients: list[str] | dict[str, Any]
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    inserted: int
+    journal_kinds: tuple[str, ...]
+    notices: int
+
+
 def _new_id() -> str:
     return uuid.uuid4().hex
 
@@ -107,6 +122,24 @@ def _insert_journal(conn: Connection, entries: Sequence[JournalEntry]) -> str:
             },
         )
     return group
+
+
+def _insert_notice(conn: Connection, notice: NoticeDraft) -> bool:
+    row = conn.execute(
+        sa.text(
+            "INSERT INTO wallet_notices (id, dedupe_key, kind, recipients, payload)"
+            " VALUES (:id, :key, :kind, CAST(:recipients AS jsonb), CAST(:payload AS jsonb))"
+            " ON CONFLICT (dedupe_key) DO NOTHING RETURNING id"
+        ),
+        {
+            "id": _new_id(),
+            "key": notice.dedupe_key,
+            "kind": notice.kind,
+            "recipients": json.dumps(notice.recipients),
+            "payload": json.dumps(notice.payload),
+        },
+    ).first()
+    return row is not None
 
 
 def _usage(
@@ -457,21 +490,7 @@ class WalletPgRepository:
         self, dedupe_key: str, kind: str, recipients: list[str] | dict[str, Any], payload: dict[str, Any]
     ) -> bool:
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text(
-                    "INSERT INTO wallet_notices (id, dedupe_key, kind, recipients, payload)"
-                    " VALUES (:id, :key, :kind, CAST(:recipients AS jsonb), CAST(:payload AS jsonb))"
-                    " ON CONFLICT (dedupe_key) DO NOTHING RETURNING id"
-                ),
-                {
-                    "id": _new_id(),
-                    "key": dedupe_key,
-                    "kind": kind,
-                    "recipients": json.dumps(recipients),
-                    "payload": json.dumps(payload),
-                },
-            ).first()
-        return row is not None
+            return _insert_notice(conn, NoticeDraft(dedupe_key, kind, recipients, payload))
 
     def usage_for(self, *, since: datetime | None = None, until: datetime | None = None, **scope: Any) -> Usage:
         with self._engine.connect() as conn:
@@ -829,3 +848,140 @@ class WalletPgRepository:
                 {"w": wallet_id},
             ).all()
         return [dict(r._mapping) for r in rows]
+
+    def purchase_nonces(self, wallet_id: str, states: tuple[str, ...]) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT nonce FROM wallet_purchases WHERE wallet_id = :w AND nonce IS NOT NULL AND state IN :states"
+                ).bindparams(sa.bindparam("states", expanding=True)),
+                {"w": wallet_id, "states": list(states)},
+            ).all()
+        return {r[0].lower() for r in rows}
+
+    def init_scan_cursor(self, wallet_id: str, block_number: int, block_hash: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND scan_cursor_hash IS NULL"
+                ),
+                {"b": block_number, "h": block_hash, "id": wallet_id},
+            )
+        return result.rowcount == 1
+
+    def halt_scan(self, wallet_id: str, reason: str, notice: NoticeDraft) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_halted_reason = :r, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND scan_halted_reason IS NULL"
+                ),
+                {"r": reason, "id": wallet_id},
+            )
+            if result.rowcount != 1:
+                return False
+            _insert_notice(conn, notice)
+        return True
+
+    def ingest_scan(
+        self,
+        *,
+        wallet_id: str,
+        chain_id: int,
+        events: Sequence[Any],
+        expected_block: int,
+        expected_hash: str,
+        to_block: int,
+        to_hash: str,
+        plan: Callable[[Any, str], tuple[list[JournalEntry], list[NoticeDraft]]],
+    ) -> ScanResult | None:
+        with self._engine.begin() as conn:
+            wallet = _lock(conn, "wallets", "id", wallet_id)
+            if (
+                wallet is None
+                or wallet["scan_halted_reason"]
+                or wallet["scan_cursor_block"] != expected_block
+                or wallet["scan_cursor_hash"] != expected_hash
+            ):
+                return None
+            inserted = 0
+            kinds: list[str] = []
+            notices = 0
+            for event in events:
+                row = conn.execute(
+                    sa.text(
+                        "INSERT INTO wallet_chain_events (id, chain_id, tx_hash, log_index, block_number, block_hash,"
+                        " kind, counterparty, amount_atomic, nonce, purchase_id) VALUES (:id, :chain, :tx, :log,"
+                        " :block, :bhash, :kind, :cp, :amount, CAST(:nonce AS varchar),"
+                        " (SELECT p.id FROM wallet_purchases p WHERE p.wallet_id = :wallet AND lower(p.nonce) = CAST(:nonce AS varchar)))"
+                        " ON CONFLICT (chain_id, tx_hash, log_index) DO NOTHING RETURNING id"
+                    ),
+                    {
+                        "id": _new_id(),
+                        "chain": chain_id,
+                        "tx": event.tx_hash,
+                        "log": event.log_index,
+                        "block": event.block_number,
+                        "bhash": event.block_hash,
+                        "kind": event.kind,
+                        "cp": event.counterparty,
+                        "amount": event.amount_atomic,
+                        "nonce": event.nonce.lower() if event.nonce else None,
+                        "wallet": wallet_id,
+                    },
+                ).first()
+                if row is None:
+                    continue
+                inserted += 1
+                journal, drafts = plan(event, row.id)
+                if journal:
+                    _insert_journal(conn, journal)
+                    kinds.append(journal[0].kind)
+                notices += sum(1 for draft in drafts if _insert_notice(conn, draft))
+            conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id"
+                ),
+                {"b": to_block, "h": to_hash, "id": wallet_id},
+            )
+        return ScanResult(inserted=inserted, journal_kinds=tuple(kinds), notices=notices)
+
+    def chain_events_for_nonce(self, chain_id: int, nonce: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM wallet_chain_events WHERE chain_id = :c AND nonce = :n"
+                    " ORDER BY block_number, log_index"
+                ),
+                {"c": chain_id, "n": nonce.lower()},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def chain_events_in_tx(self, chain_id: int, tx_hash: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM wallet_chain_events WHERE chain_id = :c AND tx_hash = :t ORDER BY log_index"),
+                {"c": chain_id, "t": tx_hash},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def undelivered_notices(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM wallet_notices WHERE delivered_at IS NULL ORDER BY created_at, id LIMIT :n"),
+                {"n": limit},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def mark_notice_delivered(self, notice_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallet_notices SET delivered_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND delivered_at IS NULL"
+                ),
+                {"id": notice_id},
+            )
+        return result.rowcount == 1

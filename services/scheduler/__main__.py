@@ -603,6 +603,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _wallet_reconcile_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no wallet-reconcile row")
+        return None
+    return "every 1m"
+
+
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     """``(flush, daily)`` schedules for workspace usage telemetry on
     Postgres, else ``None`` (omitted, same discipline as
@@ -913,6 +925,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
     # `artifacts.usage_telemetry.enabled` is off, read live on every tick.
+    "wallet-reconcile": {
+        "kind": "wallet-reconcile",
+        "idempotency_key": "wallet-reconcile",
+    },
     "artifacts-usage-telemetry-flush": {
         "kind": "artifacts-usage-telemetry-flush",
         "idempotency_key": "artifacts-usage-telemetry-flush",
@@ -1445,6 +1461,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     # Workspace usage telemetry (spec 2026-09-26 §2) — Postgres only, see
     # `_artifacts_usage_telemetry_schedules`.
+    wallet_sched = _wallet_reconcile_schedule()
+    if wallet_sched is not None:
+        jobs.append(
+            (
+                "wallet-reconcile",
+                wallet_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
     telemetry_scheds = _artifacts_usage_telemetry_schedules()
     if telemetry_scheds is not None:
         for name, sched in zip(("artifacts-usage-telemetry-flush", "artifacts-usage-daily"), telemetry_scheds):

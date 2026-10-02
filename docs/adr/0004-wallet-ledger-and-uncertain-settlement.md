@@ -39,6 +39,11 @@ by `(chain, transaction hash, log index)`, and the scan cursor advances in
 the same transaction as the rows and journal entries it produced, only to
 finalized blocks. A chain id or cursor-hash mismatch halts the scan for that
 wallet and alerts; nothing is released while it is halted.
+A wallet's first scan starts at the finalized block at that moment, stepped
+back to the last block timestamped before the wallet row was created when
+finality has already passed that point; the reconciler never back-scans
+history from before the key was set. One run scans at most 2000 blocks per
+round and continues on the next run.
 
 Signing re-checks, under the same locks, that the wallet, mandate,
 allowance and merchant still allow the purchase; a revoke, freeze, block or

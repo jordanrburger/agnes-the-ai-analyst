@@ -1,0 +1,376 @@
+from __future__ import annotations
+
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from src.wallet.chain import Block
+from tests.wallet.fake_chain import FakeChain
+
+USD = 1_000_000
+ADDR = "0x1111111111111111111111111111111111111111"
+PAY_TO = "0x2222222222222222222222222222222222222222"
+FUNDER = "0x3333333333333333333333333333333333333333"
+USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, pg_engine):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    from src.repositories import users_repo, wallet_repo
+
+    users_repo().create(id="u1", email="funder@test.com", name="Funder")
+    repo = wallet_repo()
+    wallet = repo.create_wallet(ADDR, "base-sepolia", USDC)
+    repo.upsert_allowance("u1", 10 * USD, 100 * USD, False, "admin")
+    mandate = repo.create_mandate(
+        wallet_id=wallet["id"],
+        funding_user_id="u1",
+        agent_id="a1",
+        session_id="s1",
+        task="research the market",
+        amount_atomic=50 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    merchant, _ = repo.upsert_merchant("https://merchant.example.com", PAY_TO, "base-sepolia", "a1")
+    sent: list[tuple[str, dict]] = []
+    emails: list[tuple[str, str]] = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: sent.append((user, payload)))
+    monkeypatch.setattr(
+        "src.artifacts.share_notify.send_user_email",
+        lambda user, subject, text, html_body: emails.append((user["id"], subject)) or True,
+    )
+    return {
+        "repo": repo,
+        "engine": pg_engine,
+        "wallet": wallet,
+        "mandate": mandate,
+        "merchant": merchant,
+        "chain": FakeChain(),
+        "sent": sent,
+        "emails": emails,
+    }
+
+
+def _signed(env, amount=USD, valid_before=None):
+    from src.wallet.limits import ReservationSettings
+
+    repo = env["repo"]
+    now = datetime.now(UTC)
+    purchase, _ = repo.reserve_purchase(
+        wallet_id=env["wallet"]["id"],
+        mandate_id=env["mandate"]["id"],
+        merchant_id=env["merchant"]["id"],
+        funding_user_id="u1",
+        idempotency_key=uuid.uuid4().hex,
+        amount=amount,
+        fields={"method": "GET", "url": "https://merchant.example.com/d", "request_sha256": uuid.uuid4().hex},
+        now=now,
+        settings=ReservationSettings(duplicate_window_s=0, max_purchase_atomic=100 * USD, reserved_lease_s=60),
+    )
+    nonce = "0x" + secrets.token_hex(32)
+    valid_before = valid_before or now + timedelta(days=1)
+    authorization = {"from": ADDR, "to": PAY_TO, "value": str(amount), "nonce": nonce}
+    assert repo.mark_signed(purchase["id"], ADDR, authorization, nonce, valid_before, now=now)
+    return repo.get_purchase(purchase["id"])
+
+
+def _run(env, now=None):
+    from src.wallet.reconcile import reconcile_once
+
+    return reconcile_once(now or datetime.now(UTC), env["chain"])
+
+
+def _rows(env, sql, **params):
+    with env["engine"].connect() as conn:
+        return [dict(r._mapping) for r in conn.execute(sa.text(sql), params).all()]
+
+
+def _wallet(env):
+    return _rows(env, "SELECT * FROM wallets WHERE id = :i", i=env["wallet"]["id"])[0]
+
+
+def _notices(env, prefix):
+    return _rows(env, "SELECT * FROM wallet_notices WHERE dedupe_key LIKE :p", p=prefix + "%")
+
+
+def _tx() -> str:
+    return "0x" + secrets.token_hex(32)
+
+
+def test_reconciler_settles_only_on_chain_evidence(env):
+    chain = env["chain"]
+    _run(env)
+    purchase = _signed(env, amount=2 * USD)
+    env["repo"].record_send(purchase["id"], 200, {}, b"{}", None, False, {"success": True, "transaction": _tx()})
+    chain.add_block(3)
+    _run(env)
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+
+    tx = _tx()
+    chain.emit("authorization_used", 5, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", 5, tx, 1, counterparty=PAY_TO, amount=2 * USD)
+    report = _run(env)
+
+    settled = env["repo"].get_purchase(purchase["id"])
+    assert settled["state"] == "settled"
+    assert settled["tx_hash"] == tx
+    assert settled["block_number"] == 5
+    assert report.settled == 1
+    journal = _rows(env, "SELECT * FROM wallet_journal WHERE purchase_id = :p", p=purchase["id"])
+    assert sorted(j["amount_atomic"] for j in journal) == [-2 * USD, 2 * USD]
+    assert not _rows(env, "SELECT * FROM wallet_journal WHERE kind = 'outflow_unexplained'")
+
+
+def test_failed_receipt_or_wrong_payee_does_not_settle(env):
+    chain = env["chain"]
+    _run(env)
+    purchase = _signed(env, amount=USD)
+    tx = _tx()
+    chain.emit("authorization_used", 2, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", 2, tx, 1, counterparty=FUNDER, amount=USD)
+    _run(env)
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+
+    other = _signed(env, amount=USD)
+    tx2 = _tx()
+    chain.emit("authorization_used", 3, tx2, 0, nonce=other["nonce"])
+    chain.emit("transfer_out", 3, tx2, 1, counterparty=PAY_TO, amount=USD)
+    chain.failed_receipts.add(tx2)
+    _run(env)
+    assert env["repo"].get_purchase(other["id"])["state"] == "signed"
+
+
+def test_cancellation_releases_and_alerts(env):
+    chain = env["chain"]
+    _run(env)
+    purchase = _signed(env)
+    chain.emit("authorization_canceled", 4, _tx(), 0, nonce=purchase["nonce"])
+    report = _run(env)
+
+    row = env["repo"].get_purchase(purchase["id"])
+    assert row["state"] == "released"
+    assert row["refusal"] == "canceled"
+    assert report.released == 1
+    notices = _notices(env, f"purchase.canceled:{purchase['id']}")
+    assert len(notices) == 1
+    assert notices[0]["recipients"] == {"grant": "wallet"}
+
+
+def test_release_uses_chain_time_not_wall_clock(env):
+    chain = env["chain"]
+    _run(env)
+    valid_before = datetime.now(UTC) - timedelta(hours=1)
+    purchase = _signed(env, valid_before=valid_before)
+    chain.add_block(10, timestamp=int(valid_before.timestamp()) - 5)
+    _run(env)
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+
+    chain.add_block(11, timestamp=int(valid_before.timestamp()) + 1)
+    _run(env)
+    row = env["repo"].get_purchase(purchase["id"])
+    assert row["state"] == "released"
+    assert row["refusal"] == "expired_unused"
+
+
+def test_unresolved_purchase_alerts_after_threshold(env):
+    _run(env)
+    purchase = _signed(env)
+    _run(env)
+    assert not _notices(env, "purchase.unresolved:")
+    _run(env, now=datetime.now(UTC) + timedelta(minutes=16))
+    notices = _notices(env, f"purchase.unresolved:{purchase['id']}")
+    assert len(notices) == 1
+
+
+def test_chain_id_or_cursor_hash_mismatch_halts_scan(env):
+    chain = env["chain"]
+    _run(env)
+    cursor = _wallet(env)["scan_cursor_block"]
+    valid_before = datetime.now(UTC) - timedelta(hours=1)
+    purchase = _signed(env, valid_before=valid_before)
+    chain.blocks[cursor] = Block(cursor, "0x" + "ab" * 32, "0x" + "00" * 32, 0)
+    chain.add_block(20, timestamp=int(valid_before.timestamp()) + 100)
+    report = _run(env)
+
+    assert report.halted_wallets == 1
+    assert _wallet(env)["scan_halted_reason"]
+    assert _wallet(env)["scan_cursor_block"] == cursor
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 1
+
+    _run(env)
+    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 1
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = NULL"))
+    chain.blocks[cursor] = Block(cursor, "0x" + f"{cursor:064x}", "0x" + "00" * 32, 0)
+    chain.chain_id_value = 1
+    _run(env)
+    assert "chain id" in _wallet(env)["scan_halted_reason"]
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 2
+
+
+def test_crash_after_ingest_cannot_skip_journal(env, monkeypatch):
+    from src.repositories import wallet_pg
+
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)["scan_cursor_block"]
+    chain.emit("transfer_in", 3, _tx(), 0, counterparty=FUNDER, amount=5 * USD)
+    real = wallet_pg._insert_journal
+
+    def boom(conn, entries):
+        raise RuntimeError("crash after ingest")
+
+    monkeypatch.setattr(wallet_pg, "_insert_journal", boom)
+    report = _run(env)
+    assert report.failures
+    assert not _rows(env, "SELECT * FROM wallet_chain_events")
+    assert _wallet(env)["scan_cursor_block"] == start
+
+    monkeypatch.setattr(wallet_pg, "_insert_journal", real)
+    _run(env)
+    assert len(_rows(env, "SELECT * FROM wallet_chain_events")) == 1
+    assert len(_rows(env, "SELECT * FROM wallet_journal WHERE kind = 'topup'")) == 2
+    assert _wallet(env)["scan_cursor_block"] == 3
+
+
+def test_rescan_is_idempotent(env):
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)
+    chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
+    chain.emit("transfer_out", 3, _tx(), 0, counterparty=PAY_TO, amount=USD)
+    _run(env)
+    events = _rows(env, "SELECT id FROM wallet_chain_events ORDER BY id")
+    journal = _rows(env, "SELECT id FROM wallet_journal ORDER BY id")
+    notices = _rows(env, "SELECT id FROM wallet_notices ORDER BY id")
+
+    with env["engine"].begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h"),
+            {"b": start["scan_cursor_block"], "h": start["scan_cursor_hash"]},
+        )
+    _run(env)
+    assert _rows(env, "SELECT id FROM wallet_chain_events ORDER BY id") == events
+    assert _rows(env, "SELECT id FROM wallet_journal ORDER BY id") == journal
+    assert _rows(env, "SELECT id FROM wallet_notices ORDER BY id") == notices
+    assert _wallet(env)["scan_cursor_block"] == 3
+
+
+def test_scan_is_bounded_per_window(env, monkeypatch):
+    from src.wallet import reconcile
+
+    monkeypatch.setattr(reconcile, "MAX_SCAN_BLOCKS", 5)
+    monkeypatch.setattr(reconcile, "MAX_SCAN_ROUNDS", 2)
+    chain = env["chain"]
+    _run(env)
+    for number in range(1, 21):
+        chain.add_block(number)
+    _run(env)
+    assert _wallet(env)["scan_cursor_block"] == 10
+    _run(env)
+    assert _wallet(env)["scan_cursor_block"] == 20
+
+
+def test_incoming_transfer_records_topup_once(env):
+    chain = env["chain"]
+    _run(env)
+    event = chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=7 * USD)
+    report = _run(env)
+    _run(env)
+    assert report.topups == 1
+    journal = _rows(env, "SELECT account, amount_atomic FROM wallet_journal WHERE kind = 'topup'")
+    assert sorted((j["account"], j["amount_atomic"]) for j in journal) == [
+        ("funding", -7 * USD),
+        (f"wallet:{env['wallet']['id']}", 7 * USD),
+    ]
+    row = _rows(env, "SELECT id FROM wallet_chain_events WHERE tx_hash = :t", t=event.tx_hash)[0]
+    assert len(_notices(env, f"wallet.topup:{row['id']}")) == 1
+
+
+def test_unexplained_outflow_alerts(env):
+    chain = env["chain"]
+    _run(env)
+    event = chain.emit("transfer_out", 2, _tx(), 0, counterparty=FUNDER, amount=3 * USD)
+    report = _run(env)
+    assert report.unexplained == 1
+    journal = _rows(env, "SELECT account, amount_atomic FROM wallet_journal WHERE kind = 'outflow_unexplained'")
+    assert sorted((j["account"], j["amount_atomic"]) for j in journal) == [
+        ("unexplained", 3 * USD),
+        (f"wallet:{env['wallet']['id']}", -3 * USD),
+    ]
+    row = _rows(env, "SELECT id FROM wallet_chain_events WHERE tx_hash = :t", t=event.tx_hash)[0]
+    assert len(_notices(env, f"wallet.outflow_unexplained:{row['id']}")) == 1
+
+
+def test_low_balance_and_allowance_notices(env):
+    env["chain"].balances[ADDR.lower()] = 2 * USD
+    _signed(env, amount=8 * USD)
+    now = datetime.now(UTC)
+    _run(env, now=now)
+    _run(env, now=now)
+    assert len(_notices(env, f"wallet.low_balance:{env['wallet']['id']}:{now:%Y-%m-%d}")) == 1
+    daily = _notices(env, f"allowance.80:u1:{now:%Y-%m-%d}")
+    assert len(daily) == 1
+    assert daily[0]["recipients"] == {"grant": "wallet", "user_id": "u1"}
+    assert not _notices(env, "allowance.100:")
+    assert not _rows(env, "SELECT id FROM wallet_notices WHERE dedupe_key = :k", k=f"allowance.80:u1:{now:%Y-%m}")
+
+
+def test_runs_with_switch_off(env, monkeypatch):
+    from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    chain = env["chain"]
+    monkeypatch.setattr("app.worker.kinds_wallet_reconcile.chain_client", lambda: chain)
+    run_wallet_reconcile({})
+    chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
+    result = run_wallet_reconcile({})
+    assert result["status"] == "ok"
+    assert result["topups"] == 1
+
+
+def test_reconcile_reports_not_configured(env, monkeypatch):
+    from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
+
+    result = run_wallet_reconcile({})
+    assert result["status"] == "not_configured"
+
+
+def test_notices_go_to_wallet_grant_holders(env):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="fin1", email="finance@test.com", name="Finance")
+    users_repo().create(id="out1", email="outsider@test.com", name="Outsider")
+    group = user_groups_repo().create(name="Finance", description="finance", created_by="test")
+    group_id = group["id"] if isinstance(group, dict) else group
+    user_group_members_repo().add_member("fin1", group_id, source="admin")
+    resource_grants_repo().create(group_id, "wallet", "default", assigned_by="test")
+
+    chain = env["chain"]
+    _run(env)
+    chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
+    report = _run(env)
+
+    assert report.notices_delivered >= 1
+    recipients = {user for user, payload in env["sent"] if payload["kind"] == "wallet.topup"}
+    assert "fin1" in recipients
+    assert "out1" not in recipients
+    assert "u1" not in recipients
+    assert ("fin1", "Agent Wallet topped up") in env["emails"]
+    assert not _rows(env, "SELECT id FROM wallet_notices WHERE delivered_at IS NULL")
+
+    env["repo"].enqueue_notice("allowance.100:u1:2026-10", "allowance.100", {"user_id": "u1"}, {"window": "2026-10"})
+    _run(env)
+    assert any(user == "u1" and payload["kind"] == "allowance.100" for user, payload in env["sent"])

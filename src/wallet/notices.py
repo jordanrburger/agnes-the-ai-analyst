@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import html
+import logging
+from typing import Any
+
+from src.wallet.units import atomic_to_usd
+
+logger = logging.getLogger(__name__)
+
+GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
+WALLET_GRANT_ID = "default"
+DELIVERY_BATCH = 100
+
+
+def _usd(payload: dict[str, Any], key: str) -> str:
+    value = payload.get(key)
+    return atomic_to_usd(int(value)) if isinstance(value, int) else "?"
+
+
+def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
+    if kind == "purchase.unresolved":
+        return (
+            "Wallet Purchase unresolved",
+            f"A signed Wallet Purchase of {_usd(payload, 'amount_atomic')} USD has no Settlement on chain yet.",
+        )
+    if kind == "purchase.canceled":
+        return (
+            "Payment authorization canceled",
+            (
+                f"The authorization of a {_usd(payload, 'amount_atomic')} USD Wallet Purchase was canceled on chain."
+                " Agnes never cancels; review the wallet key."
+            ),
+        )
+    if kind == "wallet.topup":
+        return "Agent Wallet topped up", f"{_usd(payload, 'amount_atomic')} USD arrived in the Agent Wallet."
+    if kind == "wallet.outflow_unexplained":
+        return (
+            "Unexplained Agent Wallet outflow",
+            f"{_usd(payload, 'amount_atomic')} USD left the Agent Wallet without a matching Wallet Purchase.",
+        )
+    if kind == "wallet.low_balance":
+        return (
+            "Agent Wallet balance is low",
+            (
+                f"The Agent Wallet holds {_usd(payload, 'balance_atomic')} USD,"
+                f" below {_usd(payload, 'threshold_atomic')} USD."
+            ),
+        )
+    if kind == "wallet.scan_halted":
+        return (
+            "Agent Wallet reconciliation halted",
+            f"Reconciliation stopped: {payload.get('reason', 'unknown reason')}. Nothing is released until it resumes.",
+        )
+    if kind in ("allowance.80", "allowance.100"):
+        share = "80%" if kind == "allowance.80" else "all"
+        return (
+            "Spending Allowance used",
+            f"{share} of a Spending Allowance is committed for {payload.get('window', 'this window')}.",
+        )
+    return "Agent Wallet notice", "An Agent Wallet event needs attention."
+
+
+def _grant_holders() -> dict[str, dict[str, Any]]:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group_ids = {
+        g["group_id"]
+        for g in resource_grants_repo().list_all(resource_type="wallet")
+        if g.get("resource_id") == WALLET_GRANT_ID
+    }
+    admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    if admin:
+        group_ids.add(admin["id"])
+    holders: dict[str, dict[str, Any]] = {}
+    for group_id in group_ids:
+        for member in user_group_members_repo().list_members_for_group(group_id):
+            if member.get("active") is False:
+                continue
+            holders[member["id"]] = {"id": member["id"], "email": member.get("email")}
+    return holders
+
+
+def _recipients(recipients: Any, holders: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    from src.repositories import users_repo
+
+    resolved: dict[str, dict[str, Any]] = {}
+    if not isinstance(recipients, dict):
+        return resolved
+    if recipients.get("grant") == "wallet":
+        resolved.update(holders)
+    user_id = recipients.get("user_id")
+    if user_id:
+        user = users_repo().get_by_id(user_id)
+        if user and user.get("active", True) is not False:
+            resolved[user_id] = {"id": user_id, "email": user.get("email")}
+    return resolved
+
+
+def deliver_pending(repo: Any) -> int:
+    from app.notifications import publish_notification
+    from src.artifacts.share_notify import send_user_email
+
+    pending = repo.undelivered_notices(DELIVERY_BATCH)
+    if not pending:
+        return 0
+    holders = _grant_holders()
+    delivered = 0
+    for notice in pending:
+        title, message = render(notice["kind"], notice["payload"] or {})
+        for user in _recipients(notice["recipients"], holders).values():
+            publish_notification(
+                user["id"],
+                {"kind": notice["kind"], "title": title, "message": message},
+            )
+            send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
+        if repo.mark_notice_delivered(notice["id"]):
+            delivered += 1
+    return delivered
