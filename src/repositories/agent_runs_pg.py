@@ -51,6 +51,10 @@ _COLS = (
 #: without touching this file again.
 _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
+_SCRUBBED_CONTENT_SQL = (
+    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL"
+)
+
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
 
@@ -426,6 +430,38 @@ class AgentRunsPgRepository:
         with self._engine.begin() as conn:
             res = conn.execute(sa.text("DELETE FROM agent_runs WHERE agent_id = :a"), {"a": agent_id})
         return int(res.rowcount or 0)
+
+    def scrub_sessions(self, session_ids: list[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    f"UPDATE agent_runs SET {_SCRUBBED_CONTENT_SQL}, session_id = NULL, "
+                    "acknowledged_at = COALESCE(acknowledged_at, :now) WHERE session_id = ANY(:ids)"
+                ),
+                {"ids": wanted, "now": datetime.now(UTC)},
+            )
+        return int(res.rowcount or 0)
+
+    def purge_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            deleted = conn.execute(sa.text("DELETE FROM agent_runs WHERE owner_user_id = :u"), {"u": user_id})
+            scrubbed = conn.execute(
+                sa.text(
+                    f"UPDATE agent_runs SET {_SCRUBBED_CONTENT_SQL}, session_id = NULL, "
+                    "triggered_by_user_id = NULL, acknowledged_at = COALESCE(acknowledged_at, :now) "
+                    "WHERE triggered_by_user_id = :u"
+                ),
+                {"u": user_id, "now": datetime.now(UTC)},
+            )
+            conn.execute(
+                sa.text("UPDATE agent_runs SET acknowledged_by = NULL WHERE acknowledged_by = :u"), {"u": user_id}
+            )
+        return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
 
     # ── read ────────────────────────────────────────────────────────────
     def get(self, id: str) -> dict[str, Any] | None:

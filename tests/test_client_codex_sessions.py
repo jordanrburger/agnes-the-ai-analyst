@@ -99,7 +99,7 @@ def test_push_uploads_codex_rollout_under_client_prefixed_name(push_env, tmp_pat
 
 def test_push_transcript_flag_uploads_that_file_only(push_env, tmp_path):
     ws, uploads = push_env
-    f = tmp_path / "rollout-g.jsonl"
+    f = tmp_path / ".codex/sessions/2026/09/30/rollout-g.jsonl"
     _write(f, str(ws), [str(ws)], "g")
     _write(tmp_path / ".codex/sessions/2026/09/30/rollout-h.jsonl", str(ws), [str(ws)], "h")
     r = runner.invoke(push_app, ["--quiet", "--client", "codex", "--transcript", str(f)])
@@ -109,7 +109,7 @@ def test_push_transcript_flag_uploads_that_file_only(push_env, tmp_path):
 
 def test_push_transcript_from_another_workspace_is_not_uploaded(push_env, tmp_path):
     _ws, uploads = push_env
-    f = tmp_path / "rollout-i.jsonl"
+    f = tmp_path / ".codex/sessions/2026/09/30/rollout-i.jsonl"
     _write(f, str(tmp_path / "other"), [str(tmp_path / "other")], "i")
     r = runner.invoke(push_app, ["--quiet", "--client", "codex", "--transcript", str(f)])
     assert r.exit_code == 0
@@ -163,3 +163,27 @@ def test_claude_transcript_flag_only_uploads_a_file_of_the_workspace_session_fol
     r = CliRunner().invoke(app, ["push", "--quiet", "--client", "claude-code", "--transcript", str(stray)])
     assert r.exit_code == 0, r.output
     assert _names(uploads) == []
+
+
+def test_a_transcript_outside_the_codex_session_folders_is_not_uploaded(push_env, tmp_path):
+    ws, uploads = push_env
+    stray = tmp_path / "elsewhere" / "rollout-s.jsonl"
+    _write(stray, str(ws), [str(ws)], "s")
+    link = tmp_path / ".codex/sessions/2026/09/30/rollout-link.jsonl"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(stray, link)
+    for path in (stray, link):
+        r = runner.invoke(push_app, ["--quiet", "--client", "codex", "--transcript", str(path)])
+        assert r.exit_code == 0, r.output
+    assert _names(uploads) == []
+
+
+def test_a_session_id_that_is_not_an_id_never_reaches_the_ledgers(push_env, tmp_path):
+    ws, uploads = push_env
+    bad = "x\ty\nz"
+    _write(tmp_path / ".codex/sessions/2026/09/30/rollout-bad.jsonl", str(ws), [str(ws), str(tmp_path)], bad)
+    r = runner.invoke(push_app, ["--quiet", "--client", "codex"])
+    assert r.exit_code == 0, r.output
+    assert _names(uploads) == []
+    log = private_skipped_log_path(ws)
+    assert not log.exists() or log.read_text() == ""

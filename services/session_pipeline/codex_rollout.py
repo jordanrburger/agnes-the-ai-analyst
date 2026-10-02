@@ -10,6 +10,10 @@ def is_codex_rollout(first_record: Any) -> bool:
     return isinstance(first_record, dict) and first_record.get("type") == "session_meta"
 
 
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
 def _int(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
@@ -81,9 +85,9 @@ def convert(records: list[dict]) -> list[dict]:
         if rec.get("type") == "session_meta" and isinstance(rec.get("payload"), dict):
             meta = rec["payload"]
             break
-    sid = str(meta.get("id") or "")
-    session_cwd = meta.get("cwd")
-    version = meta.get("cli_version")
+    sid = _str(meta.get("id")) or ""
+    session_cwd = _str(meta.get("cwd"))
+    version = _str(meta.get("cli_version"))
     usage_by_turn = _turn_usage(records)
 
     out: list[dict] = []
@@ -127,8 +131,8 @@ def convert(records: list[dict]) -> list[dict]:
         if rtype == "turn_context":
             turn += 1
             usage_pending = True
-            model = payload.get("model") or model
-            cwd = payload.get("cwd") or session_cwd
+            model = _str(payload.get("model")) or model
+            cwd = _str(payload.get("cwd")) or session_cwd
             continue
         if rtype != "response_item":
             continue

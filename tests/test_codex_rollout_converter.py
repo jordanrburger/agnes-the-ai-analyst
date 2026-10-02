@@ -79,20 +79,74 @@ def test_session_search_finds_text_in_a_rollout(tmp_path):
 
 
 def _rollout(turn_totals):
-    recs = [{"ordinal": 0, "timestamp": "t", "type": "session_meta", "payload": {"id": "s", "cwd": "/WS", "cli_version": "0.159.2"}}]
+    recs = [
+        {
+            "ordinal": 0,
+            "timestamp": "t",
+            "type": "session_meta",
+            "payload": {"id": "s", "cwd": "/WS", "cli_version": "0.159.2"},
+        }
+    ]
     for totals in turn_totals:
-        recs.append({"ordinal": len(recs), "timestamp": "t", "type": "turn_context", "payload": {"cwd": "/WS", "model": "m"}})
-        recs.append({"ordinal": len(recs), "timestamp": "t", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "hi"}]}})
+        recs.append(
+            {"ordinal": len(recs), "timestamp": "t", "type": "turn_context", "payload": {"cwd": "/WS", "model": "m"}}
+        )
+        recs.append(
+            {
+                "ordinal": len(recs),
+                "timestamp": "t",
+                "type": "response_item",
+                "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "hi"}]},
+            }
+        )
         info = {"total_token_usage": totals, "last_token_usage": totals, "model_context_window": 1}
-        recs.append({"ordinal": len(recs), "timestamp": "t", "type": "event_msg", "payload": {"type": "token_count", "info": info}})
+        recs.append(
+            {
+                "ordinal": len(recs),
+                "timestamp": "t",
+                "type": "event_msg",
+                "payload": {"type": "token_count", "info": info},
+            }
+        )
     return recs
 
 
 def _tot(i, c, o):
-    return {"input_tokens": i, "cached_input_tokens": c, "cache_write_input_tokens": 0, "output_tokens": o, "reasoning_output_tokens": 0, "total_tokens": i + o}
+    return {
+        "input_tokens": i,
+        "cached_input_tokens": c,
+        "cache_write_input_tokens": 0,
+        "output_tokens": o,
+        "reasoning_output_tokens": 0,
+        "total_tokens": i + o,
+    }
 
 
 def test_a_counter_reset_counts_the_new_total_instead_of_zero():
     turns = list(iter_turn_usage(C.convert(_rollout([_tot(100, 0, 10), _tot(150, 20, 15), _tot(40, 0, 5)]))))
     assert [t["output_tokens"] for t in turns] == [10, 5, 5]
     assert [t["input_tokens"] + t["cache_read_tokens"] for t in turns] == [100, 50, 40]
+
+
+def test_wrongly_typed_fields_do_not_reach_the_converted_records():
+    from services.session_pipeline.codex_rollout import convert
+
+    records = [
+        {"type": "session_meta", "payload": {"id": "s1", "cwd": ["not", "a", "string"]}},
+        {"type": "turn_context", "payload": {"model": {"nested": 1}, "cwd": 7}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": "hi"}},
+    ]
+    out = convert(records)
+    assert len(out) == 1
+    assert out[0]["cwd"] is None and out[0]["message"]["model"] is None
+
+
+def test_a_rollout_the_converter_cannot_handle_is_read_as_no_records(monkeypatch):
+    from services.session_pipeline import codex_rollout
+    from services.session_pipeline.lib import parse_jsonl_text
+
+    def boom(records):
+        raise RuntimeError("unexpected shape")
+
+    monkeypatch.setattr(codex_rollout, "convert", boom)
+    assert parse_jsonl_text('{"type": "session_meta", "payload": {"id": "s1"}}\n') == []

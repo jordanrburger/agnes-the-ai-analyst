@@ -264,7 +264,9 @@ def scan_file(
                 span = _locate(text, folded)
                 if span is not None:
                     start, end = span
-                    hit = Hit(key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no)
+                    hit = Hit(
+                        key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no
+                    )
                     return hit, read, None
     return None, read, None
 

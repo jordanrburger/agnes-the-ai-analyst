@@ -48,7 +48,7 @@ import gzip
 import json
 import os
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
@@ -163,16 +163,16 @@ def _other_client_candidates(
             paths = [] if transcript else get(cid).session_files(workspace)
             found.extend((f"{cid}-{p.stem}", p.stem, p) for p in paths)
             continue
+        from cli.clients.codex import CODEX_HOME
+
         if transcript is not None:
-            rollouts = [transcript]
+            rollouts = [transcript] if _codex_sessions.is_session_path(transcript, CODEX_HOME()) else []
         else:
             rollouts = get(cid).session_files(workspace)
-            from cli.clients.codex import CODEX_HOME
-
             skips.extend(
                 (r.session_id, p, reason)
                 for p, reason in _codex_sessions.skipped(workspace, CODEX_HOME())
-                if (r := _codex_sessions.read_rollout_meta(p)) is not None
+                if (r := _codex_sessions.read_rollout_meta(p)) is not None and _SAFE_ID.match(r.session_id)
             )
         for p in rollouts:
             r = _codex_sessions.read_rollout_meta(p)
@@ -202,9 +202,6 @@ def _partition(
       re-upload (and re-fail, and re-log) on every SessionEnd hook
     - already uploaded at the same byte size -> ``skipped_unchanged``
     - everything else (new or grown) -> ``to_upload``
-
-    ``to_upload`` rows are ``(ledger_key, path, size)``; the upload filename is
-    ``<ledger_key>.jsonl``.
     """
     clients = clients or [_CLAUDE]
     candidates: list[tuple[str, str, Path]] = []
@@ -422,7 +419,7 @@ def push(
             "skipped_failed": skipped_failed,
             "workspace_root": str(workspace),
         }
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
 
         # Private sessions: never upload. Audit-log each only ONCE — the file
         # stays on disk across runs and the private list is persistent, so

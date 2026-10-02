@@ -12,12 +12,17 @@ logger = logging.getLogger(__name__)
 
 
 def _maybe_convert(turns: list[dict]) -> list[dict]:
-    if turns:
-        from services.session_pipeline import codex_rollout
+    if not turns:
+        return turns
+    from services.session_pipeline import codex_rollout
 
-        if codex_rollout.is_codex_rollout(turns[0]):
-            return codex_rollout.convert(turns)
-    return turns
+    if not codex_rollout.is_codex_rollout(turns[0]):
+        return turns
+    try:
+        return codex_rollout.convert(turns)
+    except Exception:  # noqa: BLE001
+        logger.warning("Codex rollout could not be converted; reading it as an empty session", exc_info=True)
+        return []
 
 
 def parse_jsonl(path: Path) -> list[dict]:
