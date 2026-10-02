@@ -522,6 +522,15 @@ def test_review_frame_without_a_usable_vs_has_no_highlighter(reader_client, two_
     assert "embed-diff.js" not in response.text
 
 
+def test_review_frame_vs_too_large_to_compare_still_scrolls_together(reader_client, two_versions, monkeypatch):
+    import app.api.artifacts_reader as reader
+
+    monkeypatch.setattr(reader, "_EMBED_DIFF_MAX_BYTES", 10)
+    body = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1").text
+    assert "agnes-embed-diff" not in body.replace("embed-diff.js", "")
+    assert '<script src="/_static/embed-diff.js"></script>' in body
+
+
 def test_visual_diff_script_is_allowlisted(reader_client):
     response = reader_client.get("/_static/visual-diff.js")
     assert response.status_code == 200

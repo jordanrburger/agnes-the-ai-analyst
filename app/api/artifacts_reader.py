@@ -2180,7 +2180,7 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     this_html = _read_for_diff(ctx, number)
     other_html = _read_for_diff(ctx, other)
     if this_html is None or other_html is None:
-        return None
+        return b'\n<script src="/_static/embed-diff.js"></script>'
     payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
     payload = payload.replace("<", "\\u003c")
     return (

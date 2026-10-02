@@ -1343,10 +1343,6 @@ def visual_diff_page(
     Each side is the sandboxed ``/review/frame`` route rather than the Hub's
     ``srcdoc``: author HTML never enters this document's bytes, and the §8.1
     header set (which a ``srcdoc`` string cannot carry) governs both frames.
-    Each frame is asked for with ``vs`` naming the other version, so the
-    router appends the change highlighter, which also reports and follows the
-    scroll position; ``visual-diff.js`` relays it between the two frames while
-    the "Scroll both versions together" box is ticked.
     """
     safe_id = html.escape(share_id, quote=True)
     if added is None or removed is None:
