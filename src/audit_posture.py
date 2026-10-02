@@ -320,6 +320,9 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
     "POST /api/v1/wallet/purchases": "wallet.purchase",
+    "PATCH /api/v1/wallet/merchants/{merchant_id}": "wallet.merchant.update",
+    "POST /api/v1/wallet/freeze": "wallet.freeze",
+    "POST /api/v1/wallet/unfreeze": "wallet.unfreeze",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
@@ -1243,6 +1246,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
+    "GET /api/v1/wallet/overview": "wallet.overview.read",
+    "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
+    "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
@@ -2443,6 +2449,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "glossary_search": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
+    "wallet_overview": "wallet.overview.read",
+    "wallet_purchases": "wallet.purchases.read",
     "semantic_model_search": "exempt:ui_support",
     "semantic_model_get": "exempt:ui_support",
     "validate_semantic_query": "semantic_model.validate_query",

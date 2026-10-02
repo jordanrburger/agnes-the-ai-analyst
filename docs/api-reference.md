@@ -3052,6 +3052,38 @@ Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/mandates
 - /api/v1/wallet/mandates/{mandate_id}
 
+### `/api/v1/wallet/overview`, `/finance/purchases`, `/merchants`, `/freeze` - Agent Wallet finance
+
+Finance (an admin or an Agent Wallet grant holder) watches and controls the
+wallet; every route needs the grant and none is gated by the `wallet` switch.
+`GET /overview` returns `{address, network, status, balance_usd,
+balance_error, outstanding_usd, settled_today_usd, settled_month_usd,
+signed_count, scan_cursor_block, scan_halted_reason}`: `balance_usd` is the
+on-chain USDC balance and is `null` with `balance_error` `not_configured` or
+`chain_unavailable` when the chain cannot be read; `outstanding_usd` is
+reserved plus signed, the settled figures count a purchase in the UTC day or
+month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
+newest first across every user (`user_id`, `agent_id`, `merchant_id`,
+`mandate_id`, `state`, `since`, `limit` 1..1000 default 100); `format=csv`
+returns `text/csv` with `reserved_at, funding user, agent, session, turn,
+merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
+that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists
+Merchants. `PATCH /merchants/{merchant_id}` takes `{status:
+observed|blocked|promoted, reason?, daily_usd?, monthly_usd?}` (`reason`
+required to block, both amounts to promote), and `POST /freeze` and
+`POST /unfreeze` switch the wallet between `active` and `frozen` (`409` when it
+is already there). The writes need a human credential. A key rotation while the
+wallet is frozen creates the new wallet frozen. Reads are on MCP as
+`wallet_overview` and `wallet_purchases`; the writes are never MCP-exposed.
+Answers `501 requires_postgres_backend` on DuckDB.
+
+- /api/v1/wallet/overview
+- /api/v1/wallet/finance/purchases
+- /api/v1/wallet/merchants
+- /api/v1/wallet/merchants/{merchant_id}
+- /api/v1/wallet/freeze
+- /api/v1/wallet/unfreeze
+
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agent sandbox only)
 
 Reached only by an agent run's in-sandbox `paid_fetch` and `wallet_status`

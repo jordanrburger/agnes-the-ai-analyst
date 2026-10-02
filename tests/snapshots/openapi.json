@@ -16591,6 +16591,151 @@
         "title": "FileEntry",
         "type": "object"
       },
+      "FinancePurchaseView": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "funding_user_id": {
+            "title": "Funding User Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "merchant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Id"
+          },
+          "merchant_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Origin"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "format": "date-time",
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "tx_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Hash"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reserved_at",
+          "funding_user_id",
+          "agent_id",
+          "session_id",
+          "turn_id",
+          "mandate_id",
+          "merchant_id",
+          "merchant_origin",
+          "url",
+          "purpose",
+          "amount_usd",
+          "state",
+          "refusal",
+          "tx_hash",
+          "response_status"
+        ],
+        "title": "FinancePurchaseView",
+        "type": "object"
+      },
       "FollowUpIn": {
         "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
         "properties": {
@@ -21463,6 +21608,175 @@
           "by_audience"
         ],
         "title": "MemoryStatsResponse",
+        "type": "object"
+      },
+      "MerchantStatusBody": {
+        "properties": {
+          "daily_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Usd"
+          },
+          "monthly_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Usd"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "blocked",
+              "promoted"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "MerchantStatusBody",
+        "type": "object"
+      },
+      "MerchantView": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "daily_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Usd"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "first_seen_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen Agent Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "monthly_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Usd"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "pay_to": {
+            "title": "Pay To",
+            "type": "string"
+          },
+          "published_max_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Max Usd"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "origin",
+          "pay_to",
+          "network",
+          "display_name",
+          "status",
+          "status_reason",
+          "daily_usd",
+          "monthly_usd",
+          "published_max_usd",
+          "first_seen_agent_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MerchantView",
         "type": "object"
       },
       "MetricCreate": {
@@ -34790,6 +35104,90 @@
         "title": "WalletKeyResponse",
         "type": "object"
       },
+      "WalletOverview": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "balance_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Error"
+          },
+          "balance_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance Usd"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "scan_cursor_block": {
+            "title": "Scan Cursor Block",
+            "type": "integer"
+          },
+          "scan_halted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Halted Reason"
+          },
+          "settled_month_usd": {
+            "title": "Settled Month Usd",
+            "type": "string"
+          },
+          "settled_today_usd": {
+            "title": "Settled Today Usd",
+            "type": "string"
+          },
+          "signed_count": {
+            "title": "Signed Count",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "network",
+          "status",
+          "balance_usd",
+          "balance_error",
+          "outstanding_usd",
+          "settled_today_usd",
+          "settled_month_usd",
+          "signed_count",
+          "scan_cursor_block",
+          "scan_halted_reason"
+        ],
+        "title": "WalletOverview",
+        "type": "object"
+      },
       "WalletPurchaseSummary": {
         "properties": {
           "amount_usd": {
@@ -34888,6 +35286,34 @@
           "address"
         ],
         "title": "WalletSecretsStatus",
+        "type": "object"
+      },
+      "WalletState": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "network",
+          "status"
+        ],
+        "title": "WalletState",
         "type": "object"
       },
       "WalletStatusView": {
@@ -101025,6 +101451,245 @@
         ]
       }
     },
+    "/api/v1/wallet/finance/purchases": {
+      "get": {
+        "description": "Wallet Purchases across every user, newest first, as JSON or CSV.",
+        "operationId": "list_wallet_purchases_api_v1_wallet_finance_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "merchant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Merchant Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mandate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mandate Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FinancePurchaseView"
+                  },
+                  "title": "Response List Wallet Purchases Api V1 Wallet Finance Purchases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Wallet Purchases",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/freeze": {
+      "post": {
+        "description": "Freeze the Agent Wallet: every new Wallet Purchase is refused until it is unfrozen.",
+        "operationId": "freeze_wallet_api_v1_wallet_freeze_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Freeze Wallet",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/mandates": {
       "get": {
         "description": "The caller's Spending Mandates, newest first.",
@@ -101263,6 +101928,197 @@
         ]
       }
     },
+    "/api/v1/wallet/merchants": {
+      "get": {
+        "description": "Every Merchant an agent has paid or tried to pay, with its status.",
+        "operationId": "list_merchants_api_v1_wallet_merchants_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MerchantView"
+                  },
+                  "title": "Response List Merchants Api V1 Wallet Merchants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Merchants",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/merchants/{merchant_id}": {
+      "patch": {
+        "description": "Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant.",
+        "operationId": "set_merchant_status_api_v1_wallet_merchants__merchant_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "merchant_id",
+            "required": true,
+            "schema": {
+              "title": "Merchant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MerchantStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Merchant Status",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/overview": {
+      "get": {
+        "description": "The Agent Wallet's address, status, on-chain balance, outstanding and settled spend.",
+        "operationId": "wallet_overview_api_v1_wallet_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Overview",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/purchases": {
       "post": {
         "description": "Make a Wallet Purchase for the calling agent session: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the session's Spending Mandate.\n\nSandbox-only: reached by the in-sandbox `paid_fetch` tool through the chat relay. A refusal is a 402\nwhose `error` names the reason. Request and response bodies travel base64-encoded.",
@@ -101412,6 +102268,62 @@
         "summary": "Wallet Status",
         "tags": [
           "wallet-purchases"
+        ]
+      }
+    },
+    "/api/v1/wallet/unfreeze": {
+      "post": {
+        "description": "Unfreeze the Agent Wallet so Wallet Purchases are accepted again.",
+        "operationId": "unfreeze_wallet_api_v1_wallet_unfreeze_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unfreeze Wallet",
+        "tags": [
+          "wallet-finance"
         ]
       }
     },

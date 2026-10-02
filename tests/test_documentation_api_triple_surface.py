@@ -51,6 +51,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
     # search/neighbors/claims siblings on all three surfaces.
+    "/api/v1/wallet/overview": ("admin wallet overview", "wallet_overview"),
+    "/api/v1/wallet/finance/purchases": ("admin wallet purchases", "wallet_purchases"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -1481,6 +1483,31 @@ _EXEMPT: dict[str, str] = {
         "session's Spending Mandate, so a CLI or Agnes MCP tool holding a "
         "durable credential would be a second spending path outside the run "
         "the mandate was given to"
+    ),
+    "/api/v1/wallet/merchants": (
+        "Merchant list — CLI-reachable via `agnes admin wallet merchants`, "
+        "no MCP tool: it is read next to the Merchant status writes, which "
+        "are spending authority and never MCP, per the standing "
+        "'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md; finance reads the Merchants only to decide one"
+    ),
+    "/api/v1/wallet/merchants/{merchant_id}": (
+        "Merchant block, promote and reset — CLI-reachable via `agnes admin "
+        "wallet merchant block|promote|unblock`, never MCP-exposed: spending "
+        "authority; never MCP, per the standing 'spending-authority writes "
+        "are human-only' exemption in CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/freeze": (
+        "Agent Wallet freeze — CLI-reachable via `agnes admin wallet "
+        "freeze`, never MCP-exposed: spending authority; never MCP, per the "
+        "standing 'spending-authority writes are human-only' exemption in "
+        "CONTRIBUTING.md"
+    ),
+    "/api/v1/wallet/unfreeze": (
+        "Agent Wallet unfreeze — CLI-reachable via `agnes admin wallet "
+        "unfreeze`, never MCP-exposed: spending authority; never MCP, per "
+        "the standing 'spending-authority writes are human-only' exemption "
+        "in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/status": (
         "Spending Mandate status for the calling agent session — "

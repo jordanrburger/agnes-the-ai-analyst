@@ -3492,6 +3492,41 @@ class TestWalletPurchases:
         assert status.json()["mandate_id"] is None
 
 
+class TestWalletFinance:
+    """Finance overview, purchases, merchants and freeze. PG-only: the DuckDB side answers the typed 501."""
+
+    COVERED_ROUTES = {
+        "GET /api/v1/wallet/overview",
+        "GET /api/v1/wallet/finance/purchases",
+        "GET /api/v1/wallet/merchants",
+        "PATCH /api/v1/wallet/merchants/{merchant_id}",
+        "POST /api/v1/wallet/freeze",
+        "POST /api/v1/wallet/unfreeze",
+    }
+
+    def test_round_trip_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/v1/wallet/overview", headers=h),
+            c.get("/api/v1/wallet/finance/purchases", headers=h),
+            c.get("/api/v1/wallet/merchants", headers=h),
+            c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
+            c.post("/api/v1/wallet/freeze", headers=h),
+            c.post("/api/v1/wallet/unfreeze", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses:
+                assert r.status_code == 501
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        overview, purchases, merchants, patched, freeze, unfreeze = responses
+        assert overview.status_code == 404
+        assert purchases.status_code == 200 and purchases.json() == []
+        assert merchants.status_code == 200 and merchants.json() == []
+        assert patched.status_code == 404
+        assert freeze.status_code == 404 and unfreeze.status_code == 404
+
+
 KNOWN_UNTESTED = {
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —

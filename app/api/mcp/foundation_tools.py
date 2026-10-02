@@ -562,6 +562,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # never to invent.
     "metrics_list",
     "metric_get",
+    "wallet_overview",
+    "wallet_purchases",
     # Open semantic-layer contract (Task 12) — read-only search + get over
     # canonical Ossie semantic models. Triple-surface with
     # GET /api/semantic-models/search + GET /api/semantic-models/{slug}.yaml
@@ -1858,6 +1860,72 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def wallet_overview() -> dict:
+        """Read the Agent Wallet's finance overview (needs the Agent Wallet grant).
+
+        Returns `address`, `network`, `status` (`active` or `frozen`),
+        `balance_usd` (null with a `balance_error` of `not_configured` or
+        `chain_unavailable` when the chain cannot be read), `outstanding_usd`
+        (reserved plus signed, not yet settled), `settled_today_usd`,
+        `settled_month_usd`, `signed_count`, `scan_cursor_block` and
+        `scan_halted_reason`. Read-only: freezing the wallet or blocking a
+        Merchant is a human action and has no tool.
+
+        Mirrors ``GET /api/v1/wallet/overview`` and ``agnes admin wallet overview``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/wallet/overview", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def wallet_purchases(
+        user_id: str = "",
+        agent_id: str = "",
+        merchant_id: str = "",
+        mandate_id: str = "",
+        state: str = "",
+        since: str = "",
+        limit: int = 100,
+    ) -> dict:
+        """List Wallet Purchases across every user, newest first (needs the Agent Wallet grant).
+
+        Each entry carries `id`, `reserved_at`, `funding_user_id`, `agent_id`,
+        `session_id`, `turn_id`, `merchant_origin`, `url`, `purpose`,
+        `amount_usd`, `state` (`reserved`, `signed`, `settled`, `released` or
+        `refused`), `refusal`, `tx_hash` and `response_status`.
+
+        Args:
+            user_id: Only purchases funded by this Funding User.
+            agent_id: Only purchases made by this agent.
+            merchant_id: Only purchases from this Merchant.
+            mandate_id: Only purchases under this Spending Mandate.
+            state: Only purchases in this state.
+            since: ISO-8601 timestamp; only purchases reserved at or after it.
+            limit: Max rows (default 100, at most 1000).
+
+        Mirrors ``GET /api/v1/wallet/finance/purchases`` and ``agnes admin wallet purchases``.
+        """
+        params = {
+            k: v
+            for k, v in {
+                "user_id": user_id,
+                "agent_id": agent_id,
+                "merchant_id": merchant_id,
+                "mandate_id": mandate_id,
+                "state": state,
+                "since": since,
+                "limit": limit,
+            }.items()
+            if v != ""
+        }
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/wallet/finance/purchases", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            rows = r.json()
+        return {"purchases": rows, "count": len(rows)}
 
     @tool(read_only=True)
     async def semantic_model_search(query: str, k: int = 10) -> dict:

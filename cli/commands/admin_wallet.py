@@ -5,7 +5,7 @@ import json
 import typer
 from eth_account import Account
 
-from cli.client import api_delete, api_get, api_put, error_detail
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail
 
 admin_wallet_app = typer.Typer(
     help="Admin: the Agent Wallet operating key and chain RPC URL (write-only)", no_args_is_help=True
@@ -16,8 +16,11 @@ admin_wallet_app.add_typer(admin_wallet_key_app, name="key")
 admin_wallet_allowance_app = typer.Typer(help="Per-user Spending Allowances", no_args_is_help=True)
 admin_wallet_app.add_typer(admin_wallet_rpc_app, name="rpc")
 admin_wallet_app.add_typer(admin_wallet_allowance_app, name="allowance")
+admin_wallet_merchant_app = typer.Typer(help="Block, promote or reset a Merchant", no_args_is_help=True)
+admin_wallet_app.add_typer(admin_wallet_merchant_app, name="merchant")
 
 _API = "/api/admin/wallet"
+_FINANCE = "/api/v1/wallet"
 
 
 def _fail(resp) -> None:
@@ -132,3 +135,146 @@ def allowance_list(
 def _allowance_line(row: dict) -> str:
     state = "frozen" if row["frozen"] else "active"
     return f"{row['user_id']}  daily=${row['daily_usd']}  monthly=${row['monthly_usd']}  {state}"
+
+
+def _usd(value: str | None) -> str:
+    return "-" if value is None else f"${value}"
+
+
+@admin_wallet_app.command("overview")
+def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Wallet address, status, on-chain balance, outstanding and settled spend."""
+    resp = api_get(f"{_FINANCE}/overview")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    balance = _usd(body["balance_usd"]) if body["balance_usd"] is not None else f"unavailable ({body['balance_error']})"
+    typer.echo(f"wallet: {body['address']} on {body['network']} ({body['status']})")
+    typer.echo(f"balance: {balance}")
+    typer.echo(f"outstanding: ${body['outstanding_usd']} ({body['signed_count']} signed)")
+    typer.echo(f"settled today: ${body['settled_today_usd']}  this month: ${body['settled_month_usd']}")
+    typer.echo(f"scan cursor block: {body['scan_cursor_block']}")
+    if body["scan_halted_reason"]:
+        typer.echo(f"scan halted: {body['scan_halted_reason']}")
+
+
+@admin_wallet_app.command("purchases")
+def purchases(
+    user: str | None = typer.Option(None, "--user", help="Funding User id"),
+    agent: str | None = typer.Option(None, "--agent", help="Agent id"),
+    merchant: str | None = typer.Option(None, "--merchant", help="Merchant id"),
+    mandate: str | None = typer.Option(None, "--mandate", help="Spending Mandate id"),
+    state: str | None = typer.Option(None, "--state", help="reserved, signed, settled, released or refused"),
+    since: str | None = typer.Option(None, "--since", help="ISO-8601 timestamp"),
+    limit: int = typer.Option(100, "--limit", min=1, max=1000, help="Maximum rows"),
+    csv_out: bool = typer.Option(False, "--csv", help="Print the CSV export"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List Wallet Purchases across every user, newest first."""
+    filters = {
+        "user_id": user,
+        "agent_id": agent,
+        "merchant_id": merchant,
+        "mandate_id": mandate,
+        "state": state,
+        "since": since,
+    }
+    params: dict = {k: v for k, v in filters.items() if v is not None}
+    params["limit"] = limit
+    if csv_out:
+        params["format"] = "csv"
+    resp = api_get(f"{_FINANCE}/finance/purchases", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    if csv_out:
+        typer.echo(resp.text, nl=False)
+        return
+    rows = resp.json()
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo("No purchases.")
+        return
+    for row in rows:
+        typer.echo(
+            f"{row['id']}  {row['reserved_at']}  {row['state']}  ${row['amount_usd']}  "
+            f"{row['funding_user_id']}  {row['agent_id']}  {row['merchant_origin'] or '-'}"
+        )
+
+
+def _merchant_line(row: dict) -> str:
+    limits = f"  daily={_usd(row['daily_usd'])} monthly={_usd(row['monthly_usd'])}" if row["daily_usd"] else ""
+    return f"{row['id']}  {row['origin']}  {row['status']}{limits}"
+
+
+@admin_wallet_app.command("merchants")
+def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """List every Merchant with its status."""
+    resp = api_get(f"{_FINANCE}/merchants")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json()
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo("No merchants.")
+        return
+    for row in rows:
+        typer.echo(_merchant_line(row))
+
+
+def _patch_merchant(merchant_id: str, payload: dict) -> None:
+    resp = api_patch(f"{_FINANCE}/merchants/{merchant_id}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(_merchant_line(resp.json()))
+
+
+@admin_wallet_merchant_app.command("block")
+def merchant_block(
+    merchant_id: str = typer.Argument(..., help="Merchant id"),
+    reason: str = typer.Option(..., "--reason", help="Why the Merchant is blocked"),
+):
+    """Refuse every future Wallet Purchase from a Merchant (needs your interactive login or own full-surface PAT)."""
+    _patch_merchant(merchant_id, {"status": "blocked", "reason": reason})
+
+
+@admin_wallet_merchant_app.command("promote")
+def merchant_promote(
+    merchant_id: str = typer.Argument(..., help="Merchant id"),
+    daily_usd: str = typer.Option(..., "--daily-usd", help="Daily USD ceiling for this Merchant"),
+    monthly_usd: str = typer.Option(..., "--monthly-usd", help="Monthly USD ceiling for this Merchant"),
+):
+    """Promote a Merchant to trusted with its own spending ceilings."""
+    _patch_merchant(merchant_id, {"status": "promoted", "daily_usd": daily_usd, "monthly_usd": monthly_usd})
+
+
+@admin_wallet_merchant_app.command("unblock")
+def merchant_unblock(merchant_id: str = typer.Argument(..., help="Merchant id")):
+    """Reset a Merchant to observed, clearing its block or promotion."""
+    _patch_merchant(merchant_id, {"status": "observed"})
+
+
+def _toggle_wallet(action: str) -> None:
+    resp = api_post(f"{_FINANCE}/{action}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    typer.echo(f"Wallet {body['address']} is now {body['status']}.")
+
+
+@admin_wallet_app.command("freeze")
+def freeze():
+    """Freeze the wallet: every new Wallet Purchase is refused (needs your interactive login or own full-surface PAT)."""
+    _toggle_wallet("freeze")
+
+
+@admin_wallet_app.command("unfreeze")
+def unfreeze():
+    """Unfreeze the wallet so Wallet Purchases are accepted again."""
+    _toggle_wallet("unfreeze")

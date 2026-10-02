@@ -108,3 +108,111 @@ def test_allowance_list_limit_and_json():
     with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, rows)):
         result = runner.invoke(app, ["admin", "wallet", "allowance", "list", "--limit", "1", "--json"])
     assert [r["user_id"] for r in json.loads(result.output)] == ["u1"]
+
+
+_FIN = "/api/v1/wallet"
+_OVERVIEW = {
+    "address": ADDR,
+    "network": "base-sepolia",
+    "status": "active",
+    "balance_usd": "42",
+    "balance_error": None,
+    "outstanding_usd": "5",
+    "settled_today_usd": "1",
+    "settled_month_usd": "3",
+    "signed_count": 1,
+    "scan_cursor_block": 7,
+    "scan_halted_reason": None,
+}
+
+
+def test_overview_prints_figures_and_json():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _OVERVIEW)) as get:
+        result = runner.invoke(app, ["admin", "wallet", "overview"])
+        as_json = runner.invoke(app, ["admin", "wallet", "overview", "--json"])
+    get.assert_called_with(f"{_FIN}/overview")
+    assert result.exit_code == 0, result.output
+    assert "balance: $42" in result.output and "outstanding: $5" in result.output
+    assert json.loads(as_json.output)["settled_month_usd"] == "3"
+
+
+def test_overview_balance_error_is_shown():
+    body = {**_OVERVIEW, "balance_usd": None, "balance_error": "not_configured"}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "wallet", "overview"])
+    assert "balance: unavailable (not_configured)" in result.output
+
+
+def test_purchases_passes_filters_and_prints_rows():
+    row = {
+        "id": "p1",
+        "reserved_at": "2026-10-02T10:00:00+00:00",
+        "funding_user_id": "u1",
+        "agent_id": "a1",
+        "merchant_origin": "https://m.example",
+        "amount_usd": "1.5",
+        "state": "settled",
+        "purpose": "x",
+    }
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, [row])) as get:
+        result = runner.invoke(
+            app, ["admin", "wallet", "purchases", "--user", "u1", "--state", "settled", "--limit", "5"]
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/finance/purchases", params={"user_id": "u1", "state": "settled", "limit": 5})
+    assert "p1" in result.output and "$1.5" in result.output
+
+
+def test_purchases_csv_prints_server_text():
+    resp = _resp(200)
+    resp.text = "reserved_at,funding_user\n"
+    with patch("cli.commands.admin_wallet.api_get", return_value=resp) as get:
+        result = runner.invoke(app, ["admin", "wallet", "purchases", "--csv"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.kwargs["params"]["format"] == "csv"
+    assert result.output.startswith("reserved_at,funding_user")
+
+
+def test_merchants_lists_rows():
+    row = {"id": "m1", "origin": "https://m.example", "status": "blocked", "daily_usd": None, "monthly_usd": None}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, [row])):
+        result = runner.invoke(app, ["admin", "wallet", "merchants"])
+    assert result.exit_code == 0, result.output
+    assert "m1" in result.output and "blocked" in result.output
+
+
+def test_merchant_block_promote_unblock_send_patch():
+    merchant = {"id": "m1", "origin": "https://m.example", "status": "x", "daily_usd": None, "monthly_usd": None}
+    with patch("cli.commands.admin_wallet.api_patch", return_value=_resp(200, merchant)) as patch_call:
+        runner.invoke(app, ["admin", "wallet", "merchant", "block", "m1", "--reason", "scam"])
+        runner.invoke(app, ["admin", "wallet", "merchant", "promote", "m1", "--daily-usd", "2", "--monthly-usd", "9"])
+        runner.invoke(app, ["admin", "wallet", "merchant", "unblock", "m1"])
+    calls = [c.kwargs["json"] for c in patch_call.call_args_list]
+    assert calls == [
+        {"status": "blocked", "reason": "scam"},
+        {"status": "promoted", "daily_usd": "2", "monthly_usd": "9"},
+        {"status": "observed"},
+    ]
+    assert patch_call.call_args_list[0].args[0] == f"{_FIN}/merchants/m1"
+
+
+def test_merchant_block_requires_reason_option():
+    assert runner.invoke(app, ["admin", "wallet", "merchant", "block", "m1"]).exit_code != 0
+
+
+def test_freeze_and_unfreeze_post():
+    with patch(
+        "cli.commands.admin_wallet.api_post", return_value=_resp(200, {"status": "frozen", "address": ADDR})
+    ) as post:
+        frozen = runner.invoke(app, ["admin", "wallet", "freeze"])
+        unfrozen = runner.invoke(app, ["admin", "wallet", "unfreeze"])
+    assert [c.args[0] for c in post.call_args_list] == [f"{_FIN}/freeze", f"{_FIN}/unfreeze"]
+    assert frozen.exit_code == 0 and unfrozen.exit_code == 0
+
+
+def test_finance_error_exits_nonzero():
+    resp = _resp(403)
+    resp.json.return_value = {"detail": "nope"}
+    with patch("cli.commands.admin_wallet.api_post", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "freeze"])
+    assert result.exit_code == 1

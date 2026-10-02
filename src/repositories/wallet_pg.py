@@ -252,6 +252,10 @@ class WalletPgRepository:
         chain_id = _CHAIN_IDS[network]
         wallet_id = _new_id()
         with self._engine.begin() as conn:
+            live = conn.execute(
+                sa.text("SELECT status FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")
+            ).all()
+            status = "frozen" if any(r.status == "frozen" for r in live) else "active"
             conn.execute(
                 sa.text(
                     "UPDATE wallets SET status = 'retired', updated_at = CURRENT_TIMESTAMP"
@@ -260,10 +264,17 @@ class WalletPgRepository:
             )
             row = conn.execute(
                 sa.text(
-                    "INSERT INTO wallets (id, address, network, chain_id, asset)"
-                    " VALUES (:id, :address, :network, :chain_id, :asset) RETURNING *"
+                    "INSERT INTO wallets (id, address, network, chain_id, asset, status)"
+                    " VALUES (:id, :address, :network, :chain_id, :asset, :status) RETURNING *"
                 ),
-                {"id": wallet_id, "address": address, "network": network, "chain_id": chain_id, "asset": asset},
+                {
+                    "id": wallet_id,
+                    "address": address,
+                    "network": network,
+                    "chain_id": chain_id,
+                    "asset": asset,
+                    "status": status,
+                },
             ).first()
         return dict(row._mapping)
 
@@ -456,6 +467,115 @@ class WalletPgRepository:
                     "id": merchant_id,
                 },
             )
+
+    def list_merchants(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM merchants ORDER BY created_at DESC, id")).all()
+        return [dict(r._mapping) for r in rows]
+
+    def update_merchant(
+        self,
+        merchant_id: str,
+        status: str,
+        reason: str | None,
+        daily_atomic: int | None,
+        monthly_atomic: int | None,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT id FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE"))
+            if _lock(conn, "merchants", "id", merchant_id) is None:
+                return None
+            row = conn.execute(
+                sa.text(
+                    "UPDATE merchants SET status = :status, status_reason = :reason, daily_atomic = :daily,"
+                    " monthly_atomic = :monthly, updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                ),
+                {
+                    "status": status,
+                    "reason": reason,
+                    "daily": daily_atomic,
+                    "monthly": monthly_atomic,
+                    "id": merchant_id,
+                },
+            ).one()
+        return dict(row._mapping)
+
+    def transition_live_wallet(self, from_status: str, to_status: str) -> tuple[dict[str, Any] | None, bool]:
+        with self._engine.begin() as conn:
+            live = conn.execute(
+                sa.text("SELECT * FROM wallets WHERE status IN ('active', 'frozen') FOR UPDATE")
+            ).first()
+            if live is None:
+                return None, False
+            if live.status != from_status:
+                return dict(live._mapping), False
+            row = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET status = :to, updated_at = CURRENT_TIMESTAMP"
+                    " WHERE id = :id AND status = :from RETURNING *"
+                ),
+                {"to": to_status, "from": from_status, "id": live.id},
+            ).one()
+        return dict(row._mapping), True
+
+    def wallet_totals(self, wallet_id: str, now: datetime) -> dict[str, int]:
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding,"
+                    " COUNT(*) FILTER (WHERE state = 'signed') AS signed_count"
+                    " FROM wallet_purchases WHERE wallet_id = :w"
+                ),
+                {"w": wallet_id, "ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
+            ).one()
+        return {k: int(v) for k, v in row._mapping.items()}
+
+    def list_purchases(
+        self,
+        *,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+        merchant_id: str | None = None,
+        mandate_id: str | None = None,
+        state: str | None = None,
+        since: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: dict[str, Any] = {"limit": limit}
+        for column, name, value in (
+            ("p.funding_user_id", "user_id", user_id),
+            ("p.agent_id", "agent_id", agent_id),
+            ("p.merchant_id", "merchant_id", merchant_id),
+            ("p.mandate_id", "mandate_id", mandate_id),
+            ("p.state", "state", state),
+        ):
+            if value is not None:
+                clauses.append(f"{column} = :{name}")
+                params[name] = value
+        if since is not None:
+            clauses.append("p.reserved_at >= :since")
+            params["since"] = since
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.reserved_at, p.funding_user_id, p.agent_id, p.session_id, p.turn_id,"
+                    " p.mandate_id, p.merchant_id, m.origin AS merchant_origin, p.url, p.purpose,"
+                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status"
+                    " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    f"{where} ORDER BY p.reserved_at DESC, p.id LIMIT :limit"
+                ),
+                params,
+            ).all()
+        return [dict(r._mapping) for r in rows]
 
     def record_manifest(
         self,
