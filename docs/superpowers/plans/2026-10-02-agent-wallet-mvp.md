@@ -326,23 +326,23 @@ Run on the local stack (`agnes-dev` launch config); record results in the PR.
 
 The product owner wants three more ways to spend, tested on the dev instance: an Agnes agent given a budget in the agent builder, a coding agent on a desktop (Claude Code) buying through Agnes from the CLI or MCP, and an agent buying through a dedicated "payment agent". One rule covers all three: **whoever spends is an Agnes agent holding a Spending Mandate**. A desktop agent is an Agnes agent profile used through its agent PAT; a payment agent is an agent other agents delegate to. No new authorization concept.
 
-### Task 12b: Agent PAT purchases, CLI and MCP
+### Task 12b: Agent PAT purchases and CLI
 
-**Files:** `app/auth/pat_resolver.py` (agent-PAT allowlist), `app/api/wallet_purchases.py`, `src/wallet/service.py` (`Spender.session_id: str | None`), `cli/commands/wallet.py` (`agnes wallet buy`, `agnes wallet status`), `app/api/mcp/foundation_tools.py` (`wallet_paid_fetch`, `wallet_status`), triple-surface `_COHORT` instead of `_EXEMPT` for the two routes; tests `tests/db_pg/test_wallet_agent_pat.py`, CLI tests.
+**Files:** `app/auth/pat_resolver.py` (agent-PAT exception), `app/api/wallet_purchases.py`, `src/wallet/service.py` (`Spender.session_id: str | None`), `cli/commands/wallet.py` (`agnes wallet buy`, `agnes wallet status`), triple-surface entries (CLI cohort; MCP exempt with reason "agent-PAT MCP transport not supported yet — CLI is the desktop path"); tests `tests/db_pg/test_wallet_agent_pat.py`, CLI tests.
 
-- An agent PAT may call exactly `POST /api/v1/wallet/purchases` and `GET /api/v1/wallet/status` (exact paths added to the agent-PAT allowlist, nothing else widened).
-- For an agent PAT the Spender is `(agent_id from the PAT, session_id None, funding_user_id = the agent's owner)`; the standing mandate of that (agent, owner) pays. A plain user PAT or browser session still cannot buy (403 `wallet_requires_agent`).
-- `agnes wallet buy <url> --max-usd X --purpose "…" --expect "…" [--method] [--data] [--header k:v] [--idempotency-key] [--json]` and `agnes wallet status [--json]` call the routes with the configured credential; refusals print the code and detail and exit non-zero.
-- MCP foundation tools `wallet_paid_fetch` and `wallet_status` call the same routes with the caller's token, same descriptions as the runner tools.
-- Tests: agent PAT buys against the standing mandate; agent PAT cannot reach other wallet routes (mandates, allowances, admin); user PAT 403; delegation case — agent A's session delegates to payment agent P, the child session pays from the caller's standing mandate on P and never from a mandate on A.
+- An agent PAT may call exactly `POST /api/v1/wallet/purchases` and `GET /api/v1/wallet/status` — an exact method+path exception, not a prefix; sibling paths (`/api/v1/wallet/purchasesX`, mandates, allowances, finance) stay refused.
+- For an agent PAT the Spender is `(agent_id from the authenticated PAT claims, session_id None, funding_user_id = the agent's CURRENT owner)`, after validating the token row, its agent and that the agent still exists and is not a system agent (system-agent PATs → 403 `wallet_system_agent`). The standing mandate of (agent, owner) pays. A plain user PAT or browser session still cannot buy (403 `wallet_requires_agent`).
+- `agnes wallet buy <url> --max-usd X --purpose "…" --expect "…" [--method] [--data] [--header k:v] [--idempotency-key] [--json]` and `agnes wallet status [--json]` call the routes with the configured credential; refusals print code and detail and exit non-zero.
+- Remote MCP is out of scope: the MCP transports do not accept agent PATs, and widening them is a separate decision. Desktop agents use the CLI.
+- Tests: agent PAT buys against its standing mandate; revoked and expired agent PAT refused; agent PAT refused on mandates/allowances/finance/admin and on a sibling path; user PAT 403; system-agent PAT 403; delegation with three distinct identities (caller C, A's owner, P's owner): A's session delegates to P, the child session pays from C's standing mandate on P; with no C mandate on P the purchase is refused even though C has a mandate on A.
 
 ### Task 12c: Spending section in the agent builder
 
 **Files:** `app/web/templates/agents.html` (Jinja; the page is not migrated), its route context, tests in `tests/test_agents_page_wallet.py`.
 
-- A "Spending" section (after Capabilities) shown only when the `wallet` switch is on: the current user's standing mandate on this agent (amount, period none/monthly, expiry, optional per-purchase cap, task) with create and revoke through the existing `/api/v1/wallet/mandates` routes, plus the user's allowance remaining. Design-system tokens only, no inline styles beyond the page's `head_extra`, sanitized rendering.
+- A "Spending" section (after Capabilities) shown only when the `wallet` switch is on: the current user's standing mandate on this agent (amount, period none/monthly, expiry, optional per-purchase cap, task) with create and revoke through the existing `/api/v1/wallet/mandates` routes, plus the user's allowance remaining. The copy says it is USD spending (not the model token budget), that the current user pays from their own allowance, and that this agent's agent PATs can spend it. Design-system tokens only, no inline styles beyond the page's `head_extra`, sanitized rendering.
 - No section and no request when the switch is off.
 
 ### Task 12d: Guidance for desktop agents
 
-- If the analyst workspace template ships skills or commands (`cli/templates/`), add an `agnes-wallet` skill describing when and how to buy (`agnes wallet buy`, probe/preview first, retry by idempotency key, refusal codes). Otherwise put the same guidance in `agnes wallet buy --help` and the MCP tool description, and say so.
+- If the analyst workspace template ships skills or commands (`cli/templates/`), add a short `agnes-wallet` guide describing when and how to buy (`agnes wallet buy`, probe/preview first, retry by idempotency key, refusal codes). Otherwise put the same guidance in `agnes wallet buy --help`, and say so.
