@@ -429,6 +429,41 @@ intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
 never to run it, so "required" was inert on the surface most users are on.
 
+### User memory
+
+Off by default (`features.chat_user_memory`, `/admin/server-config`);
+`kai-agent` only; needs a Postgres-backed instance and agent profiles.
+
+The note store is the notebook of the user's default agent
+(`agent_memories`). With the feature available, a plain solo session of that
+agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
+notes, one per line with its id and with `<` and `>` written as entities, inside a fence the header names as saved
+data, and the recipe for proposing a new one
+(`app/chat/user_memory_rules.py`). The notebook file the agent overlay
+writes, `.claude/agent-memory.md`, is withheld for that session — nothing
+loads it, and it would otherwise carry the notes of a conversation started
+without memory.
+
+The agent proposes a note with the `remember` MCP tool. The tool takes no
+session argument: the session comes from the `chat_session_id` claim of the
+token `/api/kai/mcp` forwards, the token's subject must own the session's
+agent, and the write goes through the function the REST route uses
+(`app/api/agent_memory.py::write_memory`) — same mode, caps and audit row.
+A note carries `origin` (`stated` or `observed`), a `reason` for an observed
+one, and optionally the active note it `replaces`; approving it
+(`PATCH /api/v1/agents/{id}/memories/{mid}`) retires that note in the same
+transaction.
+
+Two ways to be without it: the user's default agent in
+`memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
+and a conversation created with `memory_off: true` (the same, for that
+conversation only). Both take effect at the next sandbox start; an approval
+is picked up by the next conversation, not the running one.
+
+Everything else is unchanged: a configured agent, a scoped agent, a
+co-session and a profiled session keep their overlay, and with the switch
+off the archive and the tool listing are what they were.
+
 ### Chat uploads
 
 `POST /api/chat/uploads` writes what the user attaches — the composer's

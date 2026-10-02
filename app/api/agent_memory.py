@@ -259,10 +259,6 @@ async def remember(
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> dict[str, Any]:
-    # C2: the calling session (from a broker-minted chat JWT, if present)
-    # must match the path id — see the module docstring. Absent a claim
-    # (interactive owner token / agent PAT — neither is broker-routed), the
-    # path id IS the calling session, already ownership-checked above.
     calling_session_id = getattr(request.state, "chat_session_id", None)
     if calling_session_id is not None and calling_session_id != session_id:
         _audit(
