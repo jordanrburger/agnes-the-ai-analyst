@@ -542,10 +542,6 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
 
 
 def test_history_replay_attaches_file_chips_via_the_shared_helper() -> None:
-    """A message the server says produced files (`m.files`, from the turn_id
-    grouping in `GET /messages`) gets its chip drawn on reload the same way
-    a live turn-end does — through the same `attachFileChips` the live path
-    calls, exposed for `renderMessage` as `window.__agnesAttachFileChipsToBubble`."""
     js = CHAT_JS.read_text(encoding="utf-8")
     assert 'if (typeof window !== "undefined") window.__agnesAttachFileChipsToBubble = attachFileChips;' in js
 
@@ -572,6 +568,48 @@ def test_history_replay_attaches_file_chips_via_the_shared_helper() -> None:
     assert json.loads(out.stdout) == [
         ["BUBBLE", "c1", [{"path": "outputs/report.docx", "name": "report.docx", "size_bytes": 1}]],
     ]
+
+
+def _node_or_skip() -> str:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    return node
+
+
+def test_helper_scripts_get_no_chip_beside_a_deliverable() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("  const HELPER_SCRIPT_RE")
+    end = js.index("  function attachFileChips(")
+    helper = js[start:end]
+    script = (
+        helper + "\n"
+        "const f = (n) => ({path: 'outputs/' + n, name: n});\n"
+        "const names = (l) => withoutHelperScripts(l).map(x => x.name);\n"
+        "console.log(JSON.stringify([\n"
+        "  names([f('report.docx'), f('build.py'), f('fix.SH'), f('chart.png')]),\n"
+        "  names([f('scrape.py'), f('run.sh')]),\n"
+        "]));"
+    )
+    out = subprocess.run([_node_or_skip(), "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [["report.docx", "chart.png"], ["scrape.py", "run.sh"]]
+
+
+def test_history_fingerprint_changes_when_a_message_gains_files() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    start = js.index("function _historyFingerprint(")
+    end = js.index("/** 32-bit FNV-1a")
+    fnv = js[js.index("function _fnv1a(") : js.index("/** The reconciliation")]
+    script = (
+        js[start:end] + fnv + "\n"
+        "const base = {id: 1, role: 'assistant', content: 'done'};\n"
+        "const withFile = {...base, files: [{path: 'outputs/a.docx', size_bytes: 3}]};\n"
+        "console.log(_historyFingerprint([base]) !== _historyFingerprint([withFile]));"
+    )
+    out = subprocess.run([_node_or_skip(), "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "true"
 
 
 def test_deck_chips_open_the_preview_from_their_name_and_mark_the_open_deck() -> None:

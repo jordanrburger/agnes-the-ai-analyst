@@ -60,6 +60,7 @@ instead — same claims, same secret:
 import os
 import jwt
 
+
 def get_viewer(headers: dict) -> dict | None:
     token = headers.get("X-Agnes-Viewer")
     if not token:

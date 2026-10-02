@@ -195,9 +195,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
                     "name": col.get("name") or col.get("slug"),
                     "description": col.get("description") or "",
                     "meta": (
-                        "file count unavailable"
-                        if fcount is None
-                        else f"{fcount} file{'' if fcount == 1 else 's'}"
+                        "file count unavailable" if fcount is None else f"{fcount} file{'' if fcount == 1 else 's'}"
                     ),
                 }
             )

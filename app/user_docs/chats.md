@@ -199,8 +199,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   PDFs appear as a file chip under the answer that made them, with
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
-  the answers that name their files. Every file of the conversation, named or
-  not, is in the **Files** panel, opened with the **Files** button at the top
+  the answer that made each file. Helper scripts an agent leaves next to a
+  document do not get a chip. Every file of the conversation, scripts
+  included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation, where you can **Preview** a file too.
 - **As slides:** a PowerPoint deck opens by itself in a pane next to the
   conversation, showing the slides. Click a slide to enlarge it, use the

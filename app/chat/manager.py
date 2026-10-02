@@ -1441,6 +1441,7 @@ class ChatManager:
         # the entry is dropped by the task's own done-callback, so this never
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
+        self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
@@ -5343,6 +5344,7 @@ class ChatManager:
             elif ftype == "done":
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
+                finished_turn_id = _executing_turn_id(live)
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -5359,7 +5361,7 @@ class ChatManager:
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
                 # see _schedule_artifact_harvest.
-                self._schedule_artifact_harvest(live)
+                self._schedule_artifact_harvest(live, finished_turn_id)
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -5463,7 +5465,7 @@ class ChatManager:
     # Turn-end artifact harvest (#2268)
     # ------------------------------------------------------------------
 
-    def _schedule_artifact_harvest(self, live: LiveSession) -> None:
+    def _schedule_artifact_harvest(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Fire this turn's artifact harvest as a background task.
 
         OFF the pump task on purpose: the pump is what drains the runner's
@@ -5496,8 +5498,9 @@ class ChatManager:
         existing = self._harvest_tasks.get(live.chat_id)
         if existing is not None and not existing.done():
             self._harvest_rerun.add(live.chat_id)
+            self._harvest_rerun_turn_ids[live.chat_id] = turn_id
             return
-        task = asyncio.create_task(self._harvest_turn_artifacts(live))
+        task = asyncio.create_task(self._harvest_turn_artifacts(live, turn_id))
         self._harvest_tasks[live.chat_id] = task
 
         def _forget(done_task: asyncio.Task, chat_id: str = live.chat_id) -> None:
@@ -5507,7 +5510,7 @@ class ChatManager:
                 self._harvest_tasks.pop(chat_id, None)
             if chat_id in self._harvest_rerun:
                 self._harvest_rerun.discard(chat_id)
-                self._schedule_artifact_harvest(live)
+                self._schedule_artifact_harvest(live, self._harvest_rerun_turn_ids.pop(chat_id, None))
 
         task.add_done_callback(_forget)
 
@@ -5709,7 +5712,7 @@ class ChatManager:
             logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
             return _skip("error")
 
-    async def _harvest_turn_artifacts(self, live: LiveSession) -> None:
+    async def _harvest_turn_artifacts(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Turn-end hook: harvest this session's ``outputs/`` (#2268).
 
         A chat deliverable used to live only inside the sandbox, so once the
@@ -5729,7 +5732,7 @@ class ChatManager:
         ``live.turn_id`` is threaded through so every file this batch writes
         is attributed to the turn that made it (see ``harvest_session_now``).
         """
-        await self.harvest_session_now(live.chat_id, turn_id=live.turn_id)
+        await self.harvest_session_now(live.chat_id, turn_id=turn_id or live.turn_id)
 
     async def _artifact_files_handle(self, live: LiveSession):
         """The sandbox file API the harvest reads ``outputs/`` through, or

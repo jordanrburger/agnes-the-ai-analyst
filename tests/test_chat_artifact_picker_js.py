@@ -251,8 +251,15 @@ console.log(JSON.stringify({ state, under, twoOver: { two, count: P.count(), lab
     )
     assert got["state"]["plain"] is False, "the plain restore stays all-or-nothing"
     assert got["state"]["over"] is True
-    assert got["state"] == {**got["state"], "count": 6, "overCap": True, "label": "6 of 5 — remove one to send", "full": True, "more": "full",
-                            "order": ["old1", "old2", "old3", "old4", "old5", "new1"]}
+    assert got["state"] == {
+        **got["state"],
+        "count": 6,
+        "overCap": True,
+        "label": "6 of 5 — remove one to send",
+        "full": True,
+        "more": "full",
+        "order": ["old1", "old2", "old3", "old4", "old5", "new1"],
+    }
     assert got["under"] == {"count": 5, "overCap": False, "label": ""}
     # Staging over a full list is refused, so the restore of three adds three.
     assert got["twoOver"] == {"two": True, "count": 8, "label": "8 of 5 — remove three to send"}

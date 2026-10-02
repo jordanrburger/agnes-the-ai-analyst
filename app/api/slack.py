@@ -1,4 +1,5 @@
 """Slack Events webhook + identity binding endpoint."""
+
 from __future__ import annotations
 
 import json
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from urllib.parse import parse_qs
 
 from app.auth.dependencies import get_current_user
+
 # events' and commands' _run_logged/_schedule are INCOMPATIBLE variants:
 # events' _run_logged takes on_failure=(callback); commands' takes
 # response_url= and itself posts the recovery ephemeral. The commands pair
@@ -69,14 +71,13 @@ async def slack_commands(request: Request):
     # Wrap the dispatch in _cmd_run_logged so an UNHANDLED handler exception
     # posts a best-effort ephemeral instead of vanishing (per-command errors
     # already reach response_url via the sink — this is the backstop).
-    _cmd_schedule(_cmd_run_logged(dispatch_command(request.app, form),
-                                  response_url=form.get("response_url")))
+    _cmd_schedule(_cmd_run_logged(dispatch_command(request.app, form), response_url=form.get("response_url")))
     return {"response_type": "ephemeral", "text": "_Working on it…_"}
 
 
 @router.post("/interactivity")
 async def slack_interactivity(request: Request):
-    body = await request.body()                       # raw bytes — Slack signs these
+    body = await request.body()  # raw bytes — Slack signs these
     ts = request.headers.get("X-Slack-Request-Timestamp", "")
     sig = request.headers.get("X-Slack-Signature", "")
     secret = slack_secret("SLACK_SIGNING_SECRET") or ""
@@ -89,7 +90,7 @@ async def slack_interactivity(request: Request):
         raise HTTPException(400, "missing_payload")
     interaction = parse_interaction(json.loads(raw_payload))
     _schedule(_run_logged(dispatch_interaction(request.app, interaction)))
-    return Response(status_code=200)                  # empty 200 ack; message unchanged
+    return Response(status_code=200)  # empty 200 ack; message unchanged
 
 
 class BindBody(BaseModel):
@@ -99,6 +100,7 @@ class BindBody(BaseModel):
 @router.post("/bind")
 async def bind_slack(body: BindBody, request: Request, user: dict = Depends(get_current_user)):
     from services.slack_bot.binding import redeem_verification_code, BindingThrottled
+
     repo = request.app.state.chat_repo
     try:
         ok = redeem_verification_code(repo._conn, user_email=user["email"], code=body.code)

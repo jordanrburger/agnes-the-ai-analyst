@@ -5661,6 +5661,7 @@ function _historyFingerprint(history) {
       m.role,
       _fnv1a(m.content || ""),
       Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
+      Array.isArray(m.files) ? m.files.map(f => `${f.path}:${f.size_bytes}`).join("|") : "",
     ]),
   );
 }
@@ -15629,8 +15630,16 @@ if (_recoveredDraftAttachments.length) {
     markPreviewingChip();
   });
 
-  function attachFileChips(bubble, chatId, files) {
-    if (!bubble || !files.length) return;
+  const HELPER_SCRIPT_RE = /\.(py|sh|bash|js|mjs|ts|rb|pl|ps1|bat)$/i;
+
+  function withoutHelperScripts(files) {
+    const deliverables = files.filter(f => !HELPER_SCRIPT_RE.test(f.name || f.path || ""));
+    return deliverables.length ? deliverables : files;
+  }
+
+  function attachFileChips(bubble, chatId, allFiles) {
+    if (!bubble || !allFiles.length) return;
+    const files = withoutHelperScripts(allFiles);
 
     let row = bubble.querySelector(":scope > .cloud-chat-file-chips");
     if (!row) {

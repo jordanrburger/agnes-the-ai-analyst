@@ -414,4 +414,6 @@ def test_indicator_class_is_not_redefined_by_chat_css():
     )
     module = _read(MODULE_JS)
     assert 'className = "cloud-chat-list-status"' in module
-    assert ".cloud-chat-status:empty" in chat_css, "the collision this guard exists for is gone — update or drop the test"
+    assert ".cloud-chat-status:empty" in chat_css, (
+        "the collision this guard exists for is gone — update or drop the test"
+    )

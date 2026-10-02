@@ -74,7 +74,6 @@ def _resolve_part_path(extracts_dir: Path, table_id: str, part: str) -> Path | N
 # close that window; the fix is for the bytes to describe themselves.
 
 
-
 # Above this a part is streamed the old way, unhashed. Partition parts run 5 KB to
 # ~450 KB today (Jira months; `connectors/keboola/partitioned.py` shares the
 # layout), so this is ~20x headroom rather than a limit anyone should meet. It
@@ -422,9 +421,7 @@ async def download_table(
         logger.exception("audit_log write failed for data.download; continuing")
 
     if part is not None:
-        return _serve_part_self_describing(
-            file_path, etag, is_range_request=bool(request.headers.get("range"))
-        )
+        return _serve_part_self_describing(file_path, etag, is_range_request=bool(request.headers.get("range")))
 
     return FileResponse(
         path=file_path,

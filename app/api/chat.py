@@ -2538,18 +2538,6 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
 
 
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
-    """This session's harvested files, grouped by the turn that produced
-    each one — one repository read for the whole history reload, reused by
-    every message row it returns.
-
-    Same row shape ``app.api.chat_session_files`` already builds
-    (``_harvested_rows`` / ``_OUTPUTS_PREFIX``), so a chip built from a
-    reloaded message matches one built live off ``agnes:turn-end``. A row
-    with no ``turn_id`` — written before migration 0180, or on the frozen
-    DuckDB backend, which has no column for it at all — contributes to no
-    turn and stays reachable only through the Files drawer, same as before
-    this map existed.
-    """
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
     from app.chat.artifact_harvest import sanitize_filename
 
@@ -2768,7 +2756,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
-        files_by_turn = _files_by_turn(chat_id)
+        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id)
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:

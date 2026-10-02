@@ -103,9 +103,7 @@ def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
     thread_id = row["id"]
     out = {**row, "url": svc.comment_url(pub, thread_id)}
     if row.get("replies") is not None:
-        out["replies"] = [
-            {**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]
-        ]
+        out["replies"] = [{**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]]
     return out
 
 

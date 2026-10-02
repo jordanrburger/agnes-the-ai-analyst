@@ -50,9 +50,7 @@ def test_tool_result_tables_keep_a_sticky_header_at_their_own_top():
     `var(--app-header-height)` left the header floating ~56px down inside a
     280px box with the first rows behind it.
     """
-    decls = _block(
-        ".cloud-chat-tool-result.is-table .cloud-chat-table-wrap .cloud-chat-table thead th"
-    )
+    decls = _block(".cloud-chat-tool-result.is-table .cloud-chat-table-wrap .cloud-chat-table thead th")
     assert "position: sticky" in decls
     assert "top: 0" in decls
     assert "app-header-height" not in decls, (

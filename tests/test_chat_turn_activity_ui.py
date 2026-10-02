@@ -465,14 +465,11 @@ def test_setTurnInFlight_is_the_only_writer_of_the_stop_button():
     drift apart. Exactly one may remain, inside setTurnInFlight."""
     js = _read()
     writers = [
-        line.strip()
-        for line in js.split("\n")
-        if "cancel-btn" in line or ("cancelBtn" in line and ".hidden" in line)
+        line.strip() for line in js.split("\n") if "cancel-btn" in line or ("cancelBtn" in line and ".hidden" in line)
     ]
     assignments = [w for w in writers if ".hidden" in w and "=" in w]
     assert assignments == ["if (cancelBtn) cancelBtn.hidden = !_turnInFlight;"], (
-        "the Stop button's visibility must be written in exactly one place "
-        f"(setTurnInFlight); found: {assignments}"
+        f"the Stop button's visibility must be written in exactly one place (setTurnInFlight); found: {assignments}"
     )
 
 
@@ -557,8 +554,7 @@ def test_the_next_turn_after_an_interrupted_call_still_shows_the_indicator():
         """
     )
     assert res["dots"] is True, (
-        "a stale in-flight entry from a previous turn must not suppress the "
-        "indicator for the rest of the conversation"
+        "a stale in-flight entry from a previous turn must not suppress the indicator for the rest of the conversation"
     )
 
 
@@ -603,6 +599,5 @@ def test_an_unrecoverable_socket_takes_the_signal_down():
     spent = js[js.index("function _scheduleWsReconnect(chatId) {") :]
     spent = spent[: spent.index("const delay =")]
     assert "setTurnInFlight(false);" in spent, (
-        "a spent reconnect budget must stop the turn reading as running — "
-        "no terminal frame can arrive to do it"
+        "a spent reconnect budget must stop the turn reading as running — no terminal frame can arrive to do it"
     )

@@ -2545,10 +2545,6 @@ def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
 
 
 def test_files_by_turn_groups_harvested_rows_by_turn(monkeypatch):
-    """`_files_by_turn` is the map that lets a reload re-attach a file chip
-    to the message that produced it: one query, grouped by `turn_id`, in the
-    same `{path, name, size_bytes}` shape `chat.js`'s `buildFileChip` already
-    expects from the live-turn path."""
     from types import SimpleNamespace
 
     import app.api.chat as chat_api
@@ -2572,8 +2568,6 @@ def test_files_by_turn_groups_harvested_rows_by_turn(monkeypatch):
 
 
 def test_message_rows_attaches_files_for_the_assistant_rows_own_turn():
-    """A message's `files` come from its OWN `turn_id`, never another
-    message's — and a user row never carries the key at all."""
     from types import SimpleNamespace
 
     from app.api.chat import _message_rows
@@ -2617,8 +2611,6 @@ def test_message_rows_attaches_files_for_the_assistant_rows_own_turn():
 
 
 def test_message_rows_omits_files_when_no_map_is_given():
-    """The paged/transcript callers that do not pass `files_by_turn` get no
-    `files` key at all, rather than a spurious empty list on every row."""
     from types import SimpleNamespace
 
     from app.api.chat import _message_rows
@@ -2638,11 +2630,6 @@ def test_message_rows_omits_files_when_no_map_is_given():
 
 
 def test_get_messages_carries_a_files_list_on_every_assistant_row(api_client: TestClient, logged_in_user):
-    """The structural contract the DuckDB test backend can prove even though
-    it drops `turn_id` (a PG-only field, like `client_msg_id`): every
-    assistant row carries `files`, empty when nothing was harvested for it,
-    and a 200 either way — never a 500 for a backend with no `turn_id`
-    column on `agent_artifacts` at all."""
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     api_client.app.state.chat_repo.append_message(session_id=c["id"], role="user", content="make me a doc")
     api_client.app.state.chat_repo.append_message(session_id=c["id"], role="assistant", content="here it is")

@@ -118,7 +118,9 @@ def test_a_damaged_deck_offers_neither_retry_nor_text(client: TestClient, sessio
     assert body["text_preview"] is False
 
 
-def test_a_failure_after_the_pdf_still_offers_the_slide_text(client: TestClient, session_dir: Path, monkeypatch) -> None:
+def test_a_failure_after_the_pdf_still_offers_the_slide_text(
+    client: TestClient, session_dir: Path, monkeypatch
+) -> None:
     """Only rasterising failed: the .pptx is readable, so the text preview is offered."""
     (session_dir / "outputs").mkdir()
     (session_dir / "outputs" / "odd.pptx").write_bytes(_pptx_bytes(("odd", [])))

@@ -336,52 +336,9 @@ def test_turn_end_harvests_the_outputs_dir(
     asyncio.run(_run())
 
 
-def test_helper_scripts_beside_a_deliverable_are_not_harvested(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
-) -> None:
-    _stub_owner_lookup(monkeypatch)
-
-    async def _run() -> None:
-        mgr = _make_manager(tmp_path)
-        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
-        files = _FakeFiles(
-            {"report.docx": b"deliverable", "build_report.py": b"print(1)", "fix.sh": b"echo", "chart.png": b"png"}
-        )
-        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
-
-        await mgr._harvest_turn_artifacts(live)
-
-        names = sorted(r["filename"] for r in fake_repo.list_for_session(session.id))
-        assert names == ["chart.png", "report.docx"]
-        assert len(files.read_calls) == 2
-
-    asyncio.run(_run())
-
-
-def test_a_script_alone_in_outputs_is_still_harvested(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
-) -> None:
-    _stub_owner_lookup(monkeypatch)
-
-    async def _run() -> None:
-        mgr = _make_manager(tmp_path)
-        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
-        files = _FakeFiles({"scrape.py": b"print(1)", "run.sh": b"echo"})
-        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
-
-        await mgr._harvest_turn_artifacts(live)
-
-        names = sorted(r["filename"] for r in fake_repo.list_for_session(session.id))
-        assert names == ["run.sh", "scrape.py"]
-
-    asyncio.run(_run())
-
-
 def test_turn_end_harvest_stamps_the_live_turn_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
-    """Every file a turn-end harvest writes is attributed to the turn that
-    produced it, so a reload can re-attach its chip to the right message."""
     _stub_owner_lookup(monkeypatch)
 
     async def _run() -> None:
@@ -399,11 +356,29 @@ def test_turn_end_harvest_stamps_the_live_turn_id(
     asyncio.run(_run())
 
 
+def test_a_finished_turn_is_attributed_to_itself_not_to_a_queued_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+        live.turn_id = "turn-queued"
+
+        await mgr._harvest_turn_artifacts(live, "turn-finished")
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r.get("turn_id") for r in rows] == ["turn-finished"]
+
+    asyncio.run(_run())
+
+
 def test_delete_path_harvest_carries_no_turn_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
-    """The session-teardown harvest (`DELETE /api/v1/sessions/{id}`) owns no
-    single turn, so it must not invent one."""
     _stub_owner_lookup(monkeypatch)
 
     async def _run() -> None:

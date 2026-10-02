@@ -1085,7 +1085,12 @@ def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
 
 @pytest.mark.parametrize(
     "route",
-    ["files", "files/download?path=outputs/report.txt", "files/preview?path=outputs/report.txt", "files/raw?path=a.txt"],
+    [
+        "files",
+        "files/download?path=outputs/report.txt",
+        "files/preview?path=outputs/report.txt",
+        "files/raw?path=a.txt",
+    ],
 )
 def test_an_unsafe_id_never_reaches_the_engine(data_dir: Path, monkeypatch, route: str):
     import httpx

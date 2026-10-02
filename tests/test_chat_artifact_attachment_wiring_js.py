@@ -115,7 +115,16 @@ def _run(body: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    script = _HARNESS + _PICKER_JS.read_text() + "\n" + _undelivered_submit_block() + _helpers_block() + _compose_text_fn() + _PICKER + body
+    script = (
+        _HARNESS
+        + _PICKER_JS.read_text()
+        + "\n"
+        + _undelivered_submit_block()
+        + _helpers_block()
+        + _compose_text_fn()
+        + _PICKER
+        + body
+    )
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
@@ -378,7 +387,6 @@ console.log(JSON.stringify({{ c1: JSON.parse(store['agnes-chat-draft:c1']), c2: 
 UPLOAD = [{"uploadName": "a.png", "path": "/uploads/a.png", "kind": "image", "status": "ready"}]
 
 
-
 def test_restore_of_a_refused_submit_returns_its_files_as_chips_and_strips_their_lines_all_or_nothing():
     """Restore put back the text and the artifact
     chips but not the FILE chips — the upload stayed as a raw path line in
@@ -404,7 +412,13 @@ console.log(JSON.stringify({{ blocked, composer: _composer.value, strip: ChatAtt
   strip2: [stripLines('a\\n\\n[Attached file: /u/b.pdf — read it from your working directory before answering.]\\n\\nmore', [{{ path: '/u/b.pdf', kind: 'file' }}]), stripLines('', [{{ path: '/u/b.pdf', kind: 'file' }}])] }}));
 """
     )
-    assert out["blocked"] == {"tracked": 1, "composer": "", "note": "Remove some attached files first.", "strip": 8, "staged": 0}
+    assert out["blocked"] == {
+        "tracked": 1,
+        "composer": "",
+        "note": "Remove some attached files first.",
+        "strip": 8,
+        "staged": 0,
+    }
     assert out["composer"] == "compare"
     assert out["strip"] == [["a.png", "/uploads/a.png", "image", "ready"]] and out["staged"] == ["art1"]
     assert out["tracked"] == 0 and out["removed"] is True
@@ -475,7 +489,10 @@ const allowed = _refuseOverCapArtifacts(P);
 console.log(JSON.stringify({ blocked, afterBlock, allowed, none: _refuseOverCapArtifacts(null), toasts }));
 """
     )
-    assert out["blocked"] is True and out["afterBlock"] == {"toasts": [["6 of 5 — remove one to send", "warn"]], "count": 6}
+    assert out["blocked"] is True and out["afterBlock"] == {
+        "toasts": [["6 of 5 — remove one to send", "warn"]],
+        "count": 6,
+    }
     assert out["allowed"] is False and out["none"] is False and len(out["toasts"]) == 1
 
 
@@ -506,7 +523,10 @@ console.log(JSON.stringify({{ calls, compose: [composeText(composed, {json.dumps
     js = _read()
     body = js[js.index("async function submitUserMessage(") :]
     body = body[: body.index("\n}\n")]
-    assert "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in body
+    assert (
+        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);"
+        in body
+    )
     assert "_resendAttachments.delete(submitId);" in body
 
 
@@ -524,7 +544,9 @@ def _free_identifiers(src: str) -> list[str]:
     code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)
     code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", code)
     ids = set(re.findall(r"(?<![\w$.])([A-Za-z_$][\w$]*)\b", code))
-    kw = set("async function await const let var if else return try catch for of new true false null undefined typeof void this throw while break continue in instanceof switch case default class finally".split())
+    kw = set(
+        "async function await const let var if else return try catch for of new true false null undefined typeof void this throw while break continue in instanceof switch case default class finally".split()
+    )
     return sorted(i for i in ids - kw if not i.isdigit())
 
 
@@ -559,7 +581,16 @@ def _run_submit(body: str) -> dict:
     if not node:
         pytest.skip("node not available")
     fn = _submit_fn()
-    head = _HARNESS + _PICKER_JS.read_text() + "\n" + _undelivered_submit_block() + _helpers_block() + _compose_text_fn() + _PICKER + _SUBMIT_STUBS
+    head = (
+        _HARNESS
+        + _PICKER_JS.read_text()
+        + "\n"
+        + _undelivered_submit_block()
+        + _helpers_block()
+        + _compose_text_fn()
+        + _PICKER
+        + _SUBMIT_STUBS
+    )
     noop = "".join(f'if (typeof {n} === "undefined") globalThis.{n} = () => {{}};\n' for n in _free_identifiers(fn))
     script = head + noop + fn + body
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
@@ -599,8 +630,11 @@ def test_a_resend_that_never_started_leaves_the_strip_alone_and_its_row_keeps_it
 """
     )
     assert out["resend"] == {
-        "strip": [], "picker": 0, "composer": "my next question",
-        "row": {"files": ["a.png"], "chips": ["art1"], "unsent": True}, "handoffs": [0, 0],
+        "strip": [],
+        "picker": 0,
+        "composer": "my next question",
+        "row": {"files": ["a.png"], "chips": ["art1"], "unsent": True},
+        "handoffs": [0, 0],
     }
     assert out["ordinary"] == {"strip": ["b.pdf"], "picker": ["artB"], "composer": "hello"}
     body = _submit_fn()

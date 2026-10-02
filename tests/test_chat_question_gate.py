@@ -365,7 +365,7 @@ def test_request_ids_are_unique_across_gate_instances():
 
     def make_gate() -> QuestionGate:
         return QuestionGate(
-            lambda frame: (seen.append(frame["request_id"]) if frame.get("type") == "question_request" else None),
+            lambda frame: seen.append(frame["request_id"]) if frame.get("type") == "question_request" else None,
             timeout_seconds=0.05,
         )
 

@@ -235,7 +235,7 @@ class TestTheAdminSplitOnAFailingSource:
 
 class TestWhenNamingThemAllWouldBeAParagraph:
     def test_a_partly_degraded_agent_names_the_source_and_the_verb(self):
-        """"Unavailable" is one word for three unrelated things — the package is
+        """ "Unavailable" is one word for three unrelated things — the package is
         gone, your access is gone, or the source is down. It is the third, and
         the chip says which, in the same words as the all-blocked sentence."""
         got = paint(
@@ -417,8 +417,7 @@ def test_the_glyph_and_the_question_share_one_line_box():
     landing = css[css.index("#chat-suggested {") :]
     assert "--cld-row-line:" in landing, "the shared line box is gone"
     assert "align-items: flex-start" in landing, (
-        "the landing row is back on `baseline`, which lifts a text-less icon "
-        "box by the descender space"
+        "the landing row is back on `baseline`, which lifts a text-less icon box by the descender space"
     )
     for rule in ("height: var(--cld-row-line)", "line-height: var(--cld-row-line)"):
         assert rule in landing, f"the icon and the title no longer share one line box: {rule}"
@@ -435,7 +434,9 @@ class TestWhoseNameIsInTheCopy:
     """
 
     def test_an_unbranded_instance_says_agnes(self):
-        got = paint(_block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]), is_admin=True)
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]), is_admin=True
+        )
         assert got["marks"] == ["Agnes can't sign in to Support Ops right now"]
 
     def test_a_branded_instance_says_its_own_name(self):
@@ -488,18 +489,14 @@ class TestTheTwoGrantStories:
         assert got["links"] == [{"href": "/agents", "label": "Choose data"}]
 
     def test_what_the_agent_cannot_inherit_is_worded_as_the_asymmetry(self):
-        got = paint(
-            _block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=True
-        )
+        got = paint(_block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=True)
         assert "This agent can't reach Support Ops, though you can" in got["text"]
         assert "no longer have access" not in got["text"]
         assert got["links"] == [{"href": "/admin/access", "label": "Check access"}]
 
     def test_a_member_gets_the_sentence_and_no_false_door(self):
         """Their fix is a stack subscription, which has no web surface."""
-        got = paint(
-            _block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=False
-        )
+        got = paint(_block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=False)
         assert "though you can" in got["text"]
         assert got["links"] == []
 

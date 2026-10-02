@@ -808,7 +808,9 @@ def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
         "a column-0 line after a blank is the next block: the list seals before it"
     )
     assert res["plain_paragraphs"] == c["plain_paragraphs"].index("Three"), "consecutive paragraphs seal one by one"
-    assert res["blank_inside_fence"] == c["blank_inside_fence"].index("After"), "a blank line inside a fence is not a boundary"
+    assert res["blank_inside_fence"] == c["blank_inside_fence"].index("After"), (
+        "a blank line inside a fence is not a boundary"
+    )
     assert res["indented_prose"] == c["indented_prose"].index("  Three"), (
         "one-to-three-space paragraphs under plain prose are fresh blocks: they seal one by one"
     )

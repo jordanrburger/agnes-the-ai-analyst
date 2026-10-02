@@ -154,6 +154,7 @@ async def _harvest_after_turn(
                 agent_id,
                 owner_user_id,
                 live.handle,
+                turn_id=live.turn_id,
                 **caps_from_manager(manager),
             )
     except Exception:

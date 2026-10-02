@@ -53,7 +53,10 @@ def _run(inputs: list[str]) -> list[dict | None]:
     script = _fn() + "\nconsole.log(JSON.stringify(%s.map(resolvePlaceholders)));" % json.dumps(inputs)
     out = subprocess.run(
         [node, "--input-type=module", "-e", script],
-        capture_output=True, text=True, timeout=30, check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
     )
     return json.loads(out.stdout)
 

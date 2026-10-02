@@ -688,7 +688,9 @@ def require_session_token(request: Request, user: dict = Depends(get_current_use
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session"
+        )
     return user
 
 
