@@ -48,6 +48,7 @@ _THREADS = [
 ]
 
 _PRELUDE = """
+Object.defineProperty(global, 'localStorage', { configurable: true, value: { getItem: () => 'all', setItem() {} } });
 const anchorMsgs = [];
 frame.contentWindow = { postMessage(m) { if (m && m.type === 'pub-anchors') anchorMsgs.push(m.anchors.map((a) => a.tid)); } };
 const rows = () => nodes['rv-people-list'].children.map((li) => {

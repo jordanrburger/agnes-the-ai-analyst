@@ -1279,6 +1279,11 @@ older version may no longer match this text.</p>
 <option value="addressed">Addressed</option>
 <option value="dismissed">Dismissed</option>
 </select>
+<label class="rv-sr" for="rv-sort">Sort threads</label>
+<select class="rv-field rv-select" id="rv-sort">
+<option value="newest">Newest first</option>
+<option value="oldest">Oldest first</option>
+</select>
 <div class="rv-people" id="rv-people">
 <button type="button" class="btn btn-sm" id="rv-people-btn" aria-haspopup="true"
   aria-expanded="false" aria-controls="rv-people-pop" hidden>People</button>

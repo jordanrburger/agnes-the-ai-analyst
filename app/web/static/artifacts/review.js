@@ -63,7 +63,12 @@
   var composerSend = null;
   var peopleFilter = [];
   var peopleNames = {};
-  var statusFilter = "all";
+  var STATUS_FILTER_KEY = "agnes.review.status-filter";
+  var STATUS_FILTERS = ["all", "open", "addressed", "dismissed"];
+  var THREAD_ORDER_KEY = "agnes.review.thread-order";
+  var THREAD_ORDERS = ["newest", "oldest"];
+  var statusFilter = storedChoice(STATUS_FILTER_KEY, STATUS_FILTERS, "open");
+  var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
   var peopleSearch = "";
   var peopleOpen = false;
   var pendingFocusKey = null;
@@ -442,7 +447,58 @@
 
   function visibleThreads() { return threads.filter(threadVisible); }
 
-  function filtersActive() { return statusFilter !== "all" || peopleFilter.length > 0; }
+  function storedChoice(key, allowed, fallback) {
+    try {
+      var saved = window.localStorage.getItem(key);
+      return allowed.indexOf(saved) === -1 ? fallback : saved;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function rememberChoice(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (err) { return; }
+  }
+
+  function setStatusFilter(value, remember) {
+    statusFilter = STATUS_FILTERS.indexOf(value) === -1 ? "all" : value;
+    $("rv-status-filter").value = statusFilter;
+    if (remember) { rememberChoice(STATUS_FILTER_KEY, statusFilter); }
+  }
+
+  function setThreadOrder(value) {
+    threadOrder = THREAD_ORDERS.indexOf(value) === -1 ? "newest" : value;
+    $("rv-sort").value = threadOrder;
+    rememberChoice(THREAD_ORDER_KEY, threadOrder);
+  }
+
+  function orderedThreads(list) {
+    return threadOrder === "oldest" ? list.slice() : list.slice().reverse();
+  }
+
+  function showPostedThread() {
+    var posted = threads[threads.length - 1];
+    if (threadOrder !== "oldest" || !posted) { return; }
+    var node = $("rv-thread-" + posted.id);
+    if (node && node.scrollIntoView) { node.scrollIntoView({ block: "nearest" }); }
+  }
+
+  function revealThread(thread) {
+    if (threadVisible(thread)) { return; }
+    peopleFilter = [];
+    setStatusFilter("all", false);
+    sendAnchors();
+  }
+
+  function countLabel(shown) {
+    if (shown !== threads.length) { return shown + " of " + threads.length + " threads"; }
+    return threads.length + (threads.length === 1 ? " thread" : " threads");
+  }
+
+  function noMatchText(hidden) {
+    if (statusFilter !== "open" || peopleFilter.length) { return "No threads match these filters."; }
+    return "No open threads. " + hidden + " addressed or dismissed " + (hidden === 1 ? "is" : "are") + " hidden.";
+  }
 
   function applyFilters() {
     renderThreads();
@@ -473,9 +529,8 @@
 
   function clearFilters() {
     peopleFilter = [];
-    statusFilter = "all";
+    setStatusFilter("all", true);
     peopleSearch = "";
-    $("rv-status-filter").value = "all";
     $("rv-people-search").value = "";
     applyFilters();
   }
@@ -596,15 +651,13 @@
     if (!list) { return; }
     list.textContent = "";
     var shown = visibleThreads();
-    var noun = threads.length === 1 ? " thread" : " threads";
-    $("rv-count").textContent = filtersActive()
-      ? shown.length + " of " + threads.length + " threads"
-      : threads.length + noun;
+    $("rv-count").textContent = countLabel(shown.length);
+    $("rv-nomatch").textContent = noMatchText(threads.length - shown.length);
     show($("rv-empty"), threads.length === 0);
     show($("rv-nomatch"), threads.length > 0 && shown.length === 0);
-    show($("rv-filters"), threads.length > 0 || filtersActive());
-    show($("rv-clear-filters"), filtersActive());
-    shown.slice().reverse().forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    show($("rv-filters"), threads.length > 0 || peopleFilter.length > 0);
+    show($("rv-clear-filters"), peopleFilter.length > 0 || shown.length < threads.length);
+    orderedThreads(shown).forEach(function (thread) { list.appendChild(threadCard(thread)); });
     renderPeople();
     renderChips();
     show($("rv-closed"), !canComment);
@@ -640,7 +693,7 @@
     var count = threads.length;
     var countButton = $("rv-mcount");
     if (countButton) {
-      countButton.textContent = count ? count + (count === 1 ? " thread" : " threads") : "No comments yet";
+      countButton.textContent = count ? countLabel(visibleThreads().length) : "No comments yet";
     }
     var reading = mview === "reading";
     var action = $("rv-maction");
@@ -981,7 +1034,7 @@
       landed: function (list) { return countMyThreads(list, body) > before; }
     }).then(function () {
       if (current()) { closeComposer(); }
-      return loadThreads();
+      return loadThreads().then(showPostedThread);
     }).catch(function (err) {
       if (err.cancelled || !current()) { return; }
       /* The quote and the typed text stay in the composer, so a refused
@@ -1013,7 +1066,7 @@
       box.value = "";
       documentMentions.reset();
       leaveComposing();
-      return loadThreads();
+      return loadThreads().then(showPostedThread);
     }).catch(function (err) {
       setError(errBox, err.message);
     }).then(function () { button.disabled = false; });
@@ -1204,8 +1257,14 @@
   }
   setMView("reading");
   $("rv-live-go").addEventListener("click", reloadFrame);
+  $("rv-sort").value = threadOrder;
+  $("rv-sort").addEventListener("change", function () {
+    setThreadOrder($("rv-sort").value);
+    renderThreads();
+  });
+  $("rv-status-filter").value = statusFilter;
   $("rv-status-filter").addEventListener("change", function () {
-    statusFilter = $("rv-status-filter").value || "all";
+    setStatusFilter($("rv-status-filter").value, true);
     applyFilters();
   });
   $("rv-clear-filters").addEventListener("click", clearFilters);
@@ -1246,6 +1305,7 @@
       })[0];
       if (!owner) { return; }
       targetReplyId = reply[1];
+      revealThread(owner);
       focusThread(owner.id);
       var row = $("rv-reply-" + reply[1]);
       if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
@@ -1255,7 +1315,10 @@
     if (!match) { return; }
     var wanted = match[1];
     targetReplyId = null;
-    if (threads.some(function (t) { return String(t.id) === wanted; })) { focusThread(wanted); }
+    var target = threads.filter(function (t) { return String(t.id) === wanted; })[0];
+    if (!target) { return; }
+    revealThread(target);
+    focusThread(wanted);
   }
 
   window.addEventListener("hashchange", focusThreadFromHash);

@@ -102,7 +102,17 @@ tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.
 
 The side panel lists comments newest first, so a comment you just posted
-appears right below the box you wrote it in.
+appears right below the box you wrote it in. Switch the order to **Oldest
+first** to read them in the order they were written; a comment you post then
+lands at the end of the list and the panel scrolls to it.
+
+The side panel opens on the comments that are still **open**. Comments already
+addressed in a version, and dismissed ones, are hidden along with their
+highlights in the document, and the thread count reads "3 of 12 threads" while
+any are hidden. Choose **All statuses**, **Addressed** or **Dismissed** in the
+status filter, or use **Clear filters**, to see them. A link to one comment
+always shows that comment, whatever its status. Your status and order choices
+are remembered in your browser for every artifact you review.
 
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
