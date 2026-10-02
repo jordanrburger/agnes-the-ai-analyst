@@ -32,12 +32,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
 
@@ -701,6 +703,51 @@ def redact_response(
         return text, data
     redacted = redact_pii(data, pii_fields)
     return json.dumps(redacted), redacted
+
+
+def caller_safe_upstream_error(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+    from connectors.mcp.client import exc_summary
+
+    summary = exc_summary(exc)
+    if is_admin:
+        return f"upstream call failed: {summary}"
+    label = str(source.get("name") or source.get("id") or "the upstream MCP source")
+    for literal in _source_address_literals(str(source.get("url") or "")):
+        summary = re.sub(
+            rf"(?<![\w.-]){re.escape(literal)}(?![\w-])",
+            lambda _match: label,
+            summary,
+            flags=re.IGNORECASE,
+        )
+    return f"upstream call to {label} failed: {summary}"
+
+
+def _source_address_literals(url: str) -> list[str]:
+    literals = {url, url.rstrip("/")}
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return sorted((literal for literal in literals if literal), key=len, reverse=True)
+    host = parts.hostname or ""
+    for name in {host, _idna(host)} - {""}:
+        netloc = f"[{name}]" if ":" in name else name
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+        origin = f"{parts.scheme}://{netloc}"
+        literals |= {origin, f"{origin}{parts.path}"}
+        if port is not None:
+            literals.add(netloc)
+        if "." in name or ":" in name:
+            literals |= {name, netloc}
+    return sorted((literal for literal in literals if literal), key=len, reverse=True)
+
+
+def _idna(host: str) -> str:
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
 
 
 # ---------------------------------------------------------------------------
