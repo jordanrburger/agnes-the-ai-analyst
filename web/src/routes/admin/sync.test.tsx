@@ -181,7 +181,7 @@ describe('AdminSyncPage', () => {
     await userEvent.type(screen.getByLabelText('Filter tables'), 'bigquery')
     expect(screen.queryByText('orders')).toBeNull()
     expect(screen.getByText('kpis_remote')).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 tables')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 tables')).toHaveAttribute('aria-live', 'polite')
   })
 
   it('triggers a full sweep and reports the started job', async () => {

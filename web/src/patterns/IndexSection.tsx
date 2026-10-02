@@ -115,7 +115,7 @@ export function IndexSection<T>({
                 )}
                 {count && (
                   <span className="fbar__end">
-                    <span className="fbar__count">
+                    <span className="fbar__count" role="status" aria-live="polite">
                       {countText(rows.length, all.length, count.noun)}
                     </span>
                   </span>
