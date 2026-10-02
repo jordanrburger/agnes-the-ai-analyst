@@ -443,6 +443,15 @@ def pending_turn_uploads(
     return ship, too_big
 
 
+def _data_part(name: str, raw: bytes) -> dict[str, str]:
+    return {
+        "type": "file",
+        "filename": name,
+        "mediaType": "application/octet-stream",
+        "url": "data:application/octet-stream;base64," + base64.b64encode(raw).decode("ascii"),
+    }
+
+
 def file_part(entry: UploadEntry) -> dict[str, str]:
     """One engine ``file`` message part carrying ``entry``'s bytes.
 
@@ -456,12 +465,78 @@ def file_part(entry: UploadEntry) -> dict[str, str]:
     takes it. Nothing is lost by it: the agent's Read tool renders an image or
     a PDF from disk.
     """
-    return {
-        "type": "file",
-        "filename": entry.name,
-        "mediaType": "application/octet-stream",
-        "url": "data:application/octet-stream;base64," + base64.b64encode(entry.path.read_bytes()).decode("ascii"),
-    }
+    return _data_part(entry.name, entry.path.read_bytes())
+
+
+TEXT_SIDECAR_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx"})
+
+_MIN_SIDECAR_BYTES = 1024
+
+
+@dataclass(frozen=True)
+class TextSidecar:
+    source: UploadEntry
+    name: str
+    text: str
+    truncated: bool
+
+
+def has_text_sidecar_extension(filename: str) -> bool:
+    return Path(filename).suffix.lower() in TEXT_SIDECAR_EXTENSIONS
+
+
+def sidecar_name(entry: UploadEntry) -> str:
+    return f"{entry.name}.txt"
+
+
+def _document_text(path: Path) -> str:
+    from src.ingest.text_extract import extract_text
+
+    try:
+        return extract_text(str(path)).full_text.strip()
+    except Exception:
+        logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
+        return ""
+
+
+def text_sidecars(too_big: list[UploadEntry], budget_bytes: int) -> list[TextSidecar]:
+    sidecars: list[TextSidecar] = []
+    remaining = budget_bytes
+    for entry in too_big:
+        if remaining < _MIN_SIDECAR_BYTES:
+            break
+        if not has_text_sidecar_extension(entry.name):
+            continue
+        if (entry.path.parent / sidecar_name(entry)).exists():
+            continue
+        text = _document_text(entry.path)
+        if not text:
+            continue
+        encoded = text.encode("utf-8")
+        truncated = len(encoded) > remaining
+        if truncated:
+            text = encoded[:remaining].decode("utf-8", "ignore")
+        sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
+        remaining -= len(text.encode("utf-8"))
+    return sidecars
+
+
+def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
+    return _data_part(sidecar.name, sidecar.text.encode("utf-8"))
+
+
+def sidecar_note(sidecars: list[TextSidecar]) -> str:
+    lines = []
+    for sidecar in sidecars:
+        line = (
+            f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+            f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
+            "say so if they matter to the answer."
+        )
+        if sidecar.truncated:
+            line += " The text was cut at the size limit, so the end of the document is missing."
+        lines.append(line)
+    return "[Agnes: " + " ".join(lines) + "]"
 
 
 def undeliverable_note(names: list[str]) -> str:

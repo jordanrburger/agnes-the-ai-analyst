@@ -1283,14 +1283,6 @@ class KaiEngineHandle:
             )
         unreported: list = []
         if archived is not None:
-            # Said in the message, not only in a log: the composer's line
-            # already named the path, and an agent that cannot find it looks
-            # like it is lying about its own attachments (#2589). Nothing is
-            # marked delivered — the next fresh spawn re-reads the tarball,
-            # which does carry it, and the sandbox is then genuinely holding
-            # it. Said ONCE per file, though: this scan sees the whole uploads
-            # directory every turn, so repeating it would attach a note about
-            # last week's deck to every unrelated question after it.
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1299,7 +1291,17 @@ class KaiEngineHandle:
                     self._chat_id,
                     ", ".join(e.name for e in unreported),
                 )
-                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
+                remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
+                sidecars = sandbox_uploads.text_sidecars(unreported, remaining)
+                covered = {s.source.name for s in sidecars}
+                undelivered = [e.name for e in unreported if e.name not in covered]
+                notes = []
+                if sidecars:
+                    parts.extend(sandbox_uploads.sidecar_part(s) for s in sidecars)
+                    notes.append(sandbox_uploads.sidecar_note(sidecars))
+                if undelivered:
+                    notes.append(sandbox_uploads.undeliverable_note(undelivered))
+                text = "\n\n".join([text, *notes])
         return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:

@@ -448,8 +448,13 @@ newest-first), a turn by the engine's 1 MiB API body limit after base64
 inflation — so roughly a pasted screenshot or a small CSV, not a 20 MiB deck.
 A large file attached to a RUNNING conversation therefore reaches the sandbox
 only when the engine next starts a fresh agent process; rather than let the
-agent be asked for a path it does not have, that turn carries a line naming
-the file as undelivered, so it can say so and point at a new conversation.
+agent be asked for a path it does not have, a PDF, Word or PowerPoint file
+is passed as extracted text (`uploads/<name>.txt`, built from
+`src/ingest/text_extract.py` within what is left of the turn's budget, with a
+line telling the agent that images and charts are missing and whether the text
+was cut). Any other file, or a document with no readable text, instead makes
+that turn carry a line naming the file as undelivered, so the agent can say so
+and point at a new conversation.
 That line needs evidence, not a guess — the engine alone decides whether a
 turn materializes a payload or reconnects to a process that already read one,
 and a pre-warm can do it before Agnes holds a handle for the chat at all — so

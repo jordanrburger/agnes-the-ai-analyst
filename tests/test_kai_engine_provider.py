@@ -3941,3 +3941,72 @@ def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def test_a_document_too_big_for_a_turn_reaches_a_running_sandbox_as_text(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 64 * 1024)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(2)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "draft the SOW from the CIM"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "and the risks?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        first = engine.chat_requests[0]["body"]
+        (part,) = _file_parts(first)
+        assert part["filename"] == "cim.pdf.txt"
+        assert base64.b64decode(part["url"].split(",", 1)[1]) == b"EBITDA margin 31%"
+        assert "uploads/cim.pdf.txt" in _text_part(first)
+        assert "Do not claim to have read it" not in _text_part(first)
+        second = engine.chat_requests[1]["body"]
+        assert _file_parts(second) == []
+        assert "cim.pdf" not in _text_part(second)
+
+    asyncio.run(_run())
+
+
+def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 64 * 1024)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "scan.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[0]["body"]
+        assert _file_parts(body) == []
+        assert "scan.pdf" in _text_part(body) and "Do not claim to have read it" in _text_part(body)
+
+    asyncio.run(_run())

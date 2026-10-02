@@ -183,6 +183,11 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- A large PDF, Word or PowerPoint file attached to a conversation that is
+  already running reaches the assistant as its extracted text rather than the
+  original file. Images, charts and layout in the document are not included,
+  and the assistant says so. Start a new conversation if you need it to see
+  the original.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
 - A file you attach is only for your conversation. It does not change the

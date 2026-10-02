@@ -358,3 +358,79 @@ def test_uploads_the_current_message_names_ship_before_newer_ones(tmp_path):
     )
     assert [e.name for e in plain] == ["new.png"]
     assert [e.name for e in named] == ["old.png"]
+
+
+def _entry(uploads, name: str, size: int):
+    from app.chat.sandbox_uploads import list_uploads as _list
+
+    _write(uploads, name, b"x" * size)
+    return next(e for e in _list(uploads, visible_names=_all(uploads)) if e.name == name)
+
+
+def test_a_document_too_big_for_a_turn_is_offered_as_extracted_text(uploads, monkeypatch):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_part, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "Revenue grew 12% year over year.")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], 100_000)
+
+    assert sidecar.name == "cim.pdf.txt"
+    assert sidecar.source is entry
+    assert sidecar.truncated is False
+    assert sidecar_part(sidecar)["filename"] == "cim.pdf.txt"
+
+
+def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "ž" * 5000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], 2048)
+
+    assert sidecar.truncated is True
+    assert len(sidecar.text.encode("utf-8")) <= 2048
+    assert "cut at the size limit" in sidecar_note([sidecar])
+
+
+def test_only_documents_get_a_text_sidecar(uploads, monkeypatch):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    sheet = _entry(uploads, "sales.csv", 5000)
+    image = _entry(uploads, "chart.png", 5000)
+
+    assert text_sidecars([sheet, image], 100_000) == []
+
+
+def test_no_sidecar_when_the_turn_has_no_room_left(uploads, monkeypatch):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    assert text_sidecars([entry], 512) == []
+
+
+def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypatch):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+    _write(uploads, "cim.pdf.txt", b"the user's own notes")
+
+    assert text_sidecars([entry], 100_000) == []
+
+
+def test_a_document_with_no_readable_text_gets_no_sidecar(uploads):
+    from app.chat.sandbox_uploads import text_sidecars
+
+    entry = _entry(uploads, "scan.pdf", 5000)
+
+    assert text_sidecars([entry], 100_000) == []

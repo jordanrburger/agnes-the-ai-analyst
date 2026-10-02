@@ -1155,3 +1155,23 @@ def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
     finally:
         conn.close()
     assert meta == [(2, "Uploaded file: cities.csv")]
+
+
+def test_delivery_warning_for_a_big_document_says_its_text_will_be_passed(client: TestClient) -> None:
+    from app.chat import routing
+    from app.chat.config import ChatConfig
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
+    chat_id = "chat-big-document-live"
+    assert routing.claim_session(chat_id, "gw-test", ttl_s=60) is True
+    big = b"%PDF-1.4\n" + b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document", "chat_id": chat_id},
+        files={"file": ("cim.pdf", io.BytesIO(big), "application/pdf")},
+    )
+    assert resp.status_code == 200, resp.text
+    warning = resp.json().get("delivery_warning")
+    assert warning and "extracted text" in warning
+    assert "start a new conversation" not in warning
