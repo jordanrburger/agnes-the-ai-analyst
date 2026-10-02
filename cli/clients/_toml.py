@@ -1,16 +1,3 @@
-"""Text-level TOML table editor for client config files we do not own.
-
-A client's own config (e.g. Codex's ``config.toml``) holds the user's settings
-and comments alongside the one table Agnes manages. Round-tripping it through a
-parser would drop the comments, so the editor works on the text: it locates a
-table by its header line, replaces or appends only that table, and validates
-with ``tomllib`` before and after. Everything outside the table stays
-byte-identical. An unparsable file is never rewritten.
-
-Headers are matched by their literal dotted name (``mcp_servers.agnes``);
-quoted key segments are not supported.
-"""
-
 from __future__ import annotations
 
 import json
@@ -23,7 +10,7 @@ from typing import Any
 
 
 class TomlEditError(Exception):
-    """The file cannot be parsed, or the edit would produce an invalid file."""
+    pass
 
 
 _HEADER_RE = re.compile(r"^\s*(\[\[?)\s*([^\[\]]+?)\s*\]\]?\s*(#.*)?$")
@@ -46,7 +33,6 @@ def _read_text(path: Path) -> str:
 
 
 def read_toml(path: Path) -> dict:
-    """Parsed file; ``{}`` when missing; ``TomlEditError`` when unparsable."""
     return _parse(_read_text(path), path)
 
 
@@ -60,13 +46,11 @@ def _dig(data: dict, header: str) -> Any:
 
 
 def table(path: Path, header: str) -> dict | None:
-    """The parsed table at ``header`` or ``None``."""
     found = _dig(read_toml(path), header)
     return found if isinstance(found, dict) else None
 
 
 def _headers(lines: list[str]) -> list[tuple[int, str, bool]]:
-    """``(line index, dotted name, is_array)`` for every header line."""
     out = []
     for i, line in enumerate(lines):
         m = _HEADER_RE.match(line)
@@ -76,7 +60,6 @@ def _headers(lines: list[str]) -> list[tuple[int, str, bool]]:
 
 
 def _span(lines: list[str], header: str) -> tuple[int, int] | None:
-    """``[start, end)`` line range of the table, header line included."""
     hdrs = _headers(lines)
     for n, (idx, name, is_array) in enumerate(hdrs):
         if name == header and not is_array:
@@ -103,11 +86,6 @@ def _atomic_write(path: Path, text: str) -> None:
 
 
 def _tail(lines: list[str], start: int, end: int) -> int:
-    """Index where the blank/comment block ending the table begins.
-
-    Those lines sit above the next header, so they belong to what follows
-    (a comment introducing the next table) and are kept when this one changes.
-    """
     tail = end
     while tail - 1 > start and (not lines[tail - 1].strip() or lines[tail - 1].lstrip().startswith("#")):
         tail -= 1
@@ -115,7 +93,6 @@ def _tail(lines: list[str], start: int, end: int) -> int:
 
 
 def _same_table(actual: Any, expected: Any) -> bool:
-    """``actual`` holds ``expected``'s keys unchanged; any further key is a sub-table."""
     if not isinstance(actual, dict) or not isinstance(expected, dict):
         return False
     return all(actual.get(k) == v for k, v in expected.items()) and all(
@@ -124,10 +101,6 @@ def _same_table(actual: Any, expected: Any) -> bool:
 
 
 def replace_table(path: Path, header: str, body: str) -> None:
-    """Replace (or append) the ``[header]`` table with ``body``.
-
-    ``body`` is key/value lines without the header line.
-    """
     original = _read_text(path)
     _parse(original, path)
     expected = _dig(_parse(f"[{header}]\n{body}", path), header)
@@ -151,22 +124,28 @@ def replace_table(path: Path, header: str, body: str) -> None:
 
 
 def remove_table(path: Path, header: str) -> bool:
-    """Drop the ``[header]`` table; ``True`` when it existed."""
     original = _read_text(path)
     _parse(original, path)
     lines = original.splitlines(keepends=True)
-    span = _span(lines, header)
-    if span is None:
+    hdrs = _headers(lines)
+    prefix = header + "."
+    spans = [
+        (idx, hdrs[n + 1][0] if n + 1 < len(hdrs) else len(lines))
+        for n, (idx, name, _is_array) in enumerate(hdrs)
+        if name == header or name.startswith(prefix)
+    ]
+    if not spans:
         return False
-    start, end = span
-    if end == len(lines):
-        kept = lines[:start]
-        while kept and not kept[-1].strip():
-            kept.pop()
-    else:
-        kept = lines[:start] + lines[_tail(lines, start, end) :]
-    new = "".join(kept)
-    _parse(new, path)
+    for start, end in reversed(spans):
+        if end == len(lines):
+            lines = lines[:start]
+            while lines and not lines[-1].strip():
+                lines.pop()
+        else:
+            lines = lines[:start] + lines[_tail(lines, start, end) :]
+    new = "".join(lines)
+    if _dig(_parse(new, path), header) is not None:
+        raise TomlEditError(f"{path}: [{header}] is still defined after removal")
     _atomic_write(path, new)
     return True
 
@@ -196,7 +175,6 @@ def _render_body(values: dict) -> str:
 
 
 def render_table(header: str, values: dict) -> str:
-    """Deterministic TOML for str/int/bool/list[str]/dict[str, str] values."""
     return f"[{header}]\n{_render_body(values)}"
 
 
@@ -204,13 +182,6 @@ _DELETE = object()
 
 
 def _rerender(path: Path, header: str, key: str, update) -> None:
-    """Re-render one table from its parsed values with ``values[key]`` updated.
-
-    Keys that have their own ``[header.key]`` table are left out (they are
-    separate tables in the file). Comments inside the table are lost.
-    ``update`` may return ``_DELETE`` to drop the key; a table left with no
-    keys of its own is removed.
-    """
     lines = _read_text(path).splitlines(keepends=True)
     sub_names = {name for _, name, _ in _headers(lines)}
     current = table(path, header) or {}
@@ -227,8 +198,6 @@ def _rerender(path: Path, header: str, key: str, update) -> None:
 
 
 def append_list_values(path: Path, header: str, key: str, values: list[str]) -> None:
-    """Append ``values`` to a list-of-strings key, deduped, order kept."""
-
     def update(existing):
         merged = list(existing or [])
         for v in values:
@@ -240,17 +209,14 @@ def append_list_values(path: Path, header: str, key: str, values: list[str]) -> 
 
 
 def merge_inline_map(path: Path, header: str, key: str, items: dict[str, str]) -> None:
-    """Merge ``items`` into an inline-map key (``domains = { ... }``)."""
     _rerender(path, header, key, lambda existing: {**(existing or {}), **items})
 
 
 def set_value(path: Path, header: str, key: str, value: Any) -> None:
-    """Set ``key`` in ``[header]`` to a str/int/bool/list[str]/dict[str, str] value."""
     _rerender(path, header, key, lambda _existing: value)
 
 
 def remove_list_values(path: Path, header: str, key: str, values: list[str]) -> None:
-    """Drop ``values`` from a list key; the key goes when it ends up empty. No-op when absent."""
     if (table(path, header) or {}).get(key) is None:
         return
 
@@ -262,7 +228,6 @@ def remove_list_values(path: Path, header: str, key: str, values: list[str]) -> 
 
 
 def remove_map_keys(path: Path, header: str, key: str, names: list[str]) -> None:
-    """Drop ``names`` from an inline-map key; the key goes when it ends up empty. No-op when absent."""
     if (table(path, header) or {}).get(key) is None:
         return
 
@@ -274,14 +239,12 @@ def remove_map_keys(path: Path, header: str, key: str, names: list[str]) -> None
 
 
 def remove_key(path: Path, header: str, key: str) -> None:
-    """Drop one key of ``[header]``; the table goes when it ends up empty. No-op when absent."""
     if (table(path, header) or {}).get(key) is None:
         return
     _rerender(path, header, key, lambda _existing: _DELETE)
 
 
 def _top_level_span(lines: list[str], key: str) -> tuple[int, int] | None:
-    """``[start, end)`` lines of a top-level ``key = ...`` assignment (may span lines)."""
     first_header = next((i for i, line in enumerate(lines) if _HEADER_RE.match(line)), len(lines))
     pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
     for i in range(first_header):
@@ -298,11 +261,6 @@ def _top_level_span(lines: list[str], key: str) -> tuple[int, int] | None:
 
 
 def ensure_top_level_list_values(path: Path, key: str, values: list[str], *, default: list[str] | None = None) -> None:
-    """Make the top-level ``key = [...]`` list contain ``values`` (appended, deduped).
-
-    When the key is absent it is created as ``default + values`` (deduped).
-    Everything else in the file stays byte-identical; an unparsable file is refused.
-    """
     original = _read_text(path)
     data = _parse(original, path)
     existing = data.get(key)

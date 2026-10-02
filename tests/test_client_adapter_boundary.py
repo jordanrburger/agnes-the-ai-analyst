@@ -1,10 +1,3 @@
-"""Client-specific paths and commands live in ``cli/clients/`` only.
-
-A command that names ``~/.claude`` or ``codex mcp`` itself grows a per-client
-branch the adapter protocol exists to avoid. Legacy Claude-era modules are
-allowlisted until they move behind an adapter.
-"""
-
 import pathlib
 import re
 

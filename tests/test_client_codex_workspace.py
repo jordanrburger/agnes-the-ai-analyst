@@ -244,8 +244,6 @@ def test_status_reports_hazard_and_budget(tmp_path, monkeypatch):
 
 
 def test_add_client_to_an_initialized_workspace_needs_no_force(init_workspace_default_mode, tmp_path):
-    """`agnes init --client codex` on a finished Claude workspace adds Codex
-    and leaves Claude's files alone (spec §4.6) — no `--force`, no re-render."""
     from cli.commands.init import init_app
 
     ws = init_workspace_default_mode(extra_args=[])

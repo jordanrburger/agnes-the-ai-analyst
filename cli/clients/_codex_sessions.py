@@ -1,15 +1,3 @@
-"""Locate the Codex rollouts that belong to an Agnes workspace.
-
-Codex writes one rollout per session under ``$CODEX_HOME/sessions/YYYY/MM/DD/``
-(moved to ``archived_sessions/`` when archived). Line one is a ``session_meta``
-record carrying the session id and the directory it started in; every turn adds
-a ``turn_context`` record with the directory it ran in. A session resumed from
-another directory appends to the same file, so a rollout is uploaded only when
-the start directory AND every turn directory are the workspace root: a partial
-upload of a mixed file would leak another project's conversation. Parity with
-the Claude Code locator: subfolders of the workspace do not count.
-"""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +15,6 @@ class Rollout:
 
 
 def read_rollout_meta(path: Path) -> Rollout | None:
-    """Parse a rollout's identity; ``None`` when it is not a Codex rollout."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             first = f.readline()
@@ -67,7 +54,6 @@ def _same(a: str, b: str) -> bool:
 
 
 def belongs_to(r: Rollout, workspace: Path) -> tuple[bool, str]:
-    """``(True, "")`` or ``(False, reason)``; reason is ``other_cwd`` or ``resumed_elsewhere``."""
     ws = str(workspace)
     if not _same(r.cwd, ws):
         return False, "other_cwd"
@@ -103,5 +89,4 @@ def session_files(workspace: Path, codex_home: Path) -> list[Path]:
 
 
 def skipped(workspace: Path, codex_home: Path) -> list[tuple[Path, str]]:
-    """Rollouts of this workspace that are NOT uploaded and worth an audit line."""
     return [(p, reason) for p, reason in _classify(workspace, codex_home) if reason == "resumed_elsewhere"]

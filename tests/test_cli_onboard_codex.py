@@ -1,11 +1,3 @@
-"""`agnes onboard --client <id>` — Codex (and Claude Code) selection.
-
-The Claude-only default must keep behaving as before (covered by
-``tests/test_cli_onboard.py``); these tests pin the multi-client additions:
-per-client preflight, ``--client`` reaching ``agnes init``, the user-level
-``agnes global enable --client`` step, and the client-aware handoff.
-"""
-
 from __future__ import annotations
 
 import json
@@ -28,7 +20,6 @@ def _contain_update_check_switch(monkeypatch):
 
 @pytest.fixture
 def harness(monkeypatch, tmp_path):
-    """Everything around the init/global steps stubbed; binaries on PATH are configurable."""
     state = {"on_path": {"git", "codex"}, "cli_calls": [], "init_kwargs": []}
 
     monkeypatch.setattr(onb.shutil, "which", lambda name: f"/usr/bin/{name}" if name in state["on_path"] else None)

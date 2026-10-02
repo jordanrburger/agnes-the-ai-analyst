@@ -894,9 +894,9 @@ def _http_get_stdout(scope: str, url: str) -> str:
 
 
 def _http_feature(env, on: bool = True) -> None:
-    from cli.config import save_config
+    from cli.lib.server_features import store_server_features
 
-    save_config({"server_features": ["claude-http-mcp"] if on else []})
+    store_server_features({"claude-http-mcp"} if on else set())
 
 
 def _script_http_get(env, stdout: str, returncode: int = 0) -> None:

@@ -1,11 +1,3 @@
-"""`agnes hook` — the entry point client hooks call (hidden from top-level help).
-
-One command per hook event, client-neutral: a client's hook config runs
-``agnes hook session-start --client <id>`` and this module turns the client's
-payload into the same behaviour every client gets. A hook must never fail a
-session, so every path exits 0.
-"""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from src.clients import client_ids
+from src.clients import CLAUDE_CODE, client_ids
 
 hook_app = typer.Typer(help="Client hook entry points (internal)", no_args_is_help=True)
 
@@ -45,7 +37,6 @@ def _agnes_launcher() -> str | None:
 
 
 def _spawn_detached(argv: list[str]) -> None:
-    """Start ``argv`` fully detached; ``argv[0]`` ``"agnes"`` resolves to the launcher."""
     launcher = _agnes_launcher() if argv and argv[0] == "agnes" else argv[0]
     if not launcher:
         typer.echo("agnes launcher not found; skipping detached run", err=True)
@@ -98,8 +89,10 @@ def session_start(client: str = typer.Option(..., "--client", callback=_client_o
 def session_end(client: str = typer.Option(..., "--client", callback=_client_option)) -> None:
     """Start `agnes push --quiet` detached, passing the transcript when the payload names one."""
     payload = _read_payload()
-    argv = ["agnes", "push", "--quiet", "--client", client]
-    transcript = payload.get("transcript_path")
-    if isinstance(transcript, str) and transcript:
-        argv += ["--transcript", transcript]
+    argv = ["agnes", "push", "--quiet"]
+    if client != CLAUDE_CODE.id:
+        argv += ["--client", client]
+        transcript = payload.get("transcript_path")
+        if isinstance(transcript, str) and transcript:
+            argv += ["--transcript", transcript]
     _spawn_detached(argv)

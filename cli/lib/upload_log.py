@@ -173,19 +173,12 @@ def mark_session_skipped(
     reason: str,
     when: datetime | None = None,
 ) -> None:
-    """Append ``<iso_ts>\\t<session_id>\\t<path>\\treason=<reason>`` to the skipped audit log.
-
-    Sibling of ``mark_private_skipped`` for sessions that were skipped for a
-    reason other than the private list (e.g. a Codex rollout resumed from
-    another directory).
-    """
     line = f"{_iso(when)}\t{session_id}\t{transcript_path}\treason={reason}\n"
     with open(private_skipped_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
 
 
 def session_skip_logged(workspace: Path, session_id: str, reason: str) -> bool:
-    """True iff a ``mark_session_skipped`` line for this id and reason exists."""
     try:
         text = private_skipped_log_path(workspace).read_text(encoding="utf-8")
     except OSError:

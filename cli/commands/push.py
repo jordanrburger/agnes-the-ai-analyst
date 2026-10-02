@@ -152,13 +152,6 @@ def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = Non
 def _other_client_candidates(
     workspace: Path, clients: list[str], transcript: Path | None
 ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, Path, str]]]:
-    """Non-Claude sessions as ``(ledger_key, private_id, path)`` plus audit skips.
-
-    Codex rollouts upload as ``codex-<session_id>.jsonl``: the ledger key is that
-    file stem, the private list is checked with the bare ``session_id``.
-    ``transcript`` narrows the scan to that one file (validated against the
-    workspace; a mismatch is skipped with its reason).
-    """
     from cli.clients import _codex_sessions, get
 
     found: list[tuple[str, str, Path]] = []
@@ -268,7 +261,6 @@ def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Pat
 
 
 def _log_resumed_skips(workspace: Path, clients: list[str], transcript: Path | None, now: datetime) -> None:
-    """Audit-log each rollout skipped for a reason other than "not ours", once."""
     _found, skips = _other_client_candidates(workspace, clients, transcript)
     for sid, p, reason in skips:
         if not session_skip_logged(workspace, sid, reason):
