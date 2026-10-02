@@ -410,33 +410,57 @@ def _validate_client_ids(ids: list[str]) -> None:
         raise typer.Exit(2)
 
 
-def _finalize_clients(workspace: Path, server_url: str, selected: list[str], agnes_version: str) -> None:
+def _finalize_clients(workspace: Path, server_url: str, selected: list[str], agnes_version: str) -> list[str]:
     from cli import clients as client_registry
     from cli.lib.workspace_manifest import ensure_manifest, write_manifest
 
     chosen = list(dict.fromkeys(selected))
     if chosen in ([], ["claude-code"]):
-        return
+        return []
     try:
         manifest = ensure_manifest(workspace, server=server_url, clients=chosen, version=agnes_version)
         if manifest.clients != chosen:
             manifest.clients = chosen
             write_manifest(workspace, manifest)
     except (OSError, ValueError) as e:
-        typer.echo(f"  Warning: workspace manifest skipped ({e})", err=True)
-        return
+        return [f"workspace manifest: {e}"]
+    problems: list[str] = []
     for cid in manifest.clients:
         if cid == "claude-code":
             continue
-        report = client_registry.get(cid).converge_workspace(workspace, server_url=server_url)
+        try:
+            report = client_registry.get(cid).converge_workspace(workspace, server_url=server_url)
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"{cid}: {type(e).__name__}: {e}")
+            continue
         for row in report.rows:
             typer.echo(f"  {cid}/{row.capability}: {row.state} {row.detail}".rstrip())
+            if row.state in ("error", "unknown"):
+                problems.append(f"{cid}/{row.capability}: {row.detail}")
+    return problems
+
+
+def _report_client_problems(problems: list[str]) -> None:
+    for problem in problems:
+        typer.echo(f"  Error: {problem}", err=True)
+    typer.echo("The workspace is not fully set up for the selected client(s); fix the above and re-run.", err=True)
+
+
+def _workspace_server(workspace: Path, manifest) -> str:
+    from cli.config import get_server_url
+    from cli.lib.override import read_override_metadata
+
+    if manifest is not None and manifest.server:
+        return manifest.server
+    recorded = (read_override_metadata(workspace) or {}).get("server_url")
+    if isinstance(recorded, str) and recorded.strip():
+        return recorded.strip()
+    return get_server_url() or ""
 
 
 def _add_clients(workspace: Path, ids: list[str]) -> None:
     from importlib import metadata as _md
 
-    from cli.config import get_server_url
     from cli.lib.workspace_manifest import read_manifest
 
     try:
@@ -449,7 +473,10 @@ def _add_clients(workspace: Path, ids: list[str]) -> None:
         agnes_version = _md.version("agnes-the-ai-analyst")
     except _md.PackageNotFoundError:
         agnes_version = "unknown"
-    _finalize_clients(workspace, get_server_url() or "", [*existing, *ids], agnes_version)
+    problems = _finalize_clients(workspace, _workspace_server(workspace, manifest), [*existing, *ids], agnes_version)
+    if problems:
+        _report_client_problems(problems)
+        raise typer.Exit(1)
 
 
 def _remove_clients(workspace: Path, ids: list[str]) -> None:
@@ -464,6 +491,7 @@ def _remove_clients(workspace: Path, ids: list[str]) -> None:
     if manifest is None:
         typer.echo(f"{workspace} has no .agnes/workspace.json; nothing to remove.", err=True)
         raise typer.Exit(1)
+    failed: list[str] = []
     for cid in ids:
         if cid == "claude-code":
             typer.echo("claude-code is the base client; it is not removed here.", err=True)
@@ -471,9 +499,18 @@ def _remove_clients(workspace: Path, ids: list[str]) -> None:
         report = client_registry.get(cid).remove_workspace(workspace)
         for row in report.rows:
             typer.echo(f"  {cid}/{row.capability}: {row.state} {row.detail}".rstrip())
+        if report.errors:
+            failed.append(cid)
+            continue
         remaining = remove_client(workspace, cid)
-        if remaining.clients == ["claude-code"]:
+        if not [c for c in remaining.clients if c != "claude-code"]:
             delete_manifest(workspace)
+    if failed:
+        typer.echo(
+            f"Could not fully remove: {', '.join(failed)}. The workspace still lists it; fix the above and re-run.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @init_app.callback(invoke_without_command=True)
@@ -600,12 +637,6 @@ def init(
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd()
 
     _validate_client_ids([*(client or []), *(remove_client or [])])
-    if remove_client:
-        _remove_clients(workspace, remove_client)
-        raise typer.Exit(0)
-    if client and not force and (workspace / _INIT_COMPLETE_FILE).exists():
-        _add_clients(workspace, client)
-        raise typer.Exit(0)
 
     # ------------------------------------------------------------------
     # Unsafe-workspace guard — FIRST, before the bundle exchange (which
@@ -633,6 +664,13 @@ def init(
             err=True,
         )
         raise typer.Exit(code=1)
+
+    if remove_client:
+        _remove_clients(workspace, remove_client)
+        raise typer.Exit(0)
+    if client and not force and (workspace / _INIT_COMPLETE_FILE).exists():
+        _add_clients(workspace, client)
+        raise typer.Exit(0)
 
     # ------------------------------------------------------------------
     # Bundle flow (M4): when --bundle is provided, exchange the embedded
@@ -1497,7 +1535,7 @@ def init(
             encoding="utf-8",
         )
 
-    _finalize_clients(workspace, server_url, client or [], agnes_version)
+    client_problems = _finalize_clients(workspace, server_url, client or [], agnes_version)
 
     # ------------------------------------------------------------------
     # Step final-1: clear the transient bootstrap token file.
@@ -1577,3 +1615,7 @@ def init(
     typer.echo(f"  Workspace: {workspace}")
     typer.echo("")
     typer.echo("Try: agnes catalog")
+    if client_problems:
+        typer.echo("")
+        _report_client_problems(client_problems)
+        raise typer.Exit(1)
