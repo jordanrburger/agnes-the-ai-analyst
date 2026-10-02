@@ -16,12 +16,18 @@ AGENT_ENTRIES = content.agnes_entries("agent_profile")
 AGENT_IDS = [e["slug"] for e in AGENT_ENTRIES]
 KNOWLEDGE_DOC = "documents/en/glossary.md"
 TOKEN_PROBE = "/api/v1/jobs/00000000-0000-4000-8000-000000000000"
-RUN_UNAVAILABLE = (404, 409, 501, 503)
+RUN_UNAVAILABLE = (501, 503)
 
 
 def _body(response) -> dict:
     body = json_or_none(response)
     return body if isinstance(body, dict) else {}
+
+
+def _run_unavailable(response) -> bool:
+    if response.status_code in RUN_UNAVAILABLE:
+        return True
+    return response.status_code == 404 and _body(response).get("detail") == "Not Found"
 
 
 def _data_package(admin, seeder, remote_config, name: str) -> str:
@@ -244,7 +250,7 @@ def test_agent_answers_with_its_code_word(analyst_a_session, knowledge, seeder, 
         remote_config.base_url, personas["analyst_a"].pat, remote_config.stream_timeout_s, label="analyst_a:pat"
     ) as caller:
         answer = caller.post(f"{AGENTS}/{create['slug']}/responses", json={"input": question["q"]})
-    if answer.status_code in RUN_UNAVAILABLE:
+    if _run_unavailable(answer):
         pytest.skip(f"agent runs are unavailable on this instance; {brief(answer)}")
     assert answer.status_code == 200, f"agents: the run must answer; {brief(answer)}"
     found = question["expect"] in json.dumps(_body(answer))

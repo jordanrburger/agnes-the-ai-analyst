@@ -16,6 +16,7 @@ pytestmark = pytest.mark.remote
 
 STORE = "/api/store"
 PENDING_REVIEW = ("pending_inline", "pending_llm")
+REVIEW_ERROR = "review_error"
 PRIVATE_SUBMISSION = "unpublished"
 UPLOADED_ID_RX = re.compile(r"Uploaded: id=([0-9a-f]{32})")
 STORE_IDS = [e["entity_type"] for e in content.store_entries()]
@@ -71,8 +72,12 @@ def _require_approved(client: RemoteClient, entity_id: str, remote_config, step:
             f"store {step}: the LLM guardrail review did not finish within {remote_config.store_review_s:.0f}s "
             f"(state {state}); the post-review assertions were not run"
         )
-    if state != "approved":
-        pytest.skip(f"store {step}: the LLM guardrail review ended {state!r}, not approved; post-review checks skipped")
+    if state == REVIEW_ERROR:
+        pytest.skip(f"store {step}: the LLM guardrail review could not run (state {state}); post-review checks skipped")
+    assert state == "approved", (
+        f"store {step}: the guardrail review ended {state!r} on benign corpus content; "
+        "the version, restore and publication checks need an approved submission"
+    )
 
 
 def _upload_files(
