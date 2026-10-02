@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAppToast } from '../../../components/Toaster'
-import { IndexPage, Note } from '../../../patterns'
+import { IndexPage } from '../../../patterns'
 import { handoff } from '../../__root'
 import { studioApi } from '../../../features/studio/api'
 import { DOMAIN_COLUMNS, domainCard } from '../../../features/studio/columns'
@@ -34,19 +34,18 @@ function StudioIndexRoute() {
       }}
       notice={
         bootstrap.user.is_admin ? (
-          <Note
-            tone="neutral"
-            action={{
-              label: 'Open moderation queue',
-              href: '/admin/studio/suggestions',
-              variant: 'secondary',
-            }}
-          >
-            Review pending suggestions submitted by non-admins.
-          </Note>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            Admin: review pending suggestions in the{' '}
+            <a href="/admin/studio/suggestions">moderation queue</a>.
+          </p>
         ) : undefined
       }
-      cards={{ card: domainCard, storageKey: 'studio-index', defaultView: 'cards' }}
+      cards={{
+        card: domainCard,
+        storageKey: 'studio-index',
+        defaultView: 'cards',
+        switchable: false,
+      }}
       query={{
         data: domains.data,
         isPending: domains.isPending,
