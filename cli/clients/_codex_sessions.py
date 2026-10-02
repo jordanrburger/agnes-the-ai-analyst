@@ -62,6 +62,24 @@ def belongs_to(r: Rollout, workspace: Path) -> tuple[bool, str]:
     return True, ""
 
 
+SESSION_DIRS = ("sessions", "archived_sessions")
+
+
+def is_session_path(path: Path, codex_home: Path) -> bool:
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        return False
+    for name in SESSION_DIRS:
+        try:
+            root = (codex_home / name).resolve()
+        except OSError:
+            continue
+        if resolved.is_relative_to(root):
+            return True
+    return False
+
+
 def _candidates(codex_home: Path) -> list[Path]:
     found: list[Path] = []
     sessions = codex_home / "sessions"
@@ -70,7 +88,7 @@ def _candidates(codex_home: Path) -> list[Path]:
     archived = codex_home / "archived_sessions"
     if archived.is_dir():
         found.extend(archived.glob("*.jsonl"))
-    return sorted(p for p in found if p.is_file())
+    return sorted(p for p in found if p.is_file() and is_session_path(p, codex_home))
 
 
 def _classify(workspace: Path, codex_home: Path) -> list[tuple[Path, str]]:

@@ -188,8 +188,14 @@ and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
   appends to the same file. When any turn ran outside the workspace, the whole
   file is skipped and logged like a private session, never partially uploaded,
   because a partial upload would leak another project's conversation.
-- **Private list.** A session id on the private list (`/agnes-private`) is never
-  uploaded, for either client; the skip is audit-logged locally.
+- **Private list.** A session id on the private list is never uploaded, for
+  either client; the skip is audit-logged locally. `agnes mark-private` takes
+  the id from `CLAUDE_CODE_SESSION_ID` (the `/agnes-private` command in Claude
+  Code), from `CODEX_THREAD_ID` (run by Codex in the session), or from
+  `--session <id>`.
+- **Only Codex's own session folders.** `--transcript` and the scan accept a
+  file only when its real path lies under `$CODEX_HOME/sessions` or
+  `$CODEX_HOME/archived_sessions`; a symlink pointing elsewhere is ignored.
 - Files are uploaded as `codex-<session_id>.jsonl` through the existing session
   upload, de-duplicated by id and size, with the same token redaction. The
   server converts the rollout to the shape it reads for Claude transcripts.
