@@ -468,6 +468,12 @@
     color: #1A253C;
     word-break: break-all;
   }
+  .reveal-banner .reveal-cli {
+    margin-top: 14px;
+  }
+  .reveal-banner .reveal-cli p {
+    margin-bottom: 8px;
+  }
   .reveal-banner .reveal-btn {
     height: 38px;
     padding: 0 14px;
@@ -614,6 +620,13 @@
         Copy token
       </button>
       <button type="button" class="reveal-btn" id="reveal-hide-btn">Hide</button>
+    </div>
+    <div class="reveal-cli">
+      <p>Sign in with the <code>agnes</code> CLI by running this command and pasting the token when it asks:</p>
+      <div class="reveal-row">
+        <input id="reveal-cli-command" class="reveal-token" type="text" readonly aria-label="CLI sign-in command">
+        <button type="button" class="reveal-btn" id="reveal-cli-copy-btn">Copy command</button>
+      </div>
     </div>
   </div>
 
@@ -1308,6 +1321,26 @@ function syncDropdownFromSelect(sel) {
   const revealIn  = document.getElementById("reveal-token");
   const copyBtn   = document.getElementById("reveal-copy-btn");
   const hideBtn   = document.getElementById("reveal-hide-btn");
+  const section   = document.getElementById("tokens");
+  const cliIn     = document.getElementById("reveal-cli-command");
+  const cliCopyBtn = document.getElementById("reveal-cli-copy-btn");
+
+  function cliSignInCommand() {
+    return "agnes auth import-token --server " + window.location.origin;
+  }
+
+  async function copyFrom(input, doneMessage) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(input.value);
+      copied = true;
+    } catch {
+      input.select();
+      copied = document.execCommand("copy") === true;
+    }
+    if (copied) toast(doneMessage, "success");
+    else toast("Could not copy. Select the text and copy it yourself.", "error");
+  }
 
   if (!openBtn || !form) return;
 
@@ -1335,29 +1368,26 @@ function syncDropdownFromSelect(sel) {
       if (!r.ok) { toast("Failed: " + (await r.text()), "error"); return; }
       const data = await r.json();
       revealIn.value = data.token || "";
+      cliIn.value = data.token ? cliSignInCommand() : "";
       banner.classList.add("is-open");
+      section.open = true;
       closeModal("create-modal");
       toast("Token created", "success");
       await loadTokens();
       banner.scrollIntoView({ behavior: "smooth", block: "start" });
+      revealIn.focus({ preventScroll: true });
+      revealIn.select();
     } finally {
       submitBtn.disabled = false;
     }
   });
 
-  copyBtn?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(revealIn.value);
-      toast("Token copied to clipboard", "success");
-    } catch {
-      revealIn.select();
-      document.execCommand("copy");
-      toast("Token copied", "success");
-    }
-  });
+  copyBtn?.addEventListener("click", () => copyFrom(revealIn, "Token copied to clipboard"));
+  cliCopyBtn?.addEventListener("click", () => copyFrom(cliIn, "Command copied to clipboard"));
   hideBtn?.addEventListener("click", () => {
     banner.classList.remove("is-open");
-    revealIn.value = ""; // do not retain in DOM
+    revealIn.value = "";
+    cliIn.value = "";
   });
 })();
 
