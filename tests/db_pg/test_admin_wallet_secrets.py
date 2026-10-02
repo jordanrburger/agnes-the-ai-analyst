@@ -400,7 +400,7 @@ def test_a_failed_vault_write_leaves_the_live_wallet_unchanged(api, monkeypatch)
 
     first = wallet_repo().get_active_wallet()
 
-    def refuse(self, name, value):
+    def refuse(self, name, value, conn=None):
         raise VaultKeyNotConfiguredError("no key")
 
     monkeypatch.setattr(SystemSecretsPgRepository, "upsert", refuse)
@@ -408,3 +408,38 @@ def test_a_failed_vault_write_leaves_the_live_wallet_unchanged(api, monkeypatch)
     assert r.status_code == 409
     assert wallet_repo().get_active_wallet()["id"] == first["id"]
     assert system_secrets_repo().get("wallet/operating_key") == KEY
+
+
+def test_a_failed_wallet_commit_after_the_vault_write_keeps_the_old_key(api, monkeypatch):
+    client, admin = api
+    client.put(f"{BASE}/key", headers=admin, json={"private_key": KEY})
+    from sqlalchemy.engine import Engine
+
+    from src.repositories import system_secrets_repo, wallet_repo
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    first = wallet_repo().get_active_wallet()
+    armed: list[bool] = []
+    original = WalletPgRepository.create_wallet
+
+    def create(self, *args, before_commit=None, **kwargs):
+        def hook(*hook_args):
+            before_commit(*hook_args)
+            armed.append(True)
+
+        return original(self, *args, before_commit=hook, **kwargs)
+
+    def fail_commit(conn):
+        if armed:
+            armed.clear()
+            raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(WalletPgRepository, "create_wallet", create)
+    sa.event.listen(Engine, "commit", fail_commit)
+    try:
+        with pytest.raises(RuntimeError, match="commit failed"):
+            client.put(f"{BASE}/key", headers=admin, json={"private_key": "0x" + "22" * 32})
+    finally:
+        sa.event.remove(Engine, "commit", fail_commit)
+    assert system_secrets_repo().get("wallet/operating_key") == KEY
+    assert wallet_repo().get_active_wallet()["id"] == first["id"]

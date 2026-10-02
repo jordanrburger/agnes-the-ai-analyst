@@ -326,7 +326,7 @@ class WalletPgRepository:
         return [dict(r._mapping) for r in rows]
 
     def create_wallet(
-        self, address: str, network: str, asset: str, before_commit: Callable[[], None] | None = None
+        self, address: str, network: str, asset: str, before_commit: Callable[[Connection], None] | None = None
     ) -> dict[str, Any]:
         chain_id = network_for(network).chain_id
         wallet_id = _new_id()
@@ -370,7 +370,7 @@ class WalletPgRepository:
                 },
             ).first()
             if before_commit is not None:
-                before_commit()
+                before_commit(conn)
         return dict(row._mapping)
 
     def retire_live_wallet(self) -> dict[str, Any] | None:
