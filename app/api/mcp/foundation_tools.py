@@ -1217,6 +1217,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (frozenset({"wallet_overview", "wallet_purchases"}), "wallet", "enabled", "", False),
 )
 
 
