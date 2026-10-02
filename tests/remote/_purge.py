@@ -56,7 +56,7 @@ ALREADY_DETACHED = "already_detached"
 DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
-DRAIN_BODY = {"config": {"documents": []}, "enabled": True}
+UPLOAD_PROVENANCE = "ossie_upload"
 REVOKE_BODY = {"reason": "RC regression purge"}
 RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
@@ -73,7 +73,6 @@ class Resource:
     detach_path: str | None = None
     revoke: bool = False
     owner_path: str | None = None
-    drain: bool = False
 
 
 @dataclass
@@ -225,11 +224,22 @@ def _semantic_sources(admin: RemoteClient, prefix: str) -> list[Resource]:
             f"semantic source {row.get('name')} ({row['id']})",
             f"{SEMANTIC_SOURCES_PATH}/{row['id']}",
             owner_path=f"{SEMANTIC_SOURCES_PATH}/{row['id']}",
-            drain=row.get("kind") == UPLOAD_KIND,
         )
-        for row in _kind_rows(admin, SEMANTIC_SOURCES_PATH, {"enabled_only": "false"})
-        if _prefixed(prefix, row.get("name"))
+        for row in _prefixed_sources(admin, prefix)
     ]
+
+
+def _prefixed_sources(admin: RemoteClient, prefix: str) -> list[dict]:
+    rows = _kind_rows(admin, SEMANTIC_SOURCES_PATH, {"enabled_only": "false"})
+    return [row for row in rows if _prefixed(prefix, row.get("name"))]
+
+
+def _upload_scopes(admin: RemoteClient, prefix: str) -> set[tuple[str, str]]:
+    return {
+        (UPLOAD_PROVENANCE, row["owned_model_source_ref"])
+        for row in _prefixed_sources(admin, prefix)
+        if row.get("kind") == UPLOAD_KIND and row.get("owned_model_source_ref")
+    }
 
 
 def _source_owned(row: dict) -> bool:
@@ -237,14 +247,16 @@ def _source_owned(row: dict) -> bool:
 
 
 def _semantic_models(admin: RemoteClient, prefix: str) -> list[Resource]:
+    upload_scopes = _upload_scopes(admin, prefix)
     return [
         Resource(
             f"semantic model {row['slug']} ({row.get('source')})",
-            f"{SEMANTIC_MODELS_PATH}/{row['slug']}",
-            detach_path=f"{SEMANTIC_MODELS_PATH}/{row['slug']}/detach" if _source_owned(row) else None,
+            f"{SEMANTIC_MODELS_PATH}/{row['id']}",
+            detach_path=f"{SEMANTIC_MODELS_PATH}/{row['id']}/detach" if _source_owned(row) else None,
         )
         for row in _kind_rows(admin, SEMANTIC_MODELS_PATH)
         if _prefixed(prefix, row.get("slug"), row.get("name"))
+        or (row.get("source"), row.get("source_ref")) in upload_scopes
     ]
 
 
@@ -378,16 +390,9 @@ def _detach_refused(admin: RemoteClient, resource: Resource) -> httpx.Response |
     return response
 
 
-def _source_kept(admin: RemoteClient, resource: Resource, sync_timeout_s: float) -> str | None:
+def _source_kept(admin: RemoteClient, resource: Resource) -> str | None:
     if resource.owner_path is None:
         return None
-    if resource.drain:
-        emptied = admin.put(resource.owner_path, json=DRAIN_BODY)
-        if emptied.status_code != 200:
-            return f"{resource.label}: {brief(emptied)}"
-        synced = admin.post(f"{resource.owner_path}/sync", timeout=sync_timeout_s)
-        if synced.status_code != 200:
-            return f"{resource.label}: {brief(synced)}"
     current = admin.get(resource.owner_path)
     if current.status_code != 200:
         return f"{resource.label}: {brief(current)}"
@@ -404,7 +409,7 @@ def _remove(admin: RemoteClient, resource: Resource) -> httpx.Response:
     return admin.delete(resource.delete_path)
 
 
-def purge(admin: RemoteClient, prefix: str, *, sync_timeout_s: float) -> PurgeResult:
+def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
     if not RUN_PREFIX_RE.match(prefix):
         raise PurgeError(
             f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, "
@@ -426,7 +431,7 @@ def purge(admin: RemoteClient, prefix: str, *, sync_timeout_s: float) -> PurgeRe
             else:
                 result.failures.append(reason)
             continue
-        kept = _source_kept(admin, resource, sync_timeout_s)
+        kept = _source_kept(admin, resource)
         if kept is not None:
             result.failures.append(kept)
             continue
@@ -445,8 +450,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=(
             "Remove everything a release regression run left on an instance: artifacts, agents (their tokens "
             "are revoked with them), design systems, knowledge digests, store entities (hard delete), "
-            "contributed skills, semantic models and sources (an upload source is emptied and synced first so it "
-            "prunes the models it owns), metrics, memory items (revoked) and domains, "
+            "contributed skills, semantic models and sources (every model an upload source owns is detached and "
+            "deleted first, which prunes its metrics, glossary terms and column metadata), metrics, "
+            "memory items (revoked) and domains, "
             "data packages, collections, PATs, users (hard delete) and groups (with their grants) whose name, "
             f"slug, title or owner starts with rcqa-<{ENV_RUN_ID}>- or, for SQL-safe names such as metrics and "
             f"semantic models, with rcqa_<{ENV_RUN_ID}>_. Every kind is listed before anything is removed. "
@@ -468,7 +474,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_UNUSABLE
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         try:
-            result = purge(admin, cfg.prefix, sync_timeout_s=cfg.semantic_sync_timeout_s)
+            result = purge(admin, cfg.prefix)
         except PurgeError as exc:
             print(f"purge: {exc}", file=sys.stderr)
             return EXIT_UNUSABLE
