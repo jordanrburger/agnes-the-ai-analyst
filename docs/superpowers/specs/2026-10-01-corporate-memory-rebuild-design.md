@@ -785,12 +785,14 @@ can regress anything.
    an Alembic revision, remove the frozen DuckDB repository pair, and archive the
    old docs.
 
-## 13. Decisions to make before planning
+## 13. Decisions
 
-| # | Question | Recommendation |
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation.
+
+| # | Question | Decision |
 |---|---|---|
 | 1 | Is the knowledge signal a facet field (one prompt-version bump) or a separate classifier pass? | Facet field. It costs one re-extraction and keeps one reader. |
-| 2 | Default auto-approval thresholds for instances that opt in. | `min_distinct_users: 2`, check `verified`, `max_auto_audience` = a single domain. |
+| 2 | Default approval policy, and auto-approval thresholds for instances that opt in. | Both `review` and `auto` exist; `review` is the default. Under `auto`: `min_distinct_users: 2`, check `verified`, `max_auto_audience` = a single domain. |
 | 3 | Who may curate a domain without being an admin, and how it is granted. | A resource grant on the domain, managed in `/admin/access`. |
 | 4 | Keep `CLAUDE.local.md` as a signal source? | Yes, diff-based. It is the only source that has produced items in practice. |
 | 5 | Daily check budget default. | A conservative USD cap per instance; unverified proposals still reach review. |
