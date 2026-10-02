@@ -6608,6 +6608,49 @@ def _rebuild_databricks_remote_extract() -> str | None:
     return None
 
 
+def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
+    """Refuse a Keboola ``local``/``remote`` row whose Storage table is absent (#3077).
+
+    A registration that names a table the project does not have is not a
+    harmless typo: every sync pass 404s on it, and one failing ``local`` row
+    fails the whole source's ``data-refresh`` job. The 404 is deterministic, so
+    it is cheaper to say so once, here, than on every sweep.
+
+    Only a definite ``404`` refuses (422). Anything else — no credential
+    configured, an unreachable stack, a 5xx — must not stop an admin from
+    managing the registry, so it returns warnings for the caller to surface
+    (nothing at all when no credential is configured: that is already the
+    ``_validate_source_type_configured`` gate's business).
+    ``materialized`` rows have no source table to look up.
+    """
+    if request.source_type != "keboola" or (request.query_mode or "local") not in ("local", "remote"):
+        return []
+    if not (request.bucket and request.source_table):
+        return []
+
+    from app.api.sync import _KeboolaCredentialError, _resolve_keboola_credentials
+    from connectors.keboola import storage_api
+
+    table_id = f"{request.bucket}.{storage_api.normalize_source_table(request.bucket, request.source_table)}"
+    try:
+        url, token = _resolve_keboola_credentials(request.connection_id)
+    except _KeboolaCredentialError:
+        return []
+    try:
+        storage_api.KeboolaStorageClient(url=url, token=token).get_table_info(table_id)
+    except storage_api.StorageApiError as exc:
+        if exc.status == 404:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Keboola table '{table_id}' was not found in the project; check the bucket and table name.",
+            )
+        return [f"Keboola table '{table_id}' could not be verified (HTTP {exc.status}); registered anyway."]
+    except Exception as exc:
+        logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
+        return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
+    return []
+
+
 def _rebuild_keboola_remote_extract() -> str | None:
     """Refresh ``extracts/keboola/extract.duckdb``'s `remote` surface AND the
     analytics master views over it; return a note for the response.
@@ -8571,6 +8614,9 @@ def register_table(
     # 400.
     _validate_connection_id_coherence(request.connection_id, request.source_type)
 
+    # #3077: a Keboola table that does not exist upstream 404s every sync pass.
+    source_warnings = _verify_keboola_source_table(request)
+
     # BQ rows go through the extra validation + post-insert materialization
     # contract from issue #108. Other source types keep the legacy insert-only
     # flow — Keboola materialization happens via the scheduled sync, Jira via
@@ -8814,6 +8860,8 @@ def register_table(
         content = {"id": table_id, "name": request.name, "status": status_label}
         if message:
             content["message"] = message
+        if source_warnings:
+            content["warnings"] = source_warnings
         return JSONResponse(status_code=201, content=content)
 
     if request.query_mode == "materialized":
@@ -9043,9 +9091,13 @@ def register_table_precheck(
     if request.source_type != "bigquery":
         # M1 only adds BQ-specific precheck. Other source types get a
         # validation-only response so the CLI / UI can rely on the same
-        # endpoint shape across types.
+        # endpoint shape across types. Keboola additionally confirms the
+        # Storage table exists (#3077) — the dry run must agree with the
+        # real POST.
+        precheck_warnings = _verify_keboola_source_table(request)
         return {
             "ok": True,
+            **({"warnings": precheck_warnings} if precheck_warnings else {}),
             "table": {
                 "name": request.name,
                 "source_type": request.source_type,
