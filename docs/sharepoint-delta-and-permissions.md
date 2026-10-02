@@ -491,13 +491,15 @@ Findings:
 - Documented: directory delta tokens expire after 7 days (`syncStateNotFound`). `[DOCUMENTED https://learn.microsoft.com/en-us/graph/delta-query-overview]` (not tested: too long)
 
 ### 5.3 SharePoint change log `POST /_api/site/getchanges` (delegated here)
+
+> **Delegated vs app-only.** Everything in this subsection was observed with a DELEGATED site-admin token. Read app-only (SharePoint-API Sites.Read.All), the log keeps the item, list and web assignment/scope rows but DROPS the ChangeGroup (MemberAdd/MemberDelete) and ChangeUser rows: SP group membership and site-admin changes then show only as anonymous SystemUpdate rows on the User Information List, or not at all (§11.1).
 Change types seen:
 - 17 ScopeAdd (break), 18 ScopeDelete (reset), 11 AssignmentAdd, 12 AssignmentDelete (with ItemId for items; without it for web/list).
 - 13 MemberAdd, 14 MemberDelete (SP groups only, with GroupId).
 - 8 RoleAdd, 10 RoleUpdate (permission levels), 2 Update with UserId (site admin flag).
 - 2 Update (web) for lock state and sharing capability; Add/DeleteObject with GroupId for SharingLinks groups; 4 Rename for moves.
 
-It gives detail (which item, which group, which role definition) that delta lacks. It is the only signal for site-admin changes. It shows nothing for Entra or M365 membership or lifecycle. It is site-scoped. The token format matches the delta tokens (`1;1;<siteId>;<ticks>;<n>`), so a site token can be built from a delta token's ticks.
+It gives detail (which item, which group, which role definition) that delta lacks. With a delegated token it is the only signal for site-admin changes (app-only it is not: §11.1; use the synthetic `owner` entries in Graph R1 instead). It shows nothing for Entra or M365 membership or lifecycle. It is site-scoped. The token format matches the delta tokens (`1;1;<siteId>;<ticks>;<n>`), so a site token can be built from a delta token's ticks.
 
 ### 5.4 Sites.Selected and permission gaps (E21 S1-S4, E22b)
 - No site grant: delta 403.
@@ -647,7 +649,7 @@ Findings:
 4. A middle path for Read.All: the C4 Prefer set gives a cheap "permissions (or library settings) changed somewhere in this drive" doorbell (ROOT row only) with no 410. `[EDE]`
 5. The app-only SharePoint change log works with a SharePoint-API Sites.Read.All app (not with Graph-only apps): 401 for Graph apps, 200 for research-delta-sprest. It gives AssignmentAdd/ScopeAdd with the exact ItemId for folder changes where Read.All delta gives 410, but no principal or role. It accepts start tokens built from delta-token ticks (same scope object). `[EC]`
 6. Read.All + C4 doorbell + app-only `getchanges` for the item ids + `/permissions` on those items = item-level permission tracking WITHOUT full control and without full re-enumerations. Caveat: web-level and SP-group-at-web changes still mean "everything under the web may have changed". `[EC, EDE]`
-7. Unchanged gaps whatever the permission: Entra membership changes and site-admin changes still need `/groups/delta` and the change log respectively (§1.1 and §2.2–§2.3).
+7. Unchanged gaps whatever the permission: Entra membership changes still need `/groups/delta`; site-admin changes need the change log with a DELEGATED token, or app-only the synthetic `owner` entries in Graph R1, because the app-only log does not report them (§1.1, §2.2–§2.3, §11.1).
 
 ### 10.6 E-F App-only site groups and site admins (SharePoint-API Sites.Read.All app), 2026-10-02 13:14 UTC
 Read-only; raw data `logs/EF-results.jsonl`.
