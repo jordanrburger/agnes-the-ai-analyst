@@ -79,3 +79,23 @@ def test_wallet_spending_context_none_when_off(monkeypatch):
 
     monkeypatch.setattr("app.switches.switch_value", lambda name: False)
     assert router._wallet_spending("u1") is None
+
+
+_WALLET_MUTATIONS = [
+    ("post", "/api/v1/agents/some-agent/tokens"),
+    ("post", "/api/v1/wallet/mandates"),
+    ("delete", "/api/v1/wallet/mandates/some-mandate"),
+]
+
+
+@pytest.mark.parametrize("method,path", _WALLET_MUTATIONS)
+def test_cookie_session_cross_site_wallet_mutation_is_refused(seeded_app, method, path):
+    client = seeded_app["client"]
+    client.cookies.set("access_token", seeded_app["analyst_token"])
+    try:
+        refused = client.request(method, path, headers={"Sec-Fetch-Site": "cross-site"}, json={})
+        same_origin = client.request(method, path, headers={"Sec-Fetch-Site": "same-origin"}, json={})
+    finally:
+        client.cookies.clear()
+    assert refused.status_code == 403
+    assert same_origin.status_code != 403 or same_origin.json() != refused.json()
