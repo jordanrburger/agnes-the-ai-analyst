@@ -108,6 +108,7 @@ def _rollout(turn_totals):
                 "payload": {"type": "token_count", "info": info},
             }
         )
+    recs.append({"ordinal": len(recs), "timestamp": "t", "type": "event_msg", "payload": {"type": "task_complete"}})
     return recs
 
 
@@ -152,28 +153,84 @@ def test_a_rollout_the_converter_cannot_handle_is_read_as_no_records(monkeypatch
     assert parse_jsonl_text('{"type": "session_meta", "payload": {"id": "s1"}}\n') == []
 
 
-def test_a_turn_that_measured_tokens_but_produced_no_reply_keeps_its_usage():
-    def count(inp, out):
-        info = {"total_token_usage": {"input_tokens": inp, "cached_input_tokens": 0, "output_tokens": out}}
-        return {"type": "event_msg", "payload": {"type": "token_count", "info": info}}
+def _count(inp, out):
+    info = {"total_token_usage": {"input_tokens": inp, "cached_input_tokens": 0, "output_tokens": out}}
+    return {"type": "event_msg", "payload": {"type": "token_count", "info": info}}
 
+
+def _turn(ordinal):
+    return {"type": "turn_context", "ordinal": ordinal, "timestamp": "2026-10-02T10:00:00Z", "payload": {"model": "m"}}
+
+
+def _done():
+    return {"type": "event_msg", "payload": {"type": "task_complete"}}
+
+
+def _say(role, text, ordinal):
+    return {"type": "response_item", "ordinal": ordinal, "payload": {"type": "message", "role": role, "content": text}}
+
+
+_GROWING = [
+    {"type": "session_meta", "payload": {"id": "s1", "cwd": "/w"}},
+    _turn(1),
+    _say("user", "go", 2),
+    _count(100, 10),
+    {"type": "event_msg", "payload": {"type": "turn_aborted"}},
+    _turn(5),
+    _say("assistant", "thinking", 6),
+    _count(120, 15),
+    _say("assistant", "done", 8),
+    _count(150, 30),
+    _done(),
+    _turn(11),
+    _count(170, 31),
+]
+
+
+def test_a_finished_turn_without_a_reply_keeps_its_usage_and_an_unfinished_one_waits():
+    out = C.convert(_GROWING)
+    turns = list(iter_turn_usage(out))
+    assert [(t["input_tokens"], t["output_tokens"]) for t in turns] == [(100, 10), (50, 20)]
+    assert [t["turn_uuid"] for t in turns] == ["s1:1:usage", "s1:8"]
+    assert len({r["uuid"] for r in out}) == len(out)
+
+
+def test_usage_rows_keep_their_identity_and_value_as_the_rollout_grows():
+    seen: dict[str, tuple[int, int]] = {}
+    for end in range(1, len(_GROWING) + 1):
+        for t in iter_turn_usage(C.convert(_GROWING[:end])):
+            value = (t["input_tokens"], t["output_tokens"])
+            assert seen.setdefault(t["turn_uuid"], value) == value, (end, t["turn_uuid"])
+    finished = C.convert([*_GROWING, _say("assistant", "late reply", 13), _count(200, 40), _done()])
+    final = {t["turn_uuid"]: (t["input_tokens"], t["output_tokens"]) for t in iter_turn_usage(finished)}
+    assert {k: final[k] for k in seen} == seen
+    assert sum(v[0] for v in final.values()) == 200 and sum(v[1] for v in final.values()) == 40
+
+
+def test_custom_tool_calls_become_tool_use_and_tool_result():
     records = [
         {"type": "session_meta", "payload": {"id": "s1", "cwd": "/w"}},
-        {"type": "turn_context", "ordinal": 1, "timestamp": "2026-10-02T10:00:00Z", "payload": {"model": "m"}},
-        {"type": "response_item", "payload": {"type": "message", "role": "user", "content": "go"}},
-        count(100, 10),
-        {"type": "turn_context", "ordinal": 4, "timestamp": "2026-10-02T10:01:00Z", "payload": {"model": "m"}},
-        {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": "done"}},
-        count(150, 30),
-        {"type": "turn_context", "ordinal": 7, "timestamp": "2026-10-02T10:02:00Z", "payload": {"model": "m"}},
-        count(170, 31),
+        _turn(1),
+        {
+            "type": "response_item",
+            "ordinal": 2,
+            "payload": {"type": "custom_tool_call", "call_id": "call_0", "name": "exec", "input": "text(1)"},
+        },
+        {
+            "type": "response_item",
+            "ordinal": 3,
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": "call_0",
+                "output": [{"type": "input_text", "text": "Script completed"}, {"type": "input_text", "text": "1"}],
+            },
+        },
     ]
     out = C.convert(records)
-    turns = list(iter_turn_usage(out))
-    assert [(t["input_tokens"], t["output_tokens"]) for t in turns] == [(100, 10), (50, 20), (20, 1)]
-    assert len({t["turn_uuid"] for t in turns}) == 3
-    assert len({r["uuid"] for r in out}) == len(out)
-    assert out == C.convert(records)
+    use = out[0]["message"]["content"][0]
+    result = out[1]["message"]["content"][0]
+    assert use == {"type": "tool_use", "id": "call_0", "name": "exec", "input": {"arguments": "text(1)"}}
+    assert result == {"type": "tool_result", "tool_use_id": "call_0", "content": "Script completed\n1"}
 
 
 def test_the_usage_surface_follows_the_client_of_the_converted_records():

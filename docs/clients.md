@@ -199,8 +199,11 @@ and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:
 - Files are uploaded as `codex-<session_id>.jsonl` through the existing session
   upload, de-duplicated by id and size, with the same token redaction. The
   server converts the rollout to the shape it reads for Claude transcripts.
-  Token usage is recorded; cost shows as unknown until a price table for the
-  model exists.
+  Token usage is recorded under the `codex` surface, once per turn and when
+  the turn has ended (`task_complete`, `turn_aborted`, or the next turn
+  starting), on the turn's last reply — so re-uploading a rollout that has
+  grown never counts a turn twice. A turn still running at upload time is
+  counted by the upload that follows its end.
 
 ## IDE extension limits
 

@@ -78,6 +78,19 @@ def _turn_usage(records: list[dict]) -> dict[int, dict[str, int]]:
     return usage
 
 
+_TURN_END_EVENTS = ("task_complete", "turn_complete", "turn_aborted")
+_CALL_TYPES = ("function_call", "custom_tool_call")
+_CALL_OUTPUT_TYPES = ("function_call_output", "custom_tool_call_output")
+
+
+def _output_text(output: Any) -> str:
+    if isinstance(output, str):
+        return output
+    if isinstance(output, list):
+        return _text_of(output)
+    return json.dumps(output)
+
+
 def convert(records: list[dict]) -> list[dict]:
     records = [r for r in records if isinstance(r, dict)]
     meta: dict[str, Any] = {}
@@ -95,7 +108,10 @@ def convert(records: list[dict]) -> list[dict]:
     turn = -1
     model: str | None = None
     cwd = session_cwd
-    usage_pending = True
+    turn_rec: dict = {}
+    turn_index = 0
+    turn_reply: int | None = None
+    turn_open = False
 
     def emit(rec: dict, index: int, kind: str, message: dict, suffix: str = "") -> None:
         nonlocal prev_uuid
@@ -116,25 +132,23 @@ def convert(records: list[dict]) -> list[dict]:
         prev_uuid = uuid
 
     def assistant(rec: dict, index: int, content: list[dict]) -> None:
-        nonlocal usage_pending
-        message: dict[str, Any] = {"role": "assistant", "model": model, "content": content}
-        if usage_pending and max(turn, 0) in usage_by_turn:
-            message["usage"] = dict(usage_by_turn[max(turn, 0)])
-            usage_pending = False
-        emit(rec, index, "assistant", message)
+        nonlocal turn_reply
+        emit(rec, index, "assistant", {"role": "assistant", "model": model, "content": content})
+        if turn_open:
+            turn_reply = len(out) - 1
 
-    turn_rec: dict = {}
-    turn_index = 0
-
-    def flush_unreported_usage(*, final: bool = False) -> None:
-        nonlocal usage_pending
-        if turn < 0 and not final:
+    def close_turn() -> None:
+        nonlocal turn_open
+        if not turn_open:
             return
-        key = max(turn, 0)
-        if not usage_pending or key not in usage_by_turn:
+        turn_open = False
+        usage = usage_by_turn.get(turn)
+        if usage is None:
             return
-        message = {"role": "assistant", "model": model, "content": [], "usage": dict(usage_by_turn[key])}
-        usage_pending = False
+        if turn_reply is not None:
+            out[turn_reply]["message"]["usage"] = dict(usage)
+            return
+        message = {"role": "assistant", "model": model, "content": [], "usage": dict(usage)}
         emit(turn_rec, turn_index, "assistant", message, suffix=":usage")
 
     for index, rec in enumerate(records):
@@ -143,12 +157,14 @@ def convert(records: list[dict]) -> list[dict]:
         if not isinstance(payload, dict):
             continue
         if rtype == "turn_context":
-            flush_unreported_usage()
+            close_turn()
             turn += 1
-            turn_rec, turn_index = rec, index
-            usage_pending = True
+            turn_rec, turn_index, turn_reply, turn_open = rec, index, None, True
             model = _str(payload.get("model")) or model
             cwd = _str(payload.get("cwd")) or session_cwd
+            continue
+        if rtype == "event_msg" and payload.get("type") in _TURN_END_EVENTS:
+            close_turn()
             continue
         if rtype != "response_item":
             continue
@@ -159,7 +175,8 @@ def convert(records: list[dict]) -> list[dict]:
                 emit(rec, index, "user", {"role": "user", "content": [{"type": "text", "text": text}]})
             elif payload.get("role") == "assistant":
                 assistant(rec, index, [{"type": "text", "text": text}])
-        elif ptype == "function_call":
+        elif ptype in _CALL_TYPES:
+            arguments = payload.get("arguments") if ptype == "function_call" else payload.get("input")
             assistant(
                 rec,
                 index,
@@ -168,12 +185,11 @@ def convert(records: list[dict]) -> list[dict]:
                         "type": "tool_use",
                         "id": str(payload.get("call_id") or ""),
                         "name": str(payload.get("name") or ""),
-                        "input": _tool_input(payload.get("arguments")),
+                        "input": _tool_input(arguments),
                     }
                 ],
             )
-        elif ptype == "function_call_output":
-            output = payload.get("output")
+        elif ptype in _CALL_OUTPUT_TYPES:
             emit(
                 rec,
                 index,
@@ -184,10 +200,9 @@ def convert(records: list[dict]) -> list[dict]:
                         {
                             "type": "tool_result",
                             "tool_use_id": str(payload.get("call_id") or ""),
-                            "content": output if isinstance(output, str) else json.dumps(output),
+                            "content": _output_text(payload.get("output")),
                         }
                     ],
                 },
             )
-    flush_unreported_usage(final=True)
     return out
