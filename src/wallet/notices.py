@@ -58,7 +58,30 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
             "Spending Allowance used",
             f"{share} of a Spending Allowance is committed for {payload.get('window', 'this window')}.",
         )
+    if kind == "merchant.new":
+        agent = payload.get("agent_name") or payload.get("agent_id") or "unknown"
+        return (
+            "New Merchant paid",
+            (
+                f"Agent {agent} made the first Wallet Purchase from {payload.get('origin', 'an unknown origin')}"
+                f" (payee {payload.get('pay_to', 'unknown')}). Block the Merchant if it should not be paid."
+            ),
+        )
     return "Agent Wallet notice", "An Agent Wallet event needs attention."
+
+
+def _with_agent_name(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    agent_id = payload.get("agent_id")
+    if kind != "merchant.new" or not agent_id or payload.get("agent_name"):
+        return payload
+    from src.repositories import agents_repo
+
+    try:
+        agent = agents_repo().get_by_id(agent_id)
+    except Exception:
+        logger.warning("wallet notice could not resolve agent %s", agent_id)
+        return payload
+    return {**payload, "agent_name": agent["name"]} if agent and agent.get("name") else payload
 
 
 def _grant_holders() -> dict[str, dict[str, Any]]:
@@ -102,7 +125,7 @@ def _send(notice: dict[str, Any], holders: dict[str, dict[str, Any]]) -> bool:
     from app.notifications import publish_notification
     from src.artifacts.share_notify import send_user_email
 
-    title, message = render(notice["kind"], notice["payload"] or {})
+    title, message = render(notice["kind"], _with_agent_name(notice["kind"], notice["payload"] or {}))
     complete = True
     for user in _recipients(notice["recipients"], holders).values():
         try:

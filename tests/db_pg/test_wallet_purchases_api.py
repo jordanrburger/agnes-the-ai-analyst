@@ -478,3 +478,24 @@ def test_halted_wallet_replays_a_signed_purchase_without_resending(env, monkeypa
     assert out["response_available"] is False
     assert out["refusal"] == code
     assert len(env["merchant"].requests) == seen
+
+
+def test_new_merchant_notice_names_the_origin_payee_and_first_agent(env, monkeypatch):
+    from src.repositories import wallet_repo
+    from src.wallet.notices import deliver_pending
+
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=_body())
+    assert r.status_code == 200, r.text
+    sent: list = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: sent.append(payload))
+
+    deliver_pending(wallet_repo())
+
+    new = [p for p in sent if p["kind"] == "merchant.new"]
+    assert new
+    assert new[0]["title"] == "New Merchant paid"
+    assert MERCHANT_ORIGIN in new[0]["message"]
+    assert MERCHANT_PAY_TO.lower() in new[0]["message"].lower()
+    assert "Buyer" in new[0]["message"]
