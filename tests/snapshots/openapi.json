@@ -8658,6 +8658,20 @@
         "title": "BundleSubmit",
         "type": "object"
       },
+      "CancelResponse": {
+        "description": "``POST /cancel/{job_id}``.",
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cancelled"
+        ],
+        "title": "CancelResponse",
+        "type": "object"
+      },
       "CatalogParentPackage": {
         "properties": {
           "name": {
@@ -13631,6 +13645,246 @@
           "value"
         ],
         "title": "DatasourceSecretBody",
+        "type": "object"
+      },
+      "DbJobStatus": {
+        "description": "``GET /job/{job_id}`` \u2014 the migration job file on disk, URL fields\nredacted. Optional fields reflect the job's lifecycle stage: a pending\njob carries ``queued_at`` + the ``*_pinned_ip`` fields, a running/\nterminal job (written by the migrator, schema_version 1) carries\n``started_at``/``summary``/``error``/``table_progress`` instead.\n``summary`` and ``error`` are genuinely open-ended (the migrator's own\nper-run diagnostics), so they stay ``dict[str, Any]``.",
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "current_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Step"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "progress_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Pct"
+          },
+          "queued_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued At"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "source_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Backend"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "source_url_pinned_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url Pinned Ip"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "table_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Backend"
+          },
+          "target_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Url"
+          },
+          "target_url_pinned_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Url Pinned Ip"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "DbJobStatus",
+        "type": "object"
+      },
+      "DbStateResponse": {
+        "description": "``GET /state`` \u2014 current backend, allowed transitions, any active\nmigration job, and host applier liveness.",
+        "properties": {
+          "allowed_transitions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Transitions",
+            "type": "array"
+          },
+          "applier_last_tick_age_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applier Last Tick Age S"
+          },
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "current_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Job Id"
+          },
+          "url_redacted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url Redacted"
+          }
+        },
+        "required": [
+          "backend",
+          "allowed_transitions"
+        ],
+        "title": "DbStateResponse",
         "type": "object"
       },
       "DecisionCreate": {
@@ -21205,6 +21459,25 @@
           "target"
         ],
         "title": "MigrateRequest",
+        "type": "object"
+      },
+      "MigrateResponse": {
+        "description": "``POST /migrate`` \u2014 the queued job's id, immediately after write.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "MigrateResponse",
         "type": "object"
       },
       "MiningRunResult": {
@@ -30401,6 +30674,29 @@
           "reason"
         ],
         "title": "TablePolicyDiagnosis",
+        "type": "object"
+      },
+      "TableProgress": {
+        "properties": {
+          "current_table": {
+            "title": "Current Table",
+            "type": "string"
+          },
+          "tables_done": {
+            "title": "Tables Done",
+            "type": "integer"
+          },
+          "tables_total": {
+            "title": "Tables Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "current_table",
+          "tables_done",
+          "tables_total"
+        ],
+        "title": "TableProgress",
         "type": "object"
       },
       "TableQueryRequest": {
@@ -43829,9 +44125,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Cancel Job Api Admin Db Cancel  Job Id  Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CancelResponse"
                 }
               }
             },
@@ -43896,9 +44190,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Job Api Admin Db Job  Job Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DbJobStatus"
                 }
               }
             },
@@ -43964,9 +44256,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Start Migration Api Admin Db Migrate Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MigrateResponse"
                 }
               }
             },
@@ -44022,9 +44312,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Db State Api Admin Db State Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DbStateResponse"
                 }
               }
             },
