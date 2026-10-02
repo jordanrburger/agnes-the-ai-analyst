@@ -28,6 +28,7 @@ from app.api.admin_registry_models import RegistryListResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
+from app.coordination import CoordinationUnavailable
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -74,6 +75,7 @@ from src.scheduler import (
     refresh_mode_for_row,
 )
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
 
 logger = logging.getLogger(__name__)
@@ -14477,6 +14479,7 @@ class StoreSubmissionDetailResponse(BaseModel):
     delete_blocked_reason: str
     sibling_submissions: list[StoreSubmissionSiblingItem]
     guardrails_llm_ready: bool
+    review_state: Literal["held", "in_flight"] | None = None
 
 
 @router.get(
@@ -14650,6 +14653,7 @@ async def admin_get_store_submission_detail(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=[StoreSubmissionSiblingItem(**s) for s in sibling_submissions],
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
 
 
@@ -14784,6 +14788,28 @@ async def admin_override_store_submission(
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
+def _claim_review_slot(submission_id: str) -> str:
+    try:
+        token = review_marker.mark_scheduled(submission_id)
+    except CoordinationUnavailable:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "review_state_unavailable",
+                "hint": "Cannot tell whether a review is already running for this submission. Try again shortly.",
+            },
+        )
+    if token is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "review_in_flight",
+                "hint": "A review is already running for this submission. Wait for its verdict.",
+            },
+        )
+    return token
+
+
 @router.post(
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
@@ -14820,17 +14846,6 @@ async def admin_rescan_store_submission(
         _submission_plugin_dir,
         _version_no_for_submission,
     )
-    from app.instance_config import (
-        get_guardrails_enabled,
-        get_guardrails_llm_provider_ready,
-    )
-    from src.db import get_system_db
-    from src.store_guardrails import run_inline_checks
-    from src.store_guardrails.runner import (
-        default_api_key_loader,
-        default_model_loader,
-        run_llm_review,
-    )
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -14857,6 +14872,52 @@ async def admin_rescan_store_submission(
 
     description = (entity or {}).get("description")
 
+    review_token = _claim_review_slot(submission_id)
+    try:
+        return _rescan_under_claim(
+            submission_id,
+            sub=sub,
+            subs=subs,
+            ents=ents,
+            entity_id=entity_id,
+            plugin_dir=plugin_dir,
+            description=description,
+            target_n=target_n,
+            user=user,
+            background=background,
+            review_token=review_token,
+        )
+    except BaseException:
+        review_marker.clear(submission_id, review_token)
+        raise
+
+
+def _rescan_under_claim(
+    submission_id: str,
+    *,
+    sub: dict,
+    subs: Any,
+    ents: Any,
+    entity_id: str,
+    plugin_dir: Path,
+    description: str | None,
+    target_n: int | None,
+    user: dict,
+    background: BackgroundTasks,
+    review_token: str,
+) -> dict:
+    from app.instance_config import (
+        get_guardrails_enabled,
+        get_guardrails_llm_provider_ready,
+    )
+    from src.db import get_system_db
+    from src.store_guardrails import run_inline_checks
+    from src.store_guardrails.runner import (
+        default_api_key_loader,
+        default_model_loader,
+        run_llm_review,
+    )
+
     inline = run_inline_checks(
         plugin_dir,
         type_=sub["type"],
@@ -14878,6 +14939,7 @@ async def admin_rescan_store_submission(
             resource=f"store_submission:{submission_id}",
             params={"entity_id": entity_id, "outcome": "blocked_inline"},
         )
+        review_marker.clear(submission_id, review_token)
         return {"ok": True, "submission_id": submission_id, "status": "blocked_inline"}
 
     # Inline passes. Three-state matrix:
@@ -14932,7 +14994,10 @@ async def admin_rescan_store_submission(
             conn_factory=get_system_db,
             api_key_loader=default_api_key_loader,
             model_loader=default_model_loader,
+            review_token=review_token,
         )
+    else:
+        review_marker.clear(submission_id, review_token)
     return {"ok": True, "submission_id": submission_id, "status": new_status}
 
 
@@ -14955,7 +15020,10 @@ async def admin_retry_store_submission(
         from a clean slate (review rules may have shifted since).
       * ``pending_llm`` — submission was held when the LLM provider had
         no credentials in env (fail-CLOSED matrix: intent True + not
-        ready). Admin sets the key and re-fires from here.
+        ready). Admin sets the key and re-fires from here. A row whose
+        review is already running (``review_state="in_flight"`` on the
+        detail payload) is refused with 409 ``review_in_flight`` rather
+        than reviewed a second time.
       * ``unpublished`` — the entity was created Private, so it was never
         put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is
         the path an admin takes to review one BEFORE publishing it: the
@@ -15012,13 +15080,18 @@ async def admin_retry_store_submission(
     if not plugin_dir.exists():
         raise HTTPException(status_code=410, detail="bundle_missing")
 
-    subs.update_status(submission_id, status="pending_llm")
-    audit_repo().log(
-        user_id=user["id"],
-        action="store.submission.retry",
-        resource=f"store_submission:{submission_id}",
-        params={"entity_id": entity_id},
-    )
+    review_token = _claim_review_slot(submission_id)
+    try:
+        subs.update_status(submission_id, status="pending_llm")
+        audit_repo().log(
+            user_id=user["id"],
+            action="store.submission.retry",
+            resource=f"store_submission:{submission_id}",
+            params={"entity_id": entity_id},
+        )
+    except BaseException:
+        review_marker.clear(submission_id, review_token)
+        raise
     background.add_task(
         run_llm_review,
         submission_id,
@@ -15026,6 +15099,7 @@ async def admin_retry_store_submission(
         conn_factory=get_system_db,
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
+        review_token=review_token,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
 

@@ -3144,7 +3144,15 @@ rather than an error — see [feature-flags.md](feature-flags.md).
 `GET /api/admin/store/submissions/{submission_id}/detail` is the
 `/admin/store/submissions/{id}` detail page's read model: the submission
 alongside its entity lifecycle, delete scope, sibling versions, override
-attribution and activity timeline, in one typed call.
+attribution and activity timeline, in one typed call. For a row at
+`status='pending_llm'` it carries `review_state`: `held` (no review was
+scheduled; Retry review and Override apply) or `in_flight` (a review is
+running); it is `null` for every other status.
+`POST /api/admin/store/submissions/{submission_id}/retry` and `…/rescan`
+refuse a submission whose review is in flight with `409`
+`{"code": "review_in_flight"}`, and answer `503`
+`{"code": "review_state_unavailable"}` when the coordination backend cannot
+say.
 
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss

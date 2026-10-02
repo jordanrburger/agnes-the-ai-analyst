@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
 
+TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
+
 VALID_STATUSES = {
     "pending_inline",
     "blocked_inline",
@@ -258,7 +260,7 @@ class StoreSubmissionsRepository:
     # was still running when the admin deleted must not rewrite the
     # tombstone as approved/blocked — that would drop the row from the
     # queue's Deleted filter and announce a verdict for removed content.
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
+    _TERMINAL_STATUSES = TERMINAL_STATUSES
 
     def update_status(
         self,
@@ -269,6 +271,7 @@ class StoreSubmissionsRepository:
         reviewed_by_model: Optional[str] = None,
         allow_terminal_overwrite: bool = False,
         expected_status: Optional[str] = None,
+        expected_updated_at: datetime | None = None,
     ) -> bool:
         """Update a submission's status. Returns ``True`` when the row
         was actually updated, ``False`` when a compare-and-swap skipped
@@ -304,6 +307,9 @@ class StoreSubmissionsRepository:
         if expected_status is not None:
             where_clauses.append("status = ?")
             params.append(expected_status)
+        if expected_updated_at is not None:
+            where_clauses.append("updated_at = ?")
+            params.append(expected_updated_at)
         if not allow_terminal_overwrite:
             placeholders = ",".join("?" for _ in self._TERMINAL_STATUSES)
             where_clauses.append(f"status NOT IN ({placeholders})")

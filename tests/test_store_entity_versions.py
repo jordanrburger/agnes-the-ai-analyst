@@ -355,6 +355,12 @@ class TestRestoreVersion:
         # Phase 2: guardrails ON → v2 blocked, entity stays at v1.
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
         v2 = _make_skill_zip("blockrestore", body="V2 BODY " * 80)
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -855,6 +861,12 @@ class TestEditPageBanner:
         eid = _upload_clean(web_client, owner_cookies, name="errbanner")
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         v2 = _make_skill_zip("errbanner", body="V2 BODY " * 80)
         r = web_client.put(
