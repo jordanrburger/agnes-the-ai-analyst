@@ -44,6 +44,7 @@ from cli.commands.docs import docs_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
 from cli.commands.graph import graph_app
+from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
@@ -157,7 +158,7 @@ _MAINTENANCE_COMMANDS = frozenset(
 # 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
 # the session start. The detached SessionStart `agnes update` already covers
 # version drift.
-_NO_PROBE_COMMANDS = frozenset({"statusline"})
+_NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
 def _first_command() -> str | None:
@@ -410,6 +411,7 @@ app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # per session (app/chat/runner.py) and `agnes global enable` wires it into
 # Claude Code's user scope. Both keep working; only the advertising stops.
 app.add_typer(mcp_app, name="mcp", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(hook_app, name="hook", hidden=True)
 # `tools`, not `connectors`: "Connector" = data source (Keboola/BigQuery/…)
 # throughout the docs, while these are optional MCP *tools* (Asana,
 # Atlassian, …), a different concept.
