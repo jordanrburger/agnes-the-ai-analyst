@@ -267,6 +267,16 @@ _PHONE_CZ_RE = re.compile(r"(?<![\w+])[2-9]\d{2}[ \u00a0\u202f.\-]\d{3}[ \u00a0\
 _PHONE_MIN_DIGITS = 8
 _PHONE_MAX_DIGITS = 15
 
+
+def find_contact_details(text: str) -> list[str]:
+    found = []
+    if _EMAIL_RE.search(text):
+        found.append("email")
+    if _PHONE_INTERNATIONAL_RE.search(text) or _PHONE_CZ_RE.search(text):
+        found.append("phone")
+    return found
+
+
 #: IBAN, in its two written forms, as two branches that cannot both match
 #: at one position: solid (no separators at all) or grouped in fours. The
 #: grouped branch's separator is MANDATORY inside the repetition and its

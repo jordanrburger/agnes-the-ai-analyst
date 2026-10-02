@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from connectors.llm.base import StructuredExtractor
+from connectors.llm.exceptions import LLMError
+from src.anonymization import find_contact_details
+from src.corporate_memory.excerpt import build_excerpt
+from src.corporate_memory.signal_prompt import AUDIENCE_HINTS, SIGNAL_SCHEMA, build_signal_prompt, system_prompt
+from src.observability.llm_context import llm_context
+from src.session_analysis.record import ConversationRecord
+from src.session_analysis.signals import KnowledgeSignalRef
+
+MAX_SIGNAL_RESPONSE_TOKENS = 600
+
+MAX_STATEMENT_CHARS = 600
+
+MAX_ENTITIES = 12
+
+FALLBACK_AUDIENCE = "team"
+
+
+class SignalPassError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class MemorySignalDraft:
+    signal_ordinal: int
+    signal_kind: str
+    subject: str
+    statement: str
+    evidence_quote: str
+    evidence_turn_ids: tuple[int, ...]
+    audience_hint: str | None
+    entities: tuple[str, ...]
+    pii_findings: tuple[str, ...]
+
+    def to_row(self, record: ConversationRecord, *, model: str) -> dict[str, Any]:
+        return {
+            "signal_ordinal": self.signal_ordinal,
+            "user_id": record.user_id,
+            "signal_kind": self.signal_kind,
+            "subject": self.subject,
+            "statement": self.statement,
+            "evidence_quote": self.evidence_quote,
+            "evidence_turn_ids": list(self.evidence_turn_ids),
+            "audience_hint": self.audience_hint,
+            "entities": list(self.entities),
+            "pii_findings": list(self.pii_findings),
+            "model": model,
+        }
+
+
+def _collapse(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _entities(raw: Any) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    cleaned = (value.strip() for value in raw if isinstance(value, str))
+    return tuple(dict.fromkeys(value for value in cleaned if value))[:MAX_ENTITIES]
+
+
+def missing_knowledge_draft(ref: KnowledgeSignalRef, ordinal: int) -> MemorySignalDraft:
+    return MemorySignalDraft(
+        signal_ordinal=ordinal,
+        signal_kind=ref.kind,
+        subject=ref.subject,
+        statement="",
+        evidence_quote="",
+        evidence_turn_ids=ref.turn_ids,
+        audience_hint=None,
+        entities=(),
+        pii_findings=(),
+    )
+
+
+def run_signal_pass(
+    record: ConversationRecord,
+    ref: KnowledgeSignalRef,
+    ordinal: int,
+    extractor: StructuredExtractor,
+    *,
+    timeout_s: float | None = None,
+    policy: str | None = None,
+) -> MemorySignalDraft | None:
+    excerpt = build_excerpt(record.messages, ref.turn_ids)
+    if not excerpt.strip():
+        return None
+    try:
+        with llm_context(
+            workload="corporate_memory",
+            purpose="memory_signal",
+            subject_id=f"{record.source}/{record.thread_id}#{ordinal}",
+        ):
+            payload = extractor.extract_json(
+                prompt=build_signal_prompt(ref, excerpt),
+                max_tokens=MAX_SIGNAL_RESPONSE_TOKENS,
+                json_schema=SIGNAL_SCHEMA,
+                schema_name="memory_signal",
+                system=system_prompt(policy),
+                timeout_s=timeout_s,
+            )
+    except LLMError as exc:
+        raise SignalPassError(f"signal pass failed for {record.source}/{record.thread_id}#{ordinal}") from exc
+    if not isinstance(payload, dict):
+        raise SignalPassError(
+            f"signal pass returned {type(payload).__name__} for {record.source}/{record.thread_id}#{ordinal}"
+        )
+
+    statement = payload.get("statement")
+    statement = statement.strip()[:MAX_STATEMENT_CHARS] if isinstance(statement, str) else ""
+    if not statement:
+        return None
+    quote = payload.get("evidence_quote")
+    quote = quote.strip() if isinstance(quote, str) else ""
+    if not quote or _collapse(quote) not in _collapse(excerpt):
+        return None
+    audience = payload.get("audience_hint")
+    return MemorySignalDraft(
+        signal_ordinal=ordinal,
+        signal_kind=ref.kind,
+        subject=ref.subject,
+        statement=statement,
+        evidence_quote=quote,
+        evidence_turn_ids=ref.turn_ids,
+        audience_hint=audience if audience in AUDIENCE_HINTS else FALLBACK_AUDIENCE,
+        entities=_entities(payload.get("entities")),
+        pii_findings=tuple(find_contact_details(statement)),
+    )
