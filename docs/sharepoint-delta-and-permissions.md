@@ -755,6 +755,7 @@ Also: resetting inheritance on a file removes its sharing links silently. The f2
 117 app-only SP REST calls (109 × 200, 8 × 403): no 429, and no Retry-After, RateLimit-* or x-ms-resource-unit headers. `[OBSERVED EG.jsonl]`
 
 ### 11.7 Not tested in this round
+Decision 2026-10-02 (user): not tested; the design does not ask customers for SharePoint-API Sites.Manage.All / FullControl.All, so this stays `[UNKNOWN]`.
 Creating `research-delta-spmanage` (SharePoint-API Sites.Manage.All) to find the minimal permission for app-only roleassignments and ChangeGroup/ChangeUser rows was blocked by the research tooling's safety check ("Permission Grant"); nothing was created.
 
 ### 11.8 Summary
