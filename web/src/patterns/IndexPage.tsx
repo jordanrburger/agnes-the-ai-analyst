@@ -46,7 +46,6 @@ export interface IndexCards<T> {
   /** The view shown until the viewer picks one — `'cards'` for a page whose
       legacy twin was a card grid. Defaults to `'table'`. */
   defaultView?: IndexView
-  /** `false` hides the switch and pins the page to `defaultView`. */
   switchable?: boolean
 }
 
