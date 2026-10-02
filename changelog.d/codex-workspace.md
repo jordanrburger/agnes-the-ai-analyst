@@ -5,7 +5,8 @@
   `.agents/skills`, and writes a workspace-scoped `.codex/config.toml` that
   lets `agnes …` commands reach the server from a Codex session. On a finished
   Claude workspace it adds the Codex files without `--force` and leaves
-  Claude's alone; `--remove-client codex` undoes it. `agnes update` keeps the
+  Claude's alone; `--remove-client codex` undoes it and takes back from
+  `.codex/config.toml` only what it added. `agnes update` keeps the
   skill links and a generated `AGENTS.md` current.
 - The workspace manifest `.agnes/workspace.json` is written only for a
   workspace set up for a client besides Claude Code; a Claude-only workspace
