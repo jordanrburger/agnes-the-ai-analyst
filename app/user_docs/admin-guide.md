@@ -163,6 +163,9 @@ switches, limits and sign-in providers. Most changes apply as soon as you
 save. When a change needs a restart, the save confirmation tells you and
 offers a button to restart what needs it, for example **Restart scheduler
 now**. Secret values are masked; re-enter a secret to change it.
+A setting you have never changed follows the instance default; to go back
+to it through the API, send `null` for the key; that removes your saved value
+instead of storing an empty one.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a

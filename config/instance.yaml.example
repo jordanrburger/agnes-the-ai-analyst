@@ -1760,9 +1760,8 @@ extraction:
   # `interrupted_reason: "timeout"` and fails the job. Nothing is lost: the
   # next run resumes from the persisted deltaLinks and cTags. (An exhausted
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
-  # lease is derived from this value plus a margin. 0 = unbounded (a
-  # deliberate choice for an operator who would rather a first full crawl
-  # of a large estate finish than restart).
+  # lease is derived from this value plus a margin. Must be between 60
+  # and 86400.
   timeout_s: 3600
   # Built-in crawler tuning.
   crawler:

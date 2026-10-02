@@ -752,6 +752,13 @@ Platform-wide settings live here, including the data source connection configura
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
 rejected with 400.
+A section that belongs to a locked switch (`data_apps`, `agent_profiles`, `kai`,
+`agents.inbound_triggers`) is refused with 422 `switch_locked`, naming the field
+and the switch's `lock_reason`. A key retired from the product (today
+`data_source.keboola.skip_unchanged`) is refused with 422 `retired_key`; sending
+`null` for it removes a leftover value. A `null` leaf in a patch is "unset": the
+key is removed from the overlay (and a parent left empty with it), so the source
+default applies again; it is never stored as a null.
 
 Sections `auth` and `server` are "danger zones" — mutating them requires sending
 `confirm_danger: true` in the request body, since incorrect values can lock
