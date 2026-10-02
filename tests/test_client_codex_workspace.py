@@ -1,8 +1,12 @@
+import json
 import os
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from cli.clients import _codex_workspace as W
+from tests._cli import CliRunner
 
 
 def test_split_instructions_keeps_imports_in_claude_md():
@@ -24,21 +28,21 @@ def test_link_skills_creates_relative_links_and_prunes(tmp_path):
     assert not (tmp_path / ".agents/skills/gone").is_symlink()
 
 
-def test_cli_access_merge_and_remove(tmp_path):
+def test_cli_access_grant_merges_and_revoke_takes_back_only_its_own(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text(
         '[sandbox_workspace_write]\nwritable_roots = ["~/x"]\n\n'
         '[features.network_proxy]\nenabled = true\ndomains = { "a.example" = "allow" }\n'
     )
-    W.write_cli_access(p, "agnes.example.com")
+    grant = W.grant_cli_access(p, "agnes.example.com")
     d = tomllib.loads(p.read_text())
     assert d["sandbox_workspace_write"]["writable_roots"] == ["~/x", "~/.config/agnes", "~/.agnes"]
     assert d["sandbox_workspace_write"]["network_access"] is True
     assert d["features"]["network_proxy"]["domains"] == {"a.example": "allow", "agnes.example.com": "allow"}
-    W.remove_cli_access(p, "agnes.example.com")
+    W.revoke_cli_access(p, grant)
     d = tomllib.loads(p.read_text())
-    assert d["sandbox_workspace_write"]["writable_roots"] == ["~/x"]
-    assert d["features"]["network_proxy"]["domains"] == {"a.example": "allow"}
+    assert d["sandbox_workspace_write"] == {"writable_roots": ["~/x"]}
+    assert d["features"]["network_proxy"] == {"enabled": True, "domains": {"a.example": "allow"}}
 
 
 def test_network_access_true_is_never_written_without_the_proxy_table(tmp_path):
@@ -50,15 +54,13 @@ def test_network_access_true_is_never_written_without_the_proxy_table(tmp_path):
     assert d["sandbox_workspace_write"]["network_access"] is True
 
 
-def test_remove_cli_access_drops_what_ends_up_empty(tmp_path):
+def test_revoking_drops_what_ends_up_empty(tmp_path):
     p = tmp_path / "config.toml"
     p.write_text('model = "x"\n')
+    grant = W.grant_cli_access(p, "h.example")
     W.write_cli_access(p, "h.example")
-    W.write_cli_access(p, "h.example")
-    W.remove_cli_access(p, "h.example")
-    d = tomllib.loads(p.read_text())
-    assert "features" not in d and "writable_roots" not in d.get("sandbox_workspace_write", {})
-    assert d["model"] == "x"
+    W.revoke_cli_access(p, grant)
+    assert tomllib.loads(p.read_text()) == {"model": "x"}
 
 
 def test_host_keeps_port_and_drops_credentials():
@@ -122,6 +124,106 @@ def test_restore_undoes_a_split_agnes_made_and_drops_only_generated_agents_md(tm
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
 
 
+@pytest.fixture
+def init_workspace_default_mode(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from cli.commands.init import init_app
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home" / ".codex"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+    monkeypatch.setattr("cli.commands.init.probe_status", lambda *a, **k: None)
+
+    def api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        payload = {
+            "/api/catalog/tables": [],
+            "/api/welcome": {"content": "# Test\n\nUse `agnes pull`.\n\n@.claude/CLAUDE.local.md\n"},
+            "/api/sync/manifest": {"tables": {}},
+            "/api/memory/bundle": {"mandatory": [], "approved": []},
+        }
+        resp.json.return_value = payload.get(path, {})
+        return resp
+
+    monkeypatch.setattr("cli.commands.init.api_get", api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.api_get", api_get, raising=False)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    def run(extra_args):
+        result = CliRunner().invoke(
+            init_app,
+            ["--server-url", "https://agnes.example.com", "--token", "pat", "--workspace", str(ws), *extra_args],
+        )
+        assert result.exit_code == 0, result.output
+        return ws
+
+    return run
+
+
+def test_init_with_codex_writes_workspace_files(init_workspace_default_mode, tmp_path):
+    ws = init_workspace_default_mode(extra_args=["--client", "claude-code", "--client", "codex"])
+    assert (ws / "AGENTS.md").exists() and (ws / "CLAUDE.md").read_text().startswith("@AGENTS.md")
+    assert "@.claude/CLAUDE.local.md" in (ws / "CLAUDE.md").read_text()
+    assert "@" not in (ws / "AGENTS.md").read_text().replace("agnes pull", "")
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+    assert (ws / ".codex/config.toml").exists() and (ws / ".agents/skills").is_dir()
+    cfg = tomllib.loads((ws / ".codex/config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"agnes.example.com": "allow"}
+    user = tomllib.loads((tmp_path / "home/.codex/config.toml").read_text())
+    assert ".agnes/workspace.json" in user["project_root_markers"]
+
+
+def test_init_claude_only_leaves_claude_md_unchanged(init_workspace_default_mode):
+    ws = init_workspace_default_mode(extra_args=[])
+    assert not (ws / "AGENTS.md").exists() and not (ws / ".codex").exists()
+    assert not (ws / "CLAUDE.md").read_text().startswith("@AGENTS.md")
+    assert not (ws / ".agnes").exists()
+
+
+def test_remove_client_codex_restores_the_workspace(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=["--client", "claude-code", "--client", "codex"])
+    original = "# Test\n\nUse `agnes pull`.\n\n@.claude/CLAUDE.local.md\n"
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert (ws / "CLAUDE.md").read_text() == original
+    assert not (ws / "AGENTS.md").exists() and not (ws / ".codex").exists() and not (ws / ".agents").exists()
+    assert not (ws / ".agnes").exists()
+
+
+def test_unknown_client_is_refused(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    result = CliRunner().invoke(init_app, ["--client", "cursor"])
+    assert result.exit_code == 2
+
+
+def test_update_step_relinks_skills_and_regenerates_generated_agents_md(tmp_path):
+    from cli.commands.update import _step_codex_workspace
+
+    (tmp_path / ".claude/skills/one").mkdir(parents=True)
+    (tmp_path / "CLAUDE.md").write_text("# New template\n")
+    (tmp_path / "AGENTS.md").write_text(W.GENERATED_HEADER + "# Old\n")
+    report: list[dict] = []
+    _step_codex_workspace(tmp_path, report=report)
+    assert (tmp_path / "AGENTS.md").read_text() == W.GENERATED_HEADER + "# New template\n"
+    assert (tmp_path / ".agents/skills/one").is_symlink()
+    assert report[0]["status"] == "ok"
+
+
+def test_update_leaves_a_user_owned_agents_md_alone(tmp_path):
+    from cli.commands.update import _step_codex_workspace
+
+    (tmp_path / "CLAUDE.md").write_text("# T\n")
+    (tmp_path / "AGENTS.md").write_text("mine\n")
+    _step_codex_workspace(tmp_path, report=[])
+    assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+
+
 def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
     (tmp_path / "AGENTS.md").write_text("# my project guidance\n")
     (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n\nextra for Claude\n")
@@ -160,6 +262,24 @@ def test_status_reports_hazard_and_budget(tmp_path, monkeypatch):
     assert rows["instruction-budget"].state == "degraded"
 
 
+def test_add_client_to_an_initialized_workspace_needs_no_force(init_workspace_default_mode, tmp_path):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=[])
+    claude_md_before = (ws / "CLAUDE.md").read_text()
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+    assert (ws / "AGENTS.md").exists() and (ws / ".codex/config.toml").exists() and (ws / ".agents/skills").is_dir()
+    assert (ws / "CLAUDE.md").read_text().startswith("@AGENTS.md")
+    assert "@.claude/CLAUDE.local.md" in (ws / "CLAUDE.md").read_text()
+    body = claude_md_before.replace("@.claude/CLAUDE.local.md\n", "").strip()
+    assert body in (ws / "AGENTS.md").read_text()
+    again = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert again.exit_code == 0, again.output
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+
+
 def test_grant_records_what_it_added_and_revoke_restores_the_file(tmp_path):
     cfg = tmp_path / "config.toml"
     original = (
@@ -187,3 +307,162 @@ def test_revoke_takes_back_network_access_it_turned_on(tmp_path):
     W.revoke_cli_access(cfg, grant)
     data = tomllib.loads(cfg.read_text())
     assert data == {"model": "x"}
+
+
+def test_update_refreshes_claude_md_the_usual_way_when_agents_md_is_not_agnes_made(tmp_path, monkeypatch):
+    from cli.commands import update as upd
+
+    (tmp_path / ".agnes").mkdir()
+    (tmp_path / ".agnes" / "workspace.json").write_text(
+        '{"schema_version": 1, "workspace_id": "x", "server": "https://a.example", '
+        '"clients": ["claude-code", "codex"], "created_by": "1.0"}'
+    )
+    (tmp_path / "AGENTS.md").write_text("mine\n")
+    (tmp_path / "CLAUDE.md").write_text("# OLD\n")
+
+    class _Resp:
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            return {"content": "# NEW\n"}
+
+    monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _Resp())
+    report: list[dict] = []
+    upd._refresh_default_claude_md(tmp_path, server_url="https://a.example", token="t", report=report)
+    assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+    assert (tmp_path / "CLAUDE.md").read_text() == "# NEW\n"
+
+
+def _converge(ws, home, server="https://agnes.example.com"):
+    return W.converge_files(ws, server_url=server, user_config=home / ".codex" / "config.toml")
+
+
+def test_removing_the_workspace_grant_restores_a_config_the_user_already_had(tmp_path, monkeypatch):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (home / ".codex").mkdir(parents=True)
+    (ws / ".codex").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    original = (
+        'model = "x"\n\n[sandbox_workspace_write]\nwritable_roots = ["/mine"]\nnetwork_access = true\n'
+        '\n[features.network_proxy]\nenabled = true\ndomains = { "mine.example" = "allow" }\n'
+    )
+    (ws / ".codex" / "config.toml").write_text(original)
+    (ws / "CLAUDE.md").write_text("# T\n")
+    _converge(ws, home)
+    granted = tomllib.loads((ws / ".codex" / "config.toml").read_text())
+    assert granted["features"]["network_proxy"]["domains"]["agnes.example.com"] == "allow"
+    W.remove_files(ws)
+    assert tomllib.loads((ws / ".codex" / "config.toml").read_text()) == tomllib.loads(original)
+
+
+def test_a_server_change_replaces_the_host_in_the_workspace_grant(tmp_path, monkeypatch):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (home / ".codex").mkdir(parents=True)
+    ws.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (ws / "CLAUDE.md").write_text("# T\n")
+    _converge(ws, home)
+    _converge(ws, home, server="https://new.example.com")
+    cfg = tomllib.loads((ws / ".codex" / "config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"new.example.com": "allow"}
+    W.remove_files(ws)
+    assert not (ws / ".codex").exists() and not (ws / ".agnes").exists()
+
+
+def test_a_config_agnes_never_granted_is_left_alone_on_removal(tmp_path, monkeypatch):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    (ws / ".codex").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    mine = '[sandbox_workspace_write]\nwritable_roots = ["~/.config/agnes", "~/.agnes"]\nnetwork_access = true\n'
+    (ws / ".codex" / "config.toml").write_text(mine)
+    W.remove_files(ws)
+    assert (ws / ".codex" / "config.toml").read_text() == mine
+
+
+def test_adding_a_client_to_an_unsafe_directory_is_refused_before_any_write(tmp_path, monkeypatch):
+    from cli.commands.init import init_app
+
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude" / "init-complete").write_text("server_url: https://agnes.example.com\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+    for args in (["--client", "codex"], ["--remove-client", "codex"]):
+        result = CliRunner().invoke(init_app, ["--workspace", str(home), *args])
+        assert result.exit_code == 1, result.output
+        assert "unsafe_workspace" in result.output or "dedicated workspace folder" in result.output
+    assert not (home / "AGENTS.md").exists() and not (home / ".agnes").exists() and not (home / ".codex").exists()
+
+
+def test_a_codex_only_workspace_drops_its_manifest_when_codex_is_removed(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=["--client", "codex"])
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["codex"]
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert not (ws / ".agnes").exists()
+    from cli import clients
+
+    assert clients.workspace_clients(ws) == ["claude-code"]
+
+
+def test_adding_codex_uses_the_server_the_workspace_was_initialized_against(init_workspace_default_mode, monkeypatch):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=[])
+    monkeypatch.setenv("AGNES_SERVER", "https://another-instance.example.org")
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 0, result.output
+    cfg = tomllib.loads((ws / ".codex/config.toml").read_text())
+    assert cfg["features"]["network_proxy"]["domains"] == {"agnes.example.com": "allow"}
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["server"] == "https://agnes.example.com"
+
+
+def test_a_codex_setup_that_fails_is_reported_and_exits_non_zero(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=[])
+    (ws / ".codex").mkdir()
+    (ws / ".codex" / "config.toml").write_text("this is [not toml\n")
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 1, result.output
+    assert "codex/cli_access" in result.output and "not fully set up" in result.output
+    assert (ws / ".codex" / "config.toml").read_text() == "this is [not toml\n"
+
+
+def test_a_removal_that_fails_keeps_the_client_listed_so_a_retry_works(init_workspace_default_mode):
+    from cli.commands.init import init_app
+
+    ws = init_workspace_default_mode(extra_args=["--client", "claude-code", "--client", "codex"])
+    good = (ws / ".codex" / "config.toml").read_text()
+    (ws / ".codex" / "config.toml").write_text("this is [not toml\n")
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 1, result.output
+    assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
+    (ws / ".codex" / "config.toml").write_text(good)
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--remove-client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert not (ws / ".codex").exists() and not (ws / ".agnes").exists()
+
+
+def test_a_fresh_init_whose_client_setup_fails_does_not_announce_success(init_workspace_default_mode, tmp_path):
+    from cli.commands.init import init_app
+
+    init_workspace_default_mode(extra_args=[])
+    fresh = tmp_path / "fresh"
+    (fresh / ".codex").mkdir(parents=True)
+    (fresh / ".codex" / "config.toml").write_text("this is [not toml\n")
+    result = CliRunner().invoke(
+        init_app,
+        ["--server-url", "https://agnes.example.com", "--token", "pat", "--workspace", str(fresh), "--client", "codex"],
+    )
+    assert result.exit_code == 1, result.output
+    assert "Workspace ready." not in result.output and "Try: agnes catalog" not in result.output
+    assert "client setup incomplete" in result.output and "codex/cli_access" in result.output
