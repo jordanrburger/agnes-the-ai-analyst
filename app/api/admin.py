@@ -2807,8 +2807,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`1 day`, `1 week`, `12h`, `90m`. A bare number means "
                 "minutes. Clamped 5 minutes to 1 week; the default is "
                 "hourly. Wins over `interval_minutes` when both are set. "
-                "Read at scheduler start, so a change needs a scheduler "
-                "restart to take effect."
+                "The scheduler re-reads it every minute, so a change "
+                "applies within about a minute."
             ),
         },
         "interval_minutes": {

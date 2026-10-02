@@ -9,6 +9,8 @@ wrappers), and the scheduler re-derives its rows each minute
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.api import admin
@@ -34,12 +36,20 @@ def test_no_scheduler_restart_is_offered_for_them():
     assert admin._restart_targets(sections) == []
 
 
+def _hints(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("hint"), str):
+            yield node["hint"]
+        for value in node.values():
+            yield from _hints(value)
+
+
 def test_field_hints_do_not_promise_a_restart():
-    fields = admin._KNOWN_FIELDS
-    hints = [
-        fields["session_analysis"]["enabled"]["hint"],
-        fields["session_analysis"]["clustering"]["hint"],
-        fields["acl_sync"]["interval_hours"]["hint"],
-    ]
-    for hint in hints:
-        assert "restart" not in hint.lower(), hint
+    for section in ("session_analysis", "acl_sync"):
+        for hint in _hints(admin._KNOWN_FIELDS[section]):
+            # "a restart-refire" (the sweep's self-guard) is a different thing;
+            # only a promise that a restart is needed is wrong now.
+            assert not re.search(r"(needs?|requires?|after|until|effective after)[^.]{0,40}restart", hint, re.I), (
+                section,
+                hint,
+            )

@@ -11,10 +11,11 @@ and for instances where the LLM is intentionally unconfigured.
 
 from __future__ import annotations
 
+import threading
 from functools import lru_cache
 
 from services.session_pipeline.contract import SessionProcessor
-from services.session_processors.facets import build_facets_processor
+from services.session_processors.facets import build_facets_processor, facets_config_fingerprint
 from services.session_processors.usage import UsageProcessor
 from services.session_processors.verification import build_verification_processor
 
@@ -64,20 +65,44 @@ _CONFIG_DEPENDENT_PROCESSORS = frozenset({"facets"})
 _CONFIG_DEPENDENT_BUILDERS = {"facets": build_facets_processor}
 
 
+#: What each config-dependent processor in the registry was built from (see
+#: ``facets_config_fingerprint``). A processor keeps the values it was built
+#: with, so it is rebuilt when the current fingerprint differs.
+_built_for: dict[str, object] = {}
+_rebuild_lock = threading.Lock()
+
+_CONFIG_FINGERPRINTS = {"facets": lambda: facets_config_fingerprint()}
+
+
 def get_processor(name: str) -> SessionProcessor | None:
     registry = _build_registry()
-    proc = registry.get(name)
-    if proc is None and name in _CONFIG_DEPENDENT_PROCESSORS:
-        # Absent because the config said so LAST time. Ask again, and cache
-        # the answer if it now builds.
-        builder = _CONFIG_DEPENDENT_BUILDERS.get(name)
-        if builder is not None:
+    if name not in _CONFIG_DEPENDENT_PROCESSORS:
+        return registry.get(name)
+    # Config-dependent: absent because the config said so LAST time, or built
+    # from config that has since changed (model, per-run cap, `ai:` block,
+    # on/off). Ask again; the build is cheap and makes no network call.
+    builder = _CONFIG_DEPENDENT_BUILDERS.get(name)
+    fingerprint = _CONFIG_FINGERPRINTS.get(name)
+    if builder is None or fingerprint is None:
+        return registry.get(name)
+    with _rebuild_lock:
+        try:
+            current = fingerprint()
+        except Exception:
+            current = None
+        if current is None:
+            registry.pop(name, None)
+            _built_for.pop(name, None)
+            return None
+        if registry.get(name) is None or _built_for.get(name) != current:
             try:
-                proc = builder()
+                registry[name] = builder()
             except Exception:
+                registry.pop(name, None)
+                _built_for.pop(name, None)
                 return None
-            registry[name] = proc
-    return proc
+            _built_for[name] = current
+        return registry.get(name)
 
 
 def list_processor_names() -> list[str]:
