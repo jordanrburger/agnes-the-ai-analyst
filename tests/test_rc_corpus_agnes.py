@@ -49,6 +49,10 @@ def _ids(entries: list[dict]) -> list[str]:
     return [e["path"] for e in entries]
 
 
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
 @pytest.fixture(scope="module")
 def sample_db(tmp_path_factory) -> dict[str, duckdb.DuckDBPyConnection]:
     root = tmp_path_factory.mktemp("agnes_sample")
@@ -112,6 +116,7 @@ def test_manifest_hash_size_and_planted_tokens(entry):
         if item.get("visual"):
             continue
         assert item["token"] in text, item["token"]
+        assert _flat(item["text"]) in _flat(text), item["text"]
 
 
 def test_corpus_total_stays_small():
