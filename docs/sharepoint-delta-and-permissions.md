@@ -1,6 +1,6 @@
 # SharePoint delta feed vs. every action that can change access (test tenant, 2026-10-01/02)
 
-> **Status:** research reference, 2026-10-01/02 (round 2 on FullControl vs Read.All: §10). Empirical: every claim is tagged with
+> **Status:** research reference, 2026-10-01/02 (round 2 on FullControl vs Read.All: §10; round 3 on the app-only change log: §11). Empirical: every claim is tagged with
 > the experiment that showed it on a Microsoft 365 trial tenant (E-numbers, P-numbers).
 > Scope: what SharePoint / Microsoft Graph *do*, independent of how Agnes calls them.
 > It is the map for the future SharePoint change-detection and permission-mirroring
@@ -664,6 +664,109 @@ Delegated (site admin) for comparison: the IsSiteAdmin filter returns the admin,
 Findings:
 - App-only SharePoint-API Sites.Read.All CAN read site groups and the membership of groups whose membership is visible to everyone (the default Owners/Members/Visitors). It CANNOT read a group set to "only members can view membership". `[OBSERVED EF]`
 - App-only Sites.Read.All CANNOT see site collection admins: `IsSiteAdmin` is false for the real admin and `site/owner` is 403. `[OBSERVED EF]` Whether a SharePoint-API `Sites.FullControl.All` app sees them is `[UNKNOWN]` (not tested). The app-only alternative already observed: Graph `/permissions` lists site admins as synthetic `owner` entries on every item (§4.2), and the change log shows `Update(User)` when the admin flag changes (§2.3).
+
+## 11. Addendum, round 3 (E-G): the SharePoint change log, read app-only, as the primary permission feed (2026-10-02 13:38-13:55 UTC)
+
+All reads used research-delta-sprest (app-only, SharePoint-API Sites.Read.All); getchanges was called with odata=verbose so each row carries its object type. Raw data: logs/EG-complete.jsonl, EG-tokens.jsonl, EG-lag.jsonl, EG-volume.jsonl, EG-r2.jsonl, and EG.jsonl (every request with its response headers).
+
+### 11.1 Completeness: what `POST _api/site/getchanges` returns app-only, one instance per class `[OBSERVED EG-complete]`
+| Action class | Rows returned (object type, ChangeType) | Ids present |
+|---|---|---|
+| file break (copy) | ChangeItem AssignmentAdd + ScopeAdd | ItemId, UniqueId, ListId, WebId |
+| file grant | ChangeItem AssignmentAdd | same |
+| file role change (add Contribute, remove Read) | ChangeItem AssignmentAdd + AssignmentDelete | same |
+| file revoke | ChangeItem AssignmentDelete | same |
+| folder break / grant / reset | ChangeItem AssignmentAdd+ScopeAdd / AssignmentAdd / AssignmentDelete+ScopeDelete | ItemId = the FOLDER, UniqueId, ListId, WebId |
+| library break / grant / reset / break with clearSubscopes=true | ChangeList AssignmentAdd+ScopeAdd / AssignmentAdd / AssignmentDelete+ScopeDelete / AssignmentAdd+ScopeAdd | ListId, WebId, no ItemId. The clearSubscopes break looks IDENTICAL to a normal break: nothing about the child scopes it erased |
+| web grant / revoke | ChangeWeb AssignmentAdd / AssignmentDelete | WebId only |
+| SP group add member (default Members group AND custom group) | 2 × ChangeItem **SystemUpdate** on the hidden User Information List (ListId <guid>, ItemId = the user's site-user id) | **no GroupId; no MemberAdd row** |
+| SP group remove member (both kinds) | **nothing at all** | — |
+| custom permission level edit | ChangeWeb RoleUpdate | WebId only, no RoleDefinitionId |
+| site admin add / remove | ChangeItem SystemUpdate + Update on the User Information List (ItemId = user) | no ChangeUser row |
+| org link / people link create | ChangeItem Add on the User Information List (the SharingLinks principal) + ChangeItem AssignmentAdd on the file (people link: 2 rows); org link also ChangeSite Update | ItemId of the file |
+| link delete | ChangeItem AssignmentDelete on the file + DeleteObject on the User Information List | ItemId |
+| move an inheriting file into a unique folder | ChangeItem Rename only (no assignment row) | ItemId |
+| folder rename; folder move across scopes | ChangeItem Rename only | ItemId = the folder |
+
+`SharedByUser` and `SharedWithUsers` were always null, and no row ever names the principal or the role.
+
+**Cross-check: app-only and delegated give different results** (same change window, same query, both flags true) `[OBSERVED EG-complete "group-membership cross-check"]`:
+
+| Action | App-only rows | Delegated rows (Global Admin) |
+|---|---|---|
+| custom group add | SystemUpdate rows only | ChangeUser Update (UserId 13) + SystemUpdate |
+| custom group remove | nothing | ChangeGroup **MemberDelete (GroupId 20)** |
+
+So the app-only SharePoint-API Sites.Read.All feed drops ChangeGroup and ChangeUser rows: SP group membership and site-admin changes cannot be seen app-only at this permission. A stronger app permission (Sites.Manage/FullControl on the SharePoint API) may fix it, but that is `[UNKNOWN]` (the test app for it was not created in this round). Main-session caveat: a SystemUpdate on the User Information List is not specific to group membership; profile sync can emit it too.
+
+Key questions:
+- **A library- or web-level change carries ListId (library) or WebId (web)**, so the scope to re-read is known. A web-level change still means "every inheriting item in the web".
+- **A folder ScopeAdd/ScopeDelete/AssignmentAdd names the folder (ItemId + UniqueId).** Its descendants are NOT listed. To find them without listing the whole library, enumerate under that folder: folder-scoped Graph `/items/{id}/children` recursively, or folder delta (which has its own 410 issues).
+- **Moves and renames carry no assignment row.** A move into a unique folder changes the item's ACL, but the log only says Rename, so every Rename/Move must be treated as "re-resolve the inherited ACL".
+
+### 11.2 Tokens and paging `[OBSERVED EG-tokens]`
+- **Start token from a Graph delta token:** decode the delta token (`4;#4;#1;3;<listId>;<ticks>;…`) and build a SITE token for the same site: `1;1;<siteId>;<ticks>;-1`. It worked (200), here with ticks minus 1 day. A list-scope token works against `web/lists(guid)/getchanges` (round 2).
+- **Paging:** `FetchLimit` (sent as a STRING) sets the page size; with no FetchLimit a page is capped at 1000 rows.
+  - The next page starts from the `ChangeToken.StringValue` of the last row returned; stop when a page has fewer rows than FetchLimit.
+  - Seven pages of 200 (1,275 rows): no duplicates, ordered by ticks and change number.
+  - `ChangeTokenEnd` is honoured (the last row's ticks ≤ end), but the 1000-row cap still applies within the window.
+- **A start older than the log does not fail.** Asked for 30 or 365 days back, the first row was the site's first change (2026-10-01 16:07, the site's creation). That row's ticks are 29 / 364 days later than the requested start. A consumer CAN detect the case: if the first row's ticks are much later than the start ticks, either the window was quiet or the log was truncated. The two cannot be told apart from the response alone. `[UNKNOWN]` whether the change number (the 5th field, monotonic, shared by the content database) can prove a gap.
+- **SPO retention:** still `[UNKNOWN]`. The research site is 1 day old; on the root site (created 2026-09-07) the oldest entry was 2026-09-29.
+
+### 11.3 Lag `[OBSERVED EG-lag]`
+Polled every 1 s, 3 trials each:
+
+| Action | Lag after the write returned |
+|---|---|
+| file break | 0.15 s, 0.10 s, 0.09 s |
+| folder grant | 0.09 s, 0.10 s, 0.10 s |
+| web grant | 0.09 s, 0.09 s, 0.14 s |
+
+Every row was present on the first read. The change log is synchronous, like delta.
+
+### 11.4 Volume and filtering `[OBSERVED EG-volume]`
+Burst: 100 content edits on 10 files, plus break+grant on a file and break on a folder.
+
+| ChangeQuery flags | Rows |
+|---|---|
+| all flags | 105: 100 Update, 3 AssignmentAdd, 2 ScopeAdd |
+| permission types (RoleAssignment*, RoleDefinition*, GroupMembership*, SecurityPolicy, Group, User, Web, List, Site), Item omitted or Item=false | **0**: item-level assignment rows need the `Item` object flag |
+| the same + `Item=true` | **5**: exactly the 3 AssignmentAdd + 2 ScopeAdd, no content Updates |
+| only `RoleAssignmentAdd, RoleAssignmentDelete, Item` | 5 item rows, but web and library assignment rows are then MISSING: they need the `Web` and `List` flags |
+| permission types + `Item, List, Web` | item, list and web assignment rows only (checked with a web grant/revoke and a library grant) |
+
+Rule: change-type flags AND object flags must both be set. `RoleAssignmentAdd/Delete + Item + List + Web` gives a permission-only feed with no content rows.
+
+### 11.5 R2 app-only, SharePoint-API Sites.Read.All `[OBSERVED EG-r2]`
+| Call | Result |
+|---|---|
+| `web/roleassignments`, `lists(guid)/roleassignments`, `items(n)/roleassignments` | **403** UnauthorizedAccessException |
+| `HasUniqueRoleAssignments` on web, list, item | 200 |
+| `sitegroups` | 200; includes "Limited Access System Group For List/Web …" |
+| `sitegroups(id)/users`, `AssociatedMemberGroup/users` | 200 (403 for a group with OnlyAllowMembersViewMembership, §10.6) |
+| `roledefinitions` | 200, with BasePermissions; includes Limited Access, Web-Only Limited Access, System.LimitedView/Edit |
+| `siteusers?$filter=IsSiteAdmin eq true` | 200 but EMPTY (the admins were not returned) |
+
+The actual role assignments (and with them the SharingLinks groups) are NOT readable app-only at Read.All. Graph `/permissions` remains the only app-only ACL read at this level.
+
+Also: resetting inheritance on a file removes its sharing links silently. The f20 org link from E30 was gone after the later reset. `[OBSERVED EG-r2, E30]`
+
+### 11.6 Throttling
+117 app-only SP REST calls (109 × 200, 8 × 403): no 429, and no Retry-After, RateLimit-* or x-ms-resource-unit headers. `[OBSERVED EG.jsonl]`
+
+### 11.7 Not tested in this round
+Creating `research-delta-spmanage` (SharePoint-API Sites.Manage.All) to find the minimal permission for app-only roleassignments and ChangeGroup/ChangeUser rows was blocked by the research tooling's safety check ("Permission Grant"); nothing was created.
+
+### 11.8 Summary
+1. App-only getchanges (SharePoint-API Sites.Read.All) is a complete, synchronous (~0.1 s), 410-free feed of ROLE-ASSIGNMENT and SCOPE changes: item (ItemId+UniqueId), folder (names the folder), library (ListId), web (WebId), link create/delete, level edits (RoleUpdate on the web).
+2. It never names the principal or role; you re-read `/permissions` on the named item, or the whole library/web for ListId/WebId rows.
+3. It does NOT show SP group membership changes (removals leave nothing; additions only leave anonymous User-Info-List SystemUpdates) or site-admin changes as such. Delegated sees MemberAdd/MemberDelete/User rows, app-only does not.
+4. Moves and renames give only Rename rows: inherited-ACL changes from moves must be inferred.
+5. clearSubscopes=true is indistinguishable from a plain break.
+6. Filters work: RoleAssignmentAdd/Delete + Item + List + Web returns permission rows only (5 of 105 in a 100-edit burst).
+7. Paging: FetchLimit (string) + last-row ChangeToken. A too-old start silently begins at the oldest entry; detectable as a tick gap, not provable.
+8. R2 role assignments are 403 at this permission; HasUniqueRoleAssignments, site groups, members and role definitions are readable.
+9. Verdict: getchanges can be the primary feed for item, folder, library and web ACL changes with plain Graph delta and no full control, PLUS /groups/delta for Entra and an SP-group membership poll (sitegroups/users diff), because the app-only log is blind to SP group membership. Main-session caveat: that poll cannot read groups set to "only members can view membership" (403, §10.6), and site admins are invisible app-only at this permission (§10.6).
 
 ## Appendix: independent validation (main session)
 
