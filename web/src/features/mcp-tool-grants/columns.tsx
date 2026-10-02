@@ -5,12 +5,12 @@ import type { GroupGrantRow } from './types'
 
 const MUTED = { color: 'var(--ds-text-secondary)' }
 
-type OriginColor = 'orange' | 'gray' | 'green'
+type OriginColor = 'orange-inverse' | 'gray-inverse' | 'green-inverse'
 
 const ORIGIN_COLOR: Record<string, OriginColor> = {
-  system: 'orange',
-  custom: 'gray',
-  google_sync: 'green',
+  system: 'orange-inverse',
+  custom: 'gray-inverse',
+  google_sync: 'green-inverse',
 }
 
 function originOf(row: GroupGrantRow): string {
@@ -20,7 +20,7 @@ function originOf(row: GroupGrantRow): string {
 function OriginBadge({ row }: { row: GroupGrantRow }) {
   const origin = originOf(row)
   return (
-    <Badge color={ORIGIN_COLOR[origin] ?? 'gray'} variant="pill">
+    <Badge color={ORIGIN_COLOR[origin] ?? 'gray-inverse'} variant="pill">
       {origin.replace('_', ' ')}
     </Badge>
   )
