@@ -83,4 +83,4 @@ freeze can never leave money held for good.
 - Purchases and journal rows keep their agent and user ids after the agent
   or user is deleted; financial tables have no cascading foreign keys to them.
 - The reconciler needs a Base JSON-RPC endpoint (vault secret
-  `wallet/rpc_url`, since provider URLs embed keys).
+  `wallet/rpc_url/<network>`, one per network, since provider URLs embed keys; a retired wallet keeps being reconciled through its own network's endpoint).
