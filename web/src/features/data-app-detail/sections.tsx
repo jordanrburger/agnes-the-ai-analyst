@@ -150,14 +150,20 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
     setServerValue(app.data_identity)
     setValue(app.data_identity)
   }
-  const [confirmHint, setConfirmHint] = useState<string | null>(null)
+  const [confirmation, setConfirmation] = useState<{
+    hint: string
+    identity: 'owner' | 'viewer'
+  } | null>(null)
   const [result, setResult] = useState<{ message: string; error: boolean } | null>(null)
 
   const patch = useMutation({
-    mutationFn: (confirmBroadShare: boolean) =>
-      client.patch(app.slug, { data_identity: value, confirm_broad_share: confirmBroadShare }),
+    mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
+      client.patch(app.slug, {
+        data_identity: vars.identity,
+        confirm_broad_share: vars.confirmBroadShare,
+      }),
     onSuccess: (patched: DataAppPatchResult) => {
-      setConfirmHint(null)
+      setConfirmation(null)
       const redeploy = (patched.redeploy ?? {}) as {
         triggered?: boolean
         ok?: boolean
@@ -176,10 +182,10 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
       }
       void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
     },
-    onError: (error: unknown) => {
-      const confirmation = asBroadShareConfirmation(error)
-      if (confirmation) {
-        setConfirmHint(confirmation.hint)
+    onError: (error: unknown, vars) => {
+      const needed = asBroadShareConfirmation(error)
+      if (needed) {
+        setConfirmation({ hint: needed.hint, identity: vars.identity })
         return
       }
       if (error instanceof ApiError && error.status === 501) {
@@ -197,7 +203,8 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         onSubmit={(e) => {
           e.preventDefault()
           setResult(null)
-          patch.mutate(false)
+          setConfirmation(null)
+          patch.mutate({ identity: value, confirmBroadShare: false })
         }}
       >
         <div className="tw:flex tw:min-w-72 tw:flex-col tw:gap-1">
@@ -215,14 +222,16 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
       </form>
       {result && <Note tone={result.error ? 'warn' : 'neutral'}>{result.message}</Note>}
       <ConfirmAction
-        open={confirmHint !== null}
+        open={confirmation !== null}
         title="This change needs confirmation"
-        body={confirmHint ?? undefined}
+        body={confirmation?.hint}
         confirmLabel="Proceed anyway"
         busy={patch.isPending}
         tone="danger"
-        onCancel={() => setConfirmHint(null)}
-        onConfirm={() => patch.mutate(true)}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={() =>
+          confirmation && patch.mutate({ identity: confirmation.identity, confirmBroadShare: true })
+        }
       />
     </>
   )

@@ -41,7 +41,7 @@ function DataAppDetailRoute() {
       header={(app) => ({
         title: app.name,
         subtitle: app.effective_description || '',
-        back: { href: '/apps', label: 'All data apps' },
+        back: { href: '/library?section=data_app', label: 'All apps' },
       })}
       sections={(app) => mainSections(app, { api, canManage })}
       aside={asideSections}

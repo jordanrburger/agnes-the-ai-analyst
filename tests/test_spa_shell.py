@@ -755,6 +755,57 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert '<div id="agnes-spa"></div>' not in r.text
 
 
+@pytest.fixture
+def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main
+
+    flipped = [
+        SpaRoute(path=r.path, spa=True, title=r.title, chrome=r.chrome, admin=r.admin, entity=r.entity)
+        if r.path == "/apps/detail/{slug}"
+        else r
+        for r in load_spa_routes()
+    ]
+    monkeypatch.setattr(app.main, "spa_router", build_spa_router(flipped))
+
+
+class TestFlippedAppDetailOnAFreshApp:
+    @pytest.fixture
+    def client(self, _app_detail_flipped, seeded_app_fresh, monkeypatch: pytest.MonkeyPatch):
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        data_apps_repo().create(slug="flip-app", name="flip-app", owner_user_id="analyst1", description="")
+        token = seeded_app_fresh["analyst_token"]
+
+        def get(path: str):
+            return seeded_app_fresh["client"].get(
+                path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False
+            )
+
+        return get
+
+    def test_registered_route_stays_unflipped(self) -> None:
+        route = next(r for r in load_spa_routes() if r.path == "/apps/detail/{slug}")
+        assert route.spa is False
+        assert route.entity == "data_app"
+
+    def test_known_app_serves_the_shell(self, client) -> None:
+        r = client("/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_unknown_app_is_a_typed_404(self, client) -> None:
+        r = client("/apps/detail/no-such-app")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "data_app_not_found"
+
+    def test_the_mirror_still_serves_the_jinja_detail(self, client) -> None:
+        r = client("/_legacy/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The variable names the origin the page loads its scripts from. A deployed
     instance has no Vite server to point at, so the value is not read there at

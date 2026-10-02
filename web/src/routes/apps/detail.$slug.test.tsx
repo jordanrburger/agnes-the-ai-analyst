@@ -245,8 +245,10 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     let confirmed = false
+    const identities: string[] = []
     handlers.set(`PATCH /api/data-apps/${SLUG}`, async (req) => {
-      const body = (await req.json()) as { confirm_broad_share?: boolean }
+      const body = (await req.json()) as { confirm_broad_share?: boolean; data_identity: string }
+      identities.push(body.data_identity)
       if (!body.confirm_broad_share) {
         return json(
           {
@@ -267,6 +269,7 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('This shares with a lot of people.')
     await user.click(screen.getByRole('button', { name: 'Proceed anyway' }))
     await waitFor(() => expect(confirmed).toBe(true))
+    expect(identities).toEqual(['owner', 'owner'])
     await screen.findByText('Saved. No redeploy was needed.')
   })
 
