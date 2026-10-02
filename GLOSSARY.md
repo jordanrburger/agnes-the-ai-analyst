@@ -250,13 +250,13 @@ _Avoid_: Tag, ping
 The agents people talk to — each person's default agent in web chat and the named, scoped agents they configure — and what an agent keeps between conversations.
 
 **Memory Notebook**:
-An agent's private set of Memory Notes, kept between conversations and read only by that agent. Its owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
+An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
 
 **Memory Note**:
-One short statement in a Memory Notebook, such as a standing preference for how answers should look or what a person works on. It is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw), it counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active.
+One short statement in a Memory Notebook, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active.
 _Avoid_: Memory (for one item), fact, preference, Decision
 
 **User Memory**:
-The Memory Notebook of a person's default agent as web chat uses it: the notes that person approved are read at the start of each of their later conversations, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
+The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
 _Avoid_: Personalization, profile, chat history, long-term memory

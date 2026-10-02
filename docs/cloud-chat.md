@@ -433,12 +433,17 @@ never to run it, so "required" was inert on the surface most users are on.
 
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
 `kai-agent` only; needs a Postgres-backed instance and agent profiles.
+Leave it off until the in-chat control for a proposal ships: the engine
+asks for a generic approval before every call of a tool that is not
+read-only, `remember` included, and with `chat.approvals_enabled: false`
+it denies the call.
 
 The note store is the notebook of the user's default agent
 (`agent_memories`). With the feature available, a plain solo session of that
 agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
-notes, one per line with its id and with `<` and `>` written as entities, inside a fence the header names as saved
-data, and the recipe for proposing a new one
+notes, one per line with its id and with `<` and `>` written as entities,
+inside a fence the header names as saved data, and the recipe for
+proposing a new one
 (`app/chat/user_memory_rules.py`). The notebook file the agent overlay
 writes, `.claude/agent-memory.md`, is withheld for that session — nothing
 loads it, and it would otherwise carry the notes of a conversation started
@@ -446,19 +451,30 @@ without memory.
 
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
-token `/api/kai/mcp` forwards, the token's subject must own the session's
-agent, and the write goes through the function the REST route uses
-(`app/api/agent_memory.py::write_memory`) — same mode, caps and audit row.
+token `/api/kai/mcp` forwards. The token must resolve to an active user who
+is its subject, the session must be a plain solo one (no co-session, no
+authoring profile) of that user's own default agent, the user must still
+hold the chat grant, and the conversation must not have been started
+without memory. The write then goes through the function the REST route
+uses (`app/api/agent_memory.py::write_memory`) — same mode, caps and audit
+row. The tool is listed only to a caller for whom all of that holds and
+whose agent is not in mode `off`; while the feature is unavailable it is
+also absent from the tools an agent's owner can pre-approve.
 A note carries `origin` (`stated` or `observed`), a `reason` for an observed
 one, and optionally the active note it `replaces`; approving it
 (`PATCH /api/v1/agents/{id}/memories/{mid}`) retires that note in the same
-transaction.
+transaction, and the memories API returns `origin`, `reason` and
+`replaces_id` so the owner sees what an approval will retire. In mode
+`auto` the note is saved, and the note it replaces retired, without an
+approval.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that
-conversation only). Both take effect at the next sandbox start; an approval
-is picked up by the next conversation, not the running one.
+conversation only). The tool refuses at once. The notes are read when a
+conversation's sandbox starts, so an approval, a removal or the user's
+setting reaches a conversation the next time its sandbox starts: a new
+conversation, or a running one after its sandbox is restarted.
 
 Everything else is unchanged: a configured agent, a scoped agent, a
 co-session and a profiled session keep their overlay, and with the switch

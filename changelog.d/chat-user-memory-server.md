@@ -4,10 +4,12 @@
   default; needs a Postgres-backed instance and agent profiles), the agent
   can propose a note with a new `remember` tool, and the user's approved
   notes are loaded into every later conversation as
-  `.claude/rules/agnes_memory.md`. Nothing is saved without an approval
-  (`PATCH /api/v1/agents/{id}/memories/{mid}` today; the in-chat control
-  follows). A note records whether the user stated it or the agent observed
-  it, and can replace an older note, which approval then retires.
+  `.claude/rules/agnes_memory.md`. In the default `propose` mode nothing
+  is saved without an approval (`PATCH /api/v1/agents/{id}/memories/{mid}`
+  today; the in-chat control follows — leave the switch off until it
+  ships). A note records whether the user stated it or the agent observed
+  it, and can replace an older note, which approval then retires; the
+  memories API returns `origin`, `reason` and `replaces_id`.
   `POST /api/chat/sessions` accepts `memory_off: true` to start one
   conversation without the notes, and a default agent in
   `memory_write_mode: off` has none proposed or loaded. Off: nothing
