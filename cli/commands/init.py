@@ -1578,7 +1578,7 @@ def init(
     # ------------------------------------------------------------------
     # Final: human-readable summary.
     # ------------------------------------------------------------------
-    typer.echo("Workspace ready.")
+    typer.echo("Workspace ready." if not client_problems else "Workspace initialized; client setup incomplete.")
     typer.echo(f"  Server   : {server_url}")
     if override_active and override_result is not None:
         typer.echo(
@@ -1614,8 +1614,7 @@ def init(
     typer.echo(f"  Rules    : {result.rules_count}")
     typer.echo(f"  Workspace: {workspace}")
     typer.echo("")
-    typer.echo("Try: agnes catalog")
     if client_problems:
-        typer.echo("")
         _report_client_problems(client_problems)
         raise typer.Exit(1)
+    typer.echo("Try: agnes catalog")
