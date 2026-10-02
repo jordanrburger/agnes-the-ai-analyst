@@ -340,10 +340,13 @@ vocabulary itself:
   ~10 kB gzip in the shared `patterns-*.js` chunk (see budget below) for a
   single, conditionally-rendered banner — not worth the bundle cost for the
   lowest-traffic archetype part.
-- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it is
-  tightly coupled to `filter_toolbar.css`'s dense pill chrome and bespoke
-  submenu-positioning math; DS `Button` has no equivalent density token, so
-  swapping would fight the library rather than use it.
+- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it
+  keeps the dense pill chrome and bespoke submenu-positioning math of the
+  Jinja filter toolbar; DS `Button` has no equivalent density token, so
+  swapping would fight the library rather than use it. The pattern ships
+  those `.fbar-*` rules itself in `patterns.css`, so a flipped page renders
+  the toolbar, menu, category popovers and chips without a `stylesheets`
+  entry for `css/filter_toolbar.css`.
 - **`PageHeader`** is untouched — its breadcrumb/action-cap/overflow contract
   has no matching DS component.
 - **`Modal`** (the DS component, not `ConfirmAction`'s bespoke markup) was

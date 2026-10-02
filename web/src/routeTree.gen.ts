@@ -9,9 +9,12 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
+import { Route as AdminMarketplacesRouteImport } from './routes/admin/marketplaces'
 import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
+import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
@@ -25,6 +28,11 @@ import { Route as AdminMcpToolsTool_idGrantsRouteImport } from './routes/admin/m
 import { Route as AdminStoreSubmissionsIndexRouteImport } from './routes/admin/store/submissions/index'
 import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes/admin/store/submissions/$submission_id'
 
+const AdminAgentsRoute = AdminAgentsRouteImport.update({
+  id: '/admin/agents',
+  path: '/admin/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
   id: '/admin/issues',
   path: '/admin/issues',
@@ -35,9 +43,19 @@ const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
   path: '/admin/knowledge-digests',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminMarketplacesRoute = AdminMarketplacesRouteImport.update({
+  id: '/admin/marketplaces',
+  path: '/admin/marketplaces',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminMcpSourcesRoute = AdminMcpSourcesRouteImport.update({
   id: '/admin/mcp-sources',
   path: '/admin/mcp-sources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminSemanticSourcesRoute = AdminSemanticSourcesRouteImport.update({
+  id: '/admin/semantic-sources',
+  path: '/admin/semantic-sources',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminTokensRoute = AdminTokensRouteImport.update({
@@ -106,9 +124,12 @@ const AdminStoreSubmissionsSubmission_idRoute =
   } as any)
 
 export interface FileRoutesByFullPath {
+  '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -123,9 +144,12 @@ export interface FileRoutesByFullPath {
   '/admin/store/submissions/': typeof AdminStoreSubmissionsIndexRoute
 }
 export interface FileRoutesByTo {
+  '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -141,9 +165,12 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/admin/agents': typeof AdminAgentsRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/marketplaces': typeof AdminMarketplacesRoute
   '/admin/mcp-sources': typeof AdminMcpSourcesRoute
+  '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -160,9 +187,12 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
+    | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
+    | '/admin/marketplaces'
     | '/admin/mcp-sources'
+    | '/admin/semantic-sources'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -177,9 +207,12 @@ export interface FileRouteTypes {
     | '/admin/store/submissions/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
+    | '/admin/marketplaces'
     | '/admin/mcp-sources'
+    | '/admin/semantic-sources'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -194,9 +227,12 @@ export interface FileRouteTypes {
     | '/admin/store/submissions'
   id:
     | '__root__'
+    | '/admin/agents'
     | '/admin/issues'
     | '/admin/knowledge-digests'
+    | '/admin/marketplaces'
     | '/admin/mcp-sources'
+    | '/admin/semantic-sources'
     | '/admin/tokens'
     | '/me/memory-mining'
     | '/admin/data-packages/$package_id'
@@ -212,9 +248,12 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AdminAgentsRoute: typeof AdminAgentsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
+  AdminMarketplacesRoute: typeof AdminMarketplacesRoute
   AdminMcpSourcesRoute: typeof AdminMcpSourcesRoute
+  AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
   AdminTokensRoute: typeof AdminTokensRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -231,6 +270,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/admin/agents': {
+      id: '/admin/agents'
+      path: '/admin/agents'
+      fullPath: '/admin/agents'
+      preLoaderRoute: typeof AdminAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/issues': {
       id: '/admin/issues'
       path: '/admin/issues'
@@ -245,11 +291,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminKnowledgeDigestsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/marketplaces': {
+      id: '/admin/marketplaces'
+      path: '/admin/marketplaces'
+      fullPath: '/admin/marketplaces'
+      preLoaderRoute: typeof AdminMarketplacesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/mcp-sources': {
       id: '/admin/mcp-sources'
       path: '/admin/mcp-sources'
       fullPath: '/admin/mcp-sources'
       preLoaderRoute: typeof AdminMcpSourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/semantic-sources': {
+      id: '/admin/semantic-sources'
+      path: '/admin/semantic-sources'
+      fullPath: '/admin/semantic-sources'
+      preLoaderRoute: typeof AdminSemanticSourcesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/tokens': {
@@ -340,9 +400,12 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
+  AdminAgentsRoute: AdminAgentsRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
+  AdminMarketplacesRoute: AdminMarketplacesRoute,
   AdminMcpSourcesRoute: AdminMcpSourcesRoute,
+  AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
   AdminTokensRoute: AdminTokensRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,

@@ -48,6 +48,14 @@
       "entity": "mcp_tool"
     },
     {
+      "path": "/admin/agents",
+      "spa": false,
+      "title": "Agents",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",
@@ -107,12 +115,27 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/admin/marketplaces",
+      "spa": false,
+      "title": "Marketplaces",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/admin/semantic-sources",
+      "spa": false,
+      "title": "Semantic sources",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
     },
     {
       "path": "/catalog/t/{table_id}",

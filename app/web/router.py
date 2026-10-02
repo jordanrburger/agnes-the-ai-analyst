@@ -10776,6 +10776,11 @@ async def admin_semantic_layer_page(
 # feedback); this one manages WHERE it comes from — `semantic_source` rows of
 # any kind (git/upload/connection) and any registered adapter (native/
 # keboola_metastore/snowflake_semantic/databricks_metric_views).
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/semantic-sources",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/semantic-sources", response_class=HTMLResponse)
 async def admin_semantic_sources_page(
     request: Request,
@@ -10988,6 +10993,11 @@ def _shares_owned_by(owner_id: str) -> dict:
     }
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/agents",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/agents", response_class=HTMLResponse)
 def admin_agents_page(
     request: Request,
@@ -11239,6 +11249,11 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/marketplaces",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/marketplaces", response_class=HTMLResponse)
 async def admin_marketplaces_page(
     request: Request,
