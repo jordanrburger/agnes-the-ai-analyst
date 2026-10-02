@@ -18,13 +18,11 @@ from services.session_processors.usage_lib import (
     iter_events,
     iter_turn_usage,
 )
-
 from src.repositories import (
     usage_repo,
     usage_turns_repo,
     use_pg,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +36,8 @@ _logged_turns_unavailable = False
 #: persist (with cache tokens the export itself does not carry), so emitting
 #: here would mint a second, differently-keyed copy of every one of them.
 _CHAT_SESSION_PREFIX = "chat-"
+
+_PROCESSOR_SURFACE = "claude_code"
 
 
 class UsageProcessor:
@@ -211,12 +211,24 @@ class UsageProcessor:
                     "session_file": session_key,
                     "session_id": session_id,
                     "user_id": user_id,
-                    "surface": "claude_code",
+                    "surface": _PROCESSOR_SURFACE,
                     "processor_version": USAGE_PROCESSOR_VERSION,
                 }
                 for turn in iter_turn_usage(turns)
             ]
-            return repo.insert_batch(rows)
+            written = repo.supersede_for_session_file(
+                session_key,
+                rows,
+                surface=_PROCESSOR_SURFACE,
+                processor_version=USAGE_PROCESSOR_VERSION,
+            )
+            if written["removed"]:
+                logger.info(
+                    "usage processor: removed %d turn rows an older processor version wrote for %s",
+                    written["removed"],
+                    session_key,
+                )
+            return written["inserted"]
         except Exception:
             logger.warning(
                 "usage processor: could not record per-turn tokens for %s (summary still written)",

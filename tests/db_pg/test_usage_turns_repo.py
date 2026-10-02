@@ -15,7 +15,7 @@ double-count a user's tokens.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -47,7 +47,7 @@ def _turn(**over):
         "output_tokens": 200,
         "cache_read_tokens": 300,
         "cache_creation_tokens": 40,
-        "occurred_at": datetime(2026, 8, 31, 10, 0, tzinfo=timezone.utc),
+        "occurred_at": datetime(2026, 8, 31, 10, 0, tzinfo=UTC),
         "processor_version": 10,
     }
     row.update(over)
@@ -92,6 +92,87 @@ def test_an_empty_batch_is_a_no_op(repo):
     assert repo.insert_batch([]) == 0
 
 
+def test_supersede_drops_rows_an_older_processor_version_wrote_that_the_session_no_longer_yields(repo):
+    repo.insert_batch(
+        [
+            _turn(turn_uuid="t1", processor_version=11),
+            _turn(turn_uuid="t1-line-2", processor_version=11),
+            _turn(turn_uuid="t1-line-3", processor_version=11),
+        ]
+    )
+
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl",
+        [_turn(turn_uuid="t1", processor_version=12), _turn(turn_uuid="t2", processor_version=12)],
+        surface="claude_code",
+        processor_version=12,
+    )
+
+    assert result == {"inserted": 1, "removed": 2}
+    assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "t2"}
+
+
+def test_supersede_from_an_older_snapshot_keeps_turns_the_same_version_already_wrote(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=12), _turn(turn_uuid="t2", processor_version=12)])
+
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl", [_turn(turn_uuid="t1", processor_version=12)], surface="claude_code", processor_version=12
+    )
+
+    assert result == {"inserted": 0, "removed": 0}
+    assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "t2"}
+
+
+def test_supersede_keeps_the_rows_it_already_has(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=11)])
+    (before,) = repo.list_for_session_file("u1/s1.jsonl")
+
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl", [_turn(turn_uuid="t1", processor_version=12)], surface="claude_code", processor_version=12
+    )
+
+    assert result == {"inserted": 0, "removed": 0}
+    (after,) = repo.list_for_session_file("u1/s1.jsonl")
+    assert (after["id"], after["extracted_at"]) == (before["id"], before["extracted_at"])
+
+
+def test_supersede_is_scoped_to_one_session_and_one_surface(repo):
+    repo.insert_batch(
+        [
+            _turn(turn_uuid="stale", processor_version=11),
+            _turn(turn_uuid="live", surface="web", processor_version=0),
+            _turn(session_file="u1/s2.jsonl", session_id="s2", turn_uuid="elsewhere", processor_version=11),
+        ]
+    )
+
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl", [_turn(turn_uuid="t1", processor_version=12)], surface="claude_code", processor_version=12
+    )
+
+    assert result == {"inserted": 1, "removed": 1}
+    assert {r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1", "live"}
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s2.jsonl")] == ["elsewhere"]
+
+
+def test_supersede_with_no_turns_removes_only_what_older_versions_wrote(repo):
+    repo.insert_batch([_turn(turn_uuid="t1", processor_version=11), _turn(turn_uuid="t2", processor_version=12)])
+
+    result = repo.supersede_for_session_file("u1/s1.jsonl", [], surface="claude_code", processor_version=12)
+
+    assert result == {"inserted": 0, "removed": 1}
+    assert [r["turn_uuid"] for r in repo.list_for_session_file("u1/s1.jsonl")] == ["t2"]
+
+
+def test_supersede_refuses_rows_of_another_session(repo):
+    with pytest.raises(ValueError):
+        repo.supersede_for_session_file(
+            "u1/s1.jsonl",
+            [_turn(session_file="u1/s2.jsonl", turn_uuid="t1")],
+            surface="claude_code",
+            processor_version=12,
+        )
+
+
 def test_omitted_columns_fall_back_to_their_defaults(repo):
     """A caller that only knows the identity of a turn still writes a legal
     row: tokens default to 0 and the surface to Claude Code."""
@@ -108,7 +189,7 @@ def test_omitted_columns_fall_back_to_their_defaults(repo):
 
 
 def test_list_for_session_file_is_scoped_and_time_ordered(repo):
-    base = datetime(2026, 8, 31, 10, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 8, 31, 10, 0, tzinfo=UTC)
     repo.insert_batch(
         [
             _turn(turn_uuid="second", occurred_at=base + timedelta(minutes=5)),
@@ -133,7 +214,7 @@ def test_occurred_at_accepts_an_iso_string(repo):
     repo.insert_batch([_turn(occurred_at="2026-08-31T10:00:00Z")])
 
     (row,) = repo.list_for_session_file("u1/s1.jsonl")
-    assert datetime.fromisoformat(row["occurred_at"]) == datetime(2026, 8, 31, 10, 0, tzinfo=timezone.utc)
+    assert datetime.fromisoformat(row["occurred_at"]) == datetime(2026, 8, 31, 10, 0, tzinfo=UTC)
 
 
 def test_cache_totals_for_session_file_sums_both_cache_columns(repo):
@@ -205,7 +286,7 @@ def test_totals_for_user_none_is_instance_wide(repo):
 
 
 def test_since_days_windows_on_occurred_at(repo):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo.insert_batch(
         [
             _turn(turn_uuid="recent", occurred_at=now - timedelta(days=1), input_tokens=10),
@@ -221,7 +302,7 @@ def test_a_windowed_read_drops_turns_with_no_timestamp(repo):
     """A row with no ``occurred_at`` cannot be placed in time, so a windowed
     read must not silently count it as "now" — it only shows up in the
     all-time read."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     repo.insert_batch(
         [
             _turn(turn_uuid="timed", occurred_at=now - timedelta(days=1), input_tokens=10),
@@ -251,7 +332,7 @@ def test_totals_by_model_for_users_groups_per_user_and_model(repo):
     grouping, the id filter and the window all have to be exactly what the
     single-user read does, only for many users at once.
     """
-    now = datetime(2026, 8, 31, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
     since = now - timedelta(days=30)
     repo.insert_batch(
         [
@@ -290,7 +371,7 @@ def test_totals_by_model_for_users_matches_the_single_user_read(repo):
     # Relative to the clock, not a fixed date: the single-user read windows on
     # ``now() - since_days``, so a hard-coded timestamp would drop out of the
     # window once it is 30 days old and the comparison would go vacuous.
-    now = datetime.now(timezone.utc) - timedelta(days=1)
+    now = datetime.now(UTC) - timedelta(days=1)
     repo.insert_batch(
         [
             _turn(user_id="u-a", turn_uuid="a1", model="m1", input_tokens=10, output_tokens=1, occurred_at=now),
@@ -309,4 +390,4 @@ def test_totals_by_model_for_users_matches_the_single_user_read(repo):
 
 def test_totals_by_model_for_users_is_empty_for_no_ids(repo):
     """An empty page must not turn into an unfiltered scan of the table."""
-    assert repo.totals_by_model_for_users(datetime.now(timezone.utc) - timedelta(days=30), []) == []
+    assert repo.totals_by_model_for_users(datetime.now(UTC) - timedelta(days=30), []) == []
