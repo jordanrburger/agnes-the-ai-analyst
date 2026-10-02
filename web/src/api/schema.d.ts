@@ -30271,6 +30271,11 @@ export interface components {
         CreateSessionBody: {
             /** Agent Slug */
             agent_slug?: string | null;
+            /**
+             * Memory Off
+             * @default false
+             */
+            memory_off: boolean;
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             /** Profile */
             profile?: string | null;

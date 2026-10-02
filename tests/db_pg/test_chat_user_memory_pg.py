@@ -39,3 +39,15 @@ def test_the_migration_adds_the_four_columns(migrated):
     assert "false" in str(sessions["memory_off"]["default"]).lower()
     for name in ("origin", "reason", "replaces_id"):
         assert memories[name]["nullable"] is True
+
+
+def test_memory_off_round_trips_on_postgres_and_defaults_to_false(migrated):
+    from app.chat.types import Surface
+    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+
+    repo = ChatSessionPgRepository(migrated)
+    plain = repo.create_session(user_email="a@example.com", surface=Surface.WEB)
+    quiet = repo.create_session(user_email="a@example.com", surface=Surface.WEB, memory_off=True)
+
+    assert repo.get_session(plain.id).memory_off is False
+    assert repo.get_session(quiet.id).memory_off is True
