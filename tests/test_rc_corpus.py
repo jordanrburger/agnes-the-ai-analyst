@@ -5,7 +5,7 @@ import io
 import json
 import subprocess
 import zipfile
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 
 import duckdb
@@ -196,6 +196,56 @@ def test_xlsx_rows_reads_a_date_styled_cell_as_a_date() -> None:
     assert isinstance(orders[1][1], date)
     assert isinstance(orders[1][4], int)
     assert isinstance(orders[1][6], float)
+
+
+def _workbook(cells: list[tuple[int, str]], *, date1904: bool = False) -> bytes:
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    props = '<workbookPr date1904="1"/>' if date1904 else "<workbookPr/>"
+    row = "".join(f'<c r="{chr(65 + i)}1" s="{style}"><v>{value}</v></c>' for i, (style, value) in enumerate(cells))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{ns}" xmlns:r="{rel}">{props}<sheets>'
+            '<sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        )
+        archive.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        archive.writestr(
+            "xl/styles.xml",
+            f'<styleSheet xmlns="{ns}"><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm"/>'
+            '<numFmt numFmtId="165" formatCode="0.00"/></numFmts><cellXfs><xf numFmtId="0"/>'
+            '<xf numFmtId="14"/><xf numFmtId="22"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+        )
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="{ns}"><sheetData><row r="1">{row}</row></sheetData></worksheet>',
+        )
+    return buffer.getvalue()
+
+
+def test_xlsx_rows_keeps_the_time_of_a_date_time_cell() -> None:
+    rows = _corpus.xlsx_rows(_workbook([(1, "46023.5"), (2, "46023.5"), (3, "46023.25"), (4, "46023.5"), (0, "7")]))
+    assert rows["S"] == [
+        [
+            date(2026, 1, 1),
+            datetime.combine(date(2026, 1, 1), time(12)),
+            datetime.combine(date(2026, 1, 1), time(6)),
+            46023.5,
+            7,
+        ]
+    ]
+    assert type(rows["S"][0][0]) is date
+
+
+def test_xlsx_rows_honours_the_1904_date_system() -> None:
+    rows = _corpus.xlsx_rows(_workbook([(1, "44561"), (2, "44561.75")], date1904=True))
+    assert rows["S"] == [[date(2026, 1, 1), datetime.combine(date(2026, 1, 1), time(18))]]
+    assert _corpus.xlsx_rows(_workbook([(1, "46023")]))["S"] == [[date(2026, 1, 1)]]
 
 
 def test_entries_filters_by_format_and_language() -> None:

@@ -13,7 +13,7 @@ import struct
 import subprocess
 import sys
 import zipfile
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from email import message_from_bytes
 from email.message import EmailMessage
 from email.policy import default as email_policy
@@ -196,8 +196,10 @@ def _pptx_text(archive: zipfile.ZipFile) -> str:
     return "\n".join(" ".join(_xml_texts(archive.read(n), f"{{{NS_A}}}t")) for n in names)
 
 
-XLSX_EPOCH = date(1899, 12, 30)
-XLSX_BUILTIN_DATE_FORMATS = frozenset({14, 15, 16, 17, 22})
+XLSX_EPOCH_1900 = datetime.combine(date(1899, 12, 30), time())
+XLSX_EPOCH_1904 = datetime.combine(date(1904, 1, 1), time())
+XLSX_BUILTIN_DATE_FORMATS = frozenset({14, 15, 16, 17})
+XLSX_BUILTIN_DATETIME_FORMATS = frozenset({22})
 
 
 def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
@@ -208,6 +210,9 @@ def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
         shared = ["".join(t.text or "" for t in si.iter(f"{{{NS_S}}}t")) for si in root.iter(f"{{{NS_S}}}si")]
     date_styles = _xlsx_date_styles(archive)
     workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+    properties = workbook.find(f"{{{NS_S}}}workbookPr")
+    date1904 = properties is not None and properties.get("date1904", "").lower() in ("1", "true")
+    epoch = XLSX_EPOCH_1904 if date1904 else XLSX_EPOCH_1900
     rels = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
     targets = {rel.get("Id"): rel.get("Target") for rel in rels}
     sheets: dict[str, list[list[object]]] = {}
@@ -233,7 +238,8 @@ def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
                 elif kind == "b":
                     values[column] = raw.text == "1"
                 elif int(cell.get("s", "0")) in date_styles:
-                    values[column] = date.fromordinal(XLSX_EPOCH.toordinal() + int(float(raw.text)))
+                    moment = epoch + timedelta(seconds=round(float(raw.text) * 86400))
+                    values[column] = moment if date_styles[int(cell.get("s", "0"))] else moment.date()
                 else:
                     number = float(raw.text)
                     values[column] = int(number) if number.is_integer() and "." not in raw.text else number
@@ -243,19 +249,23 @@ def xlsx_rows(data: bytes) -> dict[str, list[list[object]]]:
     return sheets
 
 
-def _xlsx_date_styles(archive: zipfile.ZipFile) -> set[int]:
+def _xlsx_date_styles(archive: zipfile.ZipFile) -> dict[int, bool]:
     if "xl/styles.xml" not in archive.namelist():
-        return set()
+        return {}
     root = ElementTree.fromstring(archive.read("xl/styles.xml"))
-    date_formats = set(XLSX_BUILTIN_DATE_FORMATS)
+    has_time = dict.fromkeys(XLSX_BUILTIN_DATE_FORMATS, False) | dict.fromkeys(XLSX_BUILTIN_DATETIME_FORMATS, True)
     for fmt in root.iter(f"{{{NS_S}}}numFmt"):
-        code = re.sub(r'"[^"]*"|\[[^\]]*\]', "", fmt.get("formatCode", "")).lower()
-        if re.search(r"[yd]", code) and not re.search(r"[hs]", code):
-            date_formats.add(int(fmt.get("numFmtId", "0")))
+        code = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', "", fmt.get("formatCode", "")).lower()
+        if re.search(r"[yd]", code):
+            has_time[int(fmt.get("numFmtId", "0"))] = bool(re.search(r"[hs]", code))
     xfs = root.find(f"{{{NS_S}}}cellXfs")
     if xfs is None:
-        return set()
-    return {i for i, xf in enumerate(xfs.iter(f"{{{NS_S}}}xf")) if int(xf.get("numFmtId", "0")) in date_formats}
+        return {}
+    return {
+        i: has_time[int(xf.get("numFmtId", "0"))]
+        for i, xf in enumerate(xfs.iter(f"{{{NS_S}}}xf"))
+        if int(xf.get("numFmtId", "0")) in has_time
+    }
 
 
 def _column_index(letters: str) -> int:
