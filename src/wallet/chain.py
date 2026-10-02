@@ -75,9 +75,12 @@ def _block(raw: dict[str, Any]) -> Block:
 
 class ChainClient:
     def __init__(self, rpc_url: str, transport: httpx.BaseTransport | None = None):
-        self.rpc_url = rpc_url
+        self._rpc_url = rpc_url
         self._transport = transport
         self._ids = itertools.count(1)
+
+    def __repr__(self) -> str:
+        return "ChainClient()"
 
     def _call(self, method: str, params: list[Any]) -> Any:
         payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
@@ -88,11 +91,11 @@ class ChainClient:
         )
         try:
             with client:
-                response = client.post(self.rpc_url, json=payload)
+                response = client.post(self._rpc_url, json=payload)
             response.raise_for_status()
             body = response.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise ChainUnavailable(f"{method}: {type(exc).__name__}") from exc
+            raise ChainUnavailable(f"{method}: {type(exc).__name__}") from None
         if not isinstance(body, dict) or body.get("error") is not None:
             raise ChainUnavailable(f"{method}: rpc error")
         return body.get("result")

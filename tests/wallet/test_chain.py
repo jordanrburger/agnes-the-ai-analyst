@@ -182,4 +182,17 @@ def test_chain_client_missing_rpc_url_is_not_configured(monkeypatch):
 
 def test_chain_client_reads_vault(monkeypatch):
     monkeypatch.setattr(chain_mod, "system_secrets_repo", lambda: FakeVault("https://rpc.example"))
-    assert chain_mod.chain_client().rpc_url == "https://rpc.example"
+    assert chain_mod.chain_client()._rpc_url == "https://rpc.example"
+
+
+def test_http_error_does_not_leak_rpc_url():
+    def unauthorized(request):
+        return httpx.Response(401, json={})
+
+    client = ChainClient("https://rpc.example/v1/SECRETKEY", transport=httpx.MockTransport(unauthorized))
+    with pytest.raises(ChainUnavailable) as exc:
+        client.chain_id()
+    assert "SECRETKEY" not in str(exc.value)
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__ is True
+    assert "SECRETKEY" not in repr(client)
