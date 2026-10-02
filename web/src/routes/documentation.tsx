@@ -1,8 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useMemo, useState } from 'react'
 import { IndexPage, IndexSection, type QueryLike } from '../patterns'
 import { documentationApi } from '../features/documentation/api'
+import { SearchForm } from '../features/documentation/SearchForm'
 import { docCard } from '../features/documentation/columns'
 import { groupBySection } from '../features/documentation/sections'
 import type { DocumentationEntry } from '../features/documentation/types'
@@ -138,13 +139,11 @@ function DocumentationRoute() {
     error: q.error,
   }
   const brandShort = bootstrap.instance.brand_short ?? bootstrap.instance.brand
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const submit = () => {
     const normalized = normalizeQuery(term)
     setSubmitted(normalized)
     void navigate({ search: normalized ? { q: normalized } : {}, replace: true })
   }
-  const changeTerm = (event: ChangeEvent<HTMLInputElement>) => setTerm(event.target.value)
 
   return (
     <IndexPage
@@ -153,22 +152,7 @@ function DocumentationRoute() {
         title: 'Documentation',
         subtitle: `How to get the most out of ${brandShort} — guides, best practices and answers to common questions.`,
       }}
-      intro={
-        <form className="docs-search" role="search" onSubmit={submit}>
-          <input
-            className="search-input"
-            type="search"
-            aria-label="Search the documentation"
-            placeholder="Search the documentation"
-            autoComplete="off"
-            value={term}
-            onChange={changeTerm}
-          />
-          <button type="submit" className="btn btn-secondary">
-            Search
-          </button>
-        </form>
-      }
+      intro={<SearchForm value={term} onValueChange={setTerm} onSubmit={submit} />}
       sections={
         submitted ? (
           <SearchResults query={query} term={submitted} brandShort={brandShort} />

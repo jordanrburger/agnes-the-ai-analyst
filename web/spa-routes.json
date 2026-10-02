@@ -134,8 +134,7 @@
       "spa": false,
       "title": "Documentation",
       "chrome": "app",
-      "admin": false,
-      "stylesheets": ["css/documentation.css"]
+      "admin": false
     },
     {
       "path": "/me/memory-mining",
