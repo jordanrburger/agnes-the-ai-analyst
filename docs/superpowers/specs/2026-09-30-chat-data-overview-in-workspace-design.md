@@ -128,9 +128,11 @@ silently dropped.
    from §5.
 
 Column lists are taken only where they cost nothing external: a
-`local`/`materialized` table's parquet, or an entry already in the schema
-cache (`app/api/v2_schema.py`). A `remote` table whose schema would need a
-warehouse round trip is listed without columns and marked "call `schema`".
+`local`/`materialized` table's parquet, or an internal table. A `remote`
+table, whose schema would need a warehouse round trip, is listed without
+columns and marked "call `schema`". The schema cache is deliberately not
+consulted for it: content that depends on what happens to be cached would
+change the file's bytes between two refetches of the same conversation.
 A table with an access policy goes through the same per-identity path the
 `schema` tool uses, so a masked column is never shown.
 
@@ -140,6 +142,13 @@ Every query already writes an audit row — `query.local` / `query.remote`,
 with the caller's `user_id` and `resource = "table:<id>"` — including queries
 the agent runs through the MCP `query` tool on the user's behalf. On the
 measured instance 134 of 135 such rows in 30 days carried the table.
+
+The repository already folds these rows onto registry ids for the admin
+query-telemetry view (`usage_repo().summary_query_telemetry`): the audit row
+carries the path as the SQL spelled it, and the fold resolves every spelling
+a registered table can appear under. The overview reuses that fold with a
+user filter and an upper time bound, and counts successful queries, so a
+table that only ever failed is not one the caller "uses".
 
 The ranking is one indexed aggregate: rows for this `user_id`, those two
 actions, **in the 90 days before the session's `started_at`**, grouped by
