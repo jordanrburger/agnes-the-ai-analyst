@@ -70,7 +70,16 @@ def req(**kw):
         extra={},
     )
     base.update(kw)
-    return PaymentRequirement(**base)
+    raw = {
+        "scheme": base["scheme"],
+        "network": base["network"],
+        "amount": str(base["amount"]),
+        "asset": base["asset"],
+        "payTo": base["pay_to"],
+        "maxTimeoutSeconds": base["max_timeout_s"],
+        "extra": base["extra"],
+    }
+    return PaymentRequirement(**base, raw=raw)
 
 
 def test_parses_v2_header_and_v1_body():
@@ -92,7 +101,7 @@ def test_v2_header_wins_over_v1_body():
     assert out[0].version == 2
 
 
-@pytest.mark.parametrize("amount", ["0", "-5", "1.5", "abc", "", None, 10, "1e3"])
+@pytest.mark.parametrize("amount", ["0", "-5", "1.5", "abc", "", None, 10, "1e3", "9" * 5000, str(2**256), "010000"])
 def test_rejects_non_integer_or_zero_amount(amount):
     body = json.loads(json.dumps(V2))
     body["accepts"][0]["amount"] = amount
@@ -197,3 +206,24 @@ def test_network_for():
     assert BASE_SEPOLIA.chain_id == 84532 and BASE_SEPOLIA.caip2 == "eip155:84532"
     with pytest.raises(ValueError):
         network_for("base")
+
+
+def test_v2_accepted_is_echoed_verbatim():
+    body = json.loads(json.dumps(V2))
+    entry = body["accepts"][0]
+    del entry["maxTimeoutSeconds"]
+    entry["outputSchema"] = {"k": [1, 2]}
+    entry["description"] = "x"
+    r = parse_payment_required({"PAYMENT-REQUIRED": b64(body)}, b"")[0]
+    acct = Account.create()
+    auth = new_authorization(r, acct.address, now=1000, validity_s=60)
+    _, value = payment_header(r, auth, "0xabc")
+    decoded = json.loads(base64.b64decode(value))
+    assert decoded["accepted"] == entry
+    assert decoded["resource"] == body["resource"]
+
+
+def test_max_uint256_amount_is_accepted():
+    body = json.loads(json.dumps(V2))
+    body["accepts"][0]["amount"] = str(2**256 - 1)
+    assert parse_payment_required({"PAYMENT-REQUIRED": b64(body)}, b"")[0].amount == 2**256 - 1

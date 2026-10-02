@@ -9,6 +9,8 @@ from src.wallet.networks import BASE_SEPOLIA, Network
 from src.wallet.refusals import Refusal, WalletRefused
 
 SCHEME_EXACT = "exact"
+MAX_UINT256 = 2**256 - 1
+MAX_AMOUNT_DIGITS = 78
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,8 @@ class PaymentRequirement:
     max_timeout_s: int
     resource: str
     extra: Mapping[str, Any] = field(default_factory=dict)
+    raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    raw_resource: Any = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -65,9 +69,15 @@ def _unsupported(detail: str) -> WalletRefused:
 def _positive_int(raw: Any) -> int:
     if not isinstance(raw, str) or not raw.isascii() or not raw.isdigit():
         raise _unsupported("amount must be a positive integer string")
+    if len(raw) > MAX_AMOUNT_DIGITS:
+        raise _unsupported("amount is out of range")
     value = int(raw)
     if value <= 0:
         raise _unsupported("amount must be positive")
+    if value > MAX_UINT256:
+        raise _unsupported("amount is out of range")
+    if raw != str(value):
+        raise _unsupported("amount must be a canonical integer string")
     return value
 
 
@@ -91,7 +101,7 @@ def _normalize_network(name: Any) -> str:
     return name
 
 
-def _requirement(version: int, item: Any, resource: str) -> PaymentRequirement:
+def _requirement(version: int, item: Any, resource: str, raw_resource: Any = None) -> PaymentRequirement:
     if not isinstance(item, Mapping):
         raise _unsupported("malformed accepts entry")
     amount_raw = item.get("amount") if version == 2 else item.get("maxAmountRequired")
@@ -111,6 +121,8 @@ def _requirement(version: int, item: Any, resource: str) -> PaymentRequirement:
         max_timeout_s=_timeout(item.get("maxTimeoutSeconds")),
         resource=resource or _resource_url(item.get("resource")),
         extra=dict(extra) if isinstance(extra, Mapping) else {},
+        raw=dict(item),
+        raw_resource=raw_resource,
     )
 
 
@@ -129,8 +141,9 @@ def parse_payment_required(headers: Mapping[str, str], body: bytes) -> list[Paym
         raise _unsupported("no x402 payment requirements in the response")
     if doc.get("x402Version") not in (None, version):
         raise _unsupported("unsupported x402 version")
-    top_resource = _resource_url(doc.get("resource")) if version == 2 else ""
-    reqs = [_requirement(version, item, top_resource) for item in doc["accepts"]]
+    raw_resource = doc.get("resource") if version == 2 else None
+    top_resource = _resource_url(raw_resource)
+    reqs = [_requirement(version, item, top_resource, raw_resource) for item in doc["accepts"]]
     if not reqs:
         raise _unsupported("empty accepts list")
     return reqs
@@ -207,21 +220,11 @@ def payment_header(req: PaymentRequirement, auth: TransferAuthorization, signatu
         },
     }
     if req.version == 2:
-        accepted = {
-            "scheme": req.scheme,
-            "network": req.network,
-            "amount": str(req.amount),
-            "asset": req.asset,
-            "payTo": req.pay_to,
-            "maxTimeoutSeconds": req.max_timeout_s,
-            "extra": dict(req.extra),
-        }
-        doc = {
-            "x402Version": 2,
-            "resource": {"url": req.resource},
-            "accepted": accepted,
-            "payload": inner,
-        }
+        doc = {"x402Version": 2}
+        if req.raw_resource is not None:
+            doc["resource"] = req.raw_resource
+        doc["accepted"] = dict(req.raw)
+        doc["payload"] = inner
         return "PAYMENT-SIGNATURE", _b64(doc)
     network = BASE_SEPOLIA.v1_name if req.network == BASE_SEPOLIA.caip2 else req.network
     doc = {"x402Version": 1, "scheme": req.scheme, "network": network, "payload": inner}
