@@ -363,9 +363,8 @@ def _iw_sync_schedule() -> Optional[str]:
     Any non-empty value that fails ``is_valid_schedule`` falls back to the
     default — defensive, matching ``_seconds_to_schedule``'s posture — so a
     typo in the env / YAML never produces a schedule string ``is_table_due``
-    would silently ignore. ``build_jobs`` runs once at container start, so a
-    UI edit to ``sync_schedule`` takes effect only on the next scheduler
-    restart.
+    would silently ignore. The scheduler re-derives its rows every minute
+    (:func:`reconcile_tick`), so an edit applies within about a minute.
     """
     from src.scheduler import is_valid_schedule
 

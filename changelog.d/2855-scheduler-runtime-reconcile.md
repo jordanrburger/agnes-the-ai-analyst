@@ -6,6 +6,8 @@
   a new row is added, a changed cadence is applied, and a row that is no longer configured
   is dropped after two consecutive checks (so a brief vault or database error does not
   unregister it). The `support` section in `/admin/server-config` is now reported as live.
-  Other sections that still report "restart" for a scheduler row (`session_analysis`,
-  `extraction`, `acl_sync`) now also apply within a minute; their classification is unchanged
-  for now.
+  The same applies to the session-analysis rows (`session_analysis.*`, incl. clustering), the
+  SharePoint ACL sync cadence (`acl_sync.interval_hours`) and the initial-workspace nightly sync
+  schedule: their restart notices in `/admin/server-config` and `/admin/session-analysis` are gone
+  (the session-analysis status response no longer carries `scheduler_requires_restart`). An
+  environment override of any of these still needs a restart.

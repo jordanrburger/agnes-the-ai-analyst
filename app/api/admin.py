@@ -2139,7 +2139,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
-    "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
+    "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
@@ -2168,18 +2168,10 @@ _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 #: tests/test_process_restart.py). Evidence per entry is the matching comment
 #: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
-    "session_analysis": ("scheduler",),
-    # Only consulted while the section's effect is `restart`: the scheduler's
-    # build_jobs() reads extraction.schedule once, the same way it reads
-    # session_analysis.
-    "extraction": ("scheduler",),
     "chat": ("api", "gateway"),
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
-    # A `live` section whose `interval_hours` switch is restart-effect: the
-    # scheduler's build_jobs() reads it once (_acl_sync_schedule).
-    "acl_sync": ("scheduler",),
     "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),
@@ -2772,9 +2764,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "CALL PER CONVERSATION: turning it on starts a pass over existing "
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
-                "Requires a process restart to (de)register the scheduler rows; "
-                'the page\'s "Run now" button processes a batch immediately '
-                "without one."
+                "The scheduler picks up a change within about a minute, "
+                'and the page\'s "Run now" button processes a batch immediately.'
             ),
         },
         # The four knobs below are declared for a reason beyond completeness:
@@ -2858,7 +2849,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
                 "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
                 "scikit-learn, and it does nothing until `enabled` above is on too. "
-                "Requires a restart to register its scheduler row."
+                "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
                 "enabled": {
@@ -2931,8 +2922,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hours between SharePoint ACL sync runs (scope + zone root "
                 "permission re-reads). The source-side revocation window is at "
-                "most this long. Read by the scheduler sidecar at startup — "
-                "effective after a restart."
+                "most this long. The scheduler re-reads it every minute, so a change "
+                "applies within about a minute."
             ),
         },
         "sweep_interval_days": {

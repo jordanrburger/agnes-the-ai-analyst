@@ -5944,9 +5944,9 @@ class TestSessionAnalysisSmoke:
             return
         assert r.status_code == 200, r.text
         body = r.json()
-        # Off by default, and the restart caveat is surfaced rather than buried.
+        # Off by default; the scheduler follows a config save within a minute (#2855).
         assert body["enabled"] is False
-        assert body["scheduler_requires_restart"] is True
+        assert "scheduler_requires_restart" not in body
 
     def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
         """A run costs money per conversation; it must not start when off."""
