@@ -12,7 +12,7 @@ ExecStart=/opt/data-analyst/.venv/bin/python -m connectors.jira.scripts.poll_sla
 EnvironmentFile=/opt/data-analyst/.env
 EnvironmentFile=/opt/data-analyst/repo/.env
 ProtectSystem=strict
-ReadWritePaths=/data/src_data /data/extracts
+ReadWritePaths=/data/src_data /data/extracts /data/state
 PrivateTmp=true
 TimeoutSec=600
 

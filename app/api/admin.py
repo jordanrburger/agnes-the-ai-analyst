@@ -941,7 +941,7 @@ _JIRA_VALUE_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
         "a bare host name such as your-org.atlassian.net",
     ),
     "cloud_id": (re.compile(r"^[A-Za-z0-9-]+$"), "a cloud id such as 1a2b3c4d-..."),
-    "project": (re.compile(r"^[A-Za-z][A-Za-z0-9_]*$"), "a Jira project key such as SUPPORT"),
+    "project": (jira_config.PROJECT_KEY_PATTERN, "a Jira project key such as SUPPORT"),
 }
 
 

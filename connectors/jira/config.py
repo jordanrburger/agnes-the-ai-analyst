@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,8 @@ SECRET_ENV_NAMES: dict[str, str] = {
 VAULT_KEYS: dict[str, str] = {name: f"{SECTION}/{name}" for name in SECRET_ENV_NAMES}
 
 SECRET_NAMES: tuple[str, ...] = tuple(SECRET_ENV_NAMES)
+
+PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 _warned: set[str] = set()
 
@@ -146,5 +149,14 @@ def not_configured_message(settings: JiraSettings) -> str:
 def parquet_dir() -> Path:
     override = (os.environ.get("JIRA_PARQUET_DIR") or "").strip()
     if override:
-        return Path(override)
-    return Path(os.environ.get("DATA_DIR", "/data")) / "extracts" / "jira" / "data"
+        return Path(override).resolve()
+    from app.utils import get_data_dir
+
+    return (get_data_dir() / "extracts" / "jira" / "data").resolve()
+
+
+def project_key() -> str:
+    value, source = resolve_setting("project")
+    if value and not PROJECT_KEY_PATTERN.match(value):
+        raise ValueError(f"jira.project from {source} is not a Jira project key (letters, digits, underscore)")
+    return value
