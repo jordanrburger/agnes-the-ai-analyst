@@ -27165,6 +27165,7 @@ export interface components {
             background: boolean;
             /** Input */
             input: string;
+            mandate?: components["schemas"]["MandateSpec"] | null;
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -33557,6 +33558,15 @@ export interface components {
             period: "none" | "monthly";
             /** Session Id */
             session_id?: string | null;
+            /** Task */
+            task: string;
+        };
+        /** MandateSpec */
+        MandateSpec: {
+            /** Amount Usd */
+            amount_usd: string;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
             /** Task */
             task: string;
         };

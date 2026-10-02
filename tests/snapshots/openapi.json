@@ -909,6 +909,16 @@
             "title": "Input",
             "type": "string"
           },
+          "mandate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MandateSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "metadata": {
             "anyOf": [
               {
@@ -20164,6 +20174,35 @@
           "expires_at"
         ],
         "title": "MandateCreateBody",
+        "type": "object"
+      },
+      "MandateSpec": {
+        "properties": {
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_usd",
+          "task"
+        ],
+        "title": "MandateSpec",
         "type": "object"
       },
       "MandateView": {

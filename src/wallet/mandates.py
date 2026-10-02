@@ -65,6 +65,44 @@ def _check_session(funding_user: dict, agent_id: str, session_id: str) -> None:
         raise MandateRefused("session_not_owned", 403)
 
 
+def _validated_amounts(spec: MandateSpec, period: str) -> tuple[int, int | None]:
+    amount = parse_usd(spec.amount_usd, "amount_usd")
+    cap = parse_usd(spec.per_purchase_cap_usd, "per_purchase_cap_usd") if spec.per_purchase_cap_usd else None
+    if cap is not None and cap > amount:
+        raise MandateRefused("invalid_amount", 422, "per_purchase_cap_usd exceeds amount_usd")
+    if period not in PERIODS:
+        raise MandateRefused("invalid_period", 422)
+    if not spec.task.strip():
+        raise MandateRefused("task_required", 422)
+    return amount, cap
+
+
+def _check_authority(funding_user: dict, agent_id: str) -> None:
+    from src.repositories import wallet_repo
+
+    allowance = wallet_repo().get_allowance(funding_user["id"])
+    if allowance is None:
+        raise MandateRefused("allowance_missing", 403)
+    if allowance["frozen"]:
+        raise MandateRefused("allowance_frozen", 403)
+    _check_agent_runnable(funding_user, agent_id)
+
+
+def _active_wallet() -> dict:
+    from src.repositories import wallet_repo
+
+    wallet = wallet_repo().get_active_wallet()
+    if wallet is None:
+        raise MandateRefused("wallet_not_provisioned", 409)
+    return wallet
+
+
+def check_mandate_request(funding_user: dict, spec: MandateSpec, agent_id: str) -> None:
+    _validated_amounts(spec, "none")
+    _check_authority(funding_user, agent_id)
+    _active_wallet()
+
+
 def create_mandate_for(
     funding_user: dict,
     spec: MandateSpec,
@@ -73,6 +111,7 @@ def create_mandate_for(
     *,
     period: str = "none",
     expires_at: datetime,
+    mandate_id: str | None = None,
 ) -> dict:
     from src.repositories import wallet_repo
     from src.repositories.wallet_pg import (
@@ -82,31 +121,20 @@ def create_mandate_for(
         WalletNotActive,
     )
 
-    amount = parse_usd(spec.amount_usd, "amount_usd")
-    cap = parse_usd(spec.per_purchase_cap_usd, "per_purchase_cap_usd") if spec.per_purchase_cap_usd else None
-    if cap is not None and cap > amount:
-        raise MandateRefused("invalid_amount", 422, "per_purchase_cap_usd exceeds amount_usd")
-    if period not in PERIODS:
-        raise MandateRefused("invalid_period", 422)
-    if not spec.task.strip():
-        raise MandateRefused("task_required", 422)
+    amount, cap = _validated_amounts(spec, period)
     now = datetime.now(UTC)
     expires = _aware(expires_at)
     if expires <= now:
         raise MandateRefused("expires_in_the_past", 422)
 
-    repo = wallet_repo()
-    if repo.get_allowance(funding_user["id"]) is None:
-        raise MandateRefused("allowance_missing", 403)
-    _check_agent_runnable(funding_user, agent_id)
+    _check_authority(funding_user, agent_id)
     if session_id is not None:
         _check_session(funding_user, agent_id, session_id)
-    wallet = repo.get_active_wallet()
-    if wallet is None:
-        raise MandateRefused("wallet_not_provisioned", 409)
+    wallet = _active_wallet()
     try:
-        return repo.create_mandate_exclusive(
+        return wallet_repo().create_mandate_exclusive(
             now,
+            mandate_id=mandate_id,
             wallet_id=wallet["id"],
             funding_user_id=funding_user["id"],
             agent_id=agent_id,
@@ -125,6 +153,51 @@ def create_mandate_for(
         raise MandateRefused("wallet_frozen", 403) from None
     except StandingMandateExists:
         raise MandateRefused("standing_mandate_exists", 409) from None
+
+
+def bind_mandate_to_session(
+    spec: MandateSpec,
+    agent_id: str,
+    session_id: str,
+    *,
+    expires_at: datetime,
+    mandate_id: str | None = None,
+) -> dict | None:
+    from src.audit_helpers import log_safe
+    from src.repositories import wallet_repo
+    from src.wallet.funding import UnknownSession, funding_user_for_session
+
+    if mandate_id is not None and wallet_repo().get_mandate(mandate_id) is not None:
+        return None
+    try:
+        funding_user = funding_user_for_session(session_id)
+    except UnknownSession as exc:
+        raise MandateRefused("session_not_owned", 403, str(exc)) from None
+    row = create_mandate_for(
+        funding_user,
+        spec,
+        agent_id,
+        session_id,
+        period="none",
+        expires_at=expires_at,
+        mandate_id=mandate_id,
+    )
+    view = mandate_view(row)
+    log_safe(
+        user_id=funding_user["id"],
+        action="wallet.mandate.create",
+        resource=f"mandate:{row['id']}",
+        params={
+            "mandate_id": row["id"],
+            "agent_id": row["agent_id"],
+            "session_id": row["session_id"],
+            "amount_usd": view["amount_usd"],
+            "period": row["period"],
+            "expires_at": row["expires_at"].isoformat(),
+            "per_purchase_cap_usd": view["per_purchase_cap_usd"],
+        },
+    )
+    return row
 
 
 def mandate_view(row: dict) -> dict:

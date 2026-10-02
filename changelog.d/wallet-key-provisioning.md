@@ -1,3 +1,4 @@
 ### Added
 - Experimental Agent Wallet: admins provision the operating key and chain RPC URL write-only through `PUT/DELETE /api/admin/wallet/key`, `PUT /api/admin/wallet/rpc-url` and `agnes admin wallet key|rpc|secrets` (human credential required, never MCP).
 - Experimental Agent Wallet: finance sets per-user Spending Allowances (`PUT/GET /api/v1/wallet/allowances`, `agnes admin wallet allowance set|list`); users create, list and revoke Spending Mandates for an agent (`/api/v1/wallet/mandates`, `agnes wallet mandate create|list|revoke`). Human credential required, never MCP.
+- Experimental Agent Wallet: `POST /api/v1/agents/{slug}/responses` takes an optional `mandate` (`amount_usd`, `task`, `per_purchase_cap_usd`) that gives that one run a Spending Mandate funded by the caller, bound to the run's session before the prompt is sent. Needs the `wallet` switch and a human credential.

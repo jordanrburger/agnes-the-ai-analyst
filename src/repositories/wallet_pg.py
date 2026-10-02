@@ -286,7 +286,9 @@ class WalletPgRepository:
             ).first()
         return dict(row._mapping)
 
-    def create_mandate_exclusive(self, now: datetime, **fields: Any) -> dict[str, Any]:
+    def create_mandate_exclusive(
+        self, now: datetime, *, mandate_id: str | None = None, **fields: Any
+    ) -> dict[str, Any]:
         unknown = set(fields) - _MANDATE_FIELDS
         if unknown:
             raise ValueError(f"unknown mandate fields: {sorted(unknown)}")
@@ -295,7 +297,7 @@ class WalletPgRepository:
             "period": "none",
             "per_purchase_cap_atomic": None,
             **fields,
-            "id": _new_id(),
+            "id": mandate_id or _new_id(),
         }
         columns = ", ".join(values)
         params = ", ".join(f":{k}" for k in values)
