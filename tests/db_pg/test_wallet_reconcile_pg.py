@@ -470,7 +470,32 @@ def test_overlapping_runs_never_send_a_notice_twice(env):
         def undelivered_notices(self, limit):
             return stale
 
-    assert deliver_pending(Overlapping()) == 1
-    assert deliver_pending(Overlapping()) == 0
+    assert deliver_pending(Overlapping()) == (1, 0)
+    assert deliver_pending(Overlapping()) == (0, 0)
     assert len([1 for user, payload in env["sent"] if payload["kind"] == "allowance.100"]) == 1
     assert len(env["emails"]) == 1
+
+
+def test_one_failing_notice_does_not_drop_the_rest(env, monkeypatch):
+    from src.repositories import users_repo
+    from src.wallet.notices import deliver_pending
+
+    users_repo().create(id="u2", email="u2@test.com", name="U2")
+    users_repo().create(id="u3", email="u3@test.com", name="U3")
+    repo = env["repo"]
+    for user in ("u1", "u2", "u3"):
+        repo.enqueue_notice(f"allowance.100:{user}:2026-10", "allowance.100", {"user_id": user}, {"window": "2026-10"})
+    real = env["sent"].append
+    calls: list[str] = []
+
+    def flaky(user, payload):
+        calls.append(user)
+        if len(calls) == 1:
+            raise RuntimeError("notification bus hiccup")
+        real((user, payload))
+
+    monkeypatch.setattr("app.notifications.publish_notification", flaky)
+    assert deliver_pending(repo) == (2, 1)
+    assert len(calls) == 3
+    assert len(env["emails"]) == 2
+    assert repo.undelivered_notices(100) == []

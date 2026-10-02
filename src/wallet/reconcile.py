@@ -62,9 +62,11 @@ def reconcile_once(now: datetime, chain: ChainClient) -> ReconcileReport:
         logger.exception("wallet-reconcile: allowance notices failed")
         report.failures.append({"wallet_id": "", "error": type(exc).__name__})
     try:
-        report.notices_delivered = deliver_pending(repo)
+        report.notices_delivered, undelivered = deliver_pending(repo)
     except Exception:
         logger.exception("wallet-reconcile: notice delivery failed")
+        undelivered = 1
+    if undelivered:
         report.failures.append({"wallet_id": "", "error": "notice_delivery_failed"})
     return report
 

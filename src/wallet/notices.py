@@ -98,24 +98,30 @@ def _recipients(recipients: Any, holders: dict[str, dict[str, Any]]) -> dict[str
     return resolved
 
 
-def deliver_pending(repo: Any) -> int:
+def deliver_pending(repo: Any) -> tuple[int, int]:
     from app.notifications import publish_notification
     from src.artifacts.share_notify import send_user_email
 
     pending = repo.undelivered_notices(DELIVERY_BATCH)
     if not pending:
-        return 0
+        return 0, 0
     holders = _grant_holders()
     delivered = 0
+    failed = 0
     for notice in pending:
         if not repo.claim_notice(notice["id"]):
             continue
-        title, message = render(notice["kind"], notice["payload"] or {})
-        for user in _recipients(notice["recipients"], holders).values():
-            publish_notification(
-                user["id"],
-                {"kind": notice["kind"], "title": title, "message": message},
-            )
-            send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
+        try:
+            title, message = render(notice["kind"], notice["payload"] or {})
+            for user in _recipients(notice["recipients"], holders).values():
+                publish_notification(
+                    user["id"],
+                    {"kind": notice["kind"], "title": title, "message": message},
+                )
+                send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")
+        except Exception:
+            logger.exception("wallet notice %s could not be delivered", notice["id"])
+            failed += 1
+            continue
         delivered += 1
-    return delivered
+    return delivered, failed
