@@ -217,6 +217,30 @@ def test_purchases_list_filters_and_limit(env):
     assert env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params={"limit": 5000}).status_code == 422
 
 
+def test_purchases_until_is_an_exclusive_upper_bound(env):
+    now = datetime.now(UTC)
+    old = _settled_purchase(env, amount=1 * USD)
+    _backdate(env, old, now - timedelta(days=3))
+    new = _settled_purchase(env, amount=2 * USD)
+
+    def ids(**params):
+        rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"], params=params).json()
+        return [r["id"] for r in rows]
+
+    assert ids(until=(now - timedelta(days=1)).isoformat()) == [old["id"]]
+    assert ids(until=env["repo"].get_purchase(old["id"])["reserved_at"].isoformat()) == []
+    assert ids(since=(now - timedelta(days=4)).isoformat(), until=now.isoformat()) == [old["id"]]
+    assert new["id"] in ids()
+
+
+def test_purchases_carry_the_network_of_their_wallet(env):
+    purchase = _settled_purchase(env)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET network = 'base' WHERE id = :i"), {"i": env["wallet"]["id"]})
+    rows = env["client"].get(f"{API}/finance/purchases", headers=env["fin"]).json()
+    assert [(r["id"], r["network"]) for r in rows] == [(purchase["id"], "base")]
+
+
 def test_purchases_csv_attribution_columns(env):
     _settled_purchase(env, amount=2 * USD, purpose='=HYPERLINK("http://x")')
     _settled_purchase(env, amount=1 * USD, purpose="@cmd")
@@ -581,18 +605,41 @@ def test_wallet_page_and_rail_refused_to_plain_user(env, monkeypatch):
     assert 'id="nav-wallet"' not in other.text
 
 
+def _drop_wallets(env):
+    with env["repo"]._engine.begin() as conn:
+        for table in ("wallet_purchases", "spending_mandates", "wallets"):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
+
+
 @pytest.mark.parametrize("who", ["admin", "fin"])
-def test_wallet_page_and_rail_gone_with_switch_off(env, monkeypatch, who):
+def test_wallet_page_and_rail_stay_with_switch_off_once_a_wallet_exists(env, monkeypatch, who):
     _wallet_switch(monkeypatch, False)
     page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
-    assert page.status_code == 302
-    assert page.headers["location"] == "/"
+    assert page.status_code == 200, page.text[:300]
+    other = env["client"].get("/library", headers=env[who])
+    assert 'id="nav-wallet"' in other.text
+
+
+@pytest.mark.parametrize("who", ["admin", "fin"])
+def test_wallet_page_and_rail_gone_with_switch_off_and_no_wallet(env, monkeypatch, who):
+    _wallet_switch(monkeypatch, False)
+    _drop_wallets(env)
+    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
+    assert page.status_code == 403
     other = env["client"].get("/library", headers=env[who])
     assert 'id="nav-wallet"' not in other.text
 
 
-def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
+@pytest.mark.parametrize("who", ["admin", "fin"])
+def test_wallet_page_with_switch_on_and_no_wallet(env, monkeypatch, who):
     _wallet_switch(monkeypatch, True)
-    assert 'href="/wallet"' in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    _drop_wallets(env)
+    page = env["client"].get("/wallet", headers=env[who], follow_redirects=False)
+    assert page.status_code == 200, page.text[:300]
+
+
+def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     _wallet_switch(monkeypatch, False)
+    assert 'href="/wallet"' in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    _drop_wallets(env)
     assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text

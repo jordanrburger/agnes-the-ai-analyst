@@ -67,6 +67,7 @@ const PURCHASE = {
   refusal: null,
   tx_hash: TX,
   response_status: 200,
+  network: 'base',
 }
 
 const MERCHANT = {
@@ -87,6 +88,8 @@ const MERCHANT = {
 
 const ALLOWANCE = {
   user_id: 'user-ada',
+  email: 'ada@example.com',
+  name: 'Ada Lovelace',
   daily_usd: '5.00',
   monthly_usd: '50.00',
   frozen: false,
@@ -241,7 +244,7 @@ describe('WalletPage purchases', () => {
     expect(row.getByText('200')).toBeInTheDocument()
     expect(row.getByRole('link', { name: /0xbbbbbb/ })).toHaveAttribute(
       'href',
-      `https://sepolia.basescan.org/tx/${TX}`,
+      `https://basescan.org/tx/${TX}`,
     )
 
     fireEvent.change(screen.getByLabelText('User'), { target: { value: 'user-ada' } })
@@ -249,7 +252,7 @@ describe('WalletPage purchases', () => {
     await waitFor(() =>
       expect(screen.getByRole('link', { name: 'Download CSV' })).toHaveAttribute(
         'href',
-        '/api/v1/wallet/finance/purchases?user_id=user-ada&limit=500&format=csv',
+        '/api/v1/wallet/finance/purchases?user_id=user-ada&limit=1000&format=csv',
       ),
     )
     await waitFor(() =>
@@ -257,6 +260,58 @@ describe('WalletPage purchases', () => {
         true,
       ),
     )
+  })
+
+  it('links each transaction on the network of its own purchase', async () => {
+    mount({
+      'GET /api/v1/wallet/finance/purchases': () =>
+        json([{ ...PURCHASE, network: 'base-sepolia' }]),
+    })
+    await openTab('Purchases')
+    await screen.findByText('agent-research')
+    expect(rowWith('agent-research').getByRole('link', { name: /0xbbbbbb/ })).toHaveAttribute(
+      'href',
+      `https://sepolia.basescan.org/tx/${TX}`,
+    )
+  })
+
+  it('sends a date range, the end date inclusive', async () => {
+    mount()
+    await openTab('Purchases')
+    await screen.findByText('agent-research')
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-10-01' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-10-02' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() =>
+      expect(
+        requests.some((r) => {
+          const params = new URL(r.url).searchParams
+          return (
+            params.get('since') === '2026-10-01T00:00:00Z' &&
+            params.get('until') === '2026-10-03T00:00:00Z'
+          )
+        }),
+      ).toBe(true),
+    )
+  })
+
+  it('says when the table and the CSV are capped', async () => {
+    const rows = Array.from({ length: 500 }, (_, i) => ({ ...PURCHASE, id: `p${i}` }))
+    mount({ 'GET /api/v1/wallet/finance/purchases': () => json(rows) })
+    await openTab('Purchases')
+    expect(
+      await screen.findByText(
+        /Showing the newest 500 matching purchases — narrow the date range to see older ones/,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/CSV holds at most 1000/)).toBeInTheDocument()
+  })
+
+  it('says nothing about a cap below the limit', async () => {
+    mount()
+    await openTab('Purchases')
+    await screen.findByText('agent-research')
+    expect(screen.queryByText(/Showing the newest/)).toBeNull()
   })
 
   it('shows an empty state', async () => {
@@ -318,6 +373,37 @@ describe('WalletPage merchants', () => {
     })
   })
 
+  it('unblocks a merchant only after a confirmation', async () => {
+    mount({
+      'GET /api/v1/wallet/merchants': () =>
+        json([{ ...MERCHANT, status: 'blocked', status_reason: 'overcharging' }]),
+      'PATCH /api/v1/wallet/merchants/mer1': () => json(MERCHANT),
+    })
+    await openTab('Merchants')
+    await screen.findByText('Example API')
+    fireEvent.click(rowWith('Example API').getByRole('button', { name: 'Unblock' }))
+    expect(requests.some((r) => r.method === 'PATCH')).toBe(false)
+    const dialog = screen.getByRole('dialog', { name: /Unblock Example API/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Unblock' }))
+    await screen.findByText('Merchant reset to observed')
+    expect(await bodyOf('PATCH', '/api/v1/wallet/merchants/mer1')).toEqual({ status: 'observed' })
+  })
+
+  it('demotes a merchant only after a confirmation', async () => {
+    mount({
+      'GET /api/v1/wallet/merchants': () =>
+        json([{ ...MERCHANT, status: 'promoted', daily_usd: '1', monthly_usd: '10' }]),
+      'PATCH /api/v1/wallet/merchants/mer1': () => json(MERCHANT),
+    })
+    await openTab('Merchants')
+    await screen.findByText('Example API')
+    fireEvent.click(rowWith('Example API').getByRole('button', { name: 'Demote' }))
+    expect(requests.some((r) => r.method === 'PATCH')).toBe(false)
+    const dialog = screen.getByRole('dialog', { name: /Demote Example API/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Demote' }))
+    await screen.findByText('Merchant reset to observed')
+  })
+
   it('shows a promote refusal readably', async () => {
     mount({
       'PATCH /api/v1/wallet/merchants/mer1': () =>
@@ -358,15 +444,58 @@ describe('WalletPage allowances', () => {
       frozen: true,
     })
   })
+
+  it('lists each allowance by email and name', async () => {
+    mount()
+    await openTab('Allowances')
+    await screen.findByText('$50.00')
+    const row = rowWith('$50.00')
+    expect(row.getByText('ada@example.com')).toBeInTheDocument()
+    expect(row.getByText('Ada Lovelace')).toBeInTheDocument()
+  })
+
+  it('sets a new allowance by email', async () => {
+    mount()
+    handlers.set('PUT /api/v1/wallet/allowances/bob%40example.com', () =>
+      json({ ...ALLOWANCE, user_id: 'user-bob', email: 'bob@example.com' }),
+    )
+    await openTab('Allowances')
+    await screen.findByText('$50.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Set allowance' }))
+    fireEvent.change(await screen.findByLabelText(/Email/), {
+      target: { value: 'bob@example.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/Daily limit/), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText(/Monthly limit/), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save allowance' }))
+    await screen.findByText('Allowance saved')
+  })
 })
 
 describe('WalletPage notices', () => {
-  it('lists notices newest first', async () => {
+  it('keeps the order the server sends', async () => {
     mount()
     await openTab('Notices')
     await screen.findByText('Newer notice')
     const titles = screen.getAllByText(/(Older|Newer) notice/).map((n) => n.textContent)
-    expect(titles).toEqual(['Newer notice', 'Older notice'])
+    expect(titles).toEqual(['Older notice', 'Newer notice'])
+  })
+
+  it('asks the server for the selected kind', async () => {
+    mount()
+    await openTab('Notices')
+    await screen.findByText('Newer notice')
+    fireEvent.click(screen.getByRole('combobox', { name: 'Notice kind' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Low balance' }))
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (r) =>
+            new URL(r.url).pathname === '/api/v1/wallet/notices' &&
+            new URL(r.url).searchParams.get('kind') === 'wallet.low_balance',
+        ),
+      ).toBe(true),
+    )
   })
 })
 

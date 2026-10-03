@@ -314,6 +314,10 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
+    def any_wallet_exists(self) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM wallets)")).scalar() is True
+
     def wallets_to_scan(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -492,7 +496,12 @@ class WalletPgRepository:
 
     def list_allowances(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text("SELECT * FROM wallet_allowances ORDER BY user_id")).all()
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.*, u.email, u.name FROM wallet_allowances a"
+                    " LEFT JOIN users u ON u.id = a.user_id ORDER BY u.email, a.user_id"
+                )
+            ).all()
         return [dict(r._mapping) for r in rows]
 
     def get_mandate(self, mandate_id: str) -> dict[str, Any] | None:
@@ -691,6 +700,7 @@ class WalletPgRepository:
         mandate_id: str | None = None,
         state: str | None = None,
         since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
@@ -708,14 +718,18 @@ class WalletPgRepository:
         if since is not None:
             clauses.append("p.reserved_at >= :since")
             params["since"] = since
+        if until is not None:
+            clauses.append("p.reserved_at < :until")
+            params["until"] = until
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT p.id, p.reserved_at, p.funding_user_id, p.agent_id, p.session_id, p.turn_id,"
                     " p.mandate_id, p.merchant_id, m.origin AS merchant_origin, p.url, p.purpose,"
-                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status"
+                    " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, w.network"
                     " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    " JOIN wallets w ON w.id = p.wallet_id"
                     f"{where} ORDER BY p.reserved_at DESC, p.id LIMIT :limit"
                 ),
                 params,

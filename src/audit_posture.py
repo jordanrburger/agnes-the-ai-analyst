@@ -1256,6 +1256,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
+    "GET /wallet": "exempt:ui_support",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
@@ -2137,7 +2138,6 @@ READ_POSTURE: dict[str, str] = {
     # artifacts*` call would already return, so `ui_support` (same
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
-    "GET /wallet": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",

@@ -6451,17 +6451,10 @@ def _chat_return(request: Request) -> dict[str, str] | None:
 
 
 def _wallet_nav_enabled(user: dict | None) -> bool:
-    if not isinstance(user, dict) or not user.get("id"):
-        return False
     try:
-        from app.auth.access import can_access
-        from app.resource_types import ResourceType
-        from app.switches import switch_value
-        from src.wallet.notices import WALLET_GRANT_ID
+        from app.auth.access import wallet_page_visible
 
-        if not switch_value("wallet"):
-            return False
-        return bool(can_access(user["id"], ResourceType.WALLET.value, WALLET_GRANT_ID))
+        return wallet_page_visible(user)
     except Exception:
         logger.warning("wallet nav visibility could not be resolved", exc_info=True)
         return False

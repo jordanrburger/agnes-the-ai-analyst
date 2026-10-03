@@ -82,6 +82,7 @@ class FinancePurchaseView(BaseModel):
     refusal: str | None
     tx_hash: str | None
     response_status: int | None
+    network: str
 
 
 class MerchantView(BaseModel):
@@ -145,6 +146,7 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
         "refusal": row["refusal"],
         "tx_hash": row["tx_hash"],
         "response_status": row["response_status"],
+        "network": row["network"],
     }
 
 
@@ -268,6 +270,7 @@ def list_wallet_purchases(
     mandate_id: str | None = None,
     state: str | None = None,
     since: datetime | None = None,
+    until: datetime | None = None,
     limit: int = Query(100, ge=1, le=1000),
     format: Literal["json", "csv"] = "json",
     _actor: dict = Depends(_wallet_manager),
@@ -280,6 +283,7 @@ def list_wallet_purchases(
         mandate_id=mandate_id,
         state=state,
         since=since,
+        until=until,
         limit=limit,
     )
     if format == "csv":

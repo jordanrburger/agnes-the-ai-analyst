@@ -14,6 +14,7 @@ import type {
 } from './types'
 
 export const PURCHASE_LIMIT = 500
+export const CSV_LIMIT = 1000
 export const NOTICE_LIMIT = 200
 const PURCHASES_PATH = '/api/v1/wallet/finance/purchases'
 
@@ -27,20 +28,28 @@ async function call<T>(p: Result<T>): Promise<T> {
   return data as T
 }
 
-export function purchaseQuery(filters: PurchaseFilters) {
+function dayAfter(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`)
+  day.setUTCDate(day.getUTCDate() + 1)
+  return day.toISOString().slice(0, 10)
+}
+
+export function purchaseQuery(filters: PurchaseFilters, limit: number = PURCHASE_LIMIT) {
   const query: Record<string, string | number> = {}
   for (const key of ['user_id', 'agent_id', 'merchant_id', 'mandate_id', 'state'] as const) {
     const value = filters[key].trim()
     if (value) query[key] = value
   }
   if (filters.since) query.since = `${filters.since}T00:00:00Z`
-  query.limit = PURCHASE_LIMIT
+  if (filters.to) query.until = `${dayAfter(filters.to)}T00:00:00Z`
+  query.limit = limit
   return query
 }
 
 export function purchasesCsvUrl(filters: PurchaseFilters): string {
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(purchaseQuery(filters))) params.set(key, String(value))
+  for (const [key, value] of Object.entries(purchaseQuery(filters, CSV_LIMIT)))
+    params.set(key, String(value))
   params.set('format', 'csv')
   return `${PURCHASES_PATH}?${params.toString()}`
 }
@@ -66,11 +75,10 @@ export function walletApi(api: ApiClient) {
           body,
         }),
       ),
-    notices: async (): Promise<WalletNotice[]> => {
-      const body = await call(
-        api.GET('/api/v1/wallet/notices', { params: { query: { limit: NOTICE_LIMIT } } }),
-      )
-      return [...(body.notices ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
+    notices: async (kind: string): Promise<WalletNotice[]> => {
+      const query = kind ? { limit: NOTICE_LIMIT, kind } : { limit: NOTICE_LIMIT }
+      const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))
+      return body.notices
     },
     freeze: (): Promise<WalletState> => call(api.POST('/api/v1/wallet/freeze')),
     unfreeze: (): Promise<WalletState> => call(api.POST('/api/v1/wallet/unfreeze')),
@@ -86,5 +94,5 @@ export const WALLET_KEYS = {
   purchases: (filters: PurchaseFilters) => ['wallet', 'purchases', filters] as const,
   merchants: ['wallet', 'merchants'] as const,
   allowances: ['wallet', 'allowances'] as const,
-  notices: ['wallet', 'notices'] as const,
+  notices: (kind: string) => ['wallet', 'notices', kind] as const,
 }

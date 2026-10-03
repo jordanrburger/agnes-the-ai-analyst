@@ -64,7 +64,7 @@ export function WalletPanel({
   return (
     <section id={WALLET_PANEL_ID} aria-label={TAB_LABELS[tab]}>
       {tab === 'overview' && <OverviewPanel overview={overview} toast={toast} />}
-      {tab === 'purchases' && <PurchasesPanel client={client} network={overview.data?.network} />}
+      {tab === 'purchases' && <PurchasesPanel client={client} />}
       {tab === 'merchants' && <MerchantsPanel client={client} toast={toast} />}
       {tab === 'allowances' && <AllowancesPanel client={client} toast={toast} />}
       {tab === 'notices' && <NoticesPanel client={client} />}

@@ -1,13 +1,31 @@
 import { Button, FormGroup, Label } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { IndexSection, RowActions, SidePanel, type RowAction } from '../../patterns'
+import { ConfirmAction, IndexSection, RowActions, SidePanel, type RowAction } from '../../patterns'
 import { WALLET_KEYS, type WalletApi } from './api'
 import { matchesMerchant, merchantColumns } from './columns'
 import { errorText } from './format'
 import type { Merchant, MerchantStatusBody, Toast } from './types'
 
 type Mode = 'block' | 'promote'
+
+type Reset = 'unblock' | 'demote'
+
+interface Resetting {
+  merchant: Merchant
+  action: Reset
+}
+
+const RESET_TEXT: Record<Reset, { label: string; effect: string }> = {
+  unblock: {
+    label: 'Unblock',
+    effect: 'Agents can pay this merchant again, within the usual wallet limits.',
+  },
+  demote: {
+    label: 'Demote',
+    effect: 'The merchant loses its own ceilings and falls back to the usual wallet limits.',
+  },
+}
 
 interface Editing {
   merchant: Merchant
@@ -23,7 +41,7 @@ const DONE: Record<MerchantStatusBody['status'], string> = {
 function rowActions(
   m: Merchant,
   open: (mode: Mode) => void,
-  reset: () => void,
+  reset: (action: Reset) => void,
   busy: boolean,
 ): RowAction[] {
   const name = m.display_name || m.origin
@@ -39,9 +57,20 @@ function rowActions(
     onClick: () => open('promote'),
   }
   if (m.status === 'blocked')
-    return [{ label: 'Unblock', title: `Unblock ${name}`, disabled: busy, onClick: reset }]
+    return [
+      {
+        label: 'Unblock',
+        title: `Unblock ${name}`,
+        disabled: busy,
+        onClick: () => reset('unblock'),
+      },
+    ]
   if (m.status === 'promoted')
-    return [promote, { label: 'Demote', disabled: busy, onClick: reset }, block]
+    return [
+      promote,
+      { label: 'Demote', title: `Demote ${name}`, disabled: busy, onClick: () => reset('demote') },
+      block,
+    ]
   return [promote, block]
 }
 
@@ -136,6 +165,7 @@ export function MerchantsPanel({ client, toast }: { client: WalletApi; toast: To
   const [filter, setFilter] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [resetting, setResetting] = useState<Resetting | null>(null)
   const merchants = useQuery({ queryKey: WALLET_KEYS.merchants, queryFn: client.merchants })
 
   const update = useMutation({
@@ -144,11 +174,15 @@ export function MerchantsPanel({ client, toast }: { client: WalletApi; toast: To
     onSuccess: (_result, { body }) => {
       toast(DONE[body.status], 'success')
       setEditing(null)
+      setResetting(null)
       return queryClient.invalidateQueries({ queryKey: WALLET_KEYS.merchants })
     },
     onError: (e: Error, { inForm }) => {
       if (inForm) setFormError(e.message)
-      else toast('Update failed: ' + e.message, 'error')
+      else {
+        setResetting(null)
+        toast('Update failed: ' + e.message, 'error')
+      }
     },
   })
 
@@ -183,7 +217,7 @@ export function MerchantsPanel({ client, toast }: { client: WalletApi; toast: To
               actions={rowActions(
                 m,
                 (mode) => open(m, mode),
-                () => update.mutate({ id: m.id, body: { status: 'observed' }, inForm: false }),
+                (action) => setResetting({ merchant: m, action }),
                 update.isPending,
               )}
             />
@@ -217,6 +251,27 @@ export function MerchantsPanel({ client, toast }: { client: WalletApi; toast: To
           />
         )}
       </SidePanel>
+      <ConfirmAction
+        open={resetting !== null}
+        title={
+          resetting
+            ? `${RESET_TEXT[resetting.action].label} ${resetting.merchant.display_name || resetting.merchant.origin}?`
+            : ''
+        }
+        body={resetting ? RESET_TEXT[resetting.action].effect : undefined}
+        confirmLabel={resetting ? RESET_TEXT[resetting.action].label : ''}
+        busy={update.isPending}
+        tone="primary"
+        onCancel={() => setResetting(null)}
+        onConfirm={() =>
+          resetting &&
+          update.mutate({
+            id: resetting.merchant.id,
+            body: { status: 'observed' },
+            inForm: false,
+          })
+        }
+      />
     </>
   )
 }

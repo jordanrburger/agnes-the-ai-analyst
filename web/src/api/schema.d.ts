@@ -23328,7 +23328,7 @@ export interface paths {
         };
         /**
          * List Allowances
-         * @description Every user's Spending Allowance.
+         * @description Every user's Spending Allowance, with the person's email and name.
          */
         get: operations["list_allowances_api_v1_wallet_allowances_get"];
         put?: never;
@@ -23350,6 +23350,8 @@ export interface paths {
         /**
          * Set Allowance
          * @description Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.
+         *
+         *     `user_id` is a user id or an email; an unknown one answers `404 user_not_found`.
          */
         put: operations["set_allowance_api_v1_wallet_allowances__user_id__put"];
         post?: never;
@@ -27675,10 +27677,14 @@ export interface components {
         AllowanceView: {
             /** Daily Usd */
             daily_usd: string;
+            /** Email */
+            email: string | null;
             /** Frozen */
             frozen: boolean;
             /** Monthly Usd */
             monthly_usd: string;
+            /** Name */
+            name: string | null;
             /** Set By */
             set_by: string;
             /**
@@ -32614,6 +32620,8 @@ export interface components {
             merchant_id: string | null;
             /** Merchant Origin */
             merchant_origin: string | null;
+            /** Network */
+            network: string;
             /** Purpose */
             purpose: string | null;
             /** Refusal */
@@ -84194,6 +84202,7 @@ export interface operations {
                 mandate_id?: string | null;
                 state?: string | null;
                 since?: string | null;
+                until?: string | null;
                 limit?: number;
                 format?: "json" | "csv";
             };

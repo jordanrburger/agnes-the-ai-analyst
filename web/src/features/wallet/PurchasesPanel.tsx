@@ -1,9 +1,9 @@
 import { Button, FormGroup, Label, Select, type SelectItem } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { IndexSection } from '../../patterns'
-import { WALLET_KEYS, purchasesCsvUrl, type WalletApi } from './api'
-import { purchaseColumns } from './columns'
+import { IndexSection, Note } from '../../patterns'
+import { CSV_LIMIT, PURCHASE_LIMIT, WALLET_KEYS, purchasesCsvUrl, type WalletApi } from './api'
+import { PURCHASE_COLUMNS } from './columns'
 import { errorText } from './format'
 import { EMPTY_FILTERS, type PurchaseFilters } from './types'
 
@@ -25,19 +25,14 @@ const TEXT_FILTERS: { key: keyof PurchaseFilters; label: string }[] = [
   { key: 'mandate_id', label: 'Mandate' },
 ]
 
-export function PurchasesPanel({
-  client,
-  network,
-}: {
-  client: WalletApi
-  network: string | undefined
-}) {
+export function PurchasesPanel({ client }: { client: WalletApi }) {
   const [draft, setDraft] = useState<PurchaseFilters>(EMPTY_FILTERS)
   const [applied, setApplied] = useState<PurchaseFilters>(EMPTY_FILTERS)
   const purchases = useQuery({
     queryKey: WALLET_KEYS.purchases(applied),
     queryFn: () => client.purchases(applied),
   })
+  const capped = purchases.data?.length === PURCHASE_LIMIT
   const set = (key: keyof PurchaseFilters) => (value: string) =>
     setDraft((current) => ({ ...current, [key]: value }))
 
@@ -74,12 +69,21 @@ export function PurchasesPanel({
           />
         </FormGroup>
         <FormGroup>
-          <Label htmlFor="wallet-filter-since">Since</Label>
+          <Label htmlFor="wallet-filter-since">From</Label>
           <FormGroup.TextInput
             id="wallet-filter-since"
             type="date"
             value={draft.since}
             onValueChange={set('since')}
+          />
+        </FormGroup>
+        <FormGroup>
+          <Label htmlFor="wallet-filter-to">To</Label>
+          <FormGroup.TextInput
+            id="wallet-filter-to"
+            type="date"
+            value={draft.to}
+            onValueChange={set('to')}
           />
         </FormGroup>
         <Button type="submit" variant="primary">
@@ -96,6 +100,12 @@ export function PurchasesPanel({
           Reset
         </Button>
       </form>
+      {capped && (
+        <Note tone="neutral">
+          Showing the newest {PURCHASE_LIMIT} matching purchases — narrow the date range to see
+          older ones. The CSV holds at most {CSV_LIMIT}.
+        </Note>
+      )}
       <IndexSection
         title="Purchases"
         actions={
@@ -113,7 +123,7 @@ export function PurchasesPanel({
         }}
         count={{ noun: 'purchase' }}
         body={{
-          columns: purchaseColumns(network),
+          columns: PURCHASE_COLUMNS,
           rowKey: (p) => p.id,
           messages: {
             loading: 'Loading purchases…',

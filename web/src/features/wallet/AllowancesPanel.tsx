@@ -22,24 +22,25 @@ function AllowanceForm({
   error: string | null
   onSubmit: (userId: string, body: AllowanceBody) => void
 }) {
-  const [userId, setUserId] = useState(allowance?.user_id ?? '')
+  const [user, setUser] = useState(allowance?.email ?? allowance?.user_id ?? '')
   const [daily, setDaily] = useState(allowance?.daily_usd ?? '')
   const [monthly, setMonthly] = useState(allowance?.monthly_usd ?? '')
   const [frozen, setFrozen] = useState(allowance?.frozen ?? false)
-  const ready = userId.trim() !== '' && daily.trim() !== '' && monthly.trim() !== ''
+  const ready = user.trim() !== '' && daily.trim() !== '' && monthly.trim() !== ''
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <FormGroup>
         <Label htmlFor="wallet-allowance-user">
-          User ID <Label.Required />
+          Email <Label.Required />
         </Label>
         <FormGroup.TextInput
           id="wallet-allowance-user"
+          type="email"
           autoComplete="off"
           disabled={allowance !== null}
-          value={userId}
-          onValueChange={setUserId}
+          value={user}
+          onValueChange={setUser}
         />
       </FormGroup>
       <FormGroup>
@@ -83,7 +84,7 @@ function AllowanceForm({
         variant="primary"
         disabled={!ready || busy}
         onClick={() =>
-          onSubmit(userId.trim(), {
+          onSubmit(allowance ? allowance.user_id : user.trim(), {
             daily_usd: daily.trim(),
             monthly_usd: monthly.trim(),
             frozen,
@@ -135,8 +136,8 @@ export function AllowancesPanel({ client, toast }: { client: WalletApi; toast: T
           error: allowances.error,
         }}
         search={{
-          label: 'Search allowances by user',
-          placeholder: 'Search by user…',
+          label: 'Search allowances by email or name',
+          placeholder: 'Search by email or name…',
           value: filter,
           onChange: setFilter,
           matches: matchesAllowance,
@@ -147,7 +148,9 @@ export function AllowancesPanel({ client, toast }: { client: WalletApi; toast: T
           rowKey: (a) => a.user_id,
           rowActions: (a) => (
             <RowActions
-              actions={[{ label: 'Edit', title: `Edit ${a.user_id}`, onClick: () => open(a) }]}
+              actions={[
+                { label: 'Edit', title: `Edit ${a.email ?? a.user_id}`, onClick: () => open(a) },
+              ]}
             />
           ),
           messages: {
@@ -164,7 +167,9 @@ export function AllowancesPanel({ client, toast }: { client: WalletApi; toast: T
         open={editing !== null}
         onOpenChange={(isOpen) => !isOpen && setEditing(null)}
         title={editing?.allowance ? 'Edit allowance' : 'Set allowance'}
-        subtitle={editing?.allowance?.user_id}
+        subtitle={
+          editing?.allowance ? (editing.allowance.email ?? editing.allowance.user_id) : undefined
+        }
       >
         {editing && (
           <AllowanceForm

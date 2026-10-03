@@ -19,6 +19,7 @@ export interface PurchaseFilters {
   mandate_id: string
   state: string
   since: string
+  to: string
 }
 
 export const EMPTY_FILTERS: PurchaseFilters = {
@@ -28,6 +29,7 @@ export const EMPTY_FILTERS: PurchaseFilters = {
   mandate_id: '',
   state: '',
   since: '',
+  to: '',
 }
 
 export type WalletTab =

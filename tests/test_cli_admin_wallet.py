@@ -132,7 +132,11 @@ def test_server_refusal_exits_nonzero():
     assert result.exit_code == 1
 
 
-ALLOWANCE = {"user_id": "u1", "daily_usd": "2", "monthly_usd": "10", "frozen": False, "set_by": "a", "updated_at": "x"}
+ALLOWANCE = {
+    "user_id": "u1",
+    "email": "u1@example.com",
+    "name": "User One",
+    "daily_usd": "2", "monthly_usd": "10", "frozen": False, "set_by": "a", "updated_at": "x"}
 
 
 def test_allowance_set_puts_body():
@@ -143,6 +147,16 @@ def test_allowance_set_puts_body():
         "/api/v1/wallet/allowances/u1", json={"daily_usd": "2", "monthly_usd": "10", "frozen": False}
     )
     assert "daily=$2" in result.output
+
+
+def test_allowance_set_accepts_an_email():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, ALLOWANCE)) as put:
+        result = runner.invoke(
+            app, ["admin", "wallet", "allowance", "set", "u1@example.com", "--daily", "2", "--monthly", "10"]
+        )
+    assert result.exit_code == 0, result.output
+    assert put.call_args.args[0] == "/api/v1/wallet/allowances/u1@example.com"
+    assert "u1@example.com" in result.output
 
 
 def test_allowance_set_frozen_flag():
@@ -212,6 +226,17 @@ def test_purchases_passes_filters_and_prints_rows():
     assert result.exit_code == 0, result.output
     get.assert_called_once_with(f"{_FIN}/finance/purchases", params={"user_id": "u1", "state": "settled", "limit": 5})
     assert "p1" in result.output and "$1.5" in result.output
+
+
+def test_purchases_passes_until():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, [])) as get:
+        result = runner.invoke(
+            app, ["admin", "wallet", "purchases", "--since", "2026-10-01", "--until", "2026-10-02", "--limit", "5"]
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(
+        f"{_FIN}/finance/purchases", params={"since": "2026-10-01", "until": "2026-10-02", "limit": 5}
+    )
 
 
 def test_purchases_csv_prints_server_text():

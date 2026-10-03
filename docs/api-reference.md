@@ -3073,7 +3073,9 @@ Amounts are decimal USD strings (at most 6 decimals). Writes need a human
 credential (an interactive session or your own full-surface PAT); an agent or
 stack-surface credential gets 403. Creating a mandate is off (404) while the
 `wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
-Answers `501 requires_postgres_backend` on DuckDB.
+`PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found` when
+neither matches); `GET /allowances` returns each allowance with the person's
+`email` and `name`. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/allowances
 - /api/v1/wallet/allowances/{user_id}
@@ -3093,7 +3095,8 @@ RPC URL answers for a different chain than the wallet's network; `outstanding_us
 reserved plus signed, the settled figures count a purchase in the UTC day or
 month it was reserved in. `GET /finance/purchases` lists Wallet Purchases
 newest first across every user (`user_id`, `agent_id`, `merchant_id`,
-`mandate_id`, `state`, `since`, `limit` 1..1000 default 100); `format=csv`
+`mandate_id`, `state`, `since`, `until` (exclusive), `limit` 1..1000 default
+100), each row carrying the `network` of the wallet that paid it; `format=csv`
 returns `text/csv` with `reserved_at, funding user, agent, session, turn,
 merchant, url, purpose, amount_usd, state, tx_hash, response_status`, cells
 that start with `=`, `+`, `-` or `@` prefixed with `'`. `GET /merchants` lists

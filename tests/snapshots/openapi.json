@@ -1453,6 +1453,17 @@
             "title": "Daily Usd",
             "type": "string"
           },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
           "frozen": {
             "title": "Frozen",
             "type": "boolean"
@@ -1460,6 +1471,17 @@
           "monthly_usd": {
             "title": "Monthly Usd",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "set_by": {
             "title": "Set By",
@@ -1477,6 +1499,8 @@
         },
         "required": [
           "user_id",
+          "email",
+          "name",
           "daily_usd",
           "monthly_usd",
           "frozen",
@@ -16926,6 +16950,10 @@
             ],
             "title": "Merchant Origin"
           },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
           "purpose": {
             "anyOf": [
               {
@@ -17022,7 +17050,8 @@
           "state",
           "refusal",
           "tx_hash",
-          "response_status"
+          "response_status",
+          "network"
         ],
         "title": "FinancePurchaseView",
         "type": "object"
@@ -102120,7 +102149,7 @@
     },
     "/api/v1/wallet/allowances": {
       "get": {
-        "description": "Every user's Spending Allowance.",
+        "description": "Every user's Spending Allowance, with the person's email and name.",
         "operationId": "list_allowances_api_v1_wallet_allowances_get",
         "parameters": [
           {
@@ -102180,7 +102209,7 @@
     },
     "/api/v1/wallet/allowances/{user_id}": {
       "put": {
-        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.",
+        "description": "Set a user's Spending Allowance: daily and monthly USD ceilings and the freeze flag.\n\n`user_id` is a user id or an email; an unknown one answers `404 user_not_found`.",
         "operationId": "set_allowance_api_v1_wallet_allowances__user_id__put",
         "parameters": [
           {
@@ -102353,6 +102382,23 @@
                 }
               ],
               "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
             }
           },
           {
