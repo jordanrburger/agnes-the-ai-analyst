@@ -544,3 +544,67 @@ def test_update_bootstrap_reports_withheld_plugin_sync(iso, monkeypatch):
         update._step_marketplace(report=report, quiet=True)
     assert report[-1]["status"] == "skipped"
     assert "not listed" in report[-1]["detail"]
+
+
+def test_forced_self_upgrade_never_downgrades_a_newer_install(iso, monkeypatch):
+    from cli.commands import self_upgrade as su
+    from cli.update_check import UpdateInfo
+
+    installed_by_first_run = "2.1.0"
+    calls = []
+    monkeypatch.setattr(su, "_install_with_smoke_and_rollback_locked", lambda info, quiet: calls.append(1) or 0)
+    monkeypatch.setattr(su, "_live_installed_version", lambda: installed_by_first_run)
+    stale = UpdateInfo(installed="2.0.0", latest="2.0.0", download_url="http://x/w-2.0.0.whl")
+    assert su._do_install_with_smoke_and_rollback(stale, quiet=True, force=True) == su._INSTALL_FAIL
+    assert calls == []
+
+
+def test_named_profile_refuses_codex_global_enable(iso, monkeypatch):
+    import cli.commands.global_scope as gs
+
+    monkeypatch.setattr(gs, "_claude_cmd", lambda: ["claude"])
+    with profile.activated("acme"):
+        result = CliRunner().invoke(gs.global_app, ["enable", "--client", "codex"])
+    assert result.exit_code == 2
+    assert "Codex" in result.output and "default profile" in result.output
+    assert "clients" not in (iso["acme"] / "config.yaml").read_text(encoding="utf-8")
+    assert "global_scope" not in (iso["acme"] / "config.yaml").read_text(encoding="utf-8")
+
+
+def test_named_profile_status_does_not_report_codex_enabled(iso, monkeypatch):
+    import cli.commands.global_scope as gs
+
+    (iso["acme"] / "config.yaml").write_text(f"server: {ACME}\nclients:\n- codex\n", encoding="utf-8")
+    monkeypatch.setattr("cli.clients.get", lambda cid: pytest.fail("must not probe the shared Codex layer"))
+    with profile.activated("acme"):
+        result = CliRunner().invoke(gs.global_app, ["status", "--json"])
+    rows = {r["artifact"]: r for r in json.loads(result.stdout)["artifacts"]}
+    assert rows["codex/global"]["state"] == "disabled"
+
+
+def test_direct_user_refresh_skips_while_another_profile_holds_the_plugin_lock(iso, monkeypatch):
+    from filelock import FileLock
+
+    import cli.commands.refresh_marketplace as rm
+
+    clone = iso["home"] / ".agnes" / "profiles" / "acme" / "marketplace"
+    (clone / ".git").mkdir(parents=True)
+    (iso["acme"] / "token.json").write_text(json.dumps({"access_token": "t", "email": "a@x", "server": ACME}))
+    monkeypatch.setattr("cli.commands.global_scope._user_scope_plugin_owner", lambda: None)
+    monkeypatch.setattr(rm, "_git_fetch_and_reset", lambda token: pytest.fail("must not sync"))
+    holder = FileLock(str(iso["cfg"] / "global-plugins.lock"))
+    holder.acquire()
+    try:
+        with profile.activated("acme"):
+            result = CliRunner().invoke(rm.refresh_marketplace_app, ["--target", "user"])
+    finally:
+        holder.release()
+    assert result.exit_code == 0, result.output
+    assert "another profile is converging user-scope plugins" in result.output
+
+
+def test_plugin_lock_is_reentrant_within_one_process(iso):
+    import cli.commands.global_scope as gs
+
+    with gs.user_plugins_lock() as outer, gs.user_plugins_lock() as inner:
+        assert outer is True and inner is True

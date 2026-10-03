@@ -29,6 +29,7 @@ caller invoked from.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -386,12 +387,18 @@ def refresh_marketplace(
 
     events: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": [], "removed": []}
 
+    plugin_lock = contextlib.ExitStack()
     if target == "user":
-        from cli.commands.global_scope import _user_scope_plugin_owner
+        from cli.commands.global_scope import _user_scope_plugin_owner, user_plugins_lock
         from cli.profile import active_profile
 
+        if not plugin_lock.enter_context(user_plugins_lock()):
+            plugin_lock.close()
+            typer.echo("another profile is converging user-scope plugins; the next run picks this up")
+            raise typer.Exit(0)
         owner = _user_scope_plugin_owner()
         if owner is not None and owner != active_profile():
+            plugin_lock.close()
             typer.echo(
                 f"warn: user-scope plugins already come from profile '{owner}' — only one profile can own them; "
                 f"run agnes --profile {owner} global disable first.",
@@ -399,29 +406,30 @@ def refresh_marketplace(
             )
             raise typer.Exit(0)
 
-    if not _git_fetch_and_reset(token):
-        raise typer.Exit(1)
+    with plugin_lock:
+        if not _git_fetch_and_reset(token):
+            raise typer.Exit(1)
 
-    # Snapshot installed versions BEFORE `claude plugin marketplace update`.
-    # On local-path marketplaces Claude silently auto-applies version bumps
-    # (re-reads the manifest off disk and updates the installed cache), so
-    # an after-snapshot would always match the manifest on real version-bump
-    # scenarios — `events["updated"]` would stay empty and no notification
-    # would fire despite the plugin having actually changed.
-    if not profile_marketplace_ready():
-        raise typer.Exit(0)
+        # Snapshot installed versions BEFORE `claude plugin marketplace update`.
+        # On local-path marketplaces Claude silently auto-applies version bumps
+        # (re-reads the manifest off disk and updates the installed cache), so
+        # an after-snapshot would always match the manifest on real version-bump
+        # scenarios — `events["updated"]` would stay empty and no notification
+        # would fire despite the plugin having actually changed.
+        if not profile_marketplace_ready():
+            raise typer.Exit(0)
 
-    installed_pre = _list_installed_agnes_plugins(target)
+        installed_pre = _list_installed_agnes_plugins(target)
 
-    _claude_marketplace_update()
+        _claude_marketplace_update()
 
-    _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target)
+        _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target)
 
-    if events["installed"] or events["updated"] or events["enabled"] or events["removed"]:
-        typer.echo(
-            "\nRun `/reload-plugins` in Claude Code to load the "
-            "new/updated plugins into the running session — no restart needed."
-        )
+        if events["installed"] or events["updated"] or events["enabled"] or events["removed"]:
+            typer.echo(
+                "\nRun `/reload-plugins` in Claude Code to load the "
+                "new/updated plugins into the running session — no restart needed."
+            )
 
 
 def ensure_clone() -> str | None:

@@ -169,7 +169,7 @@ alias. It keeps working; nothing breaks when you upgrade. To move to profiles:
 - **Codex.** Codex plugins follow the active profile (clone and marketplace
   name), but the Codex global layer — its MCP entry, hooks and rails — is not
   per profile yet: it follows only the `default` profile, and
-  `agnes --profile <name> global enable --client codex` reports it as skipped.
+  `agnes --profile <name> global enable --client codex` is refused.
 - **Workspace hooks** stay `agnes update` / `agnes push` without a profile:
   Claude Code runs hooks in the session's current directory, which is the
   workspace, so they resolve the workspace's profile. A session that `cd`s out

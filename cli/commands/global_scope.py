@@ -682,12 +682,36 @@ def rails_content(*, include: str | None = None, exclude: str | None = None) -> 
     )
 
 
-def _converge_plugins_stage(report: list[dict]) -> None:
+_user_plugins_lock_depth = 0
+
+
+@contextmanager
+def user_plugins_lock():
+    global _user_plugins_lock_depth
     from cli.lib.push_lock import acquire_path_or_skip
     from cli.profile import install_state_dir
 
+    if _user_plugins_lock_depth:
+        _user_plugins_lock_depth += 1
+        try:
+            yield True
+        finally:
+            _user_plugins_lock_depth -= 1
+        return
     with acquire_path_or_skip(install_state_dir() / "global-plugins.lock") as lock:
         if lock is None:
+            yield False
+            return
+        _user_plugins_lock_depth += 1
+        try:
+            yield True
+        finally:
+            _user_plugins_lock_depth -= 1
+
+
+def _converge_plugins_stage(report: list[dict]) -> None:
+    with user_plugins_lock() as held:
+        if not held:
             report.append(
                 {
                     "stage": "plugins",
@@ -972,6 +996,14 @@ def enable(
     from cli import clients as client_registry
 
     added = _validated_clients(client)
+    if _profile() != "default" and any(c != "claude-code" for c in added):
+        typer.echo(
+            f"error: the Codex global layer is shared by all profiles and follows only the default profile; "
+            f"run it as agnes global enable --client codex (without --profile). Profile '{_profile()}' can enable "
+            "the Claude Code global layer.",
+            err=True,
+        )
+        raise typer.Exit(2)
     base = client_registry.enabled_clients()
     if added and "claude-code" not in added and not load_config().get("clients") and _claude_cmd() is None:
         base = []
@@ -1322,6 +1354,15 @@ def status(
     for cid in _validated_clients(client) or client_registry.enabled_clients():
         if cid == "claude-code":
             artifacts.extend(_status_claude_code(cfg))
+            continue
+        if _profile() != "default":
+            artifacts.append(
+                {
+                    "artifact": f"{cid}/global",
+                    "state": "disabled",
+                    "detail": f"the {cid} global layer follows only the default profile",
+                }
+            )
             continue
         try:
             rows = client_registry.get(cid).status_global()

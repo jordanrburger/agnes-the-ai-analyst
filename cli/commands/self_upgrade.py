@@ -848,8 +848,16 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force:
         if _deferred_update_pending():
             record_outcome(success=False, reason="a deferred agnes update is still finishing")
             return _INSTALL_FAIL
-        live = None if force else _live_installed_version()
-        if live and info.latest and not _version_lt(live, info.latest):
+        live = _live_installed_version()
+        if force and live and info.latest and _version_lt(info.latest, live):
+            record_outcome(success=False, reason=f"a newer agnes {live} is already installed")
+            if not quiet:
+                typer.echo(
+                    f"agnes self-upgrade: not reinstalling {info.latest} — {live} is already installed (by another run)",
+                    err=True,
+                )
+            return _INSTALL_FAIL
+        if not force and live and info.latest and not _version_lt(live, info.latest):
             record_outcome(success=True)
             if not quiet:
                 typer.echo(f"agnes self-upgrade: already at {live} (installed by another run)", err=True)
