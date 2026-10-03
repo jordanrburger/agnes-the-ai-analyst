@@ -125,6 +125,15 @@ def _resolve_workspace() -> Path | None:
     it — but the FIRST run after enabling can be a large download triggered
     from a repository that has nothing to do with the data.
     """
+    workspace = _resolve_workspace_unchecked()
+    if workspace is not None:
+        from cli.profile import check_workspace_binding
+
+        check_workspace_binding(workspace)
+    return workspace
+
+
+def _resolve_workspace_unchecked() -> Path | None:
     env_dir = os.environ.get("AGNES_LOCAL_DIR")
     if env_dir:
         return Path(env_dir).resolve()
