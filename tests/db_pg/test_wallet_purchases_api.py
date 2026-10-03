@@ -318,7 +318,7 @@ def test_headless_run_can_purchase(env, monkeypatch, tmp_path):
 
     app = env["client"].app
     chain = env["chain"]
-    reconcile_once(datetime.now(UTC), chain)
+    reconcile_once(datetime.now(UTC), lambda network: chain)
     hook = tmp_path / "pre_tool_use.py"
     hook.write_text("import json\nprint(json.dumps({'permissionDecision': 'allow'}))\n")
 
@@ -394,7 +394,7 @@ def test_headless_run_can_purchase(env, monkeypatch, tmp_path):
     tx = "0x" + "77" * 32
     chain.emit("authorization_used", 5, tx, 0, nonce=purchase["nonce"])
     chain.emit("transfer_out", 5, tx, 1, counterparty=MERCHANT_PAY_TO, amount=purchase["amount_atomic"])
-    reconcile_once(datetime.now(UTC), chain)
+    reconcile_once(datetime.now(UTC), lambda network: chain)
     assert wallet_repo().get_purchase(purchase["id"])["state"] == "settled"
 
 

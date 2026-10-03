@@ -9,6 +9,7 @@ from eth_utils import keccak
 
 from src.net.ssrf_safe_client import build_client
 from src.repositories import system_secrets_repo
+from src.wallet.networks import BASE_SEPOLIA
 from src.wallet.refusals import Refusal, WalletRefused
 
 
@@ -237,8 +238,27 @@ class ChainClient:
             raise ChainUnavailable("eth_getTransactionReceipt: malformed status") from None
 
 
-def chain_client() -> ChainClient:
-    rpc_url = system_secrets_repo().get("wallet/rpc_url")
+LEGACY_RPC_SECRET = "wallet/rpc_url"
+
+
+def rpc_secret(network: str) -> str:
+    return f"{LEGACY_RPC_SECRET}/{network}"
+
+
+def _rpc_secret_names(network: str) -> tuple[str, ...]:
+    if network == BASE_SEPOLIA.key:
+        return rpc_secret(network), LEGACY_RPC_SECRET
+    return (rpc_secret(network),)
+
+
+def rpc_url_set(network: str) -> bool:
+    secrets = system_secrets_repo()
+    return any(secrets.has(name) for name in _rpc_secret_names(network))
+
+
+def chain_client(network: str) -> ChainClient:
+    secrets = system_secrets_repo()
+    rpc_url = next((url for url in map(secrets.get, _rpc_secret_names(network)) if url), None)
     if not rpc_url:
-        raise WalletRefused(Refusal.wallet_not_configured, "rpc url is not set")
+        raise WalletRefused(Refusal.wallet_not_configured, f"rpc url for {network} is not set")
     return ChainClient(rpc_url)

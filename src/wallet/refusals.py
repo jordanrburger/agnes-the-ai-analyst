@@ -4,6 +4,7 @@ from enum import StrEnum
 class Refusal(StrEnum):
     wallet_disabled = "wallet_disabled"
     wallet_frozen = "wallet_frozen"
+    wallet_halted = "wallet_halted"
     wallet_not_configured = "wallet_not_configured"
     no_active_mandate = "no_active_mandate"
     mandate_exhausted = "mandate_exhausted"
@@ -25,6 +26,8 @@ class Refusal(StrEnum):
     intent_check_unavailable = "intent_check_unavailable"
     request_too_large = "request_too_large"
     idempotency_conflict = "idempotency_conflict"
+    discovery_unavailable = "discovery_unavailable"
+    chain_unavailable = "chain_unavailable"
 
 
 class WalletRefused(Exception):

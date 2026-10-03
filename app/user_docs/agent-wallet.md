@@ -1,6 +1,6 @@
 ---
 title: Agent Wallet
-summary: Let an agent pay for a paywalled data service from the company wallet, within a budget you set. Experimental, testnet only.
+summary: Let an agent pay for a paywalled data service from the company wallet, within a budget you set. Experimental.
 section: Building with Agnes
 order: 40
 requires: wallet
@@ -14,8 +14,9 @@ key. The money comes from one company wallet that your finance team funds,
 and the agent can spend only what you gave it for one task: a Spending
 Mandate.
 
-This feature is **experimental**. It works on a test network only (Base
-Sepolia, test USDC with no monetary value), it needs a Postgres-backed
+This feature is **experimental**. It runs on the Base Sepolia test network
+(test USDC with no monetary value) by default, or on Base mainnet with real
+USDC when an admin chooses it (see [Mainnet](#mainnet)). It needs a Postgres-backed
 {{ brand }} instance, and an admin has to switch it on in
 [server configuration](/admin/server-config) (the `wallet` switch). Nothing is
 spent until a person gives an agent a budget.
@@ -31,14 +32,17 @@ surface can never set a key, an allowance or a limit.
 
 1. **Create the operating key.** Run `agnes admin wallet key generate`. It
    makes a fresh key on your machine, prints the address and the key once, and
-   uploads the key to the server's vault. Back it up: the server never shows it
+   uploads the key to the server's vault, creating the wallet on the network
+   set in `wallet.network`. Back it up: the server never shows it
    again. `agnes admin wallet key set` stores a key you already have, and
    `agnes admin wallet key delete` retires the wallet.
-2. **Set the chain endpoint.** `agnes admin wallet rpc set` stores the Base
-   Sepolia JSON-RPC URL (it can contain an API key, so it is write-only).
-   `agnes admin wallet secrets` shows which of the two are set, never their
-   values.
-3. **Fund the address.** Send test USDC to the wallet address on Base Sepolia.
+2. **Set the chain endpoint.** `agnes admin wallet rpc set` stores a JSON-RPC
+   URL for the configured network, or for the one `--network` names (it can
+   contain an API key, so it is write-only).
+   `agnes admin wallet secrets` shows whether the key and each network's
+   URL are set, never their values.
+3. **Fund the address.** Send USDC to the wallet address on the wallet's
+   network: test USDC on Base Sepolia, real USDC on Base mainnet.
    A deposit is noticed and journaled automatically.
 4. **Give people an allowance.** `agnes admin wallet allowance set <user-id>
    --daily 2 --monthly 20` sets a user's ceilings in USD; `--frozen` stops that
@@ -66,7 +70,13 @@ Wallet grant.
 Notices: admins and Agent Wallet grant holders are told, in the app and by
 email, about a low balance, a signed purchase that stays unresolved, a deposit,
 and an outflow that no purchase explains. A mismatch between the chain and the
-ledger halts the wallet until someone looks.
+ledger halts the wallet: reconciliation stops and every new purchase is refused
+(`wallet_halted`). Check the wallet on a block explorer, then run
+`agnes admin wallet resume-scan`; the next run checks the chain again and halts
+again if it still disagrees. An RPC URL that points at the wrong chain does not
+halt anything: that network's wallets are not reconciled and purchases are
+refused (`chain_unavailable`) until the URL is fixed, and you get a notice
+naming the network.
 
 Optional settings under `wallet:` in [server configuration](/admin/server-config)
 include the per-purchase ceiling (`max_purchase_usd`), the low-balance
@@ -77,9 +87,42 @@ working model provider.
 **What a key leak means.** The operating key can move everything in the wallet
 directly on the chain, around {{ brand }}. Allowances, mandates and freezes
 limit what agents can do through {{ brand }}; they do not protect against
-someone who holds the key. Keep only what you are willing to lose in the wallet,
-which is why it is testnet only for now. If a key leaks, run `agnes admin
+someone who holds the key. Keep only what you are willing to lose in the
+wallet. If a key leaks, run `agnes admin
 wallet key delete`, move any funds out, and generate a new key.
+
+## Mainnet
+
+On Base mainnet the wallet holds **real money**: every purchase moves real
+USDC and cannot be reversed. Start small, with a balance you can afford to
+lose and tight allowances, and raise them only once you trust what the agents
+buy.
+
+Do these in this order:
+
+1. Store a Base mainnet JSON-RPC URL with
+   `agnes admin wallet rpc set --network base`. Each network keeps its own URL,
+   so the Base Sepolia one stays in place for the wallet you are leaving.
+2. In [server configuration](/admin/server-config), set `wallet.network` to
+   `base`. This does not touch the live wallet; it decides the network of the
+   next one.
+3. Run `agnes admin wallet key generate` (or `key set`). The previous wallet is
+   retired and a new one is created on Base mainnet. Its history stays in the
+   ledger.
+4. Send real USDC on Base (not Ethereum, not another chain) to the new
+   address. You can follow the wallet and every settlement on
+   [basescan.org](https://basescan.org).
+
+Do not switch networks while purchases are in flight. Setting a key on a new
+network is refused (`purchases_in_flight`) while the live wallet still has
+reserved or signed purchases; wait until `agnes admin wallet overview` shows
+nothing outstanding. A retired wallet keeps being reconciled on its own
+network's RPC until its last signed purchase settles or expires, so keep that
+URL set.
+
+`agnes admin wallet overview` shows which network the wallet is on. Switching
+back to Base Sepolia works the same way: set its RPC URL if it is missing,
+change the setting, then set a key.
 
 ## For users: give an agent a budget
 
@@ -104,9 +147,12 @@ user, and an agent can never raise its own.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent has two tools: `paid_fetch` and `wallet_status`.
+Inside a run, an agent has three tools: `paid_fetch`, `wallet_status` and
+`wallet_discover`.
 
 1. Check `wallet_status`: the task, what remains and what is outstanding.
+   If you do not know a service yet, search with `wallet_discover` (see
+   [Find services](#find-services)).
 2. Ask for a quote with `paid_fetch` and `quote_only`. The merchant's price,
    payee and network come back and nothing is paid. If the merchant offers a free
    preview, try it first.
@@ -117,11 +163,12 @@ Inside a run, an agent has two tools: `paid_fetch` and `wallet_status`.
 
 Every purchase carries an idempotency key. If a call fails or its answer is
 lost, retry with the **same** key: the stored result comes back and nothing is
-paid twice. A new key is a new purchase. While the wallet is frozen or switched
-off, or your allowance is frozen, a retry of a signed purchase is not sent to
-the merchant again: it comes back as `signed` with `response_available: false`
-(or the stored response, if there is one) and `refusal` names why
-(`wallet_frozen`, `wallet_disabled`, `user_frozen`).
+paid twice. A new key is a new purchase. While the wallet is frozen, halted or
+switched off, or your allowance is frozen, a retry of a signed purchase is not
+sent to the merchant again: it comes back as `signed` with
+`response_available: false` (or the stored response, if there is one) and
+`refusal` names why (`wallet_frozen`, `wallet_halted`, `wallet_disabled`,
+`user_frozen`).
 
 A purchase moves through these states: **reserved** (the amount is held against
 every limit), **signed** (the payment authorization was created and sent),
@@ -135,6 +182,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | Code | Meaning |
 |---|---|
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
+| `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
+| `chain_unavailable` | The chain endpoint points at another network. The hold was released and nothing was paid. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance blocked the merchant, or its ceiling is reached. |
@@ -144,6 +193,32 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
+| `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
+
+## Find services
+
+`wallet_discover` (in a run) and `agnes wallet discover [QUERY] [--max-usd
+0.05] [--limit 20] [--json]` (from a terminal, with your own login or an agent
+token) search the public x402 Bazaar catalog for paid services the wallet can
+pay: on the wallet's network, in USDC, cheapest first. Every word of the query
+must appear in the service's description or address, and a query may have at
+most 10 words. Each result shows the
+address, HTTP method, price per call and payee.
+
+{{ brand }} keeps its own copy of the whole catalog and refreshes it every hour
+while the wallet is switched on, so a search covers every listed service and
+answers at once. The answer says when the copy was last refreshed
+(`catalog_synced_at`). Right after the wallet is first switched on, the copy
+can take up to an hour to arrive; until then a search answers
+`discovery_unavailable`.
+
+The catalog lists services others have paid; a listing is not an endorsement.
+Quote a service (`quote_only`, or `agnes wallet buy --quote`) before buying it,
+and check the price against what the answer is worth. Discovery itself is free
+and pays nothing. While the wallet is switched off, searches still answer from
+the last copy, which is no longer refreshed. An admin can point the hourly
+refresh at another catalog with the `wallet.discovery_url` setting in
+[Server config](/admin/server-config); it must be a public https address.
 
 ## Desktop coding agents
 

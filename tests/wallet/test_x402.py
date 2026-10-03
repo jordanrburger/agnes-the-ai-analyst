@@ -205,7 +205,52 @@ def test_network_for():
     assert network_for("base-sepolia") is BASE_SEPOLIA
     assert BASE_SEPOLIA.chain_id == 84532 and BASE_SEPOLIA.caip2 == "eip155:84532"
     with pytest.raises(ValueError):
-        network_for("base")
+        network_for("ethereum")
+
+
+def test_network_for_base_mainnet():
+    base = network_for("base")
+    assert base.key == "base"
+    assert base.caip2 == "eip155:8453"
+    assert base.chain_id == 8453
+    assert base.usdc == "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    assert base.v1_name == "base"
+
+
+def test_v1_base_name_normalizes_to_mainnet_caip2():
+    v1 = json.loads(json.dumps(V1))
+    v1["accepts"][0]["network"] = "base"
+    v1["accepts"][0]["asset"] = network_for("base").usdc
+    parsed = parse_payment_required({}, json.dumps(v1).encode())
+    assert parsed[0].network == "eip155:8453"
+    assert select_requirement(parsed, network_for("base")).amount == 10000
+
+
+def test_base_mainnet_selects_only_mainnet_usdc():
+    base = network_for("base")
+    mainnet = req(network="eip155:8453", asset=base.usdc)
+    assert select_requirement([req(), mainnet], base) is mainnet
+    for bad in (req(), req(network="eip155:8453"), req(asset=base.usdc)):
+        with pytest.raises(WalletRefused) as e:
+            select_requirement([bad], base)
+        assert e.value.code == Refusal.unsupported_terms
+
+
+def test_v1_payment_header_names_the_mainnet_network():
+    base = network_for("base")
+    r = req(version=1, network="eip155:8453", asset=base.usdc)
+    auth = new_authorization(r, Account.create().address, now=1000, validity_s=60)
+    _, value = payment_header(r, auth, "0xabc")
+    assert json.loads(base64.b64decode(value))["network"] == "base"
+
+
+def test_typed_data_uses_the_mainnet_chain():
+    base = network_for("base")
+    r = req(network="eip155:8453", asset=base.usdc)
+    auth = new_authorization(r, Account.create().address, now=1000, validity_s=60)
+    domain = typed_data(auth, "USD Coin", "2", base)["domain"]
+    assert domain["chainId"] == 8453
+    assert domain["verifyingContract"] == base.usdc
 
 
 def test_v2_accepted_is_echoed_verbatim():

@@ -8,6 +8,7 @@ All tests run twice via seeded_app_both (DuckDB-only + Postgres).
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 from typing import ClassVar
 
 import pytest
@@ -3498,6 +3499,7 @@ class TestWalletPurchases:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "POST /api/v1/wallet/purchases",
         "GET /api/v1/wallet/status",
+        "GET /api/v1/wallet/services",
     }
 
     def test_agent_session_required_or_typed_501(self, seeded_app_both):
@@ -3535,6 +3537,44 @@ class TestWalletPurchases:
         assert status.status_code == 200
         assert status.json()["mandate_id"] is None
 
+    def test_discover_or_typed_501(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/v1/wallet/services", headers=h, params={"query": "weather"})
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 503
+        assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+        from src.repositories import wallet_repo
+
+        at = datetime(2026, 10, 3, tzinfo=UTC)
+        repo = wallet_repo()
+        repo.upsert_x402_services(
+            [
+                {
+                    "resource": "https://weather.example/now",
+                    "method": "GET",
+                    "network": "eip155:84532",
+                    "description": "Weather now",
+                    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+                    "pay_to": "0x52E29e0d2Aa49bfBfC548C0A9F2196F4aa51f3ea",
+                    "scheme": "exact",
+                    "amount_atomic": 1000,
+                    "max_timeout_s": None,
+                    "last_updated": None,
+                    "raw": "{}",
+                }
+            ],
+            at,
+        )
+        repo.finish_x402_sync(at, at)
+        r = c.get("/api/v1/wallet/services", headers=h, params={"query": "weather"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["catalog_synced_at"] == at.isoformat()
+        assert [s["resource"] for s in body["services"]] == ["https://weather.example/now"]
+
 
 class TestWalletFinance:
     COVERED_ROUTES: ClassVar[set[str]] = {
@@ -3544,6 +3584,7 @@ class TestWalletFinance:
         "PATCH /api/v1/wallet/merchants/{merchant_id}",
         "POST /api/v1/wallet/freeze",
         "POST /api/v1/wallet/unfreeze",
+        "POST /api/v1/wallet/resume-scan",
     }
 
     def test_round_trip_or_typed_501(self, seeded_app_both):
@@ -3555,18 +3596,20 @@ class TestWalletFinance:
             c.patch("/api/v1/wallet/merchants/missing", headers=h, json={"status": "observed"}),
             c.post("/api/v1/wallet/freeze", headers=h),
             c.post("/api/v1/wallet/unfreeze", headers=h),
+            c.post("/api/v1/wallet/resume-scan", headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
             for r in responses:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
-        overview, purchases, merchants, patched, freeze, unfreeze = responses
+        overview, purchases, merchants, patched, freeze, unfreeze, resume = responses
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json() == []
         assert merchants.status_code == 200 and merchants.json() == []
         assert patched.status_code == 404
         assert freeze.status_code == 404 and unfreeze.status_code == 404
+        assert resume.status_code == 404
 
 
 KNOWN_UNTESTED = {

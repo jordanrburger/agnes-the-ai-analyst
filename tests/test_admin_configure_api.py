@@ -1451,3 +1451,45 @@ class TestBooleanConfigFieldsAreNeverMasked:
         ]
         assert bools, "no boolean fields in the registry — this guard would be vacuous"
         assert [b for b in bools if _is_secret_key(b)] == []
+
+
+class TestWalletNetworkSetting:
+    def _save(self, seeded_app, value):
+        return seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"wallet": {"network": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+    def test_network_is_declared_with_both_supported_values(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        spec = _KNOWN_FIELDS["wallet"]["network"]
+        assert spec["kind"] == "select"
+        assert spec["default"] == "base-sepolia"
+        assert spec["options"] == ["base-sepolia", "base"]
+
+    @pytest.mark.parametrize("value", ["base-sepolia", "base"])
+    def test_supported_network_is_saved(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize("value", ["ethereum", "eip155:8453", 8453])
+    def test_unknown_network_is_refused(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 422, resp.text
+        assert "wallet.network" in resp.json()["detail"]
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_blank_network_falls_back_to_the_default(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize(
+        "sections",
+        [{}, {"wallet": None}, {"wallet": {}}, {"wallet": {"network": None}}, {"wallet": {"network": ""}}],
+    )
+    def test_validator_ignores_absent_or_blank_network(self, sections):
+        from app.api.admin import _validate_wallet_section
+
+        assert _validate_wallet_section(sections) is None

@@ -621,6 +621,19 @@ def _wallet_reconcile_schedule() -> "str | None":
     return "every 1m"
 
 
+def _wallet_catalog_sync_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or not switch_value("wallet"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
+        return None
+    return "every 1h"
+
+
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     """``(flush, daily)`` schedules for workspace usage telemetry on
     Postgres, else ``None`` (omitted, same discipline as
@@ -931,6 +944,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
+    },
+    "wallet-catalog-sync": {
+        "kind": "wallet-catalog-sync",
+        "idempotency_key": "wallet-catalog-sync",
     },
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
@@ -1475,6 +1492,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["wallet-reconcile"],
+            )
+        )
+
+    catalog_sched = _wallet_catalog_sync_schedule()
+    if catalog_sched is not None:
+        jobs.append(
+            (
+                "wallet-catalog-sync",
+                catalog_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["wallet-catalog-sync"],
             )
         )
 

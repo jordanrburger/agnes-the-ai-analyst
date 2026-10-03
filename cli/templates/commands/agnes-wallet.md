@@ -18,6 +18,14 @@ Then check what is left on the mandate:
 agnes wallet status
 ```
 
+If you do not know which service to buy from, search the x402 catalog for
+services the wallet can pay, cheapest first. A listing is not an
+endorsement:
+
+```bash
+agnes wallet discover "<words>" --max-usd <usd>
+```
+
 Quote first: the same command with `--quote` asks the merchant for its
 price and terms and pays nothing. If the merchant documents a free preview
 of the answer, use it. Any call without `--quote` can pay.

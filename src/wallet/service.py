@@ -285,12 +285,12 @@ class WalletService:
 
         return wallet_repo()
 
-    def _chain(self) -> Any:
+    def _chain(self, network: Network) -> Any:
         if self._chain_override is not None:
             return self._chain_override
-        from src.wallet.chain import chain_client
+        from src.wallet import chain
 
-        return chain_client()
+        return chain.chain_client(network.key)
 
     def _signer(self) -> Any:
         if self._signer_override is not None:
@@ -339,6 +339,8 @@ class WalletService:
             raise WalletRefused(Refusal.wallet_not_configured)
         if wallet["status"] != "active":
             raise WalletRefused(Refusal.wallet_frozen)
+        if wallet["scan_halted_reason"]:
+            raise WalletRefused(Refusal.wallet_halted)
         mandate = await asyncio.to_thread(
             repo.find_active_mandate, spender.agent_id, spender.session_id, spender.funding_user_id, started
         )
@@ -482,14 +484,20 @@ class WalletService:
         self, repo: Any, row: dict[str, Any], requirement: PaymentRequirement, network: Network
     ) -> tuple[tuple[str, str], datetime] | None:
         try:
-            chain = self._chain()
+            chain = self._chain(network)
+            on_chain = await asyncio.to_thread(chain.chain_id)
+            if on_chain != network.chain_id:
+                raise WalletRefused(Refusal.chain_unavailable, f"the {network.key} RPC points at chain {on_chain}")
             signer = self._signer()
             token_name, token_version = await asyncio.to_thread(chain.token_domain, requirement.asset)
             validity = int(get_value("wallet", "authorization_validity_seconds", default=120))
             auth = new_authorization(requirement, signer.address, int(self._clock().timestamp()), validity)
             signature = await asyncio.to_thread(signer.sign_authorization, auth, token_name, token_version, network)
         except WalletRefused as exc:
-            await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
+            if exc.code is Refusal.chain_unavailable:
+                await asyncio.to_thread(repo.mark_released, row["id"], exc.code.value)
+            else:
+                await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
             raise
         except (ChainUnavailable, SignerMismatch):
             await asyncio.to_thread(repo.mark_released, row["id"], SIGNING_UNAVAILABLE)
@@ -599,6 +607,8 @@ class WalletService:
         wallet = repo.get_wallet(row["wallet_id"])
         if wallet is None or wallet["status"] != "active":
             return Refusal.wallet_frozen
+        if wallet["scan_halted_reason"]:
+            return Refusal.wallet_halted
         allowance = repo.get_allowance(row["funding_user_id"])
         if allowance is None:
             return Refusal.allowance_missing

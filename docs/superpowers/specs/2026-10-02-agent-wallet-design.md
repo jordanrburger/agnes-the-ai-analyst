@@ -70,5 +70,8 @@ timeout. All are `wallet:` settings except the intent check, which is the
 
 Prepaid merchant tokens (e.g. Apify's), passing part of a mandate to a
 sub-run or a new agent, physical goods and data-disclosure enforcement, a web UI
-page, mainnet. Each is its own follow-up plan; the first release runs on
-Base Sepolia.
+page. Each is its own follow-up plan. Base mainnet is now supported
+(`docs/superpowers/plans/2026-10-03-agent-wallet-mainnet.md`): `wallet.network`
+(`base-sepolia` default, or `base`) chooses the network when the key is set,
+and every wallet row keeps its own network, so purchases and reconciliation
+always use the wallet's network, never the current setting.

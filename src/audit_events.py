@@ -504,6 +504,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.freeze": AuditEvent("wallet.freeze", "mutation", "The Agent Wallet was frozen."),
     "wallet.unfreeze": AuditEvent("wallet.unfreeze", "mutation", "The Agent Wallet was unfrozen."),
+    "wallet.scan.resume": AuditEvent(
+        "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."
+    ),
     "wallet.purchase": AuditEvent(
         "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."
     ),
@@ -512,6 +515,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.discover.read": AuditEvent(
+        "wallet.discover.read",
+        "read",
+        "Someone searched the x402 discovery catalog for services the Agent Wallet can pay.",
     ),
     "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
     "jira.secret.clear": AuditEvent(

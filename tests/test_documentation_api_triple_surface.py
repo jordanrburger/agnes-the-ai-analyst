@@ -1505,10 +1505,22 @@ _EXEMPT: dict[str, str] = {
         "the standing 'spending-authority writes are human-only' exemption "
         "in CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/resume-scan": (
+        "Agent Wallet reconciliation resume — CLI-reachable via `agnes admin "
+        "wallet resume-scan`, never MCP-exposed: it lifts the halt that "
+        "stops spending; never MCP, per the standing 'spending-authority "
+        "writes are human-only' exemption in CONTRIBUTING.md"
+    ),
     "/api/v1/wallet/status": (
         "Spending Mandate status for the calling agent — CLI-reachable via "
         "`agnes wallet status` with an agent PAT, and by the in-process "
         "`wallet_status` tool; no MCP tool: agent-PAT MCP transport not "
+        "supported yet; desktop agents use the CLI"
+    ),
+    "/api/v1/wallet/services": (
+        "x402 service discovery — CLI-reachable via `agnes wallet discover` "
+        "(a person's PAT or an agent PAT), and by the in-process "
+        "`wallet_discover` tool; no MCP tool: agent-PAT MCP transport not "
         "supported yet; desktop agents use the CLI"
     ),
     "/api/admin/wallet/secrets": (

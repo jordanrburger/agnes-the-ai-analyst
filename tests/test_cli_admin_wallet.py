@@ -52,12 +52,63 @@ def test_key_generate_prints_once_and_uploads():
     assert "Back this key up" in result.output
 
 
+@pytest.mark.parametrize(
+    ("network", "funding"),
+    [("base-sepolia", "testnet USDC on base-sepolia"), ("base", "real USDC on base (mainnet)")],
+)
+def test_key_generate_names_what_to_fund_on_the_wallets_network(network, funding):
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, {"address": ADDR, "network": network})):
+        result = runner.invoke(app, ["admin", "wallet", "key", "generate"])
+    assert result.exit_code == 0, result.output
+    assert f"Fund {ADDR} with {funding}." in result.output
+
+
 def test_rpc_set_hidden_prompt():
     with patch("cli.commands.admin_wallet.api_put", return_value=_resp(204)) as put:
         result = runner.invoke(app, ["admin", "wallet", "rpc", "set"], input="https://rpc.example.test/k\n")
     assert result.exit_code == 0, result.output
     put.assert_called_once_with(f"{_API}/rpc-url", json={"url": "https://rpc.example.test/k"})
     assert "rpc.example.test" not in result.output
+
+
+def test_rpc_set_network_option():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(204)) as put:
+        result = runner.invoke(
+            app, ["admin", "wallet", "rpc", "set", "--network", "base"], input="https://rpc.example.test/k\n"
+        )
+    assert result.exit_code == 0, result.output
+    put.assert_called_once_with(f"{_API}/rpc-url", json={"url": "https://rpc.example.test/k", "network": "base"})
+    assert "base" in result.output
+
+
+def test_secrets_reports_rpc_presence_per_network():
+    body = {"key": True, "rpc_url": True, "rpc_urls": {"base-sepolia": True, "base": False}, "address": ADDR}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "wallet", "secrets"])
+    assert result.exit_code == 0
+    assert "rpc_url base-sepolia: set" in result.output
+    assert "rpc_url base: unset" in result.output
+
+
+def test_resume_scan_posts_and_confirms():
+    with patch(
+        "cli.commands.admin_wallet.api_post",
+        return_value=_resp(200, {"id": "w1", "status": "active", "address": ADDR, "network": "base"}),
+    ) as post:
+        plain = runner.invoke(app, ["admin", "wallet", "resume-scan", "--yes"])
+        by_id = runner.invoke(app, ["admin", "wallet", "resume-scan", "--wallet-id", "w0", "--yes"])
+    assert plain.exit_code == 0 and by_id.exit_code == 0
+    assert post.call_args_list[0].args[0] == f"{_FIN}/resume-scan"
+    assert post.call_args_list[0].kwargs.get("json") is None
+    assert post.call_args_list[1].kwargs["json"] == {"wallet_id": "w0"}
+    assert "Reconciliation of wallet" in plain.output
+
+
+def test_resume_scan_without_yes_asks_first():
+    with patch("cli.commands.admin_wallet.api_post") as post:
+        result = runner.invoke(app, ["admin", "wallet", "resume-scan"], input="n\n")
+    assert result.exit_code != 0
+    post.assert_not_called()
 
 
 def test_secrets_reports_presence():

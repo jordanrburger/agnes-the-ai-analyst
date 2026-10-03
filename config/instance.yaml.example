@@ -2744,8 +2744,6 @@ studio:
 #     enabled: false
 
 # ---------------------------------------------------------------------------
-# Agent Wallet (experimental, Postgres app-state only, Base Sepolia testnet)
-# ---------------------------------------------------------------------------
 # Agents pay x402 services from one company wallet within a Spending Mandate a
 # user gives them. The operating key and the chain RPC URL are never set here:
 # an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key
@@ -2753,6 +2751,7 @@ studio:
 #
 # wallet:
 #   enabled: false
+#   network: base-sepolia
 #   intent_check_enabled: true
 #   authorization_validity_seconds: 120
 #   reserved_lease_seconds: 60
@@ -2762,3 +2761,4 @@ studio:
 #   low_balance_usd: "10"
 #   unresolved_alert_minutes: 15
 #   intent_check_timeout_seconds: 15
+#   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources

@@ -52,7 +52,8 @@ def key_generate():
     typer.echo(f"Address:     {body['address']}")
     typer.echo(f"Private key: {private_key}")
     typer.echo("Back this key up now. It is shown once and the server never returns it.")
-    typer.echo(f"Uploaded. Fund {body['address']} with testnet USDC on {body['network']}.")
+    funding = "real USDC on base (mainnet)" if body["network"] == "base" else f"testnet USDC on {body['network']}"
+    typer.echo(f"Uploaded. Fund {body['address']} with {funding}.")
 
 
 def _generate_private_key() -> str:
@@ -74,13 +75,19 @@ def key_delete(yes: bool = typer.Option(False, "--yes", help="Skip the confirmat
 
 
 @admin_wallet_rpc_app.command("set")
-def rpc_set():
-    """Store the chain RPC URL (hidden prompt; it usually embeds a provider key)."""
+def rpc_set(
+    network: str | None = typer.Option(
+        None, "--network", help="base or base-sepolia; defaults to the configured wallet.network"
+    ),
+):
+    """Store a network's chain RPC URL (hidden prompt; it usually embeds a provider key)."""
     url = typer.prompt("Chain RPC URL", hide_input=True)
-    resp = api_put(f"{_API}/rpc-url", json={"url": url})
+    payload = {"url": url} if network is None else {"url": url, "network": network}
+    resp = api_put(f"{_API}/rpc-url", json=payload)
     if resp.status_code not in (200, 204):
         _fail(resp)
-    typer.echo("Chain RPC URL stored (encrypted in the server vault).")
+    target = network or "the configured network"
+    typer.echo(f"Chain RPC URL for {target} stored (encrypted in the server vault).")
 
 
 @admin_wallet_app.command("secrets")
@@ -94,7 +101,11 @@ def secrets(as_json: bool = typer.Option(False, "--json", help="Machine-readable
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"key: {'set' if body['key'] else 'unset'}")
-    typer.echo(f"rpc_url: {'set' if body['rpc_url'] else 'unset'}")
+    if "rpc_urls" in body:
+        for name, present in body["rpc_urls"].items():
+            typer.echo(f"rpc_url {name}: {'set' if present else 'unset'}")
+    else:
+        typer.echo(f"rpc_url: {'set' if body['rpc_url'] else 'unset'}")
     typer.echo(f"address: {body['address'] or '-'}")
 
 
@@ -285,3 +296,24 @@ def freeze():
 def unfreeze():
     """Unfreeze the wallet so Wallet Purchases are accepted again."""
     _toggle_wallet("unfreeze")
+
+
+@admin_wallet_app.command("resume-scan")
+def resume_scan(
+    wallet_id: str | None = typer.Option(None, "--wallet-id", help="A retired wallet's id; default the live wallet"),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+):
+    """Resume halted reconciliation after you checked the chain (needs your interactive login or own full-surface PAT)."""
+    if not yes:
+        typer.confirm(
+            "Resume reconciliation? Do this only after checking the chain; the next run re-validates it.", abort=True
+        )
+    resp = (
+        api_post(f"{_FINANCE}/resume-scan", json={"wallet_id": wallet_id})
+        if wallet_id
+        else api_post(f"{_FINANCE}/resume-scan")
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    typer.echo(f"Reconciliation of wallet {body['address']} on {body['network']} resumes on the next run.")

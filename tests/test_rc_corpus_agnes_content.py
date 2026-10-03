@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import zipfile
 
+import httpx
 import pytest
 
 from tests.remote import _corpus_agnes_content as content
@@ -234,3 +235,50 @@ def test_poll_stops_at_the_deadline():
     assert content.poll(lambda: calls.append(1), timeout_s=0.05, interval_s=0.01) is None
     assert len(calls) >= 2
     assert content.poll(lambda: "done", timeout_s=1, interval_s=1) == "done"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "unavailable"),
+    [
+        (503, {"detail": {"code": "chat_disabled"}}, True),
+        (501, None, True),
+        (404, {"detail": "Not Found"}, True),
+        (404, {"detail": {"code": "agent_not_found"}}, False),
+        (409, {"detail": {"code": "idempotency_key_in_flight"}}, False),
+        (409, {"detail": {"code": "idempotency_key_reuse"}}, False),
+        (500, None, False),
+    ],
+)
+def test_agent_run_skips_only_when_runs_are_unavailable(status, body, unavailable):
+    from tests.remote import test_content_agents as agents
+
+    response = httpx.Response(status) if body is None else httpx.Response(status, json=body)
+    assert agents._run_unavailable(response) is unavailable
+
+
+class _Config:
+    store_review_s = 0.0
+    poll_interval_s = 0.0
+
+
+def _review_ending(monkeypatch, state: str) -> None:
+    from tests.remote import test_content_store as store
+
+    monkeypatch.setattr(store, "_submission_state", lambda client, entity_id: state)
+    store._require_approved(None, "e1", _Config(), "v1")
+
+
+def test_store_review_approval_lets_the_lifecycle_checks_run(monkeypatch):
+    _review_ending(monkeypatch, "approved")
+
+
+@pytest.mark.parametrize("state", ["pending_llm", "review_error"])
+def test_store_review_that_could_not_finish_skips(monkeypatch, state):
+    with pytest.raises(pytest.skip.Exception):
+        _review_ending(monkeypatch, state)
+
+
+@pytest.mark.parametrize("state", ["blocked_inline", "blocked_llm", "unpublished"])
+def test_store_review_rejecting_corpus_content_fails(monkeypatch, state):
+    with pytest.raises(AssertionError, match=state):
+        _review_ending(monkeypatch, state)
