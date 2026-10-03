@@ -178,6 +178,26 @@ def _revoke_profile_token(name: str) -> bool:
         os.environ.update(saved)
 
 
+def _remove_global_layer(report: list[dict]) -> list[str]:
+    from cli import clients as client_registry
+    from cli.commands.global_scope import _remove_claude_code, _row_to_dict
+
+    left_behind: list[str] = []
+    for client_id in client_registry.enabled_clients():
+        if client_id == "claude-code":
+            left_behind.extend(_remove_claude_code(report))
+            continue
+        try:
+            result = client_registry.get(client_id).remove_global()
+        except Exception as exc:  # noqa: BLE001
+            report.append({"stage": f"{client_id}/adapter", "status": "error", "detail": str(exc)})
+            left_behind.append(f"{client_id}: {exc}")
+            continue
+        report.extend(_row_to_dict(client_id, row) for row in result.rows)
+        left_behind.extend(f"{client_id}: {error}" for error in result.errors)
+    return left_behind
+
+
 def _unregister_marketplace(name: str) -> bool:
     import subprocess
 
@@ -247,9 +267,7 @@ def remove_command(
     global_layer: list[dict] = []
     with activated(name):
         if config.get("global_scope"):
-            from cli.commands.global_scope import _remove_claude_code
-
-            left_behind = _remove_claude_code(global_layer)
+            left_behind = _remove_global_layer(global_layer)
             if left_behind:
                 typer.echo(
                     f"error: profile '{name}' kept — its global entries could not all be removed: "

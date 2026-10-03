@@ -282,3 +282,30 @@ def test_update_reports_a_skipped_plugin_sync(iso, monkeypatch):
         update._step_marketplace(report=report, quiet=True)
     assert report[-1]["status"] == "skipped"
     assert "listed at /somewhere/else" in report[-1]["detail"]
+
+
+def test_remove_tears_down_only_the_profiles_enabled_clients(iso, monkeypatch):
+    from cli.main import app
+
+    (iso["acme"] / "config.yaml").write_text(
+        f"server: {ACME}\nglobal_scope: true\nclients:\n- codex\n", encoding="utf-8"
+    )
+
+    class _Report:
+        rows: list = []
+        errors: list = []
+
+    class _Codex:
+        def remove_global(self):
+            removed.append("codex")
+            return _Report()
+
+    removed: list[str] = []
+    monkeypatch.setattr("cli.commands.global_scope._remove_claude_code", lambda report: removed.append("claude"))
+    monkeypatch.setattr("cli.clients.get", lambda cid: _Codex())
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
+    monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert removed == ["codex"]
+    assert not iso["acme"].exists()
