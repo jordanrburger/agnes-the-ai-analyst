@@ -38,7 +38,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
@@ -79,6 +79,7 @@ _SETTINGS_WHITELIST = frozenset(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "form_responses",
         "reader_menu_hidden",
         "visibility",
         "instance_audience",

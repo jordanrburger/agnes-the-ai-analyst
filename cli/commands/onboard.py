@@ -231,7 +231,9 @@ def classify_workspace_dir(workspace: Path) -> tuple[str, str]:
 # --------------------------------------------------------------------------- #
 def _bootstrap_token_path() -> Path:
     """Where the web install guide writes the login token."""
-    return Path.home() / ".agnes" / "token"
+    from cli.profile import bootstrap_token_path
+
+    return bootstrap_token_path()
 
 
 def _resolve_server_url(explicit: str | None) -> str | None:
@@ -381,9 +383,11 @@ def _run_cli(args: list[str], *, timeout: int = 300, cwd: Path | None = None) ->
     `cli/main.py::_spawn_background_update`, including the recursion guard so
     the child never re-triggers the background auto-update.
     """
+    from cli.profile import active_profile
+
     env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1"}
     proc = subprocess.run(
-        [sys.executable, "-m", "cli.main", *args],
+        [sys.executable, "-m", "cli.main", "--profile", active_profile(), *args],
         capture_output=True,
         text=True,
         env=env,
@@ -839,7 +843,13 @@ def _emit_refusal(*, as_json: bool, workspace: Path, verdict: str, detail: str, 
     ``lines`` is the human form; its ``NEXT:`` line doubles as the JSON
     report's ``next`` field so both surfaces carry the same instruction.
     """
-    next_hint = next((line for line in lines if line.startswith("NEXT:")), lines[-1])
+    start = next((i for i, line in enumerate(lines) if line.startswith("NEXT:")), len(lines) - 1)
+    example = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("  "):
+            break
+        example.append(line.strip())
+    next_hint = " ".join([lines[start], *example])
     if as_json:
         typer.echo(
             json.dumps(
@@ -1030,8 +1040,11 @@ def onboard(
             lines=[
                 f"{workspace} does not exist.",
                 "`agnes onboard` never creates a directory on your behalf.",
-                "NEXT: create the folder yourself, then re-run — for example:",
-                f"  mkdir -p {workspace} && cd {workspace} && agnes onboard",
+                (
+                    "NEXT: create the folder yourself, then run the same `agnes onboard` command again, "
+                    "with the options it had — to create it:"
+                ),
+                f"  mkdir -p {workspace}",
                 "Nothing was created or changed.",
             ],
         )

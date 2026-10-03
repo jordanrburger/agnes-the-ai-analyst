@@ -115,6 +115,7 @@ class FakeArtifactsRepo:
             "next_version": 1,
             "comments_open": comments_open,
             "comments_visible": comments_visible,
+            "form_responses": False,
             "reader_menu": reader_menu,
             "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
@@ -387,7 +388,16 @@ class FakeCommentsRepo:
         return f"{prefix}{self._next_id}"
 
     def create_thread(
-        self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None, mention_user_ids=()
+        self,
+        *,
+        artifact_id,
+        version_number,
+        selector,
+        body,
+        title=None,
+        author_user_id=None,
+        mention_user_ids=(),
+        origin="comment",
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -396,6 +406,7 @@ class FakeCommentsRepo:
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
+            "origin": origin,
             "title": title,
             "body": body,
             "author_user_id": author_user_id,
@@ -416,7 +427,7 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
     ) -> list[dict]:
         return [
             dict(t)
@@ -425,6 +436,7 @@ class FakeCommentsRepo:
             and (version_number is None or t["version_number"] == version_number)
             and (status is None or t["status"] == status)
             and (kind is None or t["kind"] == kind)
+            and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 

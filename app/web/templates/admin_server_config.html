@@ -321,6 +321,9 @@
   .iw-form-field .field-help {
     font-size: 11px; color: var(--text-secondary, #6b7280); margin-top: 4px;
   }
+  .store-cred-status { margin-bottom: 14px; font-size: 13px; line-height: 1.6; }
+  .store-cred-status .store-cred-muted { color: var(--ds-text-muted); }
+  .store-cred-status .store-cred-error { color: var(--ds-accent-danger-ink); }
   .cfg-divider {
     border: 0;
     border-top: 1px dashed var(--border, #e5e7eb);
@@ -636,6 +639,48 @@
     </div>
   </section>
 
+  <section class="cfg-section" id="artifacts-store-credentials-section">
+    <header>
+      <div>
+        <h3>Object store credentials</h3>
+        <div class="section-help">
+          The access key pair for the Artifacts object store, stored encrypted
+          in the server vault and never shown again after saving. The pair in
+          the vault wins over the legacy environment source and over the
+          client's default credential chain, and the next store call uses it
+          without a restart. Both keys are required; storing them needs
+          <code>AGNES_VAULT_KEY</code> on the server. The endpoint and region
+          are in the Artifacts section above.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="store-cred-source" class="store-cred-status cfg-loading">Loading…</div>
+      <div id="store-cred-probe" class="store-cred-status cfg-loading">Loading store status…</div>
+      <div id="store-cred-form">
+        <div class="iw-form-field">
+          <label for="store-access-key">Access key ID</label>
+          <input type="password" id="store-access-key" autocomplete="off">
+        </div>
+        <div class="iw-form-field">
+          <label for="store-secret-key">Secret access key</label>
+          <input type="password" id="store-secret-key" autocomplete="off">
+        </div>
+      </div>
+      <div id="store-cred-no-keys" class="store-cred-status store-cred-muted" hidden>
+        This store backend needs no access keys.
+      </div>
+    </div>
+    <div class="section-actions" id="store-cred-actions">
+      <button type="button" class="btn btn-secondary" id="store-cred-save-btn">Save credentials</button>
+      <button type="button" class="btn btn-secondary" id="store-cred-clear-btn">Clear credentials</button>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="store-probe-write-btn">Test write access</button>
+      <span id="store-probe-write-result" class="store-cred-status" hidden></span>
+    </div>
+  </section>
+
   <!-- Trace export (OTLP) — bespoke panel (TEAG-176). The collector itself is
        `observability.otlp.endpoint`, rendered generically from the
        observability section; this panel holds what cannot live there: the
@@ -650,7 +695,8 @@
         <div class="section-help">
           The trace collector's auth headers, stored encrypted in the server
           vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
-          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank if
+          form with percent-encoded values
+          (<code>Authorization=Bearer%20tok</code>). Leave blank if
           the collector needs none. The collector URL is
           <code>otlp.endpoint</code> in the Observability section. "Send test"
           sends one synthetic span (<code>agnes.otlp.connection_test</code>) to
@@ -1078,7 +1124,7 @@ const SECTION_META = {
   },
   observability: {
     title: "Trace export (OTLP)",
-    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = those variables if the deployment sets them, else no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
+    help: "otlp.endpoint: the OTLP/HTTP collector this instance sends its traces to (LLM completions, generations and agent turns); empty = no trace export. Read per span and per batch, so a save takes effect without a restart. The collector's auth headers are a vault secret, set in the Trace export panel below (or `agnes admin telemetry otlp-headers set`), never here; the same panel sends a test span and shows the content-export policy. A deployment can pin the endpoint (AGNES_CONFIG_ENDPOINT_LOCKS), which renders it read-only.",
   },
   retention: {
     title: "Retention",
@@ -1693,6 +1739,7 @@ const SECTION_GROUPS = [
     { id: "support-secrets-section", title: "Support mirror secrets" },
     { id: "jira-secrets-section", title: "Jira secrets" },
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
+    { id: "artifacts-store-credentials-section", title: "Object store credentials" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "group-sources-section", title: "Group sources" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
@@ -3449,6 +3496,187 @@ document.getElementById("usage-telemetry-test-btn").addEventListener("click", (e
 usageTelemetryHeadersLoad();
 usageTelemetryStatusLoad();
 
+const STORE_CRED_API = "/api/admin/artifacts/store-credentials";
+const STORE_CRED_SOURCE_LABELS = {
+  vault: "Vault",
+  legacy_env: "Environment (legacy)",
+  default_chain: "Default credential chain",
+  invalid: "Invalid — a key is missing or unreadable",
+  not_configured: "Store not configured",
+};
+const STORE_PROBE_ERROR_LABELS = {
+  auth: "The store refused the credentials.",
+  not_found: "The bucket or directory does not exist.",
+  timeout: "The store did not answer in time.",
+  unreachable: "The store endpoint cannot be reached.",
+  misconfigured: "The store configuration is incomplete or invalid.",
+  unknown: "The store check failed.",
+};
+
+function storeProbeErrorText(store) {
+  const text = STORE_PROBE_ERROR_LABELS[store.error] || STORE_PROBE_ERROR_LABELS.unknown;
+  return store.error_class ? text + " (" + store.error_class + ")" : text;
+}
+
+function storeProbeCheckedAt(store) {
+  const at = store.checked_at ? new Date(store.checked_at) : null;
+  return at && !isNaN(at.getTime()) ? at.toLocaleString() : "unknown";
+}
+
+function storeCredSourceLabel(source) {
+  if (source === "none") return "No keys needed (local disk)";
+  if (source.startsWith("adc")) {
+    const account = source.slice("adc".length).replace(/^:/, "");
+    return "Google identity (keyless)" + (account ? " — " + account : "");
+  }
+  return STORE_CRED_SOURCE_LABELS[source] || source;
+}
+
+async function storeCredErrorMessage(r) {
+  const body = await r.json().catch(() => ({}));
+  const detail = body.detail;
+  if (typeof detail === "string") return detail;
+  if (detail && (detail.error || detail.message)) return detail.error || detail.message;
+  return "HTTP " + r.status;
+}
+
+async function storeCredSourceLoad() {
+  const el = document.getElementById("store-cred-source");
+  if (!el) return;
+  try {
+    const r = await fetch(STORE_CRED_API, { credentials: "include" });
+    if (!r.ok) throw new Error(await storeCredErrorMessage(r));
+    const s = await r.json();
+    const label = storeCredSourceLabel(s.source);
+    el.className = "store-cred-status";
+    const badge = s.source === "invalid"
+      ? "badge--danger"
+      : s.source === "not_configured" ? "badge--warn" : "badge--success";
+    el.innerHTML = "<strong>Active source:</strong> "
+      + '<span class="badge ' + badge + '">' + escHtml(label) + "</span>"
+      + " · access key ID: " + (s.access_key_set ? "set" : "not set")
+      + " · secret access key: " + (s.secret_key_set ? "set" : "not set");
+  } catch (e) {
+    el.className = "store-cred-status";
+    el.innerHTML = '<span class="store-cred-error">Failed to load credentials status: ' + escHtml(e.message) + "</span>";
+  }
+}
+
+async function storeCredProbeLoad() {
+  const el = document.getElementById("store-cred-probe");
+  if (!el) return;
+  try {
+    const r = await fetch("/api/admin/artifacts/usage", { credentials: "include" });
+    if (!r.ok) throw new Error(await storeCredErrorMessage(r));
+    const store = (await r.json()).store;
+    el.className = "store-cred-status";
+    if (!store) {
+      el.innerHTML = '<span class="store-cred-muted">Store status unavailable.</span>';
+      return;
+    }
+    const source = store.credential_source || "not_configured";
+    const keyless = source === "none" || source.startsWith("adc");
+    const noKeys = source !== "not_configured" && (keyless || store.backend === "gcs" || store.backend === "local");
+    document.getElementById("store-cred-form").hidden = !!noKeys;
+    document.getElementById("store-cred-actions").hidden = !!noKeys;
+    document.getElementById("store-cred-no-keys").hidden = !noKeys;
+    document.getElementById("store-cred-no-keys").textContent = source === "none"
+      ? "No keys needed (local disk)."
+      : "This store backend needs no access keys.";
+    const state = store.ok
+      ? '<span class="badge badge--success">ok</span>'
+      : source === "not_configured"
+        ? '<span class="badge badge--warn">' + escHtml(storeCredSourceLabel(source)) + "</span>"
+        : '<span class="badge badge--danger">failing</span>';
+    el.innerHTML = "<strong>Store:</strong> " + state
+      + " · credentials: " + escHtml(storeCredSourceLabel(source))
+      + " · endpoint: <code>" + escHtml(store.endpoint || "S3 default") + "</code>"
+      + " · bucket: <code>" + escHtml(store.bucket || "—") + "</code>"
+      + (store.error ? '<br><span class="store-cred-error">' + escHtml(storeProbeErrorText(store)) + "</span>" : "")
+      + '<br><span class="store-cred-muted">Checked ' + escHtml(storeProbeCheckedAt(store))
+      + " (a result is reused for up to a minute)</span>";
+  } catch (e) {
+    el.className = "store-cred-status";
+    el.innerHTML = '<span class="store-cred-error">Failed to load store status: ' + escHtml(e.message) + "</span>";
+  }
+}
+
+function storeCredRefresh() {
+  storeCredSourceLoad();
+  storeCredProbeLoad();
+}
+
+async function storeCredSave(btn) {
+  const accessInput = document.getElementById("store-access-key");
+  const secretInput = document.getElementById("store-secret-key");
+  const access_key = accessInput.value.trim();
+  const secret_key = secretInput.value.trim();
+  if (!access_key || !secret_key) {
+    showBanner("Both the access key ID and the secret access key are required.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(STORE_CRED_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ access_key, secret_key }),
+    });
+    if (!r.ok) throw new Error(await storeCredErrorMessage(r));
+    accessInput.value = "";
+    secretInput.value = "";
+    showBanner("Object store credentials saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save object store credentials: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    storeCredRefresh();
+  }
+}
+
+async function storeCredClear(btn) {
+  if (!(await confirmModal({ title: "Clear object store credentials?", message: "The store falls back to the legacy environment source or the default credential chain.", confirmText: "Clear", danger: true }))) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch(STORE_CRED_API, { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error(await storeCredErrorMessage(r));
+    showBanner("Object store credentials cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear object store credentials: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    storeCredRefresh();
+  }
+}
+
+async function storeProbeWrite(btn) {
+  const el = document.getElementById("store-probe-write-result");
+  btn.disabled = true;
+  el.hidden = false;
+  el.className = "store-cred-status cfg-loading";
+  el.textContent = "Testing…";
+  try {
+    const r = await fetch("/api/admin/artifacts/store-probe", { method: "POST", credentials: "include" });
+    if (!r.ok) throw new Error(await storeCredErrorMessage(r));
+    const store = await r.json();
+    el.className = "store-cred-status";
+    el.innerHTML = store.ok
+      ? '<span class="badge badge--success">ok</span> The store accepted a write, a read and a delete.'
+      : '<span class="badge badge--danger">failing</span> <span class="store-cred-error">' + escHtml(storeProbeErrorText(store)) + "</span>";
+  } catch (e) {
+    el.className = "store-cred-status";
+    el.innerHTML = '<span class="store-cred-error">Failed to test the store: ' + escHtml(e.message) + "</span>";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("store-probe-write-btn").addEventListener("click", (e) => storeProbeWrite(e.currentTarget));
+document.getElementById("store-cred-save-btn").addEventListener("click", (e) => storeCredSave(e.currentTarget));
+document.getElementById("store-cred-clear-btn").addEventListener("click", (e) => storeCredClear(e.currentTarget));
+storeCredRefresh();
+
 // ════════════════════════════════════════════════════════════════════════
 // Trace export (OTLP) — the `otlp/headers` vault row, "Send test" and the
 // export posture (TEAG-176). The content-export policy is display-only:
@@ -3465,26 +3693,21 @@ async function otlpStatusLoad() {
     const r = await fetch(OTLP_API + "/otlp-status", { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const s = await r.json();
-    const source = {
-      instance: '<span class="badge badge--success">instance</span>',
-      environment: '<span class="badge badge--warn">environment (deprecated)</span>',
-    }[s.source] || '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
+    const source = s.source === "instance"
+      ? '<span class="badge badge--success">instance</span>'
+      : '<span style="color: var(--ds-text-muted);">off — no collector configured</span>';
     const headers = !s.headers_set
       ? "unset"
       : s.headers_valid
         ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
-        : s.source === "environment"
-          ? '<span style="color: var(--ds-accent-danger-ink);">set, but not a sendable header set</span>'
-          : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
-    const headersNote = s.source === "environment"
-      ? ' <span style="color: var(--ds-text-muted);">(from <code>OTEL_EXPORTER_OTLP_*HEADERS</code>; the headers stored here apply once the endpoint is set in the instance)</span>'
-      : "";
+        : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
     el.className = "";
     el.innerHTML =
       "<strong>Collector:</strong> " + source
       + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
       + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
-      + " · headers: " + headers + headersNote;
+      + (s.endpoint_pinned ? ' <span style="color: var(--ds-text-muted);">(pinned by the deployment)</span>' : "")
+      + " · headers: " + headers;
     const p = s.content_export || {};
     const mode = p.mode === p.requested_mode
       ? "<code>" + escHtml(p.mode || "off") + "</code>"

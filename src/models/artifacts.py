@@ -104,6 +104,7 @@ class Artifact(Base):
     comments_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     comments_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    form_responses: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
@@ -316,6 +317,7 @@ class ArtifactCommentThread(Base):
     selector: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'comment'"))
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
     addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -330,6 +332,7 @@ class ArtifactCommentThread(Base):
         Index("ix_pub_comment_threads_pub_version", "artifact_id", "version_number"),
         Index("ix_pub_comment_threads_pub_status", "artifact_id", "status", "created_at"),
         CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_pub_comment_threads_status"),
+        CheckConstraint("origin IN ('comment', 'form')", name="ck_pub_comment_threads_origin"),
         CheckConstraint(
             "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_pub_comment_threads_addressed"
         ),

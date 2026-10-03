@@ -541,11 +541,15 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         # the only case the offline fallback below is for.
         body = None
 
+    from cli.profile import active_profile
+
+    profile_name = active_profile()
     if body is not None:
         from cli.token_status import format_status_line
 
         payload = dict(body)
         payload["source"] = "server"
+        payload["profile"] = profile_name
         if as_json:
             import json as _json
 
@@ -555,6 +559,8 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"Email: {body.get('email') or 'unknown'}")
         web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
         typer.echo(f"Instance: {web_url}")
+        if profile_name != "default":
+            typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         identity = body.get("external_identity")
         if identity is not None:
@@ -584,6 +590,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
                         "token": format_status_line(token),
                         "external_identity": identity,
                         "source": "cached_token",
+                        "profile": profile_name,
                     },
                     indent=2,
                     default=str,
@@ -593,6 +600,8 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Offline (from the cached token):")
         typer.echo(f"Email: {payload.get('email') or 'unknown'}")
         typer.echo(f"Server: {get_server_url()}")
+        if profile_name != "default":
+            typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
             if identity.get("linked"):

@@ -860,6 +860,7 @@ def comments(
     artifact_id: str = _ARTIFACT_REF,
     status: str | None = typer.Option(None, "--status", help="open | addressed | dismissed"),
     kind: str | None = typer.Option(None, "--kind", help="passage | document"),
+    origin: str | None = typer.Option(None, "--origin", help="comment | form"),
     version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
     thread: str | None = typer.Option(None, "--thread", help="Print this one comment in full (its Markdown body)"),
     as_json: bool = typer.Option(False, "--json"),
@@ -880,7 +881,7 @@ def comments(
         for reply in row.get("replies") or []:
             typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
         return
-    params = {k: v for k, v in (("status", status), ("kind", kind), ("version", version)) if v is not None}
+    params = {k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None}
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
@@ -1157,6 +1158,11 @@ def settings(
     comments_visible: bool | None = typer.Option(
         None, "--comments-visible/--comments-private", help="Comments visible to everyone, or each sees their own"
     ),
+    form_responses: bool | None = typer.Option(
+        None,
+        "--form-responses/--no-form-responses",
+        help="Let the document ask readers to send answers, stored as comments",
+    ),
     reader_menu: bool | None = typer.Option(
         None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
     ),
@@ -1246,6 +1252,7 @@ def settings(
             ("instance_audience", audience),
             ("comments_open", comments_open),
             ("comments_visible", comments_visible),
+            ("form_responses", form_responses),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
             ("presentation", presentation),
@@ -1320,6 +1327,7 @@ def settings(
         "instance_audience",
         "comments_open",
         "comments_visible",
+        "form_responses",
         "reader_menu",
         "reader_menu_hidden",
         "readership_enabled",

@@ -252,3 +252,23 @@ def test_a_manifest_marks_any_other_directory_as_a_workspace(tmp_path, monkeypat
     (ws / ".agnes").mkdir(parents=True)
     (ws / ".agnes" / "workspace.json").write_text("{}", encoding="utf-8")
     assert is_workspace_shaped(ws) is True
+
+
+def test_binding_guard_runs_on_every_branch(tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr("cli.profile.check_workspace_binding", lambda ws: checked.append(ws))
+    env_target = tmp_path / "env-target"
+    env_target.mkdir()
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(env_target))
+    resolve_data_workspace()
+    monkeypatch.delenv("AGNES_LOCAL_DIR")
+    cwd = _make_shaped(tmp_path / "cwd-ws")
+    monkeypatch.chdir(cwd)
+    resolve_data_workspace()
+    anchor = _make_shaped(tmp_path / "anchor")
+    monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: str(anchor))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    resolve_data_workspace()
+    assert checked == [env_target.resolve(), cwd.resolve(), anchor.resolve()]

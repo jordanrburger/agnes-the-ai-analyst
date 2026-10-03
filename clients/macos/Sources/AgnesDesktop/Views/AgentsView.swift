@@ -42,7 +42,7 @@ struct AgentsView: View {
       Text(Vocabulary.agentsTitle)
         .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
         .foregroundStyle(AgnesTheme.text)
-      Text(Vocabulary.agentsLede)
+      Text(Vocabulary.desktopAgentsLede)
         .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
         .foregroundStyle(AgnesTheme.textSecondary)
         .fixedSize(horizontal: false, vertical: true)

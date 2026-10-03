@@ -108,6 +108,43 @@ agnes docs show troubleshooting  # read one page
 The slug is the last part of the page address. This page's slug, for
 example, is `cli-and-claude-code`.
 
+## Working with more than one instance
+
+If you use more than one {{ brand }} instance — say, your company's and a
+client's — one CLI can serve them all. Each instance gets a *CLI profile*: its
+own sign-in, its own workspace folder, and its own plugins. The setup you
+already have is the `default` profile and keeps working as it is.
+
+Inside a workspace, every `agnes` command talks to the instance that workspace
+was set up for, so you and Claude Code never mix two instances by accident. If
+a command would use one instance's workspace while signed in to another, the
+CLI stops and tells you how to run it correctly.
+
+### Technical detail: profiles
+
+```bash
+agnes --profile acme auth login --server https://agnes.acme.example.com
+cd ~/work/acme && agnes --profile acme init --server-url https://agnes.acme.example.com
+agnes profile list          # every profile, its server and sign-in
+agnes profile show          # which profile this command runs as, and why
+agnes --profile acme pull   # name a profile explicitly from anywhere
+```
+
+Outside a workspace the CLI uses the `AGNES_PROFILE` environment variable,
+else `default`; `--profile` overrides both. To install the CLI straight into a
+profile:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
+```
+
+`agnes profile remove acme` signs the profile out on its server and deletes its
+CLI state; the workspace folder stays on disk.
+
+Start Claude Code in the workspace folder itself, not in one of its
+subfolders: Claude Code reads the workspace's settings, and with them its
+automatic updates, only from the folder it was started in.
+
 ## Querying data well
 
 These are the same rules {{ brand }} gives Claude Code in your workspace.

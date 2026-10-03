@@ -70,6 +70,11 @@ class NotFound(_Coded):
     STATUS = 404
 
 
+class StoreUnavailable(_Coded):
+    CODE = "storage_unavailable"
+    STATUS = 503
+
+
 class Finalized(_Coded):
     """The artifact is ``final``: versions, comments and content are frozen."""
 
@@ -266,6 +271,7 @@ CODE_STATUS: dict[str, int] = {
         InvalidContent,
         BuildFailed,
         StorageFailed,
+        StoreUnavailable,
         QueriesUnavailable,
         BaseNotHead,
         InsufficientLevel,

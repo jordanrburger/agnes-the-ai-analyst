@@ -28,8 +28,10 @@ authoring an artifact.
 Metadata (`artifacts`, `artifact_versions`, comments, grants,
 counters, the blob-deletion outbox, design systems) lives in
 Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
-on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The api role holds no
-artifact state on disk, so it scales horizontally.
+on a DuckDB app-state backend. Blobs live in an object store: an
+S3-compatible bucket by default, so the api role holds no artifact state on
+disk and scales horizontally. A single-host instance can keep them on a local
+disk instead (see [Local-disk backend](#local-disk-backend-single-host-only)).
 
 Two hosts, one process: the main origin serves the REST API, the
 `/artifacts*` web pages, and the "Publish" actions on chat/Library files;
@@ -39,7 +41,32 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 ## Enabling
 
-### 1. Terraform (infrastructure)
+Two paths lead to the same running feature. On Google Cloud the Terraform
+module provisions the store and writes the settings. Anywhere else (your own
+host, another cloud, on-prem) you choose a store and set a few keys yourself.
+Steps 2 to 4 below apply to both.
+
+### Any deployment (S3, local disk)
+
+The application needs no Google Cloud service. Set
+`artifacts.object_store.backend` to:
+
+- `local`: blobs are files under `artifacts.object_store.root` (default
+  `${DATA_DIR}/artifacts-store`). One host only, every api and worker
+  container mounts the same volume, no credentials, downloads always stream.
+  Back it up with the data disk and Postgres.
+- `s3` (the default): any S3-compatible store (SeaweedFS, AWS S3, Ceph, ...)
+  with `bucket`, `endpoint_url` and `region`, and a key pair in the vault
+  (`agnes admin artifacts store-credentials set`, see step 3).
+- `gcs`: Google Cloud only, keyless; for GCP instances.
+
+With a store that readers' browsers cannot reach, set
+`artifacts.download_mode: stream`. A complete walk-through, with a pinned
+SeaweedFS compose overlay, reader-host TLS from a corporate CA, verification
+and backups, is in the on-prem runbook:
+[Artifacts](on-prem-deployment.md#artifacts).
+
+### Terraform on GCP
 
 `infra/modules/customer-instance` provisions, gated by
 `artifacts_enabled = true`:
@@ -106,18 +133,43 @@ module "customer" {
 }
 ```
 
+**Keyless on GCP: `artifacts_store_backend = "gcs"`.** The HMAC key, its two
+Secret Manager secrets and the `*_KEY_ENV`/endpoint/region lines above belong
+to the default `s3` backend. With `artifacts_store_backend = "gcs"` the module
+creates none of them (and needs no `roles/storage.hmacKeyAdmin`): the bucket
+and the VM's `objectAdmin` grant stay, the startup script writes
+`artifacts.object_store.backend: gcs` into `instance.yaml` on every boot, and
+the app reaches the bucket as the VM's service account (see
+[GCS backend (keyless)](#gcs-backend-keyless)). The image must already ship
+the `gcs` backend. Switching an existing instance replaces each VM that
+serves Artifacts, and the same apply deletes the HMAC key and both secrets;
+the bucket and its objects are untouched, so rolling back is setting `s3`
+again.
+
 The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
-The startup script is `ignore_changes` on an existing VM, so turning this on
-for a running instance takes a `terraform apply -replace=
-'module.<name>.google_compute_instance.vm["<vm>"]'` (the data disk survives),
-or the same `.env` lines added by hand. Turning it off and on again is the
-same: the new bucket gets a new random suffix, and a VM that is not replaced
-keeps the old bucket's name in its `.env`.
+The startup script is `ignore_changes` on an existing VM. A VM is replaced on
+its own (the data disk survives) when it starts or stops serving Artifacts or
+when `artifacts_store_backend` changes, so its new startup script runs in the
+same apply that creates or deletes the HMAC key. The one exception is the
+first apply of a module version that introduces this trigger: it records the
+current state without replacing anything, so turning Artifacts on or
+switching the backend in that same apply still takes a `terraform apply
+-replace='module.<name>.google_compute_instance.vm["<vm>"]'`.
 
-### 2. DNS and TLS
+To turn it off, set `artifacts_enabled = false` and `artifacts_keep_bucket =
+true` in the same change. The HMAC key, the two secrets and the bucket grant
+are removed; the bucket, and every artifact in it, stays, and enabling again
+reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
+non-empty bucket fails the destroy; an empty one is deleted) and a later
+enable creates a new one with a new random suffix. A running VM keeps its
+`AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
+so also remove them by hand and restart the stack, or replace the VM with
+`terraform apply -replace`.
+
+### 2. DNS and TLS (all deployments)
 
 Point the reader host (e.g. `hub.agnes.example.com`) at the instance —
 either its own A/CNAME record, or a subdomain already covered by an existing
@@ -128,43 +180,169 @@ cookies both depend on there being no shared origin with the main app.
 
 The bundled `Caddyfile` serves it from its own site block, enabled by
 `AGNES_ARTIFACTS_HOST` in `.env` (the caddy service reads it; unset or empty,
-the block sits on an inert loopback address). That block gets its own
-ordinary Let's Encrypt certificate on first start — DNS must already resolve
-to the VM and `:80` must be reachable for the HTTP-01 challenge — proxies to
-the same app container, and deliberately sets none of the main site's
-framing or content headers: the app owns the reader host's header posture
-(`app/artifacts/headers.py`). **Setting only `artifacts.host` in
+the block sits on an inert loopback address). That block gets its
+own ordinary Let's Encrypt certificate on first start (DNS must already
+resolve to the VM and `:80` must be reachable for the HTTP-01 challenge).
+On a corporate-PKI deployment (`CADDY_TLS` unset, certificate on disk under
+`/data/state/certs/`) Caddy does not request a certificate for a name a
+loaded certificate already covers, so the reader host is served from the same
+certificate once its subject alternative names include it.
+`scripts/ops/agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` (and
+`DOMAIN_ALIAS`, when set) to the CSR it generates; an externally supplied
+certificate must include the reader host too. For a certificate issued before
+the host was set, the next rotator run regenerates `/data/state/certs/cert.csr`
+from the existing key with the new names (the key is never replaced); submit it
+to your CA, publish the signed fullchain at `TLS_FULLCHAIN_URL`, and the
+following rotator run installs it. The
+block proxies to the same app container and deliberately sets none of the
+main site's framing or content headers: the app owns the reader host's header
+posture (`app/artifacts/headers.py`). **Setting only `artifacts.host` in
 `instance.yaml` is not enough on the bundled proxy** — Caddy does not read
 `instance.yaml`, so put the host in `.env` as `AGNES_ARTIFACTS_HOST` (it
 overrides the yaml value for the app too, so the two cannot disagree).
-A corporate-PKI deployment (certs on disk, no public ACME) or your own
-terminating proxy must cover the reader host with its own certificate
-instead. The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) has no
-reader-host block yet.
+The multi-tier proxy (`deploy/caddy/Caddyfile.mtier`) serves the reader host
+from its own block on the same plain-HTTP `:8080` listener, matched by host
+name and proxied to the api replicas; TLS for it is terminated by whatever
+sits in front of that listener, which must cover the reader host. Your own
+terminating proxy must likewise cover the reader host with its own
+certificate.
 
-### 3. Bucket (any S3-compatible endpoint)
+### 3. Bucket (S3-compatible endpoint)
 
-GCS works through its S3-interop endpoint:
+Where the blobs go is four `instance.yaml` keys. GCS works through its
+S3-interop endpoint:
 
 ```yaml
 artifacts:
   object_store:
-    bucket: my-agnes-artifacts        # Terraform-managed VMs get all of this via .env instead
+    bucket: my-agnes-artifacts
     prefix: agnes/artifacts
     endpoint_url: https://storage.googleapis.com
     region: auto
-    access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-    secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 ```
 
-AWS S3 needs no `endpoint_url`. The `*_env` indirection means the yaml
-never holds a credential — only the NAME of the environment variable the
-process reads it from at runtime (the one Terraform's `runtime_secret_env`
-populated). Local development and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
+AWS S3 needs no `endpoint_url`; an on-prem S3-compatible store needs its own
+URL there. All four are read on every call, and the store client rebuilds on
+the next request after a change. That holds for an edit made through
+`/admin/server-config` (the writable overlay): the config cache is invalidated
+only by the overlay, so a change you make by hand to a static `instance.yaml`
+needs `docker compose up -d --force-recreate app` to be read.
+`endpoint_url` and `region` are also editable in `/admin/server-config` (the
+Artifacts section's object store). `bucket` and `prefix` are not: every
+stored artifact is addressed under them, so moving either is a migration
+(copy the objects first, then change `instance.yaml`), never a setting.
+
+**Credentials.** The access key and secret key are a pair of vault rows
+(`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
+never `instance.yaml` keys. Set or rotate them on a running instance:
+
+```bash
+agnes admin artifacts store-credentials set      # prompts with hidden input, or reads two lines from stdin
+agnes admin artifacts store-credentials status   # source: vault | legacy_env | default_chain | invalid
+agnes admin artifacts store-credentials clear
+```
+
+The same pair is managed in the **Object store credentials** card of
+`/admin/server-config` (Services group): it shows the active source and the
+latest store probe, and its fields are write-only.
+
+(`PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`, admin only;
+a value is never returned or audited.) The next store call uses the new pair,
+with no restart. Which pair the store uses:
+
+1. **`vault`**: both vault rows are set.
+2. **`legacy_env`**: the vault holds neither row, and `object_store.access_key_env`
+   / `secret_key_env` name environment variables that both hold a key (the
+   ones Terraform's `runtime_secret_env` fills on a managed VM). Existing
+   deployments keep working unchanged; the vault pair wins once it is set.
+3. **`default_chain`**: no key pair; the S3 client's own credential chain.
+
+Only one of the two vault rows set, or a vault that cannot be read, is
+**`invalid`**: the store refuses to start a client rather than pair a vault
+key with an environment one. Set both rows or clear both.
+
+The `AGNES_ARTIFACTS_OBJECT_STORE_*` environment variables that a
+Terraform-managed VM's `.env` carries are the legacy path too. Exactly these
+override the matching `instance.yaml` key: `_BUCKET`, `_PREFIX`,
+`_ENDPOINT_URL`, `_REGION`, and the credential indirection `_ACCESS_KEY_ENV` /
+`_SECRET_KEY_ENV`. `_BACKEND` and `_ROOT` are **not** read: both are
+`instance.yaml`-only, and a warning is logged when either variable is set
+(without it, `..._BACKEND=local` is silently ignored and boot fails with
+"bucket must be set"). Credentials never block
+boot; a wrong pair surfaces when the store is first used. Local development
+and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 in a compose profile (`tests/e2e/artifacts/`) — MinIO is excluded for
 licence reasons.
 
-### 4. Enable the switch
+### Local-disk backend (single host only)
+
+`artifacts.object_store.backend` picks where blobs go: `s3` (the default,
+everything above) or `local`. With `local`, Agnes writes each object as a
+file under `artifacts.object_store.root`, in the same key layout as the
+bucket (`<root>/<prefix>/artifacts/<id>/v<n>/index.html`). No bucket, no
+credentials and no `boto3` are needed:
+
+```yaml
+artifacts:
+  object_store:
+    backend: local                  # s3 (default) | local | gcs
+    root: /data/artifacts-store     # default: ${DATA_DIR}/artifacts-store
+    prefix: agnes/artifacts
+```
+
+- **Single host only.** Every api and worker container must mount the same
+  durable volume at `root`. A deployment that spans several hosts uses `s3`.
+- **Downloads always stream.** A local disk cannot presign a URL, so
+  `?download=1` is served by Agnes whatever `download_mode` says
+  ([ADR 0007](adr/0007-artifacts-raw-download-mode.md)).
+- **Back it up with Postgres.** The files and the metadata rows belong
+  together; stop the job runners or keep clear of the daily 05:45
+  `artifacts-gc` tick, dump the database, then copy the volume (sequence and
+  reasoning: [on-prem runbook](on-prem-deployment.md#backups-and-restore)).
+- **Writes are atomic.** Each object is written to a hidden `.part` file in
+  its own directory, flushed to disk and renamed into place; a hidden `.md5`
+  file beside it records the checksum. Keys never leave `root`: `..`,
+  absolute paths, hidden segments and symlinks that point outside are
+  refused.
+- Garbage collection ages objects by file modification time.
+- Empty directories are not pruned after deletes. They are harmless.
+
+`backend` and `root` are read on every call but are not editable in
+`/admin/server-config`: changing either moves every stored artifact, so it
+is a migration (copy the objects, then change `instance.yaml`). An unknown
+`backend` refuses to boot. See
+[ADR 0006](adr/0006-artifacts-object-store-backends.md).
+
+### GCS backend (keyless)
+
+On a Google Cloud instance the bucket can be reached without any key pair:
+
+```yaml
+artifacts:
+  object_store:
+    backend: gcs
+    bucket: my-agnes-artifacts
+    prefix: agnes/artifacts
+```
+
+The backend uses the official Google client with Application Default
+Credentials, so the VM's own service account is the identity: no HMAC key, no
+vault rows (`endpoint_url`, `region` and the store credentials are ignored).
+That account needs `roles/storage.objectAdmin` on the bucket, which the
+Terraform module already grants. It cannot sign URLs, so every download
+streams through Agnes (`download_mode: redirect` is treated as `stream`).
+The store probe shows the identity it actually used (`adc:<service account>`),
+because ADC consults environment and file credentials before the attached
+service account. The startup guard needs `google-cloud-storage` instead of
+`boto3` for this backend. Outside Google Cloud keep the default `s3` backend.
+
+Migrating an instance, in order: ship the release with the backend; switch one
+canary instance and check reads, uploads, listing, deletion and downloads on
+both the api and worker roles; switch the rest; only then disable and finally
+delete the HMAC key and its secrets after the rollback window. Switching
+`backend` changes nothing in the bucket, so rolling back is the same edit.
+
+### 4. Enable the switch (all deployments)
 
 ```yaml
 artifacts:
@@ -176,11 +354,51 @@ artifacts:
 
 ### Startup guard
 
-`enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
-installed, or a DuckDB app-state backend refuses to boot with
-`artifacts_misconfigured`, naming the missing piece — there is no
-same-origin or local-disk fallback by design. See `app/startup_guards.py::
+`enabled: true` with an empty `host`, an unknown `object_store.backend`, a
+DuckDB app-state backend, or a backend that is not ready refuses to boot with
+`artifacts_misconfigured`, naming the missing piece. For `s3` that is no
+`object_store.bucket` or `boto3` not installed; for `gcs` no bucket or
+`google-cloud-storage` not installed; for `local` it is a `root`
+that exists but is not a directory. There is no silent fallback: an unset
+bucket on `s3` never turns into local storage. See `app/startup_guards.py::
 validate_artifacts`.
+
+### Store probe
+
+The guard checks that a bucket is configured, not that it works. A store
+probe does: a one-key list under the bucket prefix with a 5 s timeout and no
+retry, never raising and never putting a credential in its output. It
+reports `ok`, `backend`, `endpoint`, `bucket`, `credential_source`
+(`vault`, `legacy_env`, `default_chain`, `invalid` for an S3 store; `none` for
+`local`; `adc` or `adc:<account>` for `gcs`; `not_configured` when no store is
+set up),
+`error` and `latency_ms`. The result is cached for 45 s and the config is
+read on every probe, so a changed setting shows up on the next one.
+
+It appears in two places, only while Artifacts is enabled:
+
+- `GET /api/health/detailed` → `services.artifacts_store`. A failing probe is
+  `status: "warning"` (overall `degraded`), never an error and never a boot
+  failure: a broken store stays inside Artifacts, where a publish answers
+  `503 storage_failed`.
+- `GET /api/admin/artifacts/usage` (`agnes admin artifacts usage --json`) →
+  `store`, next to `bucket`. The plain table output omits it.
+
+The health detail (backend, endpoint, bucket, credential source; never a
+secret value) is visible to admins only. The probe above only lists, so a
+read-only key passes it and publishing then fails. For a write check use
+`POST /api/admin/artifacts/store-probe` (admin only), or
+`agnes admin artifacts store-probe`.
+
+When the store fails on a reader route (unreachable endpoint, bad or
+incomplete credentials, an unusable local `root`), the reader host answers
+`503 {"error": "storage_unavailable"}` (an error page in a browser)
+without provider text; a missing object stays a 404.
+
+An `https://` endpoint signed by a corporate CA needs that CA bundle for the
+AWS SDK, which ignores `SSL_CERT_FILE`: set the standard AWS SDK variable
+`AWS_CA_BUNDLE` on the app and worker containers. A plain `http://` endpoint on
+the compose network needs nothing.
 
 Full `instance.yaml` reference (every field, every default):
 `config/instance.yaml.example` → the `artifacts:` block.
@@ -249,6 +467,7 @@ the author folds into a new version), and these controls:
 | Who can open the link | *Public link* (`visibility=public`) · *Everyone signed in* (`instance` + `instance_audience=everyone`) · *Only the people and groups above* (`instance` + `instance_audience=shared`) |
 | Anyone who can open it may comment | on (`comments_open=true`, default) · off — only Commenters and Editors may |
 | Comments are visible to everyone who can open it | on (`comments_visible=true`, default) · off — each person sees only their own; Editors see all |
+| Readers may send answers from the document (`form_responses`) | off (default) · on — the document's own form can hand an answer to the reader's confirmation window; see *Form responses* |
 
 The owner (or an Admin) edits all of it; an Editor edits the toggles; anyone
 else sees the same section read-only. What a reader sees on the document
@@ -1014,8 +1233,9 @@ config". Saving writes `artifacts.summaries.llm_enabled` to the
 server-config overlay, takes effect without a restart, and is audited as
 `instance_config.update` with the diff (also `GET`/`PUT
 /api/admin/artifacts/summaries`). Only this one key is editable there: the
-rest of the `artifacts` block holds the reader host and bucket credentials
-and stays in `instance.yaml`. When the env var pins the switch, the panel is
+rest of the `artifacts` block holds the reader host and the object store,
+whose endpoint and region the object-store fields manage and whose key pair
+the store-credentials endpoint manages. When the env var pins the switch, the panel is
 read-only and names it.
 
 **Pointing it at a local model.** Summaries use the same `ai:` block as
@@ -1490,6 +1710,57 @@ Commenters and Editors; visible to everyone in every case). The built-in
 loop, and the reader host's `/context` (`comments` and `roles` sections) and
 `/llms.txt` describe it to any assistant holding only the link.
 
+### Form responses
+
+A **form response** is an answer a reader sends from a form the author built
+into the document (a feedback form, a vote, a questionnaire). It is stored as
+a comment with `origin=form` (`origin` is `comment` for everything else), so
+it has the author, the version, the withdraw and the visibility rules of any
+document comment, and nothing else about comments changes. It is off by
+default: the Editor turns it on with `form_responses` (the artifact's
+sharing section, `agnes artifact settings <id> --form-responses` /
+`--no-form-responses`, MCP `artifact_settings(form_responses=...)`).
+Turning it on does not touch `comments_open` or `comments_visible`; a
+survey whose answers must stay private pairs it with `comments_visible=false`,
+so each person sees only their own and Editors see all.
+
+**The helper.** When the switch is on, the document's script gets two calls on
+`window.Agnes`: `Agnes.formResponses()` (true when it is on) and
+`Agnes.respond({title, body})`. `respond` must be called from a click
+handler after `DOMContentLoaded`: it opens the confirmation window with
+`window.open`, which a browser allows only for a user gesture. It resolves
+`{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
+(the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
+(missing or blank `body`). The document learns nothing else: it never
+sees whether the reader pressed Save.
+
+With the switch on, `window.Agnes` exists even in a document without live
+data, so a document must never test `window.Agnes` to detect live data: it
+calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
+relies on its own knowledge), and it uses `Agnes.formResponses()` to know
+whether the form can send.
+
+**The confirmation window.** The answer travels in the URL *fragment* of
+`GET /p/{share_id}/respond`, which a browser never sends to a server, and
+`respond.js` (a static file, not author code) renders it as plain text in a
+page the author does not control, showing the reader who they are signed in
+as and the exact text. Nothing is stored until the reader presses Save, which
+`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
+session and CSRF token. An anonymous reader of an instance-shared artifact is
+sent to sign in first; the fragment does not survive the redirect, so they press
+Save again from the document afterwards. Answers: `201` with the comment
+thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
+`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+default 32768 bytes). The usual comment gates apply (commenting rights, the
+hourly comment counter, no writes on a `final` or trashed artifact).
+
+**Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
+(`agnes artifact comments <id> --origin form`, MCP
+`artifact_comments(origin="form")`). Each person may answer more than once;
+that person's *latest non-withdrawn* `form` comment is their current answer
+and earlier ones are history. The form does not prefill a previous answer.
+
 ### Mentions and comment links
 
 A **mention** names a person in a comment or reply so they hear about it.
@@ -1885,7 +2156,8 @@ component's HTML/CSS is validated to carry **no executable content** —
 components render inside author documents on the sandboxed reader host.
 Fonts are restricted to the configured allowlist
 (`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`), except for one built-in exception: a
+`fonts.googleapis.com`; set it to `[]` on an install with no Google
+egress), except for one built-in exception: a
 `fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
 self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
 since it is Agnes's own byte on the reader host and not a third-party font
@@ -1956,7 +2228,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 |---|---|
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
-| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
+| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
@@ -3332,6 +3604,18 @@ the double-submit `web_csrf` token. Pinned by
 `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`, which sweeps
 every mutating route the app registers.
 
+**Form responses never come from author code.** The sandbox gives the
+document no way to write: `connect-src 'none'`, `form-action 'none'` and no
+`allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
+and puts the proposed text in its URL fragment, which is never sent to a
+server, never logged and never in a `Referer`; the page is a static script
+that shows the text as plain text and writes only after the reader presses
+Save, with their own session and CSRF token. That page needs the opener
+severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
+popup paragraph below), so the document cannot observe the outcome. A
+document can therefore make a reader's browser *offer* a comment, never post
+one.
+
 A tab the document opens (`target="_blank"`, `window.open`) is an ordinary
 tab: `allow-popups-to-escape-sandbox` (2026-09-29). Before it the new tab
 inherited the opaque origin, so an Agnes page opened from an artifact could
@@ -3651,9 +3935,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
 section). They are NOT editable in
-`/admin/server-config`: that section also holds the reader host and the
-object-store bucket, which must not be changed from a live panel. Edit
-`instance.yaml` and restart:
+`/admin/server-config`. Edit `instance.yaml` and restart:
 
 | Limit | Default |
 |---|---|
@@ -3662,13 +3944,27 @@ object-store bucket, which must not be changed from a live panel. Edit
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |
-| concurrent blob streams per process | 32 |
+| concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |
+| one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
 
 Live-data limits (also `artifacts.limits.*`) are in
 [Live data](#live-data) above.
+
+**Raw downloads.** `GET /p/{share_id}/raw?download=1` (API clients and agents;
+no web page links to it) is governed by `artifacts.download_mode`, editable
+live in `/admin/server-config` and read on every request:
+
+| Value | Behaviour |
+|---|---|
+| `redirect` (default) | `302` to a presigned object-store URL valid for 120 seconds. The reader's browser must reach and trust the store's endpoint. |
+| `stream` | Agnes serves the bytes itself with `Content-Disposition: attachment`, under the concurrent-stream limit above. Use it when the store is not reachable by readers, such as an internal S3-compatible endpoint. |
+
+An unrecognised value reads as `redirect`. The read is recorded once, only
+after the object was fetched, in both modes. See
+[ADR 0007](adr/0007-artifacts-raw-download-mode.md).
 
 There are **no byte quotas** — deliberately: storage growth is made visible
 instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin
