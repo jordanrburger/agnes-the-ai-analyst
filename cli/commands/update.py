@@ -540,10 +540,9 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
 # Step 3 — Agnes-owned settings (hooks / statusline / commands), both modes
 # --------------------------------------------------------------------------- #
 def _step_agnes_owned(workspace: Path, *, report: list[dict]) -> None:
+    from cli.config import resolve_server_url
     from cli.lib.commands import install_claude_commands
     from cli.lib.hooks import install_claude_hooks
-
-    from cli.config import resolve_server_url
     from cli.profile import active_profile, sync_workspace_claude_md_block
 
     install_claude_hooks(workspace)
@@ -598,7 +597,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
     import io
 
     from cli.commands.refresh_marketplace import _EXIT_MARKETPLACE_DRIFT, refresh_marketplace
-    from cli.lib.marketplace import CLONE_DIR
+    from cli.lib.marketplace import clone_dir
 
     def _invoke(*, check: bool, bootstrap: bool) -> int:
         # refresh_marketplace echoes progress to stdout; under --json/--quiet
@@ -613,7 +612,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         except typer.Exit as exc:
             return int(getattr(exc, "exit_code", 0) or 0)
 
-    if not (CLONE_DIR / ".git").is_dir():
+    if not (clone_dir() / ".git").is_dir():
         rc = _invoke(check=False, bootstrap=True)
         report.append(
             {

@@ -536,10 +536,10 @@ def run_convergence(
 
 
 def _converge_shared_clone(report: list[dict]) -> None:
-    from cli.commands.refresh_marketplace import CLONE_DIR, ensure_clone
+    from cli.commands.refresh_marketplace import clone_dir, ensure_clone
 
-    missing = not (CLONE_DIR / ".git").is_dir()
-    if not missing and not _clone_is_stale(CLONE_DIR):
+    missing = not (clone_dir() / ".git").is_dir()
+    if not missing and not _clone_is_stale(clone_dir()):
         return
     try:
         error = ensure_clone()
@@ -548,9 +548,9 @@ def _converge_shared_clone(report: list[dict]) -> None:
     if error:
         report.append({"stage": "marketplace", "status": "error", "detail": error})
         return
-    _mark_clone_checked(CLONE_DIR)
+    _mark_clone_checked(clone_dir())
     report.append(
-        {"stage": "marketplace", "status": "bootstrapped" if missing else "refreshed", "detail": str(CLONE_DIR)}
+        {"stage": "marketplace", "status": "bootstrapped" if missing else "refreshed", "detail": str(clone_dir())}
     )
 
 
@@ -567,19 +567,19 @@ def _row_to_dict(client_id: str, row) -> dict:
 def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
     from cli.commands.refresh_marketplace import (
         _EXIT_MARKETPLACE_DRIFT,
-        CLONE_DIR,
+        clone_dir,
         refresh_marketplace,
         run_user_scope_reconcile,
     )
 
     # 1 — marketplace clone + plugins (user scope; no cwd writes, spec §7.1)
-    if not (CLONE_DIR / ".git").is_dir():
+    if not (clone_dir() / ".git").is_dir():
         # Spec §6.1 step 1: reuse the existing bootstrap path (clone +
         # `claude plugin marketplace add` + first reconcile), then fall
         # through — the reconcile below is an idempotent no-op after it.
         try:
             refresh_marketplace(check=False, bootstrap=True, target="user")
-            report.append({"stage": "marketplace", "status": "bootstrapped", "detail": str(CLONE_DIR)})
+            report.append({"stage": "marketplace", "status": "bootstrapped", "detail": str(clone_dir())})
         except typer.Exit as exc:
             report.append(
                 {
@@ -588,7 +588,7 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
                     "detail": f"bootstrap exit={getattr(exc, 'exit_code', 1)}",
                 }
             )
-    elif _clone_is_stale(CLONE_DIR):
+    elif _clone_is_stale(clone_dir()):
         # The workspace marketplace step is the only other place that fetches
         # the clone, so when it has not run recently, stack changes stay
         # frozen at whatever the clone last held. Do the cheap drift-check +
@@ -606,10 +606,10 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
         # refresh failed, deliberately: the remote probe happened, and
         # retrying it every 30 seconds would not make the failure any less
         # permanent.
-        _mark_clone_checked(CLONE_DIR)
+        _mark_clone_checked(clone_dir())
 
-    if not (CLONE_DIR / ".git").is_dir():
-        report.append({"stage": "plugins", "status": "skipped", "detail": f"no marketplace clone at {CLONE_DIR}"})
+    if not (clone_dir() / ".git").is_dir():
+        report.append({"stage": "plugins", "status": "skipped", "detail": f"no marketplace clone at {clone_dir()}"})
     else:
         try:
             events = run_user_scope_reconcile(quiet=True)
@@ -909,7 +909,7 @@ def enable(
 
 
 def _remove_claude_code(report: list[dict]) -> list[str]:
-    from cli.commands.refresh_marketplace import _list_installed_agnes_plugins
+    from cli.commands.refresh_marketplace import _list_installed_agnes_plugins, marketplace_name
 
     left_behind: list[str] = []
     base = _claude_cmd()
@@ -919,7 +919,7 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
         failed: list[str] = []
         for name in sorted(installed):
             result = subprocess.run(
-                [*base, "plugin", "uninstall", f"{name}@agnes", "--scope", "user"],
+                [*base, "plugin", "uninstall", f"{name}@{marketplace_name()}", "--scope", "user"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -1065,14 +1065,14 @@ def disable(
 
 def _status_claude_code(cfg: dict) -> list[dict]:
     from cli.commands.refresh_marketplace import (
-        CLONE_DIR,
         _list_installed_agnes_plugins,
         _read_marketplace_plugin_versions,
+        clone_dir,
     )
 
     artifacts: list[dict] = []
 
-    manifest = _read_marketplace_plugin_versions() if (CLONE_DIR / ".git").is_dir() else None
+    manifest = _read_marketplace_plugin_versions() if (clone_dir() / ".git").is_dir() else None
     installed = _list_installed_agnes_plugins("user") if _claude_cmd() else None
     if manifest is None or installed is None:
         artifacts.append(

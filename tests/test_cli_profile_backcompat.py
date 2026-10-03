@@ -85,8 +85,8 @@ def test_server_moved_points_at_the_config_dir(iso):
 def test_marketplace_clone_and_name(iso):
     import cli.commands.refresh_marketplace as rm_module
 
-    assert rm_module.CLONE_DIR.parts[-2:] == (".agnes", "marketplace")
-    assert rm_module.MARKETPLACE_NAME == "agnes"
+    assert rm_module.clone_dir() == iso["home"] / ".agnes" / "marketplace"
+    assert rm_module.marketplace_name() == "agnes"
 
 
 def test_bootstrap_token_path(iso):

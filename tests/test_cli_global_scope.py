@@ -11,6 +11,7 @@ import yaml
 
 import cli.commands.global_scope as gs_module
 from tests._cli import CliRunner
+from tests._marketplace_clone import use_clone
 
 
 class _Recorder:
@@ -52,7 +53,7 @@ def env(tmp_path, monkeypatch):
     )
     import cli.commands.refresh_marketplace as rm_module
 
-    monkeypatch.setattr(rm_module, "CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
 
     agnes_bin = tmp_path / "bin" / "agnes"
     agnes_bin.parent.mkdir(parents=True, exist_ok=True)
@@ -831,7 +832,7 @@ def test_a_drift_check_marks_the_clone_fresh(env):
     """
     import cli.commands.refresh_marketplace as rm_module
 
-    clone = rm_module.CLONE_DIR
+    clone = rm_module.clone_dir()
     marker = clone / ".git" / gs_module._FRESHNESS_MARKER
     # Age the clone past the interval so the check is reached.
     old = time.time() - (gs_module._CLONE_FRESH_SECONDS + 60)
