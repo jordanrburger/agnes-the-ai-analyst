@@ -42,8 +42,8 @@ def test_script_calls_the_admin_api_and_nothing_else_for_this_panel():
         'gsOktaCall("PUT", "/config"',
         'gsOktaCall("POST", "/key"',
         'gsOktaCall("POST", "/test"',
-        'gsOktaCall("POST", "/enable"',
-        'gsOktaCall("POST", "/disable"',
+        'gsOktaCall("PUT", "/state", { enabled: true }',
+        'gsOktaCall("PUT", "/state", { enabled: false }',
         'gsOktaCall("GET", "/bindings?only_conflicts=true"',
     ):
         assert call in TEMPLATE

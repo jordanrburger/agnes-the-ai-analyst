@@ -122,10 +122,10 @@ def test(
 @okta_app.command("enable")
 def enable() -> None:
     """Test the connection with your own login and turn the source on if it passes."""
-    resp = api_post(f"{BASE}/enable")
+    resp = api_put(f"{BASE}/state", json={"enabled": True})
     if resp.status_code != 200:
         _fail(resp)
-    _print_test(resp.json())
+    _print_test(resp.json()["test"])
     typer.echo("The Okta group source is on.")
 
 
@@ -134,7 +134,7 @@ def disable(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation
     """Turn the source off and remove every membership it wrote. Groups and their grants stay."""
     if not yes:
         typer.confirm("Turn the source off and remove all memberships that came from Okta?", abort=True)
-    resp = api_post(f"{BASE}/disable")
+    resp = api_put(f"{BASE}/state", json={"enabled": False})
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Removed {resp.json()['removed_memberships']} memberships. The source is off.")

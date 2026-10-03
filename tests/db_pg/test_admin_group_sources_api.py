@@ -70,7 +70,7 @@ def test_config_is_validated_and_saved(env):
     assert first.status_code == 200, first.text
     status = client.get(BASE, headers=_h(admin_token)).json()
     assert (status["domain"], status["client_id"], status["enabled"]) == ("acme.okta.com", "", False)
-    enable = client.post(f"{BASE}/enable", headers=_h(admin_token)).json()
+    enable = client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["test"]
     assert (enable["ok"], enable["error_code"]) == (False, "not_configured")
     resp = _configure(client, admin_token, group_prefix="agnes-")
     assert resp.status_code == 200, resp.text
@@ -158,12 +158,12 @@ def test_enable_requires_a_passing_test(env):
     client, admin_token, _, pg_engine = env
     _configure(client, admin_token)
     fake = _connect_fake(client, admin_token)
-    body = client.post(f"{BASE}/enable", headers=_h(admin_token)).json()
+    body = client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["test"]
     assert (body["ok"], body["enabled"], body["error_code"]) == (False, False, "user_not_found")
     assert okta_config.load().enabled is False
 
     fake.add_user("00u1", ADMIN_EMAIL)
-    body = client.post(f"{BASE}/enable", headers=_h(admin_token)).json()
+    body = client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token)).json()["test"]
     assert (body["ok"], body["enabled"]) == (True, True)
     assert okta_config.load().enabled is True
     assert "group_source.enable" in _actions(pg_engine)
@@ -176,7 +176,7 @@ def test_changing_domain_disables_the_source(env):
     _configure(client, admin_token)
     fake = _connect_fake(client, admin_token)
     fake.add_user("00u1", ADMIN_EMAIL)
-    client.post(f"{BASE}/enable", headers=_h(admin_token))
+    client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token))
     assert okta_config.load().enabled is True
     assert _configure(client, admin_token, domain="other.okta.com").json()["enabled"] is False
     assert _configure(client, admin_token, domain="other.okta.com", group_prefix="x-").status_code == 200
@@ -187,7 +187,7 @@ def test_rotating_the_key_disables_the_source(env):
     _configure(client, admin_token)
     fake = _connect_fake(client, admin_token)
     fake.add_user("00u1", ADMIN_EMAIL)
-    client.post(f"{BASE}/enable", headers=_h(admin_token))
+    client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token))
     assert client.post(f"{BASE}/key", headers=_h(admin_token)).json()["enabled"] is False
 
 
@@ -202,7 +202,7 @@ def test_disable_removes_okta_memberships_only(env):
     repo.apply_snapshot("u1", "okta_sync", [okta_group["id"]], repo.db_now(), "system:okta-sync")
     user_group_members_repo().add_member("u1", manual["id"], "admin", "admin1")
 
-    resp = client.post(f"{BASE}/disable", headers=_h(admin_token))
+    resp = client.put(f"{BASE}/state", json={"enabled": False}, headers=_h(admin_token))
     assert resp.status_code == 200 and resp.json()["removed_memberships"] == 1
     rows = user_group_members_repo().list_groups_with_meta_for_user("u1")
     assert {(r["name"], r["source"]) for r in rows} == {("Finance", "admin")}
@@ -255,7 +255,7 @@ def test_memberships_left_while_off_are_reported_and_removed_by_disable(env):
 
     status = client.get(BASE, headers=_h(admin_token)).json()
     assert (status["enabled"], status["okta_memberships"]) == (False, 1)
-    resp = client.post(f"{BASE}/disable", headers=_h(admin_token))
+    resp = client.put(f"{BASE}/state", json={"enabled": False}, headers=_h(admin_token))
     assert resp.status_code == 200 and resp.json()["removed_memberships"] == 1
     assert client.get(BASE, headers=_h(admin_token)).json()["okta_memberships"] == 0
     assert user_group_members_repo().list_groups_with_meta_for_user("u1") == []

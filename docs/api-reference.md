@@ -3279,8 +3279,7 @@ Reads each user's groups from the Okta API with a service app. Admin only; Postg
 - /api/admin/group-sources/okta/config
 - /api/admin/group-sources/okta/key
 - /api/admin/group-sources/okta/test
-- /api/admin/group-sources/okta/enable
-- /api/admin/group-sources/okta/disable
+- /api/admin/group-sources/okta/state
 - /api/admin/group-sources/okta/bindings
 - /api/admin/group-sources/okta/bindings/{user_id}
 

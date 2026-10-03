@@ -4203,16 +4203,16 @@ ssoLoad();
   }
 
   async function gsOktaEnable() {
-    const result = await gsOktaCall("POST", "/enable");
+    const result = await gsOktaCall("PUT", "/state", { enabled: true });
     if (gsOktaFailed(result, "Could not turn the source on.", true)) return;
-    gsOktaRenderTest(result.body);
-    if (result.body.ok) showBanner("The Okta group source is on.", "success");
+    gsOktaRenderTest(result.body.test);
+    if (result.body.test.ok) showBanner("The Okta group source is on.", "success");
     await gsOktaLoad();
   }
 
   async function gsOktaDisable() {
     if (!(await confirmModal("Turn the source off and remove all memberships that came from Okta?"))) return;
-    const result = await gsOktaCall("POST", "/disable");
+    const result = await gsOktaCall("PUT", "/state", { enabled: false });
     if (gsOktaFailed(result, "Could not turn the source off.", true)) return;
     showBanner(`Removed ${result.body.removed_memberships} memberships. The source is off.`, "success");
     await gsOktaLoad();

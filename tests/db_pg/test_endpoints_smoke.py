@@ -316,8 +316,7 @@ class TestGroupSourcesSmoke:
         "PUT /api/admin/group-sources/okta/config",
         "POST /api/admin/group-sources/okta/key",
         "POST /api/admin/group-sources/okta/test",
-        "POST /api/admin/group-sources/okta/enable",
-        "POST /api/admin/group-sources/okta/disable",
+        "PUT /api/admin/group-sources/okta/state",
         "GET /api/admin/group-sources/okta/bindings",
         "DELETE /api/admin/group-sources/okta/bindings/{user_id}",
     }
@@ -339,8 +338,8 @@ class TestGroupSourcesSmoke:
             ("PUT", f"{base}/config", {"domain": "acme.okta.com", "client_id": "0oa1"}),
             ("POST", f"{base}/key", None),
             ("POST", f"{base}/test", {}),
-            ("POST", f"{base}/enable", None),
-            ("POST", f"{base}/disable", None),
+            ("PUT", f"{base}/state", {"enabled": True}),
+            ("PUT", f"{base}/state", {"enabled": False}),
             ("GET", f"{base}/bindings", None),
             ("DELETE", f"{base}/bindings/u-missing", None),
         ]

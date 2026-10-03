@@ -2335,6 +2335,9 @@ CATALOG: dict[str, AuditEvent] = {
         "group_source.key_rotate", "mutation", "A group source's signing key was generated or rotated."
     ),
     "group_source.test": AuditEvent("group_source.test", "read", "An admin tested a group source's connection."),
+    "group_source.state_change": AuditEvent(
+        "group_source.state_change", "mutation", "A group source was turned on or off."
+    ),
     "group_source.enable": AuditEvent("group_source.enable", "mutation", "A group source was turned on."),
     "group_source.disable": AuditEvent(
         "group_source.disable", "mutation", "A group source was turned off and its memberships removed."

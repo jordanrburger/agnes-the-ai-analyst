@@ -22847,19 +22847,6 @@
         "title": "OktaConfigBody",
         "type": "object"
       },
-      "OktaDisableResult": {
-        "properties": {
-          "removed_memberships": {
-            "title": "Removed Memberships",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "removed_memberships"
-        ],
-        "title": "OktaDisableResult",
-        "type": "object"
-      },
       "OktaSourceStatus": {
         "properties": {
           "bound_users": {
@@ -22979,6 +22966,48 @@
           "it_request"
         ],
         "title": "OktaSourceStatus",
+        "type": "object"
+      },
+      "OktaStateBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "OktaStateBody",
+        "type": "object"
+      },
+      "OktaStateResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "removed_memberships": {
+            "title": "Removed Memberships",
+            "type": "integer"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OktaTestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "removed_memberships",
+          "test"
+        ],
+        "title": "OktaStateResult",
         "type": "object"
       },
       "OktaTestBody": {
@@ -47499,118 +47528,6 @@
         ]
       }
     },
-    "/api/admin/group-sources/okta/disable": {
-      "post": {
-        "description": "Turn the source off and remove every membership it wrote. Groups and their grants stay.",
-        "operationId": "disable_okta_source_api_admin_group_sources_okta_disable_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OktaDisableResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Disable Okta Source",
-        "tags": [
-          "admin-group-sources"
-        ]
-      }
-    },
-    "/api/admin/group-sources/okta/enable": {
-      "post": {
-        "description": "Run the test for the caller's own login and turn the source on only if it passes.",
-        "operationId": "enable_okta_source_api_admin_group_sources_okta_enable_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OktaTestResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Enable Okta Source",
-        "tags": [
-          "admin-group-sources"
-        ]
-      }
-    },
     "/api/admin/group-sources/okta/key": {
       "post": {
         "description": "Generate a new signing key, store the private part in the vault and return the public part. Turns the source off.",
@@ -47662,6 +47579,72 @@
           }
         },
         "summary": "Rotate Okta Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/state": {
+      "put": {
+        "description": "Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay.",
+        "operationId": "set_okta_source_state_api_admin_group_sources_okta_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OktaStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaStateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Okta Source State",
         "tags": [
           "admin-group-sources"
         ]

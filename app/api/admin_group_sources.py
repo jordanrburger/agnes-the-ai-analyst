@@ -78,8 +78,14 @@ class OktaTestResult(BaseModel):
     groups: list[OktaTestGroup]
 
 
-class OktaDisableResult(BaseModel):
+class OktaStateBody(BaseModel):
+    enabled: bool
+
+
+class OktaStateResult(BaseModel):
+    enabled: bool
     removed_memberships: int
+    test: OktaTestResult | None
 
 
 class OktaBinding(BaseModel):
@@ -236,11 +242,7 @@ def test_okta_source(request: Request, body: OktaTestBody, user: dict = Depends(
     return _probe_result(result, enabled=okta_config.load().enabled)
 
 
-@router.post("/enable", response_model=OktaTestResult)
-@_rate_limiter.limit("20/hour")
-def enable_okta_source(request: Request, user: dict = Depends(require_admin)) -> OktaTestResult:
-    """Run the test for the caller's own login and turn the source on only if it passes."""
-    _repo()
+def _turn_on(user: dict) -> OktaStateResult:
     result = okta.probe(user["email"])
     if result.ok:
         _write({"enabled": True})
@@ -251,12 +253,10 @@ def enable_okta_source(request: Request, user: dict = Depends(require_admin)) ->
         params={"ok": result.ok, "error_code": result.error_code},
         result="success" if result.ok else "error:test_failed",
     )
-    return _probe_result(result, enabled=result.ok)
+    return OktaStateResult(enabled=result.ok, removed_memberships=0, test=_probe_result(result, enabled=result.ok))
 
 
-@router.post("/disable", response_model=OktaDisableResult)
-def disable_okta_source(user: dict = Depends(require_admin)) -> OktaDisableResult:
-    """Turn the source off and remove every membership it wrote. Groups and their grants stay."""
+def _turn_off(user: dict) -> OktaStateResult:
     repo = _repo()
     _write({"enabled": False})
     removed = repo.purge_source(okta.SOURCE)
@@ -266,7 +266,15 @@ def disable_okta_source(user: dict = Depends(require_admin)) -> OktaDisableResul
         resource=RESOURCE,
         params={"removed_memberships": removed},
     )
-    return OktaDisableResult(removed_memberships=removed)
+    return OktaStateResult(enabled=False, removed_memberships=removed, test=None)
+
+
+@router.put("/state", response_model=OktaStateResult)
+@_rate_limiter.limit("20/hour")
+def set_okta_source_state(request: Request, body: OktaStateBody, user: dict = Depends(require_admin)) -> OktaStateResult:
+    """Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay."""
+    _repo()
+    return _turn_on(user) if body.enabled else _turn_off(user)
 
 
 @router.get("/bindings", response_model=OktaBindings)

@@ -1573,16 +1573,9 @@ _EXEMPT: dict[str, str] = {
         "it enumerates the instance's auth posture (the 'operator "
         "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
     ),
-    "/api/admin/group-sources/okta/enable": (
+    "/api/admin/group-sources/okta/state": (
         "Okta group source (design 2026-10-03) — CLI-reachable via "
-        "`agnes admin group-source okta enable`, deliberately never MCP-exposed: "
-        "it reconfigures which directory this instance trusts to assign group "
-        "memberships and the credential it authenticates with (the 'admin "
-        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
-    ),
-    "/api/admin/group-sources/okta/disable": (
-        "Okta group source (design 2026-10-03) — CLI-reachable via "
-        "`agnes admin group-source okta disable`, deliberately never MCP-exposed: "
+        "`agnes admin group-source okta enable` and `disable`, deliberately never MCP-exposed: "
         "it reconfigures which directory this instance trusts to assign group "
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
