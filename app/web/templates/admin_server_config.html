@@ -3519,10 +3519,10 @@ async function storeCredSourceLoad() {
 }
 
 function storeProbeLocation(store) {
-  const backend = store.backend || "s3";
+  const backend = store.backend;
   let location = "";
   if (backend === "s3") location += " · endpoint: <code>" + escHtml(store.endpoint || "S3 default") + "</code>";
-  if (backend !== "local") location += " · bucket: <code>" + escHtml(store.bucket || "—") + "</code>";
+  if (backend && backend !== "local") location += " · bucket: <code>" + escHtml(store.bucket || "—") + "</code>";
   return location;
 }
 
