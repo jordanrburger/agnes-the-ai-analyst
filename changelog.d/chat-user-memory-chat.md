@@ -18,5 +18,7 @@
   approval card; the line under the answer is the approval.
 
 ### Fixed
+- Switching the agent on an empty conversation after attaching a file no
+  longer sends the message to a session that cannot see the file.
 - An admin-registered passthrough MCP tool named like a built-in tool no
   longer overwrites that tool's input schema.

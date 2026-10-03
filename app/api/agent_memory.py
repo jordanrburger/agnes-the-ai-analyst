@@ -143,8 +143,6 @@ def current_memory_config() -> ChatConfig:
 
 
 def validate_note_content(content: str, cfg: ChatConfig) -> str | None:
-    """None when the text may be stored, otherwise the refusal code:
-    "empty_content" (blank after strip) or "memory_too_large" (longer than cfg.agent_memory_max_chars)."""
     if not (content or "").strip():
         return "empty_content"
     if len(content) > cfg.agent_memory_max_chars:

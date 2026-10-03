@@ -90,10 +90,9 @@ class AgentMemoriesRepository:
         return self._rows_to_dicts(rows)
 
     def approve(self, id: str, content: Optional[str] = None) -> None:
-        """Flip a ``pending`` memory to ``active`` and stamp ``activated_at``,
-        storing ``content`` as the note's text when given. No-op if the row
-        isn't currently ``pending`` (already-active or archived rows are left
-        alone)."""
+        """Flip a ``pending`` memory to ``active`` and stamp ``activated_at``.
+        No-op if the row isn't currently ``pending`` (already-active or
+        archived rows are left alone)."""
         self.conn.execute(
             """UPDATE agent_memories
             SET status = 'active', activated_at = ?, content = COALESCE(?, content)
@@ -102,8 +101,6 @@ class AgentMemoriesRepository:
         )
 
     def revert(self, id: str) -> None:
-        """Return an ``active`` memory to ``pending`` and clear ``activated_at``.
-        No-op if the row isn't currently ``active``."""
         self.conn.execute(
             """UPDATE agent_memories
             SET status = 'pending', activated_at = NULL

@@ -162,9 +162,6 @@ class AgentMemoriesPgRepository:
             )
 
     def revert(self, id: str) -> None:
-        """Return an active note to pending; the note it replaced, when it is
-        still an archived note of the same agent, goes back to active in the
-        same transaction."""
         with self._engine.begin() as conn:
             reverted = (
                 conn.execute(

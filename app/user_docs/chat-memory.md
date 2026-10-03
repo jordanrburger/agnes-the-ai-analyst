@@ -20,13 +20,13 @@ After you save, the line says **Saved. Applies from your next conversation.** Yo
 
 ## Notes that update an older one
 
-Sometimes a new note replaces an older one, for instance when you change a preference. The line then reads **Update what I remember** and says it replaces an older note. Choosing **Replace** saves the new note and retires the old one; **Undo**, pressed right after, brings the old note back.
+Sometimes a new note replaces an older one, for instance when you change a preference. The line then reads **Update what I remember** and shows the older note it replaces. Choosing **Replace** saves the new note and retires the old one; **Undo**, pressed right after, brings the old note back.
 
 ## When your notes are used
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
-Depending on how your administrator set things up, the chat may save notes without asking. The line then reads **Remembered**, and **Remove** deletes the note.
+If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
 
 ## Start a conversation without memory
 

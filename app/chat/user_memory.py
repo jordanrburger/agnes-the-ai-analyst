@@ -200,8 +200,6 @@ def _notes_a_new_conversation_would_load(agent_id: str) -> int:
 
 
 def composer_state(user_id: str) -> dict[str, Any]:
-    """{"on": bool, "notes": int} for the chat page: whether this user's new
-    conversations use memory, and how many saved notes one would load."""
     off = {"on": False, "notes": 0}
     if not chat_user_memory_available():
         return off
