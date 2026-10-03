@@ -62,7 +62,12 @@ class El {
     this.children.splice(this.children.indexOf(ref), 0, n);
     return n;
   }
+  contains(node) {
+    for (let n = node; n; n = n.parent) if (n === this) return true;
+    return false;
+  }
   replaceChildren(...nodes) {
+    if (globalThis.activeEl && this.contains(globalThis.activeEl) && globalThis.activeEl !== this) globalThis.activeEl = null;
     this.children.forEach((c) => { c.parent = null; });
     this.children = [];
     nodes.forEach((n) => this.appendChild(n));
@@ -73,9 +78,10 @@ class El {
   }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   click() { if (this.disabled) return; (this.listeners.click || []).forEach((fn) => fn({})); }
-  focus() { globalThis.activeEl = this; }
+  focus() { globalThis.activeEl = this; globalThis.focusLog.push(this); }
   matches(sel) {
     let m;
+    if (sel === "*") return true;
     if ((m = /^\.([\w-]+)$/.exec(sel))) return this.classList.contains(m[1]);
     if ((m = /^\[data-([\w-]+)="(.*)"\]$/.exec(sel))) {
       const key = m[1].replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -98,10 +104,13 @@ class El {
     return out;
   }
 }
+globalThis.focusLog = [];
+globalThis.activeEl = null;
 const messages = new El("div");
 const hintEl = null;
 const document = {
   body: { dataset: { userMemoryNotes: "2" } },
+  get activeElement() { return globalThis.activeEl || null; },
   createElement: (t) => new El(t),
   getElementById: (id) => (id === "chat-messages" ? messages : id === "chat-memory-hint" ? hintEl : null),
 };
@@ -235,15 +244,238 @@ def test_model_text_is_never_parsed():
     payload = "<img src=x onerror=alert(1)> **b**"
     out = _run(
         f"""
+const hostile = {json.dumps(payload)};
+respond = () => ({{ data: [{{ id: "old1", content: hostile }}] }});
 newArticle();
-deliver("c1", {{ content: {json.dumps(payload)}, origin: "observed", reason: {json.dumps(payload)} }}, ok());
+deliver("c1", {{ content: hostile, origin: "observed", reason: hostile }}, ok({{ replaces: "old1" }}));
 _renderTurnUserNotes();
-out.snap = snap(lines()[0]);
+await flush();
+const el = lines()[0];
+out.snap = snap(el);
+out.all = el.querySelectorAll("*").map((n) => n.tag).sort();
 """
     )
     assert out["snap"]["text"] == payload
     assert out["snap"]["reason"] == payload
-    assert set(out["snap"]["tags"]) <= {"svg", "div", "p", "button"}
+    assert out["snap"]["old"] == payload
+    assert out["all"] == sorted(["svg", "div", "div", "p", "p", "p", "p", "p", "button", "button", "button"])
+
+
+def test_a_running_turns_proposal_survives_a_send_and_a_reconnect():
+    out = _run(
+        """
+newArticle();
+deliver("c1", NOTE, ok());
+_flushUserNoteDismissals();
+_userNotesOnConversationChange("chat-1", "chat-1");
+_renderTurnUserNotes();
+out.same = lines().length;
+deliver("c2", NOTE, ok({ id: "n2" }));
+_userNotesOnConversationChange("chat-2", "chat-1");
+_renderTurnUserNotes();
+out.switched = lines().length;
+"""
+    )
+    assert out["same"] == 1
+    assert out["switched"] == 1
+
+
+def test_switching_conversation_flushes_pending_dismissals():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+press(lines()[0], "Dismiss");
+_userNotesOnConversationChange("chat-1", "chat-1"); await flush();
+out.reconnect = calls.length;
+_userNotesOnConversationChange("chat-2", "chat-1"); await flush();
+out.switched = calls.map((c) => c.method);
+"""
+    )
+    assert out["reconnect"] == 0
+    assert out["switched"] == ["DELETE"]
+
+
+def test_a_failed_edited_save_keeps_the_readers_text():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Edit");
+el.querySelector(".cloud-chat-note-input").value = "My edited text";
+let release;
+respond = () => new Promise((_, rej) => { release = () => rej(fail(500)); });
+press(el, "Save"); await flush();
+const busy = el.querySelector(".cloud-chat-note-input");
+out.busy = { value: busy.value, disabled: busy.disabled };
+release(); await flush();
+out.failed = snap(el);
+respond = () => null;
+el.querySelector(".cloud-chat-note-input").value = "   ";
+press(el, "Save"); await flush();
+out.blank = snap(el);
+"""
+    )
+    assert out["busy"] == {"value": "My edited text", "disabled": True}
+    assert out["failed"]["state"] == "editing"
+    assert out["failed"]["text"] == "My edited text"
+    assert out["failed"]["error"] == "Couldn't save this note. Try again."
+    assert out["blank"]["error"] == "A note can't be empty."
+    assert out["blank"]["text"] == "   "
+
+
+def test_cancel_restores_the_original_text():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Edit");
+el.querySelector(".cloud-chat-note-input").value = "something else";
+press(el, "Cancel");
+out.snap = snap(el);
+"""
+    )
+    assert out["snap"]["state"] == "proposal"
+    assert out["snap"]["text"] == "Prefers short answers"
+
+
+def test_ids_that_could_change_the_request_path_are_refused():
+    out = _run(
+        """
+newArticle();
+deliver("c1", NOTE, ok({ id: ".." }));
+deliver("c2", NOTE, ok({ agent_id: "a/b" }));
+deliver("c3", NOTE, ok({ id: "n3", replaces: "../x" }));
+deliver("c4", NOTE, ok({ id: "0b9f2c1e-7a4d-4e3a-9c55-1f2e3d4c5b6a" }));
+deliver("c5", NOTE, ok({ id: "stub-note" }));
+_renderTurnUserNotes();
+out.ids = lines().map((l) => l.dataset.noteId);
+out.headings = lines().map((l) => snap(l).heading);
+const sink = [];
+_collectUserNoteFromPart({ state: "output-available", args: NOTE, result: JSON.stringify(ok({ id: ".." })) }, sink);
+out.sink = sink.length;
+"""
+    )
+    assert out["ids"] == ["n3", "0b9f2c1e-7a4d-4e3a-9c55-1f2e3d4c5b6a", "stub-note"]
+    assert out["headings"][0] == "Remember for next time"
+    assert out["sink"] == 0
+
+
+@pytest.mark.parametrize("status", [500, 409])
+def test_undo_and_remove_failures_stay_put(status):
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Save"); await flush();
+respond = () => {{ throw fail({status}); }};
+press(el, "Undo"); await flush();
+out.undo = snap(el);
+newArticle(); deliver("c2", NOTE, ok({{ id: "n2", status: "active" }})); _renderTurnUserNotes();
+const el2 = lines()[1];
+press(el2, "Remove"); await flush();
+out.remove = snap(el2);
+"""
+    )
+    assert out["undo"]["state"] == "saved"
+    assert out["undo"]["error"] == "Couldn't undo. Try again."
+    assert out["remove"]["state"] == "remembered"
+    assert out["remove"]["error"] == "Couldn't remove this note. Try again."
+
+
+def test_async_completion_moves_focus_only_when_the_line_held_it():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+const elsewhere = new El("input");
+globalThis.activeEl = elsewhere;
+press(el, "Save"); await flush();
+out.away = focusLog.length;
+press(el, "Undo"); await flush();
+focusLog.length = 0;
+const save = el.querySelectorAll("button").find((b) => b.textContent === "Save");
+globalThis.activeEl = save;
+press(el, "Save"); await flush();
+out.held = focusLog.map((n) => n.textContent);
+"""
+    )
+    assert out["away"] == 0
+    assert out["held"] == ["Undo"]
+
+
+def test_pageshow_from_the_cache_drops_undo_for_sent_deletes():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Dismiss");
+_userNoteBeaconDismissals();
+out.hidden = snap(el).buttons;
+_userNotePageShow({ persisted: false });
+out.notPersisted = snap(el).buttons;
+_userNotePageShow({ persisted: true });
+out.restored = snap(el);
+"""
+    )
+    assert out["hidden"] == ["Undo"]
+    assert out["notPersisted"] == ["Undo"]
+    assert out["restored"]["state"] == "dismissed"
+    assert out["restored"]["buttons"] == []
+
+
+def test_the_count_is_once_per_note():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ status: "active" })); _renderTurnUserNotes();
+out.first = _userNoteCount;
+lines()[0].remove();
+deliver("c1", NOTE, ok({ status: "active" })); _renderTurnUserNotes();
+out.replayed = _userNoteCount;
+newArticle(); deliver("c2", NOTE, ok({ id: "n2" })); _renderTurnUserNotes();
+const el = lines()[1];
+const start = _userNoteCount;
+press(el, "Save"); await flush();
+press(el, "Undo"); await flush();
+press(el, "Save"); await flush();
+out.net = _userNoteCount - start;
+"""
+    )
+    assert out["first"] == 3
+    assert out["replayed"] == 3
+    assert out["net"] == 1
+
+
+def test_two_dismissed_notes_are_both_deleted_by_one_flush():
+    out = _run(
+        """
+newArticle();
+deliver("c1", NOTE, ok()); deliver("c2", NOTE, ok({ id: "n2" })); _renderTurnUserNotes();
+lines().forEach((l) => press(l, "Dismiss"));
+_flushUserNoteDismissals(); await flush();
+out.paths = calls.map((c) => c.path).sort();
+"""
+    )
+    assert out["paths"] == ["/api/v1/agents/a1/memories/n1", "/api/v1/agents/a1/memories/n2"]
+
+
+def test_pagehide_sends_a_keepalive_delete_per_pending_note():
+    out = _run(
+        """
+newArticle();
+deliver("c1", NOTE, ok()); deliver("c2", NOTE, ok({ id: "n2" })); _renderTurnUserNotes();
+lines().forEach((l) => press(l, "Dismiss"));
+_userNoteBeaconDismissals();
+out.beacons = beacons.map((b) => [b.url, b.init]);
+advance(60000); await flush();
+out.calls = calls.length;
+"""
+    )
+    init = {"method": "DELETE", "credentials": "same-origin", "keepalive": True}
+    assert out["beacons"] == [
+        ["/api/v1/agents/a1/memories/n1", init],
+        ["/api/v1/agents/a1/memories/n2", init],
+    ]
+    assert out["calls"] == 0
 
 
 def test_save_then_undo():
@@ -632,6 +864,8 @@ class TestWiring:
         js = CHAT_JS.read_text(encoding="utf-8")
         assert "if (_userNoteToolCall(frame)) break;" in js
         assert "if (_userNoteToolResult(frame)) break;" in js
+        send = js[js.index("async function submitUserMessage(") :]
+        assert "_resetTurnUserNotes();" not in send[: send.index("\n}\n")]
         assert "finalizeAssistantMessage(frame);\n      _renderTurnUserNotes();" in js
         assert js.count("_resetTurnUserNotes();") >= 2
 
@@ -644,9 +878,11 @@ class TestWiring:
 
     def test_conversation_changes_flush_pending_dismissals(self):
         js = CHAT_JS.read_text(encoding="utf-8")
-        for header in ("async function submitUserMessage(", "async function newChat(", "async function openSession("):
+        for header in ("async function submitUserMessage(", "async function newChat("):
             start = js.index(header)
             assert "_flushUserNoteDismissals();" in js[start : start + 2500]
+        start = js.index("async function openSession(")
+        assert "_userNotesOnConversationChange(chatId, currentChatId);" in js[start : start + 2500]
 
     def test_block_has_no_inner_html_and_no_comments(self):
         block = _block()

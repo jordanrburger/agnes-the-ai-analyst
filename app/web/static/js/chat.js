@@ -3449,12 +3449,15 @@ const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
 const _userNoteOf = new WeakMap();
+const _userNoteCounted = new Set();
+const _USER_NOTE_ID = /^[A-Za-z0-9_-]+$/;
 let _turnUserNotes = [];
 let _userNoteCount =
   Number.parseInt((document.body && document.body.dataset && document.body.dataset.userMemoryNotes) || "0", 10) || 0;
 
 if (typeof window !== "undefined" && window.addEventListener) {
   window.addEventListener("pagehide", () => _userNoteBeaconDismissals());
+  window.addEventListener("pageshow", (event) => _userNotePageShow(event));
 }
 
 function _isUserNoteTool(tool) {
@@ -3473,13 +3476,17 @@ function _userNoteToolCall(frame) {
 function _userNoteFromResult(rawResult, args) {
   const result = _asToolResultObject(rawResult);
   const proposed =
-    result && typeof result === "object" && result.ok === true && typeof result.id === "string" && typeof result.agent_id === "string";
+    result &&
+    typeof result === "object" &&
+    result.ok === true &&
+    _USER_NOTE_ID.test(String(result.id)) &&
+    _USER_NOTE_ID.test(String(result.agent_id));
   if (!proposed) return null;
   return {
     id: result.id,
     agentId: result.agent_id,
     status: result.status,
-    replaces: typeof result.replaces === "string" ? result.replaces : null,
+    replaces: _USER_NOTE_ID.test(String(result.replaces)) ? result.replaces : null,
     content: String((args && args.content) || ""),
     origin: args && args.origin,
     reason: args && args.reason,
@@ -3502,6 +3509,22 @@ function _collectUserNoteFromPart(part, sink) {
   if (note) sink.push(note);
 }
 
+function _userNotesOnConversationChange(nextId, currentId) {
+  if (nextId === currentId) return;
+  _flushUserNoteDismissals();
+  _resetTurnUserNotes();
+}
+
+function _userNotePageShow(event) {
+  if (!event || !event.persisted) return;
+  const root = document.getElementById("chat-messages");
+  if (!root) return;
+  for (const el of root.querySelectorAll(".cloud-chat-note")) {
+    const note = _userNoteOf.get(el);
+    if (note && note.state === "dismissed" && note.deleteSent) _renderUserNote(el, note);
+  }
+}
+
 function _resetTurnUserNotes() {
   _userNoteCalls.clear();
   _turnUserNotes = [];
@@ -3514,6 +3537,17 @@ function _userNoteUrl(note) {
 function _changeUserNoteCount(delta) {
   _userNoteCount = Math.max(0, _userNoteCount + delta);
   _syncUserNoteHint();
+}
+
+function _countUserNote(note) {
+  if (note.replaces || _userNoteCounted.has(note.id)) return;
+  _userNoteCounted.add(note.id);
+  _changeUserNoteCount(1);
+}
+
+function _uncountUserNote(note) {
+  if (note.replaces || !_userNoteCounted.delete(note.id)) return;
+  _changeUserNoteCount(-1);
 }
 
 function _syncUserNoteHint() {
@@ -3575,7 +3609,7 @@ function _buildUserNote(note, reloaded) {
   note.busy = false;
   note.draft = "";
   _userNoteOf.set(el, note);
-  if (note.state === "remembered" && !note.replaces) _changeUserNoteCount(1);
+  if (note.state === "remembered") _countUserNote(note);
   _renderUserNote(el, note);
   if (reloaded) {
     _reconcileUserNote(el, note);
@@ -3732,11 +3766,20 @@ function _renderUserNote(el, note) {
   el.replaceChildren(iconEl("notebook", "cloud-chat-note-icon"), main);
 }
 
-function _setUserNoteState(el, note, state) {
+function _setUserNoteState(el, note, state, focus = true) {
   note.state = state;
   note.error = "";
   _renderUserNote(el, note);
-  _focusUserNote(el);
+  if (focus) _focusUserNote(el);
+}
+
+function _userNoteHoldsFocus(el) {
+  return Boolean(document.activeElement) && el.contains(document.activeElement);
+}
+
+function _userNoteKeepsFocus(el, held) {
+  const active = document.activeElement;
+  return held && (!active || active === document.body || el.contains(active));
 }
 
 function _focusUserNote(el) {
@@ -3744,60 +3787,66 @@ function _focusUserNote(el) {
   if (target) target.focus();
 }
 
-function _failUserNote(el, note, message) {
+function _failUserNote(el, note, message, focus = true) {
   note.busy = false;
   note.error = message;
   _renderUserNote(el, note);
-  _focusUserNote(el);
+  if (focus) _focusUserNote(el);
 }
 
-async function _userNoteWrite(el, note, body, failure) {
+async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
+  const held = _userNoteHoldsFocus(el);
   note.busy = true;
   _renderUserNote(el, note);
   try {
     await api(_userNoteUrl(note), { method: "PATCH", body: JSON.stringify(body) });
   } catch (err) {
     note.busy = false;
-    if (err && (err.status === 404 || err.status === 409)) {
-      _setUserNoteState(el, note, "gone");
+    const focus = _userNoteKeepsFocus(el, held);
+    if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
+      _setUserNoteState(el, note, "gone", focus);
     } else {
-      _failUserNote(el, note, failure);
+      _failUserNote(el, note, failure, focus);
     }
-    return false;
+    return null;
   }
   note.busy = false;
   _userNoteIndexCache.delete(note.agentId);
-  return true;
+  return { focus: _userNoteKeepsFocus(el, held) };
 }
 
 async function _userNoteSave(el, note) {
   const body = { action: "approve" };
   if (note.state === "editing") {
     const input = el.querySelector(".cloud-chat-note-input");
-    const value = input ? input.value : "";
-    if (!value.trim()) {
+    note.draft = input ? input.value : "";
+    if (!note.draft.trim()) {
       _failUserNote(el, note, "A note can't be empty.");
       return;
     }
-    body.content = value;
+    body.content = note.draft;
   }
-  if (!(await _userNoteWrite(el, note, body, "Couldn't save this note. Try again."))) return;
+  const done = await _userNoteWrite(el, note, body, "Couldn't save this note. Try again.", true);
+  if (!done) return;
   if (body.content !== undefined) note.content = body.content;
-  if (!note.replaces) _changeUserNoteCount(1);
+  _countUserNote(note);
   note.noUndo = false;
-  _setUserNoteState(el, note, "saved");
+  _setUserNoteState(el, note, "saved", done.focus);
 }
 
 async function _userNoteUndo(el, note) {
-  if (!(await _userNoteWrite(el, note, { action: "revert" }, "Couldn't undo. Try again."))) return;
-  if (!note.replaces) _changeUserNoteCount(-1);
-  _setUserNoteState(el, note, "proposal");
+  const done = await _userNoteWrite(el, note, { action: "revert" }, "Couldn't undo. Try again.", false);
+  if (!done) return;
+  _uncountUserNote(note);
+  _setUserNoteState(el, note, "proposal", done.focus);
 }
 
 async function _userNoteRemove(el, note) {
-  if (!(await _userNoteWrite(el, note, { action: "archive" }, "Couldn't remove this note. Try again."))) return;
+  const done = await _userNoteWrite(el, note, { action: "archive" }, "Couldn't remove this note. Try again.", false);
+  if (!done) return;
+  _userNoteCounted.delete(note.id);
   _changeUserNoteCount(-1);
-  _setUserNoteState(el, note, "removed");
+  _setUserNoteState(el, note, "removed", done.focus);
 }
 
 function _userNoteEdit(el, note) {
@@ -3826,6 +3875,7 @@ function _userNoteUndoDismiss(el, note) {
 async function _userNoteSendDelete(el, note) {
   clearTimeout(note.timer);
   _userNotePending.delete(note);
+  const held = _userNoteHoldsFocus(el);
   note.deleteSent = true;
   _renderUserNote(el, note);
   try {
@@ -3834,7 +3884,7 @@ async function _userNoteSendDelete(el, note) {
     if (!(err && err.status === 404)) {
       note.deleteSent = false;
       note.state = "proposal";
-      _failUserNote(el, note, "Couldn't dismiss this note. Try again.");
+      _failUserNote(el, note, "Couldn't dismiss this note. Try again.", _userNoteKeepsFocus(el, held));
       return;
     }
   }
@@ -3853,7 +3903,6 @@ function _userNoteBeaconDismissals() {
   }
   _userNotePending.clear();
 }
-
 
 // ---------- Copy transcript ----------------------------------------------
 // A chat session is private to its owner and live co-drive participants by
@@ -6501,7 +6550,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
-  _flushUserNoteDismissals();
+  _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
   _journeyClaimOpen(openGen);
   const prevSock = ws;
@@ -11938,7 +11987,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // a chip or a starter would otherwise start a second submit beside it.
   if (_composerHeld && !keepComposer) return;
   _flushUserNoteDismissals();
-  _resetTurnUserNotes();
   const submitId = givenId || _newSubmitId();
   const picker = window.ChatArtifactPicker || null;
   // Over the artifact cap (a restore that must not drop anything can take the
