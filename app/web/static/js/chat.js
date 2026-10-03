@@ -533,17 +533,19 @@ function _clearPendingAgent() {
   _pendingAgentId = null;
   _pendingAgentPicked = false;
   _pendingMemoryOff = false;
+  _memoryAdoptedFor = null;
 }
 
 const _userMemoryOn = !!(document.body && document.body.dataset && document.body.dataset.userMemory === "1");
 let _pendingMemoryOff = false;
+let _memoryAdoptedFor = null;
 
 function _memorySessionRow() {
   return currentChatId ? _sessionsCache.find((s) => s.id === currentChatId) || null : null;
 }
 
 function _memoryPlainChat(row) {
-  if (_pendingAgentId) return false;
+  if (_pendingAgentPicked) return _pendingAgentId == null;
   if (!row) return true;
   return row.agent_is_default === true && !row.subject && !row.artifact_chat;
 }
@@ -561,12 +563,10 @@ function _syncMemoryControl() {
   const row = _memorySessionRow();
   const inPlay = _userMemoryOn && !_sessionHasTurns && _memoryPlainChat(row);
   if (toggle) {
-    const title = _pendingMemoryOff ? "This chat won't use memory \u2014 click to use it" : "Start this chat without memory";
     toggle.hidden = !inPlay;
     toggle.setAttribute("aria-pressed", _pendingMemoryOff ? "true" : "false");
     toggle.classList.toggle("is-off", _pendingMemoryOff);
-    toggle.setAttribute("aria-label", title);
-    toggle.title = title;
+    toggle.title = _pendingMemoryOff ? "This chat won't use memory \u2014 click to use it" : "Start this chat without memory";
   }
   if (chip) chip.hidden = !(inPlay && _pendingMemoryOff);
   if (hint) {
@@ -576,7 +576,7 @@ function _syncMemoryControl() {
     } else if (inPlay && _userNoteCount > 0) {
       text = `Using your ${_userNoteCount} saved ${_userNoteCount === 1 ? "note" : "notes"}.`;
     }
-    hint.textContent = text;
+    if (hint.textContent !== text) hint.textContent = text;
     hint.hidden = !text;
   }
   if (label) label.hidden = !(_userMemoryOn && _sessionHasTurns && !!row && row.memory_off === true);
@@ -590,9 +590,24 @@ if (_memoryToggle) {
   });
 }
 
-function _adoptSessionMemoryChoice() {
+function _memoryOffForNewChat(agentSlug, artifactId) {
+  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+  if (!agentSlug) return true;
+  const fallback = _agentsCache.find((a) => a.is_default);
+  return !!fallback && fallback.slug === agentSlug;
+}
+
+function _settleMemoryChoice() {
   const row = _memorySessionRow();
-  _pendingMemoryOff = !!row && row.memory_off === true;
+  if (row && !_memoryOffDiffers(row)) _pendingMemoryOff = false;
+}
+
+function _adoptSessionMemoryChoice() {
+  if (!_sessionHasTurns && currentChatId !== _memoryAdoptedFor) {
+    const row = _memorySessionRow();
+    _pendingMemoryOff = !!row && row.memory_off === true;
+    _memoryAdoptedFor = currentChatId;
+  }
   _syncMemoryControl();
 }
 /** Bumped by every `openSession` call. A call whose generation is no longer
@@ -4953,6 +4968,7 @@ function _syncComposerForRun(meta) {
 }
 
 function _markConversationStarted() {
+  _settleMemoryChoice();
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
   _syncMemoryControl();
@@ -6059,7 +6075,8 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
-  if (_pendingMemoryOff && _userMemoryOn && !agentSlug && !artifactId) body.memory_off = true;
+  if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  _pendingMemoryOff = false;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -12834,6 +12851,7 @@ async function startNewChatFromGesture() {
   // where the hero is already hidden and the call did nothing. `newChat`
   // draws the new session's landing the moment the create returns.
   const journey = _journeyStart("chat_new");
+  _pendingMemoryOff = false;
   try {
     await newChat();
   } catch (err) {
@@ -16443,6 +16461,7 @@ if (_recoveredDraftAttachments.length) {
     } else {
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
+      _pendingMemoryOff = false;
       newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
         .catch((err) => {

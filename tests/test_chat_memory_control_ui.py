@@ -58,6 +58,7 @@ class El {
 }
 const els = {};
 for (const id of ["chat-memory-toggle", "chat-memory-chip", "chat-memory-hint", "chat-thread-memory"]) els[id] = new El(id);
+els["chat-memory-toggle"].setAttribute("aria-label", "Chat without memory");
 const $ = (id) => els[id] || null;
 const document = { body: { dataset: { userMemory: "__FLAG__", userMemoryNotes: "3" } }, getElementById: $ };
 let _userNoteCount = 3;
@@ -65,23 +66,28 @@ let _sessionHasTurns = false;
 let currentChatId = null;
 let _sessionsCache = [];
 let _pendingAgentId = null;
+let _pendingAgentPicked = false;
+let _agentsCache = [{ id: "d", slug: "agnes", is_default: true }, { id: "r", slug: "revenue", is_default: false }];
 const state = () => ({
   toggle: !els["chat-memory-toggle"].hidden,
   pressed: els["chat-memory-toggle"].getAttribute("aria-pressed"),
   off: els["chat-memory-toggle"].classList.contains("is-off"),
-  title: els["chat-memory-toggle"].getAttribute("aria-label"),
+  label: els["chat-memory-toggle"].getAttribute("aria-label"),
+  title: els["chat-memory-toggle"].title,
   chip: !els["chat-memory-chip"].hidden,
   hint: els["chat-memory-hint"].hidden ? null : els["chat-memory-hint"].textContent,
-  label: !els["chat-thread-memory"].hidden,
+  header: !els["chat-thread-memory"].hidden,
 });
 const out = {};
 """
 
 NEW_CHAT_SHIMS = r"""
 let apiBodies = [];
+let forcedReply;
 const api = (path, init) => {
   apiBodies.push(JSON.parse(init.body));
-  return Promise.resolve({ id: "s1", surface: "web", agent_id: null, memory_off: JSON.parse(init.body).memory_off === true });
+  const reply = forcedReply === undefined ? JSON.parse(init.body).memory_off === true : forcedReply;
+  return Promise.resolve({ id: "s1", surface: "web", agent_id: null, memory_off: reply });
 };
 const _flushUserNoteDismissals = () => {};
 const _releaseEmptyCurrentSession = async () => {};
@@ -128,7 +134,7 @@ out.empty = state();
 """,
         flag="0",
     )
-    hidden = {"toggle": False, "chip": False, "hint": None, "label": False}
+    hidden = {"toggle": False, "chip": False, "hint": None, "header": False}
     for key in ("started", "empty"):
         assert {k: out[key][k] for k in hidden} == hidden
 
@@ -148,6 +154,7 @@ out.zero = state();
     assert out["three"]["pressed"] == "false"
     assert out["three"]["off"] is False
     assert out["three"]["chip"] is False
+    assert out["three"]["label"] == "Chat without memory"
     assert out["three"]["title"] == "Start this chat without memory"
     assert out["three"]["hint"] == "Using your 3 saved notes."
     assert out["one"]["hint"] == "Using your 1 saved note."
@@ -168,6 +175,7 @@ out.back = state();
     assert out["pressed"]["pressed"] == "true"
     assert out["pressed"]["off"] is True
     assert out["pressed"]["chip"] is True
+    assert out["pressed"]["label"] == "Chat without memory"
     assert out["pressed"]["title"] == "This chat won't use memory — click to use it"
     assert out["pressed"]["hint"] == "This chat won't use your saved notes or suggest new ones."
     assert out["back"]["pressed"] == "false"
@@ -178,10 +186,10 @@ out.back = state();
 def test_a_non_default_agent_hides_the_control():
     out = _run(
         """
-_pendingAgentId = "agent-x";
+_pendingAgentId = "agent-x"; _pendingAgentPicked = true;
 _syncMemoryControl();
 out.picked = state();
-_pendingAgentId = null;
+_pendingAgentId = null; _pendingAgentPicked = false;
 currentChatId = "s1"; _sessionsCache = [{ id: "s1", agent_is_default: false }];
 _syncMemoryControl();
 out.bound = state();
@@ -219,12 +227,12 @@ _syncMemoryControl();
 out.empty = state();
 """
     )
-    assert out["off"]["label"] is True
+    assert out["off"]["header"] is True
     assert out["off"]["toggle"] is False
     assert out["off"]["chip"] is False
     assert out["off"]["hint"] is None
-    assert out["on"]["label"] is False
-    assert out["empty"]["label"] is False
+    assert out["on"]["header"] is False
+    assert out["empty"]["header"] is False
 
 
 def test_new_chat_body_carries_memory_off_only_for_a_plain_default_chat():
@@ -301,3 +309,165 @@ out.differs = _memoryOffDiffers({ id: "s1", agent_is_default: true, memory_off: 
         flag="0",
     )
     assert out["differs"] is False
+
+
+def test_the_flag_is_consumed_by_the_new_chat_that_reads_it():
+    out = _run(
+        """
+_pendingMemoryOff = true;
+await newChat();
+out.body = apiBodies.pop();
+out.flag = _pendingMemoryOff;
+"""
+    )
+    assert out["body"]["memory_off"] is True
+    assert out["flag"] is False
+
+
+def test_a_started_conversation_clears_the_flag_and_shows_the_header_label():
+    out = _run(
+        """
+_pendingMemoryOff = true;
+await newChat();
+currentChatId = "s1";
+_adoptSessionMemoryChoice();
+out.adopted = state();
+_settleMemoryChoice();
+_sessionHasTurns = true;
+_syncMemoryControl();
+out.started = state();
+out.flag = _pendingMemoryOff;
+_sessionHasTurns = false;
+_syncMemoryControl();
+out.fresh = state();
+"""
+    )
+    assert out["adopted"]["pressed"] == "true"
+    assert out["flag"] is False
+    assert out["started"]["header"] is True
+    assert out["started"]["toggle"] is False
+    assert out["fresh"]["pressed"] == "false"
+
+
+def test_settling_keeps_the_flag_when_the_empty_session_must_be_swapped():
+    out = _run(
+        """
+currentChatId = "s1"; _sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: false }];
+_pendingMemoryOff = true;
+_settleMemoryChoice();
+out.kept = _pendingMemoryOff;
+_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: true }];
+_settleMemoryChoice();
+out.cleared = _pendingMemoryOff;
+"""
+    )
+    assert out["kept"] is True
+    assert out["cleared"] is False
+
+
+def test_the_gesture_and_the_start_clear_the_flag_before_creating():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    gesture = _function(js, "async function startNewChatFromGesture(")
+    assert gesture.index("_pendingMemoryOff = false;") < gesture.index("await newChat(")
+    started = _function(js, "function _markConversationStarted(")
+    assert started.index("_settleMemoryChoice();") < started.index("_sessionHasTurns = true;")
+
+
+def test_the_flag_follows_an_explicitly_picked_default_agent():
+    out = _run(
+        """
+_pendingMemoryOff = true;
+out.default = _memoryOffForNewChat("agnes", null);
+out.other = _memoryOffForNewChat("revenue", null);
+out.unknown = _memoryOffForNewChat("ghost", null);
+out.none = _memoryOffForNewChat(undefined, null);
+out.artifact = _memoryOffForNewChat(null, "a1");
+await newChat("agnes");
+out.body = apiBodies.pop();
+"""
+    )
+    assert out["default"] is True
+    assert out["other"] is False
+    assert out["unknown"] is False
+    assert out["none"] is True
+    assert out["artifact"] is False
+    assert out["body"]["memory_off"] is True
+
+
+def test_plainness_follows_a_pending_pick():
+    out = _run(
+        """
+currentChatId = "s1"; _sessionsCache = [{ id: "s1", agent_is_default: false }];
+_pendingAgentPicked = true; _pendingAgentId = null;
+_syncMemoryControl();
+out.defaultPicked = state();
+_sessionsCache = [{ id: "s1", agent_is_default: true }];
+_pendingAgentId = "r";
+_syncMemoryControl();
+out.otherPicked = state();
+_pendingAgentPicked = false; _pendingAgentId = null;
+_syncMemoryControl();
+out.noPick = state();
+"""
+    )
+    assert out["defaultPicked"]["toggle"] is True
+    assert out["otherPicked"]["toggle"] is False
+    assert out["noPick"]["toggle"] is True
+
+
+def test_adoption_happens_once_per_opened_session():
+    out = _run(
+        """
+currentChatId = "A"; _sessionsCache = [{ id: "A", agent_is_default: true, memory_off: false }, { id: "B", agent_is_default: true, memory_off: true }];
+_adoptSessionMemoryChoice();
+els["chat-memory-toggle"].click();
+_adoptSessionMemoryChoice();
+out.sameSession = state();
+currentChatId = "B";
+_adoptSessionMemoryChoice();
+out.otherSession = state();
+"""
+    )
+    assert out["sameSession"]["pressed"] == "true"
+    assert out["otherSession"]["pressed"] == "true"
+    assert out["otherSession"]["chip"] is True
+
+
+def test_a_backend_that_ignores_the_flag_is_told_truthfully():
+    out = _run(
+        """
+forcedReply = false;
+_pendingMemoryOff = true;
+await newChat();
+out.row = _sessionsCache[0].memory_off;
+currentChatId = "s1";
+_adoptSessionMemoryChoice();
+out.empty = state();
+_sessionHasTurns = true;
+_syncMemoryControl();
+out.started = state();
+"""
+    )
+    assert out["row"] is False
+    assert out["empty"]["pressed"] == "false"
+    assert out["empty"]["chip"] is False
+    assert out["started"]["header"] is False
+
+
+def test_the_hint_is_written_only_when_its_text_changes():
+    out = _run(
+        """
+let writes = 0;
+let held = "";
+Object.defineProperty(els["chat-memory-hint"], "textContent", {
+  get: () => held,
+  set: (v) => { writes++; held = String(v); },
+});
+_syncMemoryControl(); _syncMemoryControl(); _syncMemoryControl();
+out.writes = writes;
+els["chat-memory-toggle"].click();
+out.afterClick = writes;
+"""
+    )
+    assert out["writes"] == 1
+    assert out["afterClick"] == 2

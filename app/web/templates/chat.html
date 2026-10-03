@@ -728,7 +728,7 @@
           </li>
         </ul>
       </span>
-      <button type="button" id="chat-memory-toggle" class="cloud-chat-memory-toggle" aria-pressed="false" aria-label="Start this chat without memory" title="Start this chat without memory" hidden>{{ ds.icon('notebook') }}</button>
+      <button type="button" id="chat-memory-toggle" class="cloud-chat-memory-toggle" aria-pressed="false" aria-label="Chat without memory" title="Start this chat without memory" hidden>{{ ds.icon('notebook') }}</button>
       <span id="chat-memory-chip" class="cloud-chat-memory-chip" hidden>Memory off</span>
       {# The placeholder says what the FIELD is for, and nothing else.
 
@@ -795,7 +795,7 @@
       </div>
       {# Closes .cloud-chat-composer, opened above. #}
       </div>
-      <p id="chat-memory-hint" class="cloud-chat-memory-hint" hidden></p>
+      <p id="chat-memory-hint" class="cloud-chat-memory-hint" aria-live="polite" hidden></p>
 
       {# Composer footer — the strip UNDER the input, in both states.
 

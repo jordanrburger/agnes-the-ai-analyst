@@ -476,6 +476,11 @@ class TestMemoryControlMarkup:
             assert tag is not None, element_id
             assert " hidden" in tag.group(0), element_id
 
+    def test_label_is_fixed_and_the_hint_is_a_polite_live_region(self, api_client: TestClient):
+        body = api_client.get("/chat").text
+        assert 'aria-label="Chat without memory"' in body
+        assert re.search(r'<p[^>]*id="chat-memory-hint"[^>]*aria-live="polite"', body)
+
 
 class TestArtifactMenuEntry:
     """The "+" menu's Artifact item opens a picker backed by ``GET /api/artifacts``,
