@@ -246,11 +246,18 @@ def remove_command(
 
     global_layer: list[dict] = []
     with activated(name):
-        revoked = _revoke_profile_token(name)
         if config.get("global_scope"):
             from cli.commands.global_scope import _remove_claude_code
 
-            _remove_claude_code(global_layer)
+            left_behind = _remove_claude_code(global_layer)
+            if left_behind:
+                typer.echo(
+                    f"error: profile '{name}' kept — its global entries could not all be removed: "
+                    f"{display('; '.join(left_behind))}. Fix that, then re-run agnes profile remove {name}.",
+                    err=True,
+                )
+                raise typer.Exit(1)
+        revoked = _revoke_profile_token(name)
         unregistered = _unregister_marketplace(name)
 
     for directory, _root in targets:
@@ -272,7 +279,13 @@ def remove_command(
         )
         return
     typer.echo(f"Removed CLI profile '{name}'.")
-    typer.echo("Server-side token revoked." if revoked else "Server-side token not revoked (offline, or already gone).")
+    if revoked:
+        typer.echo("Server-side token revoked.")
+    else:
+        typer.echo(
+            "Server-side token not revoked (offline, or already gone). If it is still listed, revoke it at "
+            f"{display(str(server).rstrip('/'))}/me/profile."
+        )
     for row in global_layer:
         typer.echo(f"  {row['stage']:<12} {row['status']:<10} {display(row['detail'])}")
     if unregistered:

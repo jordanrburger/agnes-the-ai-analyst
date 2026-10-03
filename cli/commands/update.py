@@ -636,6 +636,18 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         )
         return
 
+    from cli.commands.refresh_marketplace import _verify_profile_marketplace
+
+    unverified = _verify_profile_marketplace()
+    if unverified is not None:
+        report.append(
+            {
+                "stage": "marketplace",
+                "status": "skipped",
+                "detail": f"plugin sync skipped: Claude Code did not register this profile's marketplace ({unverified})",
+            }
+        )
+        return
     rc = _invoke(check=True, bootstrap=False)
     if rc == _EXIT_MARKETPLACE_DRIFT:
         full = _invoke(check=False, bootstrap=False)

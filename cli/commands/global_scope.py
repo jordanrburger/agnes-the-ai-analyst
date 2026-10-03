@@ -706,6 +706,7 @@ def _converge_user_plugins(report: list[dict]) -> None:
         _EXIT_MARKETPLACE_DRIFT,
         clone_dir,
         refresh_marketplace,
+        _verify_profile_marketplace,
         run_user_scope_reconcile,
     )
 
@@ -747,6 +748,14 @@ def _converge_user_plugins(report: list[dict]) -> None:
 
     if not (clone_dir() / ".git").is_dir():
         report.append({"stage": "plugins", "status": "skipped", "detail": f"no marketplace clone at {clone_dir()}"})
+    elif (unverified := _verify_profile_marketplace()) is not None:
+        report.append(
+            {
+                "stage": "plugins",
+                "status": "skipped",
+                "detail": f"Claude Code did not register this profile's marketplace ({unverified})",
+            }
+        )
     else:
         try:
             events = run_user_scope_reconcile(quiet=True)

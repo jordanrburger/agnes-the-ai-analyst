@@ -188,3 +188,97 @@ def test_user_plugin_stage_skips_while_another_profile_converges(iso, monkeypatc
     report = []
     gs._converge_plugins_stage(report)
     assert ran == [1]
+
+
+def test_headers_helper_requires_the_exact_mcp_url(iso, monkeypatch):
+    from cli.commands.mcp import mcp_app
+
+    (iso["cfg"] / "config.yaml").write_text("server: https://shared.example.com/one\n", encoding="utf-8")
+    (iso["cfg"] / "token.json").write_text(
+        json.dumps({"access_token": "tok-one", "email": "d@x", "server": "https://shared.example.com/one"})
+    )
+    monkeypatch.setenv("CLAUDE_CODE_MCP_SERVER_URL", "https://shared.example.com/two/api/mcp/http")
+    result = CliRunner().invoke(mcp_app, ["headers"])
+    assert result.exit_code == 1
+    assert "tok-one" not in result.stdout
+    monkeypatch.setenv("CLAUDE_CODE_MCP_SERVER_URL", "https://shared.example.com/one/api/mcp/http")
+    result = CliRunner().invoke(mcp_app, ["headers"])
+    assert json.loads(result.stdout) == {"Authorization": "Bearer tok-one"}
+
+
+@pytest.mark.parametrize(
+    ("argv", "creates"),
+    [
+        (["agnes", "--profile", "nope", "auth", "login", "--server", "x"], True),
+        (["agnes", "auth", "import-token", "--token", "t"], True),
+        (["agnes", "auth", "whoami"], False),
+        (["agnes", "auth", "logout"], False),
+        (["agnes", "init"], True),
+        (["agnes", "config", "set-server", "x"], True),
+        (["agnes", "catalog"], False),
+    ],
+)
+def test_only_creating_commands_may_create_a_profile(monkeypatch, argv, creates):
+    from cli.main import _creates_profile
+
+    monkeypatch.setattr("sys.argv", argv)
+    assert _creates_profile() is creates
+
+
+def test_remove_keeps_the_profile_when_global_teardown_fails(iso, monkeypatch):
+    from cli.main import app
+
+    (iso["acme"] / "config.yaml").write_text(f"server: {ACME}\nglobal_scope: true\n", encoding="utf-8")
+    (iso["acme"] / "token.json").write_text(json.dumps({"access_token": _jwt("j"), "email": "a@x", "server": ACME}))
+
+    def failing_teardown(report):
+        report.append({"stage": "mcp", "status": "error", "detail": "remove exited 1"})
+        return ["mcp: entry could not be removed"]
+
+    revoked = []
+    monkeypatch.setattr("cli.commands.global_scope._remove_claude_code", failing_teardown)
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: revoked.append(name) or True)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 1
+    assert "mcp: entry could not be removed" in result.output
+    assert iso["acme"].is_dir()
+    assert revoked == []
+
+
+def test_remove_points_at_manual_revocation_when_offline(iso, monkeypatch):
+    from cli.main import app
+
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: False)
+    monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert f"{ACME}/me/profile" in result.output
+
+
+def test_pull_with_explicit_workspace_checks_the_binding(iso, monkeypatch):
+    from cli.main import app
+
+    ws = iso["tmp"] / "ws"
+    (ws / ".claude").mkdir(parents=True)
+    (ws / ".claude" / "init-complete").write_text("", encoding="utf-8")
+    profile.bind_workspace(ws, "acme", ACME)
+    monkeypatch.setattr("cli.commands.pull.run_pull", lambda *a, **k: pytest.fail("pull must not run"), raising=False)
+    result = CliRunner().invoke(app, ["pull", "--workspace", str(ws)])
+    assert result.exit_code != 0
+    assert isinstance(result.exception, profile.WorkspaceProfileMismatch)
+
+
+def test_update_reports_a_skipped_plugin_sync(iso, monkeypatch):
+    from cli.commands import update
+
+    clone = iso["home"] / ".agnes" / "profiles" / "acme" / "marketplace"
+    (clone / ".git").mkdir(parents=True)
+    monkeypatch.setattr("cli.commands.refresh_marketplace.refresh_marketplace", lambda **k: None)
+    monkeypatch.setattr(
+        "cli.commands.refresh_marketplace._verify_profile_marketplace", lambda: "listed at /somewhere/else"
+    )
+    report: list[dict] = []
+    with profile.activated("acme"):
+        update._step_marketplace(report=report, quiet=True)
+    assert report[-1]["status"] == "skipped"
+    assert "listed at /somewhere/else" in report[-1]["detail"]

@@ -172,7 +172,17 @@ def _profile_option_callback(value: str | None) -> str | None:
     return value
 
 
-_PROFILE_CREATING_COMMANDS = frozenset({"auth", "init", "onboard", "config", "setup"})
+_PROFILE_CREATING_COMMANDS = frozenset({"init", "onboard", "config", "setup"})
+_PROFILE_CREATING_AUTH_COMMANDS = frozenset({"login", "import-token"})
+
+
+def _creates_profile() -> bool:
+    words = [arg for arg in _argv_without_profile() if not arg.startswith("-")]
+    if not words:
+        return False
+    if words[0] == "auth":
+        return len(words) > 1 and words[1] in _PROFILE_CREATING_AUTH_COMMANDS
+    return words[0] in _PROFILE_CREATING_COMMANDS
 
 
 def _require_profile_exists() -> None:
@@ -180,7 +190,7 @@ def _require_profile_exists() -> None:
 
     try:
         name = active_profile()
-        if profile_exists(name) or _first_command() in _PROFILE_CREATING_COMMANDS:
+        if profile_exists(name) or _creates_profile():
             return
         raise ProfileNotFound(name, list_profiles())
     except (InvalidProfileName, ProfileNotFound, WorkspaceProfileMismatch) as exc:

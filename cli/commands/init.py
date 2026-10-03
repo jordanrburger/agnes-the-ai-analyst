@@ -1195,7 +1195,6 @@ def init(
     # reliability fix. Written in BOTH default and override modes; a re-init
     # in a new location updates it (single workspace per laptop).
     save_config({"workspace_root": str(workspace)})
-    _bind_workspace_to_profile(workspace, server_url)
 
     # ------------------------------------------------------------------
     # Step 3.5: probe for a per-instance Initial Workspace Template.
@@ -1312,6 +1311,7 @@ def init(
 
     from cli.profile import active_profile, sync_workspace_claude_md_block
 
+    _bind_workspace_to_profile(workspace, server_url)
     sync_workspace_claude_md_block(workspace, active_profile(), server_url)
 
     if not override_active:

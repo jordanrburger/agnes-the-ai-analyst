@@ -172,3 +172,20 @@ def test_agnes_owned_step_leaves_default_file_alone(iso):
     (ws / "CLAUDE.md").write_text("no trailing newline", encoding="utf-8")
     update._step_agnes_owned(ws, report=[])
     assert (ws / "CLAUDE.md").read_text(encoding="utf-8") == "no trailing newline"
+
+
+def test_failed_reinit_keeps_the_old_binding(iso, monkeypatch):
+    assert _init(iso["ws"], "https://agnes.example.com").exit_code == 0
+
+    def failing_get(path, *args, **kwargs):
+        if path == "/api/welcome":
+            raise RuntimeError("server down")
+        return _api_get()(path, *args, **kwargs)
+
+    monkeypatch.setattr("cli.commands.init.api_get", failing_get, raising=False)
+    with profile.activated("acme"):
+        result = _init(iso["ws"], ACME, "--force")
+    assert result.exit_code != 0
+    assert profile.read_marker(iso["ws"])["profile"] == "default"
+    assert profile.workspace_is_recorded("default", iso["ws"])
+    assert not profile.workspace_is_recorded("acme", iso["ws"])
