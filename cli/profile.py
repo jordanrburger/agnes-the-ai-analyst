@@ -12,6 +12,7 @@ PROFILE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 DEFAULT_PROFILE = "default"
 MARKER_RELPATH = Path(".claude") / "agnes" / "profile.json"
 MARKER_VERSION = 1
+MAX_SERVER_LENGTH = 2048
 WORKSPACES_FILE = "workspaces.json"
 NAME_RULE = "lowercase letters, digits and hyphens; 1-32 characters, starting with a letter or digit"
 PROFILE_BLOCK_BEGIN = "<!-- BEGIN agnes-profile (managed by 'agnes init'; edits inside are overwritten) -->"
@@ -207,12 +208,47 @@ def find_workspace_upwards(start: Path) -> Path | None:
     return None
 
 
+def _is_unsafe_char(ch: str) -> bool:
+    code = ord(ch)
+    return code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F or 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069
+
+
+def display(value: object) -> str:
+    text = str(value)
+    out = []
+    for ch in text:
+        if not _is_unsafe_char(ch):
+            out.append(ch)
+        elif ord(ch) <= 0xFF:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(f"\\u{ord(ch):04x}")
+    return "".join(out)
+
+
+def is_valid_server(server: object) -> bool:
+    from urllib.parse import urlsplit
+
+    if not isinstance(server, str) or not server or len(server) > MAX_SERVER_LENGTH:
+        return False
+    if any(_is_unsafe_char(ch) or ch.isspace() for ch in server):
+        return False
+    try:
+        parts = urlsplit(server)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
 def _invalid_marker(workspace: Path, why: str) -> WorkspaceProfileMismatch:
     return WorkspaceProfileMismatch(
         kind="invalid-marker",
         workspace=workspace,
-        user_message=f"workspace {workspace} has an unreadable CLI profile marker {workspace / MARKER_RELPATH} ({why})",
-        hint=f"re-run agnes --profile <name> init in {workspace}",
+        user_message=(
+            f"workspace {display(workspace)} has an unreadable CLI profile marker "
+            f"{display(workspace / MARKER_RELPATH)} ({why})"
+        ),
+        hint=f"re-run agnes --profile <name> init in {display(workspace)}",
     )
 
 
@@ -234,8 +270,8 @@ def read_marker(workspace: Path) -> dict | None:
     if not isinstance(name, str) or PROFILE_NAME_RE.fullmatch(name) is None:
         raise _invalid_marker(Path(workspace), "invalid profile name")
     server = data.get("server")
-    if not isinstance(server, str) or not server.strip():
-        raise _invalid_marker(Path(workspace), "missing server")
+    if not is_valid_server(server):
+        raise _invalid_marker(Path(workspace), "server is not a plain http(s) URL")
     return data
 
 
@@ -313,10 +349,10 @@ def _untrusted_marker(workspace: Path, name: str) -> WorkspaceProfileMismatch:
         workspace=workspace,
         bound_profile=name,
         user_message=(
-            f"the CLI profile marker in {workspace} names profile '{name}', but it was not created by this "
+            f"the CLI profile marker in {display(workspace)} names profile '{name}', but it was not created by this "
             "machine's CLI for that profile (the workspace was never set up here, or it has moved)"
         ),
-        hint=f"If you trust this directory, bind it: run agnes --profile {name} init in {workspace}",
+        hint=f"If you trust this directory, bind it: run agnes --profile {name} init in {display(workspace)}",
     )
 
 
@@ -389,7 +425,7 @@ def scope_prefix() -> str:
 
 
 def _label(name: str, server: str | None) -> str:
-    return f"'{name}' ({server})" if server else f"'{name}'"
+    return f"'{display(name)}' ({display(server)})" if server else f"'{display(name)}'"
 
 
 def check_workspace_binding(workspace: Path) -> None:
@@ -410,7 +446,7 @@ def check_workspace_binding(workspace: Path) -> None:
             active_profile=active,
             active_server=active_server,
             user_message=(
-                f"workspace {workspace} is bound to CLI profile {_label(bound, bound_server)}, "
+                f"workspace {display(workspace)} is bound to CLI profile {_label(bound, bound_server)}, "
                 f"but this command runs as profile {_label(active, active_server)}"
             ),
             hint=(
@@ -427,8 +463,10 @@ def check_workspace_binding(workspace: Path) -> None:
             bound_profile=bound,
             bound_server=marker["server"],
             active_profile=active,
-            user_message=f"workspace {workspace} is bound to CLI profile '{bound}', which does not exist on this machine",
-            hint=f"Recreate it and re-bind: agnes --profile {bound} init (in {workspace})",
+            user_message=(
+                f"workspace {display(workspace)} is bound to CLI profile '{bound}', which does not exist on this machine"
+            ),
+            hint=f"Recreate it and re-bind: agnes --profile {bound} init (in {display(workspace)})",
         )
     active_server = resolve_server_url()
     if active_server is None or not _same_server(str(marker["server"]), active_server):
@@ -440,11 +478,11 @@ def check_workspace_binding(workspace: Path) -> None:
             active_profile=active,
             active_server=active_server,
             user_message=(
-                f"workspace {workspace} was set up for {marker['server']}, but CLI profile '{active}' points at "
-                f"{active_server or 'no server'}"
+                f"workspace {display(workspace)} was set up for {display(marker['server'])}, but CLI profile "
+                f"'{active}' points at {display(active_server or 'no server')}"
             ),
             hint=(
-                f"Sign in: agnes --profile {active} auth login --server {marker['server']}; "
+                f"Sign in: agnes --profile {active} auth login --server {display(marker['server'])}; "
                 f"or re-run agnes --profile {active} init here"
             ),
         )

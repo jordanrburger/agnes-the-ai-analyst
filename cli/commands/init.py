@@ -1629,7 +1629,7 @@ def _remove_bootstrap_token() -> None:
 
 
 def _bind_workspace_to_profile(workspace: Path, server_url: str) -> None:
-    from cli.profile import WorkspaceProfileMismatch, active_profile, bind_workspace, read_marker
+    from cli.profile import WorkspaceProfileMismatch, active_profile, bind_workspace, display, read_marker
 
     name = active_profile()
     try:
@@ -1638,6 +1638,7 @@ def _bind_workspace_to_profile(workspace: Path, server_url: str) -> None:
         previous = None
     if previous and (previous["profile"], previous["server"]) != (name, server_url):
         typer.echo(
-            f"Rebinding workspace: profile {previous['profile']} ({previous['server']}) -> {name} ({server_url})"
+            f"Rebinding workspace: profile {display(previous['profile'])} ({display(previous['server'])}) "
+            f"-> {name} ({display(server_url)})"
         )
     bind_workspace(workspace, name, server_url)

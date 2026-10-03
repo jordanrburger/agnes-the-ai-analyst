@@ -8,6 +8,7 @@ import typer
 from cli.profile import (
     ProfileNotFound,
     active_profile,
+    display,
     list_profiles,
     profile_config_dir,
     resolve,
@@ -97,10 +98,10 @@ def list_command(
     table = [
         (
             ("* " if r["active"] else "  ") + r["name"],
-            r["server"] or "-",
-            r["email"] or "-",
+            display(r["server"] or "-"),
+            display(r["email"] or "-"),
             _token_cell(r),
-            r["workspace_root"] or "-",
+            display(r["workspace_root"] or "-"),
         )
         for r in rows
     ]
@@ -136,9 +137,9 @@ def show_command(
         return
     chosen = _REASONS.get(resolution.reason, resolution.reason)
     if resolution.workspace is not None:
-        chosen = f"{chosen} ({resolution.workspace})"
+        chosen = f"{chosen} ({display(resolution.workspace)})"
     typer.echo(f"Profile:   {resolution.name}")
     typer.echo(f"Chosen by: {chosen}")
-    typer.echo(f"Server:    {server or '-'}")
-    typer.echo(f"Config:    {config_dir}")
-    typer.echo(f"Workspace: {workspace_root or '-'}")
+    typer.echo(f"Server:    {display(server or '-')}")
+    typer.echo(f"Config:    {display(config_dir)}")
+    typer.echo(f"Workspace: {display(workspace_root or '-')}")
