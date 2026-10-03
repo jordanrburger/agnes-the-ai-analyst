@@ -1509,13 +1509,6 @@ def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[
 
 
 def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The default agent whose notebook is this session's user memory.
-
-    A plain solo session of a user's own default agent, while chat user
-    memory is available. Anything else — a co-session, a configured agent,
-    an agent the session user does not own, a deleted one — has no user
-    memory here and keeps the agent overlay it had.
-    """
     from app.chat.user_memory import session_agent_in_scope
 
     if not _chat_user_memory_available():
@@ -1534,12 +1527,6 @@ def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, 
 
 
 def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
-    """``.claude/rules/agnes_memory.md`` for this session, or nothing.
-
-    Nothing when the user turned memory off (the default agent's write mode
-    is ``off``) or started this conversation without it. Best-effort: a
-    failure ships nothing and is logged.
-    """
     from app.chat.user_memory import memory_on_for
 
     if not memory_on_for(session, agent):

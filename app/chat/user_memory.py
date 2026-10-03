@@ -1,11 +1,3 @@
-"""Chat user memory — whether the feature exists on this instance right now.
-
-Three things have to hold, and each is read on every call: the switch
-(`features.chat_user_memory`, live), the Postgres app-state backend (the
-feature's columns are Postgres-only under the A3 ratchet), and agent
-profiles (the notebook belongs to the user's default agent).
-"""
-
 from __future__ import annotations
 
 import logging
@@ -83,7 +75,6 @@ def _write(**kwargs: Any) -> dict[str, Any]:
 
 
 def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_user_id: Any) -> bool:
-    """A plain solo session of the user's own default agent."""
     return bool(
         session is not None
         and not getattr(session, "is_co_session", False)
@@ -97,7 +88,6 @@ def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_use
 
 
 def memory_on_for(session: Any, agent: dict[str, Any]) -> bool:
-    """Neither the conversation nor the user turned memory off."""
     return not getattr(session, "memory_off", False) and (agent.get("memory_write_mode") or "propose") != "off"
 
 
@@ -112,8 +102,6 @@ def _audit_refusal(code: str, claims: dict[str, Any]) -> None:
 
 
 def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None, dict[str, Any]]:
-    """({"user_id", "session_id", "session", "agent"}, None, claims) when this
-    token may propose a note right now, otherwise (None, refusal code, claims)."""
     if not chat_user_memory_available():
         return None, "memory_unavailable", {}
     claims = _token_claims(authorization)
@@ -135,8 +123,6 @@ def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | No
 
 
 def caller_may_remember(authorization: str) -> bool:
-    """Whether `remember` should be listed to this caller: the call would get
-    past every check before the write, and memory is on for the conversation."""
     try:
         caller, _code, _claims = _resolve_caller(authorization)
         return caller is not None and memory_on_for(caller["session"], caller["agent"])
@@ -153,14 +139,6 @@ def remember_from_chat(
     reason: str = "",
     replaces: str = "",
 ) -> dict[str, Any]:
-    """Propose a note from the chat session the caller's token was minted for.
-
-    The session is read from the token's ``chat_session_id`` claim — present
-    only on tokens Agnes minted for a chat session — and never from an
-    argument, so a call can only ever write into the notebook of the session
-    that is making it. The token's subject must own that session's agent,
-    and the agent must be the user's default one.
-    """
     from app.api.agent_memory import MemoryWriteRefused
 
     caller, code, claims = _resolve_caller(authorization)

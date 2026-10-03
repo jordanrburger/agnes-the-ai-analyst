@@ -1,5 +1,3 @@
-"""Chat user memory on Postgres: the columns, the session flag, the replacement."""
-
 from __future__ import annotations
 
 import time

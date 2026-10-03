@@ -1,7 +1,3 @@
-"""`remember` as an MCP tool: registered on both transports, listed only to a
-chat session while the feature is available, and a thin call into the entry
-point with the caller's own bearer."""
-
 from __future__ import annotations
 
 import asyncio

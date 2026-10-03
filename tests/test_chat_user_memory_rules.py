@@ -1,10 +1,3 @@
-"""The user-memory rule file: notes as fenced data, and the recipe for proposing one.
-
-The file lands in `.claude/rules/`, where text is read as rules, and a note's
-text was written by a model and approved by a person who may not have read it
-closely. So a note is one line of data inside a fence it cannot close.
-"""
-
 from __future__ import annotations
 
 import time

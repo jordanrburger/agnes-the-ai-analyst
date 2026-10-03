@@ -1,16 +1,3 @@
-"""The user-memory rule file a default-agent chat session starts with.
-
-Pure over its input. It lands in `.claude/rules/`, the directory the engine's
-SDK loads on its own — the notebook file the agent overlay writes
-(`.claude/agent-memory.md`) is loaded by nothing, and a default agent gets no
-identity skill to carry the recipe.
-
-A note's text was written by a model and approved by a person, and here it
-becomes prompt text. Each note is therefore one line inside a fence the
-header names as data, with `&`, `<` and `>` written as `&amp;`, `&lt;` and
-`&gt;` so no tag of any spelling can appear in a note.
-"""
-
 from __future__ import annotations
 
 import re
