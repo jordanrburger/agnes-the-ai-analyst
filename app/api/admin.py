@@ -943,6 +943,7 @@ _JIRA_VALUE_SHAPES: dict[str, tuple[re.Pattern[str], str]] = {
         "a bare host name such as your-org.atlassian.net",
     ),
     "cloud_id": (re.compile(r"^[A-Za-z0-9-]+$"), "a cloud id such as 1a2b3c4d-..."),
+    "project": (jira_config.PROJECT_KEY_PATTERN, "a Jira project key such as SUPPORT"),
 }
 
 
@@ -2785,6 +2786,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "JSM organization details copied onto the organizations table: comma-separated "
                 "detail_key or detail_key:column. Falls back to JIRA_ORG_DETAIL_FIELDS while this "
                 "is empty."
+            ),
+        },
+        "project": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Project key the consistency check limits its Jira search to, e.g. SUPPORT. "
+                "Empty = every project the API token can read. Falls back to JIRA_PROJECT while "
+                "this is empty."
             ),
         },
     },
