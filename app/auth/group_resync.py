@@ -37,7 +37,9 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -64,6 +66,44 @@ _ERROR_RETRY_SECONDS = 60
 _executor: ThreadPoolExecutor | None = None
 
 
+@dataclass(frozen=True)
+class SourceSpec:
+    name: str
+    label: str
+    configured: Callable[[], bool]
+    state: Callable[[], Any]
+    eligible: Callable[[str, dict | None], bool]
+    ineligible_outcome: str
+    apply: Callable[[str, str], str]
+    synced_names: Callable[[str], set[str]]
+    audited_outcomes: frozenset[str]
+    audit_params: Callable[[str, list[str], list[str], str], dict]
+
+
+GOOGLE_SOURCE = "google_sync"
+_extra_sources: dict[str, SourceSpec] = {}
+_extra_state: dict[str, tuple[dict[str, float], set[str]]] = {}
+
+
+def register_source(spec: SourceSpec) -> None:
+    with _lock:
+        _extra_sources[spec.name] = spec
+        _extra_state.setdefault(spec.name, ({}, set()))
+
+
+def _sources() -> dict[str, SourceSpec]:
+    with _lock:
+        registered = dict(_extra_sources)
+    return {GOOGLE_SOURCE: _google_spec(), **registered}
+
+
+def _process_state(source: str) -> tuple[dict[str, float], set[str]]:
+    if source == GOOGLE_SOURCE:
+        return _next_due, _inflight
+    with _lock:
+        return _extra_state.setdefault(source, ({}, set()))
+
+
 def google_sync_configured() -> bool:
     """Same gate the on-denial self-heal has always used."""
     return _SUBJECT_ENV in os.environ or _MOCK_ENV in os.environ
@@ -78,13 +118,13 @@ def _get_executor() -> ThreadPoolExecutor:
 
 
 def schedule_if_stale(user: Any) -> bool:
-    """Request-path hook. Schedules a background resync when due; never blocks.
+    """Request-path hook. Schedules a background resync per configured source; never blocks.
 
     Returns whether a task was submitted. Skips non-dict principals (agent /
     session principals), non-human accounts (service and system identities),
-    agent-scoped PATs, and instances without Google sync configured.
+    agent-scoped PATs, and sources that are not configured on this instance.
     """
-    if not isinstance(user, dict) or not google_sync_configured():
+    if not isinstance(user, dict):
         return False
     user_id = user.get("id")
     email = user.get("email")
@@ -94,45 +134,59 @@ def schedule_if_stale(user: Any) -> bool:
         return False
     if user.get("token_type") == "agent_pat":
         return False
+    submitted = False
+    for spec in _sources().values():
+        if spec.configured() and _schedule(spec, user_id, email):
+            submitted = True
+    return submitted
 
+
+def _schedule(spec: SourceSpec, user_id: str, email: str) -> bool:
+    next_due, inflight = _process_state(spec.name)
     now = time.monotonic()
     with _lock:
-        if user_id in _inflight or now < _next_due.get(user_id, 0.0):
+        if user_id in inflight or now < next_due.get(user_id, 0.0):
             return False
-        if len(_next_due) >= _MAX_TRACKED_USERS:
-            _prune_expired(now)
-        _inflight.add(user_id)
-        _next_due[user_id] = now + RESYNC_INTERVAL_SECONDS
+        if len(next_due) >= _MAX_TRACKED_USERS:
+            _prune_expired(now, next_due, inflight)
+        inflight.add(user_id)
+        next_due[user_id] = now + RESYNC_INTERVAL_SECONDS
+    args = (user_id, email) if spec.name == GOOGLE_SOURCE else (user_id, email, spec.name)
     try:
-        _get_executor().submit(_background_resync, user_id, email)
+        _get_executor().submit(_background_resync, *args)
     except Exception:  # noqa: BLE001 - executor shut down (process exiting)
         with _lock:
-            _inflight.discard(user_id)
+            inflight.discard(user_id)
             # Nothing was scheduled, so nothing should hold the next request off.
-            _next_due.pop(user_id, None)
+            next_due.pop(user_id, None)
         return False
     return True
 
 
-def _prune_expired(now: float) -> None:
+def _prune_expired(now: float, next_due: dict[str, float] | None = None, inflight: set[str] | None = None) -> None:
     """Drop entries whose deadline has passed — they carry no information
     (a missing entry and an expired one both mean "due"). Caller holds _lock."""
-    for uid in [u for u, due in _next_due.items() if due <= now and u not in _inflight]:
-        del _next_due[uid]
+    due = _next_due if next_due is None else next_due
+    busy = _inflight if inflight is None else inflight
+    for uid in [u for u, at in due.items() if at <= now and u not in busy]:
+        del due[uid]
 
 
-def _background_resync(user_id: str, email: str) -> None:
+def _background_resync(user_id: str, email: str, source: str = GOOGLE_SOURCE) -> None:
+    next_due, inflight = _process_state(source)
+    sources = _sources()
+    label = sources[source].label if source in sources else source
     try:
-        resync_user(user_id, email, min_age_seconds=RESYNC_INTERVAL_SECONDS, trigger="freshness")
+        resync_user(user_id, email, min_age_seconds=RESYNC_INTERVAL_SECONDS, trigger="freshness", source=source)
     except Exception:
-        logger.warning("google-group resync failed for user %s", user_id, exc_info=True)
+        logger.warning("%s resync failed for user %s", label, user_id, exc_info=True)
         # A database error before the claim was stamped: nothing persisted
         # says "tried", so retry soon instead of waiting a full interval.
         with _lock:
-            _next_due[user_id] = time.monotonic() + _ERROR_RETRY_SECONDS
+            next_due[user_id] = time.monotonic() + _ERROR_RETRY_SECONDS
     finally:
         with _lock:
-            _inflight.discard(user_id)
+            inflight.discard(user_id)
 
 
 def _is_google_user(user_id: str, state_row: dict | None) -> bool:
@@ -163,7 +217,7 @@ def _google_sync_names(user_id: str) -> set[str]:
     }
 
 
-def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: str) -> str:
+def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: str, source: str = GOOGLE_SOURCE) -> str:
     """Resync ``user_id`` if its last attempt is older than ``min_age_seconds``.
 
     Returns a short outcome: ``"applied"``, ``"denied"``, ``"soft_failed"``,
@@ -176,14 +230,13 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     or other-IdP account whose email happens to exist in Workspace would hand
     it that user's Workspace groups (Admin included, via the admin mapping).
     """
-    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+    from src.repositories import RequiresPostgresBackend, users_repo
 
+    spec = _sources()[source]
     try:
-        state_repo = google_group_sync_state_repo()
+        state_repo = spec.state()
     except RequiresPostgresBackend:
         return "unsupported"
-
-    from src.repositories import users_repo
 
     row = users_repo().get_by_id(user_id)
     if not row or row.get("active") is False or (row.get("kind") or "human") != "human":
@@ -193,8 +246,8 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     email = row.get("email") or ""
     if not email:
         return "inactive"
-    if not _is_google_user(user_id, state_repo.get(user_id)):
-        return "not_google"
+    if not spec.eligible(user_id, state_repo.get(user_id)):
+        return spec.ineligible_outcome
 
     # Losing the claim means someone attempted within the window. The
     # self-heal still fetches when that attempt has not SUCCEEDED (still in
@@ -204,28 +257,17 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     if not state_repo.claim(user_id, min_age_seconds) and (
         trigger != "self_heal" or _last_attempt_succeeded(state_repo.get(user_id))
     ):
-        _defer_until_window_ends(user_id, state_repo)
+        _defer_until_window_ends(user_id, state_repo, spec.name)
         return "fresh"
 
-    return _fetch_and_apply(user_id, email, trigger)
+    return _fetch_and_apply(spec, user_id, email, trigger)
 
 
-def _fetch_and_apply(user_id: str, email: str, trigger: str) -> str:
-    from app.auth.group_sync import apply_user_groups
-
-    before = _google_sync_names(user_id)
-    result = apply_user_groups(user_id, email, None, clear_on_denied=True)
-    outcome = (
-        "applied"
-        if result.applied
-        else "superseded"
-        if result.superseded
-        else "denied"
-        if result.denied
-        else "soft_failed"
-    )
-    if (result.applied or result.denied) and not result.superseded:
-        after = _google_sync_names(user_id)
+def _fetch_and_apply(spec: SourceSpec, user_id: str, email: str, trigger: str) -> str:
+    before = spec.synced_names(user_id)
+    outcome = spec.apply(user_id, email)
+    if outcome in spec.audited_outcomes:
+        after = spec.synced_names(user_id)
         added, removed = sorted(after - before), sorted(before - after)
         if added or removed:
             from src.audit_helpers import log_safe
@@ -234,19 +276,13 @@ def _fetch_and_apply(user_id: str, email: str, trigger: str) -> str:
                 user_id=user_id,
                 action="auth.refresh_groups",
                 resource=f"user:{user_id}",
-                params={"trigger": trigger, "added": added, "removed": removed, "denied": result.denied},
+                params=spec.audit_params(trigger, added, removed, outcome),
                 result="success",
                 client_kind="system",
             )
-        logger.info(
-            "google-group resync (%s): user=%s added=%s removed=%s",
-            trigger,
-            user_id,
-            added,
-            removed,
-        )
+        logger.info("%s resync (%s): user=%s added=%s removed=%s", spec.label, trigger, user_id, added, removed)
     else:
-        logger.info("google-group resync (%s): user=%s outcome=%s", trigger, user_id, outcome)
+        logger.info("%s resync (%s): user=%s outcome=%s", spec.label, trigger, user_id, outcome)
     return outcome
 
 
@@ -259,7 +295,7 @@ def _last_attempt_succeeded(state_row: dict | None) -> bool:
     return state_row["synced_at"] >= state_row["attempted_at"]
 
 
-def _defer_until_window_ends(user_id: str, state_repo: Any) -> None:
+def _defer_until_window_ends(user_id: str, state_repo: Any, source: str = GOOGLE_SOURCE) -> None:
     """Another thread or replica attempted recently: move this process's next
     check to when that attempt goes stale, instead of a full interval later
     (which would let staleness drift toward twice the interval)."""
@@ -272,8 +308,9 @@ def _defer_until_window_ends(user_id: str, state_repo: Any) -> None:
             attempted = attempted.replace(tzinfo=UTC)
         age = (datetime.now(UTC) - attempted).total_seconds()
         remaining = max(0.0, RESYNC_INTERVAL_SECONDS - age)
+        next_due = _process_state(source)[0]
         with _lock:
-            _next_due[user_id] = time.monotonic() + remaining
+            next_due[user_id] = time.monotonic() + remaining
     except Exception:
         logger.debug("could not read google group sync state for user %s", user_id, exc_info=True)
 
@@ -335,7 +372,69 @@ def record_attempt(
         logger.warning("could not record google group sync for user %s", user_id, exc_info=True)
 
 
+def _google_apply(user_id: str, email: str) -> str:
+    from app.auth.group_sync import apply_user_groups
+
+    result = apply_user_groups(user_id, email, None, clear_on_denied=True)
+    if result.applied:
+        return "applied"
+    if result.superseded:
+        return "superseded"
+    if result.denied:
+        return "denied"
+    return "soft_failed"
+
+
+def _google_state() -> Any:
+    from src.repositories import google_group_sync_state_repo
+
+    return google_group_sync_state_repo()
+
+
+def _google_spec() -> SourceSpec:
+    return SourceSpec(
+        name=GOOGLE_SOURCE,
+        label="google-group",
+        configured=google_sync_configured,
+        state=_google_state,
+        eligible=_is_google_user,
+        ineligible_outcome="not_google",
+        apply=_google_apply,
+        synced_names=_google_sync_names,
+        audited_outcomes=frozenset({"applied", "denied"}),
+        audit_params=lambda trigger, added, removed, outcome: {
+            "trigger": trigger,
+            "added": added,
+            "removed": removed,
+            "denied": outcome == "denied",
+        },
+    )
+
+
+def account_syncs_from_google(user_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+
+    try:
+        state = google_group_sync_state_repo().get(user_id)
+    except RequiresPostgresBackend:
+        return True
+    return _is_google_user(user_id, state)
+
+
+def has_verified_sign_in(user_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo, user_external_identities_repo
+
+    try:
+        if _is_google_user(user_id, google_group_sync_state_repo().get(user_id)):
+            return True
+        return user_external_identities_repo().get_by_user_id(user_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _reset_for_tests() -> None:
     with _lock:
         _next_due.clear()
         _inflight.clear()
+        _extra_sources.clear()
+        _extra_state.clear()
