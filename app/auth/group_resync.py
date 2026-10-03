@@ -92,9 +92,11 @@ def register_source(spec: SourceSpec) -> None:
 
 
 def _sources() -> dict[str, SourceSpec]:
+    from app.auth.group_sources import okta
+
     with _lock:
         registered = dict(_extra_sources)
-    return {GOOGLE_SOURCE: _google_spec(), **registered}
+    return {GOOGLE_SOURCE: _google_spec(), okta.SOURCE: okta.spec(), **registered}
 
 
 def _process_state(source: str) -> tuple[dict[str, float], set[str]]:
@@ -136,8 +138,11 @@ def schedule_if_stale(user: Any) -> bool:
         return False
     submitted = False
     for spec in _sources().values():
-        if spec.configured() and _schedule(spec, user_id, email):
-            submitted = True
+        try:
+            if spec.configured() and _schedule(spec, user_id, email):
+                submitted = True
+        except Exception:
+            logger.debug("group resync: scheduling %s failed", spec.name, exc_info=True)
     return submitted
 
 

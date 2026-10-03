@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import pytest
+from cryptography.fernet import Fernet
+
+from tests._fake_okta import FakeOkta
+
+SOURCE = "okta_sync"
+
+
+@pytest.fixture
+def pg_instance(pg_engine_with_schema, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", pg_engine_with_schema.url.render_as_string(hide_password=False))
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    monkeypatch.delenv("GOOGLE_ADMIN_SDK_SUBJECT", raising=False)
+    monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
+
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+
+    from app.auth import group_resync
+    from app.auth.group_sources import okta
+
+    group_resync._reset_for_tests()
+    yield pg_engine_with_schema
+    okta.set_client_factory(None)
+    group_resync._reset_for_tests()
+    db_pg.dispose()
+
+
+@pytest.fixture
+def settings(monkeypatch):
+    values = {"enabled": True, "domain": "acme.okta.com", "client_id": "0oaCLIENT", "group_prefix": ""}
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: values.get(keys[-1], default) if keys[:2] == ("group_sources", "okta") else default,
+    )
+    return values
+
+
+@pytest.fixture
+def okta_org(pg_instance, settings):
+    from app.auth.group_sources import okta, okta_config, okta_keys
+    from app.auth.group_sources.okta_client import OktaClient
+    from src.repositories import system_secrets_repo
+
+    pem = okta_keys.generate_signing_key()
+    system_secrets_repo().upsert(okta_config.VAULT_KEY, pem)
+    fake = FakeOkta(public_jwk=okta_keys.public_jwk(pem))
+    okta.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client()))
+    fake.add_user("00u1", "alice@example.com")
+    fake.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP")])
+    return fake
+
+
+@pytest.fixture
+def alice(pg_instance):
+    from src.repositories import google_group_sync_state_repo, users_repo
+
+    users_repo().create(id="u-alice", email="alice@example.com", name="Alice")
+    google_group_sync_state_repo().mark_google_sign_in("u-alice")
+    return {"id": "u-alice", "email": "alice@example.com", "kind": "human"}
+
+
+def _refresh(user) -> str:
+    from app.auth import group_resync
+
+    return group_resync.resync_user(user["id"], user["email"], min_age_seconds=0, trigger="freshness", source=SOURCE)
+
+
+def _groups(user_id: str) -> dict[str, str]:
+    from src.repositories import user_group_members_repo
+
+    return {
+        r["name"]: r["description"]
+        for r in user_group_members_repo().list_groups_with_meta_for_user(user_id)
+        if r["source"] == SOURCE
+    }
+
+
+def _state(user_id: str) -> dict:
+    from src.repositories import group_sync_state_repo
+
+    return group_sync_state_repo().get(user_id, SOURCE) or {}
+
+
+def test_first_refresh_binds_by_login_and_writes_groups(okta_org, alice):
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
+    state = _state(alice["id"])
+    assert (state["external_id"], state["external_tenant"], state["login_at_link"]) == (
+        "00u1",
+        "acme.okta.com",
+        "alice@example.com",
+    )
+
+
+def test_later_refreshes_go_by_stored_id_not_by_login(okta_org, alice):
+    _refresh(alice)
+    okta_org.users["00u1"]["profile"]["login"] = "alice.renamed@example.com"
+    okta_org.calls.clear()
+    okta_org.set_groups("00u1", [("00g2", "agnes-sales", "OKTA_GROUP")])
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {"okta:00g2": "agnes-sales"}
+    assert "GET /api/v1/users" not in okta_org.calls
+
+
+def test_login_match_ignores_case(okta_org, alice):
+    okta_org.users["00u1"]["profile"]["login"] = "Alice@Example.COM"
+    assert _refresh(alice) == "applied"
+    assert _state(alice["id"])["external_id"] == "00u1"
+
+
+def test_no_okta_user_means_no_groups(okta_org, alice):
+    okta_org.users.clear()
+    assert _refresh(alice) == "user_gone"
+    assert _groups(alice["id"]) == {}
+    assert _state(alice["id"]).get("external_id") is None
+
+
+def test_two_okta_users_with_the_login_bind_nothing(okta_org, alice):
+    okta_org.add_user("00u9", "ALICE@example.com")
+    assert _refresh(alice) == "unavailable"
+    assert _state(alice["id"])["last_outcome"] == "unavailable:ambiguous_login"
+    assert _state(alice["id"]).get("external_id") is None
+
+
+def test_empty_group_list_clears_memberships(okta_org, alice):
+    _refresh(alice)
+    okta_org.set_groups("00u1", [])
+    assert _refresh(alice) == "applied"
+    assert _groups(alice["id"]) == {}
+
+
+def test_unavailable_keeps_memberships(okta_org, alice):
+    _refresh(alice)
+    okta_org.rate_limited = True
+    assert _refresh(alice) == "unavailable"
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
+    assert _state(alice["id"])["last_outcome"] == "unavailable:rate_limited"
+
+
+def test_suspended_user_loses_groups(okta_org, alice):
+    _refresh(alice)
+    okta_org.users["00u1"]["status"] = "SUSPENDED"
+    assert _refresh(alice) == "user_gone"
+    assert _groups(alice["id"]) == {}
+
+
+def test_deleted_user_with_login_reused_is_a_conflict(okta_org, alice):
+    _refresh(alice)
+    del okta_org.users["00u1"]
+    okta_org.add_user("00u2", "alice@example.com")
+    okta_org.set_groups("00u2", [("00g7", "agnes-admins", "OKTA_GROUP")])
+    assert _refresh(alice) == "conflict"
+    assert _groups(alice["id"]) == {}
+    assert _state(alice["id"])["external_id"] == "00u1"
+    assert _refresh(alice) == "conflict"
+
+
+def test_unlink_lets_the_account_rebind(okta_org, alice):
+    from src.repositories import group_sync_state_repo
+
+    _refresh(alice)
+    del okta_org.users["00u1"]
+    okta_org.add_user("00u2", "alice@example.com")
+    okta_org.set_groups("00u2", [("00g7", "agnes-admins", "OKTA_GROUP")])
+    _refresh(alice)
+    group_sync_state_repo().unlink(alice["id"], SOURCE)
+    assert _refresh(alice) == "applied"
+    assert _state(alice["id"])["external_id"] == "00u2"
+    assert _groups(alice["id"]) == {"okta:00g7": "agnes-admins"}
+
+
+def test_binding_from_another_domain_is_ignored(okta_org, alice, settings):
+    _refresh(alice)
+    settings["domain"] = "other.okta.com"
+    okta_org.domain = "other.okta.com"
+    okta_org.users.clear()
+    okta_org.add_user("00uX", "alice@example.com")
+    okta_org.set_groups("00uX", [("00gX", "agnes-other", "OKTA_GROUP")])
+    assert _refresh(alice) == "applied"
+    state = _state(alice["id"])
+    assert (state["external_id"], state["external_tenant"]) == ("00uX", "other.okta.com")
+    assert _groups(alice["id"]) == {"okta:00gX": "agnes-other"}
+
+
+def test_prefix_filters_groups_case_insensitively(okta_org, alice, settings):
+    settings["group_prefix"] = "Agnes-"
+    okta_org.set_groups(
+        "00u1",
+        [("00g1", "agnes-finance", "OKTA_GROUP"), ("00g2", "hr-all", "OKTA_GROUP"), ("00g3", "AGNES-ops", "APP_GROUP")],
+    )
+    _refresh(alice)
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance", "okta:00g3": "AGNES-ops"}
+
+
+def test_builtin_groups_are_skipped(okta_org, alice):
+    okta_org.set_groups("00u1", [("00g0", "Everyone", "BUILT_IN"), ("00g1", "agnes-finance", "OKTA_GROUP")])
+    _refresh(alice)
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
+
+
+def test_okta_admin_group_grants_no_admin(okta_org, alice):
+    from src.repositories import user_group_members_repo
+
+    okta_org.set_groups("00u1", [("00gA", "Admin", "OKTA_GROUP")])
+    _refresh(alice)
+    names = {r["name"] for r in user_group_members_repo().list_groups_with_meta_for_user(alice["id"])}
+    assert "okta:00gA" in names and "Admin" not in names
+
+
+def test_foreign_group_with_same_key_is_not_adopted(okta_org, alice):
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().create("okta:00g1", description="made by hand", created_by="admin1")
+    _refresh(alice)
+    assert _groups(alice["id"]) == {}
+
+
+def test_renamed_okta_group_keeps_its_key_and_updates_its_label(okta_org, alice):
+    _refresh(alice)
+    okta_org.set_groups("00u1", [("00g1", "agnes-finance-emea", "OKTA_GROUP")])
+    _refresh(alice)
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance-emea"}
+
+
+def test_password_account_gets_nothing(okta_org, pg_instance):
+    from src.repositories import users_repo
+
+    users_repo().create(id="u-bob", email="bob@example.com", name="Bob")
+    okta_org.add_user("00uB", "bob@example.com")
+    okta_org.set_groups("00uB", [("00g1", "agnes-finance", "OKTA_GROUP")])
+    okta_org.calls.clear()
+    assert _refresh({"id": "u-bob", "email": "bob@example.com"}) == "not_eligible"
+    assert okta_org.calls == []
+
+
+def test_one_okta_user_never_binds_to_two_accounts(okta_org, alice, pg_instance):
+    from src.repositories import google_group_sync_state_repo, users_repo
+
+    _refresh(alice)
+    users_repo().create(id="u-twin", email="ALICE@example.com", name="Twin")
+    google_group_sync_state_repo().mark_google_sign_in("u-twin")
+    assert _refresh({"id": "u-twin", "email": "ALICE@example.com"}) == "unavailable"
+    assert _state("u-twin")["last_outcome"] == "unavailable:binding_conflict"
+
+
+def test_disabled_or_incomplete_source_is_not_configured(okta_org, settings):
+    from app.auth.group_sources import okta
+
+    assert okta.configured() is True
+    settings["enabled"] = False
+    assert okta.configured() is False
+    settings["enabled"] = True
+    settings["client_id"] = ""
+    assert okta.configured() is False
+
+
+def test_missing_key_is_unavailable_and_deletes_nothing(okta_org, alice):
+    from app.auth.group_sources import okta_config
+    from src.repositories import system_secrets_repo
+
+    _refresh(alice)
+    system_secrets_repo().delete(okta_config.VAULT_KEY)
+    assert _refresh(alice) == "unavailable"
+    assert _groups(alice["id"]) == {"okta:00g1": "agnes-finance"}
+
+
+def test_google_memberships_are_untouched(okta_org, alice):
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    google = user_groups_repo().ensure("team@example.com", created_by="system:google-sync")["id"]
+    user_group_members_repo().add_member(alice["id"], google, "google_sync", "system:google-sync")
+    _refresh(alice)
+    okta_org.set_groups("00u1", [])
+    _refresh(alice)
+    rows = user_group_members_repo().list_groups_with_meta_for_user(alice["id"])
+    assert {(r["name"], r["source"]) for r in rows} == {("team@example.com", "google_sync")}
+
+
+def test_request_path_schedules_okta_when_enabled(okta_org, alice, monkeypatch):
+    from app.auth import group_resync
+
+    submitted: list[tuple] = []
+
+    class _Executor:
+        def submit(self, fn, *args):
+            submitted.append(args)
+
+    monkeypatch.setattr(group_resync, "_get_executor", lambda: _Executor())
+    assert group_resync.schedule_if_stale(alice) is True
+    assert submitted == [("u-alice", "alice@example.com", SOURCE)]
+
+
+def test_probe_reports_groups_without_writing(okta_org, alice, settings):
+    from app.auth.group_sources import okta
+
+    settings["group_prefix"] = "agnes-"
+    okta_org.set_groups("00u1", [("00g1", "agnes-finance", "OKTA_GROUP"), ("00g2", "hr-all", "OKTA_GROUP")])
+    result = okta.probe("alice@example.com")
+    assert (result.ok, result.okta_user_id) == (True, "00u1")
+    assert [(g.name, g.mirrored) for g in result.groups] == [("agnes-finance", True), ("hr-all", False)]
+    assert _groups(alice["id"]) == {} and _state(alice["id"]) == {}
+
+
+@pytest.mark.parametrize(
+    "mutate, code",
+    [
+        (lambda o: setattr(o, "has_admin_role", False), "role_missing"),
+        (lambda o: setattr(o, "granted_scopes", set()), "scope_not_granted"),
+        (lambda o: o.users.clear(), "user_not_found"),
+    ],
+)
+def test_probe_says_what_to_fix(okta_org, mutate, code):
+    from app.auth.group_sources import okta
+
+    mutate(okta_org)
+    result = okta.probe("alice@example.com")
+    assert (result.ok, result.error_code) == (False, code)
+
+
+def test_a_raising_source_does_not_stop_another_from_being_scheduled(okta_org, alice, monkeypatch):
+    import dataclasses
+
+    from app.auth import group_resync
+    from app.auth.group_sources import okta
+
+    def _unreadable() -> bool:
+        raise RuntimeError("settings unreadable")
+
+    broken = dataclasses.replace(okta.spec(), name="broken_source", configured=_unreadable)
+    monkeypatch.setattr(group_resync, "_sources", lambda: {broken.name: broken, SOURCE: okta.spec()})
+    submitted: list[tuple] = []
+
+    class _Executor:
+        def submit(self, fn, *args):
+            submitted.append(args)
+
+    monkeypatch.setattr(group_resync, "_get_executor", lambda: _Executor())
+    assert group_resync.schedule_if_stale(alice) is True
+    assert submitted == [("u-alice", "alice@example.com", SOURCE)]
