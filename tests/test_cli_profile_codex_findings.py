@@ -291,14 +291,12 @@ def test_remove_tears_down_only_the_profiles_enabled_clients(iso, monkeypatch):
         f"server: {ACME}\nglobal_scope: true\nclients:\n- codex\n", encoding="utf-8"
     )
 
-    class _Report:
-        rows: list = []
-        errors: list = []
+    from types import SimpleNamespace
 
     class _Codex:
         def remove_global(self):
             removed.append("codex")
-            return _Report()
+            return SimpleNamespace(rows=[], errors=[])
 
     removed: list[str] = []
     monkeypatch.setattr("cli.commands.global_scope._remove_claude_code", lambda report: removed.append("claude"))
