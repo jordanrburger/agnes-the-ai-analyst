@@ -185,9 +185,6 @@ def empty_logs_response() -> bytes:
 
 
 def empty_export_response(signal: str) -> bytes:
-    """The serialised empty ``Export*ServiceResponse`` of ``signal``
-    (``traces``, ``metrics`` or ``logs``): a success with nothing rejected,
-    for a batch the relay accepts and drops."""
     if signal == "traces":
         from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
 

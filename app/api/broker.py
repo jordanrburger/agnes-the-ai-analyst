@@ -1400,17 +1400,6 @@ async def _start_otel_completion_span(
     )
 
 
-# --- OTLP telemetry egress for the embedded engine's sandbox ----------------
-#
-# The engine's sandbox exports its own spans (turn → step → tool) through the
-# in-sandbox relay's ``otlp`` scope, which forwards ``/otlp/<rest>`` to this
-# instance's ``HOST_BROKER_OTLP_URL`` with a ``kai_otlp`` ticket and no other
-# credential (docs/observability.md → "OpenTelemetry export"). This route is
-# the broker half: it swaps the ticket for the collector credential the
-# instance's own export already holds (the ``otlp/headers`` vault row) and
-# forwards the batch to the same collector, so the sandbox's traces land in
-# the same place as the broker's completion spans.
-
 #: The three OTLP/HTTP signal paths an SDK exports to. Exact allowlist — the
 #: relay forwards whatever path the sandbox names, so anything else is refused
 #: here and never resolved against the collector.

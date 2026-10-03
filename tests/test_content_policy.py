@@ -3,7 +3,7 @@
 Prompt and completion TEXT leaves this instance only under a recorded
 decision: a mode, who runs the collector, on what basis, approved by whom.
 A mode without that record is `off` and says so at startup, and the old
-`AGNES_OTEL_CAPTURE_CONTENT` switch is no longer read.
+`AGNES_OTEL_CAPTURE_CONTENT` switch no longer enables anything on its own.
 """
 
 from __future__ import annotations

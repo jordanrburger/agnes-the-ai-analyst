@@ -9,9 +9,7 @@ restart: the tracer provider is installed wherever the SDK is, a sampler
 drops every span while no endpoint is configured (a span then costs a
 non-recording stub), and the exporter re-resolves the collector on every
 batch and rebuilds itself when it changed (:mod:`src.observability.otel_export`).
-The instance is the only source: an endpoint that is unset, unreadable or
-refused means export is off. Nothing else changes: the log pipeline keeps
-carrying what it carried.
+Nothing else changes: the log pipeline keeps carrying what it carried.
 
 What is exported, and why it lives here:
 
@@ -203,8 +201,6 @@ def endpoint_refusal(url: str) -> str | None:
 
 
 def _endpoint_setting() -> str | None:
-    """``observability.otlp.endpoint`` without surrounding space or trailing
-    slashes (``""`` when unset), or ``None`` when the config cannot be read."""
     raw = _config_endpoint()
     return None if raw is None else raw.strip().rstrip("/")
 
@@ -254,16 +250,11 @@ def configured_headers() -> dict[str, str] | None:
 
 @dataclass(frozen=True)
 class ExportTarget:
-    """Where spans and relayed batches go: ``observability.otlp.endpoint``
-    with the ``otlp/headers`` vault row, always sent through the SSRF-safe
-    client."""
-
     endpoint: str
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
 
 def endpoint_configured() -> bool:
-    """Whether this process's exporter has somewhere to send."""
     return configured_endpoint() is not None
 
 
@@ -282,11 +273,6 @@ def parse_otlp_headers(raw: str) -> dict[str, str]:
 
 
 def collector() -> ExportTarget | None:
-    """The instance's collector — its BASE endpoint (``/v1/<signal>``
-    appended per call) and the vault headers — or ``None`` when export is
-    off: the endpoint is unset, unreadable or refused, or the vault row
-    cannot be read or is not a safe header set. Read per call: the exporter
-    resolves it per batch and the broker relay per request."""
     endpoint = configured_endpoint()
     if endpoint is None:
         return None

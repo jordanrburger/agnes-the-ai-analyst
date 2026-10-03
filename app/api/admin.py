@@ -1214,8 +1214,8 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
     approver) and ``conversation_export`` a push sink; neither is edited from
     this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
     (https, a host, no credentials, query or fragment), the only form the
-    exporter sends to; an empty value clears it and turns trace export off.
-    The collector's headers are a vault secret (``/api/admin/observability/otlp-headers``), never a
+    exporter sends to; an empty value clears it. The collector's headers
+    are a vault secret (``/api/admin/observability/otlp-headers``), never a
     field here.
     """
     patch = sections.get("observability")

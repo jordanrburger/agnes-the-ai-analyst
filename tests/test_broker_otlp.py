@@ -6,10 +6,8 @@ The sandbox's OTLP exporters send their batches to the in-sandbox relay's
 other credential. The route must (a) accept exactly that scope, (b) forward
 the batch byte-for-byte to the collector the instance's own export points
 at, with the operator's headers injected server-side, (c) refuse anything
-that is not one of the three OTLP signals, (d) never echo the
-collector's error text back across the isolation boundary, and (e) accept
-and drop a batch with an empty OTLP success while no collector is
-configured.
+that is not one of the three OTLP signals, and (d) never echo the
+collector's error text back across the isolation boundary.
 
 Uses ``asyncio.run`` like ``tests/test_broker_routes.py``.
 """
@@ -31,9 +29,6 @@ ENDPOINT = "https://collector.example/otlp/proj/source"
 
 
 class _FakeCollectorClient:
-    """Stand-in for the SSRF-safe async client the broker's outbound leg
-    builds."""
-
     status_code = 200
     body = b"\x0a\x00"
     response_headers: dict = {"content-type": "application/x-protobuf"}

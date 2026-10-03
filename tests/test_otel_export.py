@@ -919,9 +919,6 @@ def test_broker_streamed_completion_with_content_and_identity(
 
 
 def test_the_env_var_alone_exports_no_content(otel_broker, otel_exporter, monkeypatch):
-    """``AGNES_OTEL_CAPTURE_CONTENT`` used to be the whole switch. It is no
-    longer read: without a recorded policy nothing enables content, so the
-    span carries sizes and no events."""
     monkeypatch.setenv("AGNES_OTEL_CAPTURE_CONTENT", "1")
     tok = ticket_repo().mint("chat_otel_envvar", "main", ttl_seconds=60)
 

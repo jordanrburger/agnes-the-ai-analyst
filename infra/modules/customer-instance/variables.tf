@@ -221,18 +221,7 @@ variable "prod_instance" {
     # without the URL simply never registers the tool server. Inert unless
     # kai_agent_enabled is also true on this VM.
     kai_agent_broker_mcp_enabled = optional(bool, false)
-    # Opt-in: let the engine's sandbox export its OWN spans (turn → step →
-    # tool) through this instance's OTLP broker route. Derives
-    # HOST_BROKER_OTLP_URL=<origin>/api/broker/otlp into the engine env, the
-    # same way kai_agent_broker_mcp_enabled derives the MCP URL. A deliberate
-    # flag, because the URL is a
-    # two-sided switch on the engine: its presence makes the sandbox
-    # initialize OTel AND makes `otlp` an active relay scope every turn needs
-    # a ticket for — set against an app older than the route that mints it
-    # (app >= 0.100, `POST /api/broker/otlp/v1/{signal}`) every turn fails
-    # before the prompt is sent. So: app first, then this flag. Requires
-    # kai_agent_enabled on the same VM (validated below);
-    # startup-script-owned, lands on VM recreate.
+
     kai_agent_broker_otlp_enabled = optional(bool, false)
     # The instance label every log line (`env`) and every exported span
     # (`deployment.environment`) carries — written as AGNES_DEPLOYMENT_ENV.
@@ -580,12 +569,9 @@ variable "dev_instances" {
     # Engine → instance MCP tool surface — see prod_instance for the
     # rationale; same default, inert without kai_agent_enabled.
     kai_agent_broker_mcp_enabled = optional(bool, false)
-    # Engine sandbox → this instance's OTLP broker route — see prod_instance
-    # for the ordering contract; same default, inert without kai_agent_enabled.
+
     kai_agent_broker_otlp_enabled = optional(bool, false)
-    # Per-VM deployment label — see prod_instance for
-    # the contract; same defaults, same "must be on the type" rule.
-    deployment_env = optional(string, "")
+    deployment_env                = optional(string, "")
     # Per-VM additions to the module-wide `runtime_secret_env` — see
     # prod_instance for the full contract (and for why this scopes the .env
     # line, not read access); same default, same "must be on the type" rule.

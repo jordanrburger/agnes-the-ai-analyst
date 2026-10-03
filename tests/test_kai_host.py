@@ -2612,10 +2612,6 @@ _NO_COLLECTOR_ENDPOINTS = {"unset": "", "unreadable": None, "refused": "http://c
 
 @pytest.mark.parametrize("endpoint", list(_NO_COLLECTOR_ENDPOINTS.values()), ids=list(_NO_COLLECTOR_ENDPOINTS))
 def test_otlp_ticket_is_issued_without_a_collector(seeded_app, kai_env, monkeypatch, endpoint):
-    """The engine fails every turn when its ``otlp`` relay scope is active and
-    no ticket arrives, and the collector is a runtime setting, so the ticket
-    never depends on it: without a collector the relay accepts and drops the
-    batches the ticket carries."""
     from src.observability import otel
     from src.repositories import ticket_repo
 
