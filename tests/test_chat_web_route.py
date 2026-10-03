@@ -454,6 +454,19 @@ class TestWebJourneyMetricsBodyStamp:
         assert 'data-web-journey-metrics="0"' in body
 
 
+class TestUserMemoryBodyStamp:
+    def test_stamped_off_by_default(self, api_client: TestClient):
+        body = api_client.get("/chat").text
+        assert 'data-user-memory="0"' in body
+        assert 'data-user-memory-notes="0"' in body
+
+    def test_stamped_on_with_the_note_count(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.chat.user_memory.composer_state", lambda user_id: {"on": True, "notes": 3})
+        body = api_client.get("/chat").text
+        assert 'data-user-memory="1"' in body
+        assert 'data-user-memory-notes="3"' in body
+
+
 class TestArtifactMenuEntry:
     """The "+" menu's Artifact item opens a picker backed by ``GET /api/artifacts``,
     which answers ``404 artifacts_disabled`` while the ``artifacts`` switch is off —

@@ -520,6 +520,7 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
         "subject": subject,
         **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,
@@ -746,6 +747,7 @@ def _session_row(
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
     }
     bound = _companion_bound_version(s)
     if bound is not None:

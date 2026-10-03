@@ -180,3 +180,38 @@ def remember_from_chat(
     except MemoryWriteRefused as exc:
         return {"ok": False, "code": exc.code}
     return {"ok": True, **written, "agent_id": agent["id"]}
+
+
+def _default_agent_of(user_id: str) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    for agent in agents_repo().list_for_user(user_id):
+        if agent.get("is_default"):
+            return agent
+    return None
+
+
+def _notes_a_new_conversation_would_load(agent_id: str) -> int:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from src.repositories import agent_memories_repo
+
+    in_budget, _shadowed = select_in_budget(agent_memories_repo().list_active(agent_id), _MEMORY_BUDGET_CHARS)
+    return len(in_budget)
+
+
+def composer_state(user_id: str) -> dict[str, Any]:
+    """{"on": bool, "notes": int} for the chat page: whether this user's new
+    conversations use memory, and how many saved notes one would load."""
+    off = {"on": False, "notes": 0}
+    if not chat_user_memory_available():
+        return off
+    try:
+        agent = _default_agent_of(user_id)
+        if agent is None:
+            return {"on": True, "notes": 0}
+        if (agent.get("memory_write_mode") or "propose") == "off":
+            return off
+        return {"on": True, "notes": _notes_a_new_conversation_would_load(agent["id"])}
+    except Exception:
+        logger.exception("chat user memory: composer state could not be resolved")
+        return off

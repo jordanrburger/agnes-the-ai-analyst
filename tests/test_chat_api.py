@@ -129,6 +129,13 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    assert created["memory_off"] is False
+    rows = api_client.get("/api/chat/sessions").json()
+    assert [row["memory_off"] for row in rows] == [False]
+
+
 def test_create_session_reports_the_agent_it_runs_as(api_client: TestClient, logged_in_user):
     """``agent_id`` on the wire.
 
