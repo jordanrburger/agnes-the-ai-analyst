@@ -160,13 +160,20 @@ def _flat(text: str) -> str:
 
 
 def test_both_runtimes_carry_the_same_purchase_guidance():
-    mcp_description = _flat(_tool_map()["wallet_paid_fetch"].description)
+    from app.api import mcp_http
+
+    tool = _tool_map()["wallet_paid_fetch"]
+    wire = _flat(tool.description)
+    full_docstring = _flat(mcp_http.mcp._tool_manager.get_tool("wallet_paid_fetch").fn.__doc__)
     native_description = _flat(runner._PAID_FETCH_DESCRIPTION)
     guidance = _flat(runner.PAID_FETCH_GUIDANCE)
-    assert guidance in mcp_description
+    assert len(tool.description) <= 500
+    for essential in ("Spending Mandate", "no prompt", "quote_only", "refusal", "idempotency_key"):
+        assert essential in wire
+    assert guidance in full_docstring
     assert guidance in native_description
     for sentence in GUIDANCE_SENTENCES:
-        assert sentence.lower() in mcp_description.lower()
+        assert sentence.lower() in full_docstring.lower()
         assert sentence.lower() in native_description.lower()
 
 

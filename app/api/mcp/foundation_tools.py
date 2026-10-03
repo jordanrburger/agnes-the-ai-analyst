@@ -1994,7 +1994,9 @@ def register_foundation_tools(
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. {PAID_FETCH_GUIDANCE}
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy.
+
+        {PAID_FETCH_GUIDANCE}
 
         Set max_amount_usd to the most you will pay for this one request, and
         state purpose and expected_deliverable truthfully: they are checked
