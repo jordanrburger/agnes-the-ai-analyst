@@ -240,5 +240,5 @@
 0184_chat_upload_storage
 0185_agent_wallet
 0186_x402_services
-0184_facets_knowledge_signals
-0185_memory_signals
+0187_facets_knowledge_signals
+0188_memory_signals
