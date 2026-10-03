@@ -560,6 +560,11 @@
       "masks": []
     },
     {
+      "path": "/wallet",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/whats-new",
       "maxDiffRatio": 0.001,
       "masks": []
