@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 import pytest
 import sqlalchemy as sa
 
@@ -170,7 +172,7 @@ def test_request_path_schedules_only_configured_sources(monkeypatch, fake, alice
     from app.auth import group_resync
 
     executor = _RecordingExecutor()
-    monkeypatch.setattr(group_resync, "_get_executor", lambda: executor)
+    monkeypatch.setattr(group_resync, "_get_executor", lambda *_: executor)
     assert group_resync.schedule_if_stale(alice) is True
     assert executor.submitted == [("u-alice", "alice@example.com", SOURCE)]
     assert group_resync.schedule_if_stale(alice) is False
@@ -198,8 +200,46 @@ def test_non_human_and_agent_callers_are_never_scheduled(monkeypatch, fake):
     from app.auth import group_resync
 
     executor = _RecordingExecutor()
-    monkeypatch.setattr(group_resync, "_get_executor", lambda: executor)
+    monkeypatch.setattr(group_resync, "_get_executor", lambda *_: executor)
     assert group_resync.schedule_if_stale({"id": "s1", "email": "svc@example.com", "kind": "service"}) is False
     assert group_resync.schedule_if_stale({"id": "u1", "email": "a@example.com", "token_type": "agent_pat"}) is False
     assert group_resync.schedule_if_stale("not-a-dict") is False
     assert executor.submitted == []
+
+
+def _state_rows(engine) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(sa.text("SELECT user_id, source, last_outcome FROM group_sync_state"))]
+
+
+def test_an_ineligible_account_is_recorded_for_a_non_google_source(pg_instance, fake, alice):
+    from app.auth import group_resync
+    from src.repositories import group_sync_state_repo
+
+    fake.is_eligible = False
+    group_resync.resync_user(alice["id"], alice["email"], min_age_seconds=0, trigger="freshness", source=SOURCE)
+    assert _state_rows(pg_instance) == [("u-alice", SOURCE, "not_eligible")]
+    assert group_sync_state_repo().stats(SOURCE)["not_eligible_users"] == 1
+
+
+def test_a_google_only_instance_writes_nothing_to_the_source_state(pg_instance, alice, monkeypatch):
+    from app.auth import group_resync
+
+    monkeypatch.setenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", "{}")
+    outcome = group_resync.resync_user(alice["id"], alice["email"], min_age_seconds=0, trigger="freshness")
+    assert outcome == "not_google"
+    assert _state_rows(pg_instance) == []
+
+
+def test_each_source_gets_its_own_pool(fake):
+    from app.auth import group_resync
+
+    google = group_resync._get_executor()
+    other = group_resync._get_executor(SOURCE)
+    assert google is not other
+    assert group_resync._get_executor(SOURCE) is other
+    names = {
+        google.submit(lambda: threading.current_thread().name).result().rsplit("_", 1)[0],
+        other.submit(lambda: threading.current_thread().name).result().rsplit("_", 1)[0],
+    }
+    assert names == {"google-group-resync", "fake-group-resync"}

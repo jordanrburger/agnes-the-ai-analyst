@@ -22929,6 +22929,18 @@
             ],
             "title": "Last Success At"
           },
+          "not_eligible_users": {
+            "title": "Not Eligible Users",
+            "type": "integer"
+          },
+          "okta_memberships": {
+            "title": "Okta Memberships",
+            "type": "integer"
+          },
+          "per_user_problems": {
+            "title": "Per User Problems",
+            "type": "integer"
+          },
           "public_jwk": {
             "anyOf": [
               {
@@ -22958,6 +22970,9 @@
           "vault_ready",
           "bound_users",
           "conflicts",
+          "per_user_problems",
+          "not_eligible_users",
+          "okta_memberships",
           "last_success_at",
           "last_failure_at",
           "last_failure_outcome",

@@ -1515,15 +1515,17 @@ _GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_p
 
 
 def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
-    section = sections.get("group_sources")
-    if section is None:
+    if "group_sources" not in sections:
         return
+    section = sections["group_sources"]
+    if not isinstance(section, dict):
+        raise HTTPException(status_code=422, detail="group_sources must be a mapping")
     unknown_sources = sorted(set(section) - {"okta"})
     if unknown_sources:
         raise HTTPException(status_code=422, detail=f"group_sources: unknown source {unknown_sources[0]!r}")
-    okta = section.get("okta")
-    if okta is None:
+    if "okta" not in section:
         return
+    okta = section["okta"]
     if not isinstance(okta, dict):
         raise HTTPException(status_code=422, detail="group_sources.okta must be a mapping")
     unknown = sorted(set(okta) - _GROUP_SOURCES_OKTA_KEYS)
@@ -1535,28 +1537,30 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         )
     from app.auth.group_sources import okta_config
 
-    if okta.get("enabled") is True and not okta_config.load().enabled:
-        raise HTTPException(
-            status_code=422,
-            detail="group_sources.okta.enabled: turn the source on with `agnes admin group-source okta enable` "
-            "or the Group sources panel, which test the connection first",
-        )
-    if "enabled" in okta and not isinstance(okta["enabled"], bool):
-        raise HTTPException(status_code=422, detail="group_sources.okta.enabled must be true or false")
     stored = okta_config.load()
-    changes_target = ("domain" in okta and str(okta["domain"] or "").strip() != stored.domain) or (
-        "client_id" in okta and str(okta["client_id"] or "").strip() != stored.client_id
-    )
-    if changes_target and (stored.enabled or okta.get("enabled") is True):
-        okta["enabled"] = False
-    domain = okta.get("domain")
-    if domain:
-        problem = okta_config.domain_error(str(domain))
-        if problem:
-            raise HTTPException(status_code=422, detail=f"group_sources.okta.domain: {problem}")
-    for key in ("client_id", "group_prefix"):
-        if key in okta and not isinstance(okta[key], str):
-            raise HTTPException(status_code=422, detail=f"group_sources.okta.{key} must be text")
+    expected: dict[str, Any] = {
+        "enabled": stored.enabled,
+        "domain": stored.domain,
+        "client_id": stored.client_id,
+        "group_prefix": stored.group_prefix,
+    }
+    for key in sorted(okta):
+        value = okta[key]
+        if key == "enabled":
+            matches = isinstance(value, bool) and value == expected[key]
+        elif value is None or isinstance(value, str):
+            text_value = (value or "").strip()
+            matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
+        else:
+            matches = False
+        if not matches:
+            raise HTTPException(
+                status_code=422,
+                detail=f"group_sources.okta.{key}: change the Okta group source in the Group sources panel "
+                "or with `agnes admin group-source okta set`, `agnes admin group-source okta enable` or "
+                "`agnes admin group-source okta disable`, which test the connection before turning the source "
+                "on and remove its memberships when it is turned off",
+            )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:

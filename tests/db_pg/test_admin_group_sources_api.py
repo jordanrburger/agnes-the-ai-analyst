@@ -242,3 +242,38 @@ def test_duckdb_backend_answers_a_typed_501(tmp_path, monkeypatch):
     client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, None)
     resp = client.get(BASE, headers=_h(admin_token))
     assert resp.status_code == 501 and resp.json()["error"] == "requires_postgres_backend"
+
+
+def test_memberships_left_while_off_are_reported_and_removed_by_disable(env):
+    from src.repositories import group_sync_state_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    client, admin_token, _, _ = env
+    users_repo().create(id="u1", email="u1@example.com", name="U1")
+    okta_group = user_groups_repo().ensure("okta:00g1", description="agnes-finance", created_by="system:okta-sync")
+    repo = group_sync_state_repo()
+    repo.apply_snapshot("u1", "okta_sync", [okta_group["id"]], repo.db_now(), "system:okta-sync")
+
+    status = client.get(BASE, headers=_h(admin_token)).json()
+    assert (status["enabled"], status["okta_memberships"]) == (False, 1)
+    resp = client.post(f"{BASE}/disable", headers=_h(admin_token))
+    assert resp.status_code == 200 and resp.json()["removed_memberships"] == 1
+    assert client.get(BASE, headers=_h(admin_token)).json()["okta_memberships"] == 0
+    assert user_group_members_repo().list_groups_with_meta_for_user("u1") == []
+
+
+def test_status_counts_accounts_that_are_not_eligible_and_per_user_problems(env):
+    from src.repositories import group_sync_state_repo, users_repo
+
+    client, admin_token, _, _ = env
+    users_repo().create(id="u1", email="u1@example.com", name="U1")
+    users_repo().create(id="u2", email="u2@example.com", name="U2")
+    repo = group_sync_state_repo()
+    repo.record("u1", "okta_sync", "not_eligible", applied=False)
+    repo.record("u2", "okta_sync", "unavailable:binding_conflict", applied=False)
+    status = client.get(BASE, headers=_h(admin_token)).json()
+    assert (status["not_eligible_users"], status["per_user_problems"]) == (1, 1)
+    assert status["last_failure_outcome"] is None
+    listed = client.get(f"{BASE}/bindings?only_conflicts=true", headers=_h(admin_token)).json()["bindings"]
+    assert [(b["email"], b["external_id"], b["last_outcome"]) for b in listed] == [
+        ("u2@example.com", None, "unavailable:binding_conflict")
+    ]

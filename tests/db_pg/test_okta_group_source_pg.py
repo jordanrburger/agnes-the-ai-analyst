@@ -292,7 +292,7 @@ def test_request_path_schedules_okta_when_enabled(okta_org, alice, monkeypatch):
         def submit(self, fn, *args):
             submitted.append(args)
 
-    monkeypatch.setattr(group_resync, "_get_executor", lambda: _Executor())
+    monkeypatch.setattr(group_resync, "_get_executor", lambda *_: _Executor())
     assert group_resync.schedule_if_stale(alice) is True
     assert submitted == [("u-alice", "alice@example.com", SOURCE)]
 
@@ -341,6 +341,17 @@ def test_a_raising_source_does_not_stop_another_from_being_scheduled(okta_org, a
         def submit(self, fn, *args):
             submitted.append(args)
 
-    monkeypatch.setattr(group_resync, "_get_executor", lambda: _Executor())
+    monkeypatch.setattr(group_resync, "_get_executor", lambda *_: _Executor())
     assert group_resync.schedule_if_stale(alice) is True
     assert submitted == [("u-alice", "alice@example.com", SOURCE)]
+
+
+def test_password_account_is_recorded_as_not_eligible_and_counted(okta_org, pg_instance):
+    from src.repositories import group_sync_state_repo, users_repo
+
+    users_repo().create(id="u-bob", email="bob@example.com", name="Bob")
+    okta_org.add_user("00uB", "bob@example.com")
+    assert _refresh({"id": "u-bob", "email": "bob@example.com"}) == "not_eligible"
+    assert _state("u-bob")["last_outcome"] == "not_eligible"
+    assert _groups("u-bob") == {}
+    assert group_sync_state_repo().stats(SOURCE)["not_eligible_users"] == 1

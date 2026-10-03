@@ -7,6 +7,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+_PER_USER_PROBLEMS = ("unavailable:ambiguous_login", "unavailable:binding_conflict")
+_PER_USER_SQL = ", ".join(f"'{outcome}'" for outcome in _PER_USER_PROBLEMS)
+
 _COLUMNS = (
     "user_id, source, attempted_at, synced_at, last_outcome, "
     "external_id, external_tenant, login_at_link, linked_at"
@@ -150,6 +153,14 @@ class GroupSyncStatePgRepository:
             )
         return int(removed or 0)
 
+    def membership_count(self, source: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    text("SELECT count(*) FROM user_group_members WHERE source = :s"), {"s": source}
+                ).scalar_one()
+            )
+
     def stats(self, source: str) -> dict[str, Any]:
         with self._engine.connect() as conn:
             totals = (
@@ -157,6 +168,8 @@ class GroupSyncStatePgRepository:
                     text(
                         "SELECT count(*) FILTER (WHERE external_id IS NOT NULL) AS bound_users, "
                         "count(*) FILTER (WHERE last_outcome = 'conflict') AS conflicts, "
+                        f"count(*) FILTER (WHERE last_outcome IN ({_PER_USER_SQL})) AS per_user_problems, "
+                        "count(*) FILTER (WHERE last_outcome = 'not_eligible') AS not_eligible_users, "
                         "max(synced_at) AS last_success_at FROM group_sync_state WHERE source = :s"
                     ),
                     {"s": source},
@@ -169,7 +182,8 @@ class GroupSyncStatePgRepository:
                     text(
                         "SELECT attempted_at, last_outcome FROM group_sync_state "
                         "WHERE source = :s AND last_outcome LIKE 'unavailable:%' "
-                        "ORDER BY attempted_at DESC LIMIT 1"
+                        f"AND last_outcome NOT IN ({_PER_USER_SQL}) AND attempted_at IS NOT NULL "
+                        "ORDER BY attempted_at DESC NULLS LAST LIMIT 1"
                     ),
                     {"s": source},
                 )
@@ -179,13 +193,19 @@ class GroupSyncStatePgRepository:
         return {
             "bound_users": int(totals["bound_users"]),
             "conflicts": int(totals["conflicts"]),
+            "per_user_problems": int(totals["per_user_problems"]),
+            "not_eligible_users": int(totals["not_eligible_users"]),
             "last_success_at": totals["last_success_at"],
             "last_failure_at": failure["attempted_at"] if failure else None,
             "last_failure_outcome": failure["last_outcome"] if failure else None,
         }
 
     def list_bindings(self, source: str, *, only_conflicts: bool, limit: int, offset: int) -> list[dict[str, Any]]:
-        condition = "AND s.last_outcome = 'conflict'" if only_conflicts else "AND s.external_id IS NOT NULL"
+        condition = (
+            "AND s.last_outcome IN ('conflict', 'unavailable:binding_conflict')"
+            if only_conflicts
+            else "AND s.external_id IS NOT NULL"
+        )
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -212,3 +232,6 @@ class BoundGroupSyncState:
 
     def claim(self, user_id: str, min_age_seconds: float) -> bool:
         return self._repo.claim(user_id, self._source, min_age_seconds)
+
+    def record(self, user_id: str, outcome: str, *, applied: bool) -> None:
+        self._repo.record(user_id, self._source, outcome, applied=applied)

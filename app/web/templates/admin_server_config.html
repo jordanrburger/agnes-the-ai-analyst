@@ -4056,14 +4056,23 @@ ssoLoad();
     const conflicts = status.conflicts
       ? ` <span class="badge badge--danger">${escHtml(String(status.conflicts))} identity conflicts</span>`
       : "";
+    const leftover = !status.enabled && status.okta_memberships
+      ? ` ${escHtml(String(status.okta_memberships))} memberships from Okta remain; Turn off removes them.`
+      : "";
+    const notEligible = status.not_eligible_users
+      ? ` ${escHtml(String(status.not_eligible_users))} accounts get no Okta groups because they have not signed in with Google or SSO since this feature shipped.`
+      : "";
+    const perUser = status.per_user_problems
+      ? ` ${escHtml(String(status.per_user_problems))} accounts could not be matched to one Okta user.`
+      : "";
     document.getElementById("gs-okta-status").innerHTML =
-      `${badge} ${escHtml(key)}. Bound accounts: ${escHtml(String(status.bound_users))}. ${health}.${conflicts}`;
+      `${badge} ${escHtml(key)}. Bound accounts: ${escHtml(String(status.bound_users))}. ${health}.${conflicts}${leftover}${perUser}${notEligible}`;
     document.getElementById("gs-okta-status").classList.remove("cfg-loading");
     document.getElementById("gs-okta-domain").value = status.domain;
     document.getElementById("gs-okta-client-id").value = status.client_id;
     document.getElementById("gs-okta-prefix").value = status.group_prefix;
     document.getElementById("gs-okta-copy-request").disabled = !status.key_present;
-    document.getElementById("gs-okta-disable").disabled = !status.enabled;
+    document.getElementById("gs-okta-disable").disabled = !(status.enabled || status.okta_memberships > 0);
   }
 
   function gsOktaRenderTest(result) {
@@ -4123,7 +4132,9 @@ ssoLoad();
     const box = document.getElementById("gs-okta-conflicts");
     const rows = await gsOktaConflicts();
     const items = rows.map((b) =>
-      `<li>${escHtml(b.email)} <button type="button" class="btn btn-secondary" data-gs-unlink="${escHtml(b.user_id)}">Unlink</button></li>`
+      b.external_id
+        ? `<li>${escHtml(b.email)} <button type="button" class="btn btn-secondary" data-gs-unlink="${escHtml(b.user_id)}">Unlink</button></li>`
+        : `<li>${escHtml(b.email)} ${escHtml(b.last_outcome || "")}</li>`
     ).join("");
     box.innerHTML = rows.length
       ? "<p>Identity conflicts. Unlinking lets the account match by login again.</p><ul>" + items + "</ul>"
@@ -4144,7 +4155,7 @@ ssoLoad();
     }
     if (gsOktaFailed(result, "Could not load the Okta group source.", true)) return;
     gsOktaRender(result.body);
-    if (result.body.conflicts) await gsOktaRenderConflicts();
+    if (result.body.conflicts || result.body.per_user_problems) await gsOktaRenderConflicts();
   }
 
   async function gsOktaUnlink(userId) {

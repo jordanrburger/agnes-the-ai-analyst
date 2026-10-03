@@ -35036,6 +35036,12 @@ export interface components {
             last_failure_outcome: string | null;
             /** Last Success At */
             last_success_at: string | null;
+            /** Not Eligible Users */
+            not_eligible_users: number;
+            /** Okta Memberships */
+            okta_memberships: number;
+            /** Per User Problems */
+            per_user_problems: number;
             /** Public Jwk */
             public_jwk: {
                 [key: string]: string;

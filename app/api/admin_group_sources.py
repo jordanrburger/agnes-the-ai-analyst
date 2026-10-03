@@ -52,6 +52,9 @@ class OktaSourceStatus(BaseModel):
     vault_ready: bool
     bound_users: int
     conflicts: int
+    per_user_problems: int
+    not_eligible_users: int
+    okta_memberships: int
     last_success_at: datetime | None
     last_failure_at: datetime | None
     last_failure_outcome: str | None
@@ -116,7 +119,8 @@ def _it_request(public_jwk: dict | None) -> str:
 def _status() -> OktaSourceStatus:
     from app.secrets_vault import can_store_secrets
 
-    stats = _repo().stats(okta.SOURCE)
+    repo = _repo()
+    stats = repo.stats(okta.SOURCE)
     cfg = okta_config.load()
     signing_key = okta_config.signing_key_pem()
     public = okta_keys.public_jwk(signing_key) if signing_key else None
@@ -129,6 +133,7 @@ def _status() -> OktaSourceStatus:
         public_jwk=public,
         vault_ready=can_store_secrets(),
         it_request=_it_request(public),
+        okta_memberships=repo.membership_count(okta.SOURCE),
         **stats,
     )
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -38,42 +40,71 @@ def test_unknown_key_is_refused(seeded_app):
     assert resp.status_code == 422, resp.text
 
 
-def test_valid_settings_are_saved_and_read_back(seeded_app):
-    from app.auth.group_sources import okta_config
-
-    resp = _post(seeded_app, {"domain": "acme.okta.com", "client_id": "0oa1", "group_prefix": "agnes-"})
-    assert resp.status_code == 200, resp.text
-    cfg = okta_config.load()
-    assert (cfg.domain, cfg.client_id, cfg.group_prefix, cfg.enabled) == ("acme.okta.com", "0oa1", "agnes-", False)
-
-
 def _enable_in_overlay(**values):
     from app.api.admin_group_sources import _write
 
-    _write({"domain": "acme.okta.com", "client_id": "0oa1", "enabled": True, **values})
+    _write({"domain": "acme.okta.com", "client_id": "0oa1", "group_prefix": "agnes-", "enabled": True, **values})
 
 
-def test_new_domain_through_the_generic_editor_turns_the_source_off(seeded_app):
+def _stored():
     from app.auth.group_sources import okta_config
 
+    return okta_config.load()
+
+
+def test_resubmitting_the_stored_values_is_accepted(seeded_app):
     _enable_in_overlay()
-    assert okta_config.load().enabled is True
-    assert _post(seeded_app, {"domain": "other.okta.com"}).status_code == 200
-    assert okta_config.load().enabled is False
-
-
-def test_new_client_id_through_the_generic_editor_turns_the_source_off(seeded_app):
-    from app.auth.group_sources import okta_config
-
-    _enable_in_overlay()
-    assert _post(seeded_app, {"client_id": "0oa2", "enabled": True}).status_code == 200
-    assert okta_config.load().enabled is False
-
-
-def test_unchanged_target_keeps_the_source_enabled(seeded_app):
-    from app.auth.group_sources import okta_config
-
-    _enable_in_overlay()
-    resp = _post(seeded_app, {"domain": "acme.okta.com", "client_id": "0oa1", "group_prefix": "x-", "enabled": True})
+    before = _stored()
+    resp = _post(
+        seeded_app, {"domain": " ACME.okta.com ", "client_id": "0oa1 ", "group_prefix": "agnes-", "enabled": True}
+    )
     assert resp.status_code == 200, resp.text
-    assert okta_config.load().enabled is True
+    assert _stored() == before
+    assert before.enabled is True
+
+
+def test_resubmitting_the_unset_defaults_is_accepted(seeded_app):
+    resp = _post(seeded_app, {"domain": "", "client_id": "", "group_prefix": "", "enabled": False})
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"domain": "other.okta.com"},
+        {"client_id": "0oa2"},
+        {"group_prefix": "team-"},
+        {"enabled": False},
+        {"client_id": "0oa2", "enabled": True},
+    ],
+)
+def test_any_change_through_the_generic_editor_is_refused_and_changes_nothing(seeded_app, change):
+    _enable_in_overlay()
+    before = _stored()
+    resp = _post(seeded_app, change)
+    assert resp.status_code == 422, resp.text
+    detail = str(resp.json()["detail"])
+    assert "Group sources panel" in detail and "agnes admin group-source okta" in detail
+    assert _stored() == before
+
+
+def test_new_settings_on_an_unconfigured_source_are_refused(seeded_app):
+    resp = _post(seeded_app, {"domain": "acme.okta.com", "client_id": "0oa1", "group_prefix": "agnes-"})
+    assert resp.status_code == 422, resp.text
+    assert _stored().domain == ""
+
+
+@pytest.mark.parametrize("section", [[], 5, "okta"])
+def test_a_section_that_is_not_a_mapping_is_refused(seeded_app, section):
+    resp = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"group_sources": section}},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 422, resp.text
+
+
+@pytest.mark.parametrize("okta", [[], 5, "on"])
+def test_an_okta_entry_that_is_not_a_mapping_is_refused(seeded_app, okta):
+    resp = _post(seeded_app, okta)
+    assert resp.status_code == 422, resp.text

@@ -198,3 +198,45 @@ def test_deleting_a_user_removes_its_state(pg_instance, repo):
     with pg_instance.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
     assert repo.get("u1", SOURCE) is None
+
+
+def test_membership_count_counts_only_its_source(repo):
+    from src.repositories import user_group_members_repo
+
+    _user("u1", "u1@example.com")
+    _user("u2", "u2@example.com")
+    okta_a, okta_b, google = _group("okta:a"), _group("okta:b"), _group("team@example.com", "system:google-sync")
+    repo.apply_snapshot("u1", SOURCE, [okta_a, okta_b], repo.db_now(), ADDED_BY)
+    repo.apply_snapshot("u2", SOURCE, [okta_a], repo.db_now(), ADDED_BY)
+    user_group_members_repo().add_member("u1", google, "google_sync", "system:google-sync")
+    assert repo.membership_count(SOURCE) == 3
+    assert repo.membership_count("other_sync") == 0
+
+
+def test_stats_separate_per_user_problems_from_source_failures(pg_instance, repo):
+    for n in range(1, 6):
+        _user(f"u{n}", f"u{n}@example.com")
+    repo.record("u1", SOURCE, "unavailable:network", applied=False)
+    _age(pg_instance, "u1", 600)
+    repo.record("u2", SOURCE, "unavailable:ambiguous_login", applied=False)
+    repo.record("u3", SOURCE, "unavailable:binding_conflict", applied=False)
+    repo.record("u4", SOURCE, "not_eligible", applied=False)
+    repo.record("u5", SOURCE, "unavailable:rate_limited", applied=False)
+    with pg_instance.begin() as conn:
+        conn.execute(sa.text("UPDATE group_sync_state SET attempted_at = NULL WHERE user_id = 'u5'"))
+    stats = repo.stats(SOURCE)
+    assert stats["last_failure_outcome"] == "unavailable:network"
+    assert stats["last_failure_at"] is not None
+    assert stats["per_user_problems"] == 2
+    assert stats["not_eligible_users"] == 1
+
+
+def test_binding_conflicts_without_an_external_id_are_listed(repo):
+    _user("u1", "u1@example.com")
+    _user("u2", "u2@example.com")
+    repo.record("u1", SOURCE, "unavailable:binding_conflict", applied=False)
+    repo.record("u2", SOURCE, "unavailable:network", applied=False)
+    conflicts = repo.list_bindings(SOURCE, only_conflicts=True, limit=50, offset=0)
+    assert [(c["email"], c["external_id"], c["last_outcome"]) for c in conflicts] == [
+        ("u1@example.com", None, "unavailable:binding_conflict")
+    ]

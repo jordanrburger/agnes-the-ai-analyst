@@ -53,9 +53,25 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     typer.echo(f"Group prefix:   {body['group_prefix'] or '(all groups)'}")
     typer.echo(f"Signing key:    {'present' if body['key_present'] else 'missing'}")
     typer.echo(f"Bound accounts: {body['bound_users']}  (conflicts: {body['conflicts']})")
+    typer.echo(f"Memberships:    {body['okta_memberships']}")
     typer.echo(f"Last success:   {body['last_success_at'] or 'never'}")
     if body["last_failure_outcome"]:
         typer.echo(f"Last failure:   {body['last_failure_outcome']} at {body['last_failure_at']}")
+    if body["per_user_problems"]:
+        typer.echo(
+            f"{body['per_user_problems']} accounts could not be matched to one Okta user; "
+            "list them with `bindings --conflicts`."
+        )
+    if not body["enabled"] and body["okta_memberships"]:
+        typer.echo(
+            f"The source is off but {body['okta_memberships']} memberships from Okta remain; "
+            "run `disable` to remove them."
+        )
+    if body["not_eligible_users"]:
+        typer.echo(
+            f"{body['not_eligible_users']} accounts get no Okta groups because they have not signed in "
+            "with Google or SSO since this feature shipped."
+        )
 
 
 @okta_app.command("set")

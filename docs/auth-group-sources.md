@@ -59,6 +59,12 @@ Only accounts with a verified sign-in: Google, or external SSO. Password and
 magic-link accounts never get Okta groups, because Agnes has no proof that the
 person controls that email address at the directory.
 
+Agnes started recording Google sign-ins when this source shipped. An account
+whose last Google sign-in is older than that, and that holds no Google group,
+is not eligible yet; it becomes eligible at its next Google sign-in. The
+background refresh records such accounts as `not_eligible`, and the panel and
+`agnes admin group-source okta status` show how many there are.
+
 The Okta login must equal the account's email, compared case-insensitively. An
 account whose Okta login is something else (a short username, an alias) gets
 no groups: the background refresh records `user_gone`, and **Test**, `test`
@@ -102,13 +108,16 @@ it is listed before relying on it.
 
 The panel and `agnes admin group-source okta status` show the outcome of the
 last refresh. A failure is recorded as `unavailable:<code>`; the previous
-memberships stay in place until a refresh succeeds.
+memberships stay in place until a refresh succeeds. "Last failure" reports
+only failures of the source itself; `ambiguous_login` and `binding_conflict`
+concern one account each and are counted separately, and accounts with
+`binding_conflict` are listed with the conflicts.
 
 | Outcome | Meaning | Fix |
 |---|---|---|
 | `applied` | The groups were read and mirrored. | None. |
 | `user_gone` | No Okta user has the account's email as login, or the bound Okta user no longer exists or is suspended or deprovisioned. Okta memberships are removed. | Reactivate the user in Okta, or make the Okta login equal the account email. |
-| `not_eligible` | The account has no Google or external SSO sign-in (a password or magic-link account), so its Okta groups are not read. | None; sign in with Google or external SSO to get Okta groups. |
+| `not_eligible` | The account has no Google or external SSO sign-in that Agnes recorded (a password or magic-link account, or a Google account not signed in since this source shipped), so its Okta groups are not read. | Sign in with Google or external SSO. |
 | `conflict` | The stored Okta user is gone and another Okta user has this login. Groups are cleared. | Unlink the account, see above. |
 | `unavailable:not_configured` | Domain, client ID or key is missing. | Enter the Okta domain and client ID, and generate a key first. |
 | `unavailable:client_rejected` | Okta rejected the client. | Check the client ID and that the public key shown in Agnes is the one saved on the Okta app. |
@@ -128,16 +137,24 @@ memberships stay in place until a refresh succeeds.
 ## Turning it off
 
 **Turn off** (`agnes admin group-source okta disable`) removes every
-membership that came from Okta. The groups themselves and the grants given to
-them stay, so nothing needs to be granted again. Turning the source on again
-restores memberships within 15 minutes of each user's next request.
+membership that came from Okta, and works even when the source is already off.
+The groups themselves and the grants given to them stay, so nothing needs to
+be granted again. Turning the source on again restores memberships within 15
+minutes of each user's next request.
 
 ## Rotating the key and changing the domain
 
 Generating a new key turns the source off, and so does changing the domain or
-the client ID, including in the generic server configuration editor. The
-source stays off until the next passing test and **Turn on**. Nothing is
-deleted meanwhile: memberships, groups and bindings stay as they were.
+the client ID. The source stays off until the next passing test and **Turn
+on**. Nothing is deleted meanwhile: memberships, groups and bindings stay as
+they were, and since nothing refreshes them, the panel and `status` show how
+many Okta memberships remain while the source is off. **Turn off** removes
+them.
+
+The generic server configuration editor cannot change the Okta source. It
+accepts the `group_sources` section only with the values already stored; any
+other value is refused with `422`. Use the Group sources panel or `agnes admin
+group-source okta`.
 
 ## Limits
 

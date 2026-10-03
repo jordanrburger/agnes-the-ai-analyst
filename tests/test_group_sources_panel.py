@@ -66,6 +66,9 @@ CONSTANT_ONLY_INTERPOLATIONS = {
     "badge",
     "health",
     "conflicts",
+    "leftover",
+    "perUser",
+    "notEligible",
     "rows",
     'g.mirrored ? "badge--success" : "badge--warn"',
     'g.mirrored ? "mirrored" : "skipped"',
@@ -135,3 +138,17 @@ def test_panel_uses_design_tokens_only():
     section = _section()
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", section)
     assert "var(--primary)" not in section
+
+
+def test_turn_off_stays_available_while_okta_memberships_remain():
+    body = _function_body("gsOktaRender")
+    assert 'getElementById("gs-okta-disable").disabled = !(status.enabled || status.okta_memberships > 0)' in body
+    assert "memberships from Okta remain; Turn off removes them" in body
+    assert "status.not_eligible_users" in body
+
+
+def test_conflicts_without_a_binding_are_listed_without_unlink():
+    body = _function_body("gsOktaRenderConflicts")
+    assert "b.external_id" in body
+    assert "escHtml(b.last_outcome" in body
+    assert "result.body.per_user_problems" in _function_body("gsOktaLoad")

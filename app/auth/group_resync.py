@@ -9,10 +9,12 @@ self-heal never fires), and a REMOVAL (nothing is ever denied either, so a
 person removed from a Workspace group kept the access it granted).
 
 This module closes both. Every authenticated request of a human user calls
-:func:`schedule_if_stale` from ``get_current_user``. That call does no I/O —
-an in-process dict read and, at most once per :data:`RESYNC_INTERVAL_SECONDS`
-per user per process, one ``submit`` to a small background pool. The request
-proceeds on the current snapshot; the NEXT request sees the refreshed groups.
+:func:`schedule_if_stale` from ``get_current_user``. That call never touches
+the network or the database: per source it reads the instance settings to see
+whether the source is configured, an in-process dict, and, at most once per
+:data:`RESYNC_INTERVAL_SECONDS` per user per process, makes one ``submit`` to
+that source's small background pool. The request proceeds on the current
+snapshot; the NEXT request sees the refreshed groups.
 
 The background task does the real work in :func:`resync_user`:
 
@@ -63,7 +65,7 @@ _MAX_TRACKED_USERS = 4096
 # After the background task itself errors (e.g. the database was briefly
 # unreachable), this process retries the user this soon, not a full interval.
 _ERROR_RETRY_SECONDS = 60
-_executor: ThreadPoolExecutor | None = None
+_executors: dict[str, ThreadPoolExecutor] = {}
 
 
 @dataclass(frozen=True)
@@ -111,12 +113,15 @@ def google_sync_configured() -> bool:
     return _SUBJECT_ENV in os.environ or _MOCK_ENV in os.environ
 
 
-def _get_executor() -> ThreadPoolExecutor:
-    global _executor
+def _get_executor(source: str = GOOGLE_SOURCE) -> ThreadPoolExecutor:
+    spec = _sources().get(source)
+    prefix = f"{spec.label if spec else source}-resync"
     with _lock:
-        if _executor is None:
-            _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="google-group-resync")
-        return _executor
+        executor = _executors.get(source)
+        if executor is None:
+            executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix=prefix)
+            _executors[source] = executor
+        return executor
 
 
 def schedule_if_stale(user: Any) -> bool:
@@ -156,9 +161,11 @@ def _schedule(spec: SourceSpec, user_id: str, email: str) -> bool:
             _prune_expired(now, next_due, inflight)
         inflight.add(user_id)
         next_due[user_id] = now + RESYNC_INTERVAL_SECONDS
-    args = (user_id, email) if spec.name == GOOGLE_SOURCE else (user_id, email, spec.name)
+    google = spec.name == GOOGLE_SOURCE
+    args = (user_id, email) if google else (user_id, email, spec.name)
     try:
-        _get_executor().submit(_background_resync, *args)
+        executor = _get_executor() if google else _get_executor(spec.name)
+        executor.submit(_background_resync, *args)
     except Exception:  # noqa: BLE001 - executor shut down (process exiting)
         with _lock:
             inflight.discard(user_id)
@@ -225,15 +232,17 @@ def _google_sync_names(user_id: str) -> set[str]:
 def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: str, source: str = GOOGLE_SOURCE) -> str:
     """Resync ``user_id`` if its last attempt is older than ``min_age_seconds``.
 
-    Returns a short outcome: ``"applied"``, ``"denied"``, ``"soft_failed"``,
-    ``"fresh"`` (someone attempted within the window — nothing called),
-    ``"not_google"``, ``"inactive"``, or ``"unsupported"`` (DuckDB backend).
+    Returns the source's own apply outcome (``"applied"`` and the others its
+    ``SourceSpec.apply`` returns), or ``"fresh"`` (someone attempted within
+    the window — nothing called), the source's ``ineligible_outcome`` (the
+    account may not take this source's groups), ``"inactive"``, or
+    ``"unsupported"`` (DuckDB backend).
 
     ``trigger`` is ``"freshness"`` (background, from :func:`schedule_if_stale`)
     or ``"self_heal"`` (synchronous, on an access denial). Both require an
-    active human account whose groups come from Google: syncing a password
-    or other-IdP account whose email happens to exist in Workspace would hand
-    it that user's Workspace groups (Admin included, via the admin mapping).
+    active human account the source's ``eligible`` check accepts: syncing a
+    password account whose email happens to exist in the directory would hand
+    it that person's groups (Admin included, via the Google admin mapping).
     """
     from src.repositories import RequiresPostgresBackend, users_repo
 
@@ -252,6 +261,8 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     if not email:
         return "inactive"
     if not spec.eligible(user_id, state_repo.get(user_id)):
+        if spec.name != GOOGLE_SOURCE:
+            _record_ineligible(spec, state_repo, user_id)
         return spec.ineligible_outcome
 
     # Losing the claim means someone attempted within the window. The
@@ -266,6 +277,13 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
         return "fresh"
 
     return _fetch_and_apply(spec, user_id, email, trigger)
+
+
+def _record_ineligible(spec: SourceSpec, state_repo: Any, user_id: str) -> None:
+    try:
+        state_repo.record(user_id, spec.ineligible_outcome, applied=False)
+    except Exception:
+        logger.warning("%s: could not record that user %s is not eligible", spec.label, user_id, exc_info=True)
 
 
 def _fetch_and_apply(spec: SourceSpec, user_id: str, email: str, trigger: str) -> str:
@@ -443,3 +461,7 @@ def _reset_for_tests() -> None:
         _inflight.clear()
         _extra_sources.clear()
         _extra_state.clear()
+        executors = list(_executors.values())
+        _executors.clear()
+    for executor in executors:
+        executor.shutdown(wait=False)

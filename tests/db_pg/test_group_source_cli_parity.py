@@ -115,3 +115,21 @@ def test_bindings_and_unlink(cli):
     assert _run(cli, "unlink", "u1", "--yes").exit_code == 0
     assert repo.get("u1", "okta_sync")["external_id"] is None
     assert _run(cli, "unlink", "u-missing", "--yes").exit_code == 1
+
+
+def test_status_reports_memberships_left_while_off_and_accounts_not_eligible(cli):
+    from src.repositories import group_sync_state_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="u1", email="u1@example.com", name="U1")
+    users_repo().create(id="u2", email="u2@example.com", name="U2")
+    group = user_groups_repo().ensure("okta:00g1", description="agnes-finance", created_by="system:okta-sync")
+    repo = group_sync_state_repo()
+    repo.apply_snapshot("u1", "okta_sync", [group["id"]], repo.db_now(), "system:okta-sync")
+    repo.record("u2", "okta_sync", "not_eligible", applied=False)
+    result = _run(cli, "status")
+    assert result.exit_code == 0, result.output
+    assert "Memberships:    1" in result.output
+    assert "1 memberships from Okta remain" in result.output
+    assert "1 accounts get no Okta groups" in result.output
+    assert _run(cli, "disable", "--yes").exit_code == 0
+    assert "Memberships:    0" in _run(cli, "status").output
