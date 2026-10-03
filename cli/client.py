@@ -491,7 +491,7 @@ def _request(
             return getattr(client, method.lower())(path, **kwargs)
 
     try:
-        resp = maintenance.send_with_maintenance_wait(method, send)
+        resp = maintenance.send_with_maintenance_wait(method, send, wait=on_client is None)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc
     if maintenance.is_maintenance_response(resp):

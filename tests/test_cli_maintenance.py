@@ -105,7 +105,7 @@ class TestDetection:
 
 class TestClientPath:
     def test_get_waits_then_succeeds(self, monkeypatch, clock, capsys):
-        calls = _scripted_get_client(monkeypatch, [_html_502(), _json_503(), _ok()])
+        calls = _scripted_get_client(monkeypatch, [_json_503(), _json_503(), _ok()])
         resp = cli_client.api_get("/api/thing")
         assert resp.status_code == 200
         assert calls == ["GET", "GET", "GET"]
@@ -142,14 +142,28 @@ class TestClientPath:
         assert clock.now <= maintenance.WAIT_BUDGET_S
         assert len(calls) >= 2
 
-    def test_unmarked_proxy_page_is_not_called_an_upgrade(self, monkeypatch, clock):
-        _scripted_get_client(monkeypatch, [_html_502()])
+    def test_unmarked_proxy_page_fails_fast_without_upgrade_wording(self, monkeypatch, clock, capsys):
+        calls = _scripted_get_client(monkeypatch, [_html_502(), _ok()])
         with pytest.raises(cli_client.AgnesMaintenanceError) as exc:
             cli_client.api_get("/api/thing")
+        assert calls == ["GET"]
+        assert clock.sleeps == []
+        assert capsys.readouterr().err == ""
         message = exc.value.user_message
         assert message.startswith("The Agnes server is temporarily unavailable (HTTP 502)")
         assert "upgrading" not in message
         assert "<html" not in message
+
+    def test_caller_with_own_deadline_fails_fast(self, monkeypatch, clock, capsys):
+        calls = _scripted_get_client(monkeypatch, [_json_503(), _ok()])
+        adopted: list[httpx.Client] = []
+        with pytest.raises(cli_client.AgnesMaintenanceError) as exc:
+            cli_client.api_get("/api/thing", on_client=adopted.append)
+        assert calls == ["GET"]
+        assert len(adopted) == 1
+        assert clock.sleeps == []
+        assert exc.value.user_message == maintenance.UPGRADING_MESSAGE
+        assert capsys.readouterr().err == ""
 
     def test_wait_disabled_fails_fast(self, monkeypatch, clock, capsys):
         monkeypatch.setattr(maintenance, "_wait_enabled", False)
@@ -195,7 +209,7 @@ class TestClientPath:
 
 class TestV2Path:
     def test_get_waits_then_succeeds(self, monkeypatch, clock, server, capsys):
-        responses = [_html_502(), _ok()]
+        responses = [_json_503(), _ok()]
         monkeypatch.setattr(v2_client.httpx, "get", lambda *a, **k: responses.pop(0))
         assert v2_client.api_get_json("/api/v2/x") == {"ok": True}
         out = capsys.readouterr()

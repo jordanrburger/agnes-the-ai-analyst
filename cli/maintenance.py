@@ -19,7 +19,6 @@ OUTCOME_UNKNOWN_NOTE = (
     "The outcome is unknown; it may already have completed — check before re-running anything that changes data."
 )
 WAITING_NOTICE = "Agnes server is upgrading — waiting for it to come back (up to 2 min)…"
-UNAVAILABLE_WAITING_NOTICE = "Agnes server is temporarily unavailable — waiting for it to come back (up to 2 min)…"
 
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
@@ -92,13 +91,16 @@ def retry_after_seconds(resp: Any) -> float:
     return max(MIN_RETRY_S, min(MAX_RETRY_S, value))
 
 
-def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any]) -> Any:
+def _should_wait(resp: Any) -> bool:
+    return is_maintenance_response(resp) and has_upgrade_marker(resp)
+
+
+def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any], *, wait: bool = True) -> Any:
     deadline = _clock() + WAIT_BUDGET_S
     resp = send(None)
-    if not _wait_enabled or not is_retryable(method) or not is_maintenance_response(resp):
+    if not wait or not _wait_enabled or not is_retryable(method) or not _should_wait(resp):
         return resp
-    notice = WAITING_NOTICE if has_upgrade_marker(resp) else UNAVAILABLE_WAITING_NOTICE
-    sys.stderr.write(notice + "\n")
+    sys.stderr.write(WAITING_NOTICE + "\n")
     sys.stderr.flush()
     last_maintenance = resp
     delay = retry_after_seconds(resp)
@@ -115,7 +117,7 @@ def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any])
         except (httpx.ConnectError, httpx.TimeoutException):
             delay = MIN_RETRY_S
             continue
-        if not is_maintenance_response(resp):
+        if not _should_wait(resp):
             return resp
         last_maintenance = resp
         delay = retry_after_seconds(resp)
