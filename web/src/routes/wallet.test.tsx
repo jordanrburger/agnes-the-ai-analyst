@@ -528,6 +528,20 @@ describe('WalletPage notices paging', () => {
     expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
   })
 
+  it('keeps the loaded notices when an older page fails', async () => {
+    mount({
+      'GET /api/v1/wallet/notices': (r) =>
+        new URL(r.url).searchParams.get('before')
+          ? json({ detail: 'boom' }, 500)
+          : json({ notices: page(0, 200) }),
+    })
+    await openTab('Notices')
+    await screen.findByText('Notice 0')
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
+    expect(await screen.findByText(/Failed to load older notices/)).toBeTruthy()
+    expect(screen.getByText('Notice 0')).toBeTruthy()
+  })
+
   it('offers no older page when the first one is not full', async () => {
     mount()
     await openTab('Notices')

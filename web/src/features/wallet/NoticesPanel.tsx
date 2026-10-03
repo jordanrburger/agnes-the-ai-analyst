@@ -53,8 +53,8 @@ export function NoticesPanel({ client }: { client: WalletApi }) {
         query={{
           data: rows,
           isPending: notices.isPending,
-          isError: notices.isError,
-          error: notices.error,
+          isError: notices.isError && !notices.isFetchNextPageError,
+          error: notices.isFetchNextPageError ? null : notices.error,
         }}
         count={{ noun: 'notice' }}
         body={{
@@ -69,6 +69,9 @@ export function NoticesPanel({ client }: { client: WalletApi }) {
           },
         }}
       />
+      {notices.isFetchNextPageError && (
+        <p role="alert">Failed to load older notices: {errorText(notices.error)}</p>
+      )}
       {notices.hasNextPage && (
         <Button
           type="button"
