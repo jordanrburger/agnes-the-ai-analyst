@@ -218,6 +218,7 @@ _PREPARE_TIMEOUT_SECONDS = 90.0
 #: Matched by exact name, never by a "read-only tools" inference: whether a tool
 #: mutates is a property of the tool, not of its name.
 _QUESTION_TOOL = "AskUserQuestion"
+_REMEMBER_TOOL = "mcp__host__remember"
 
 #: Reason line of an engine approval card. The engine's sandbox auto-approves
 #: an MCP tool only when its ``tools/list`` entry carries
@@ -1658,6 +1659,9 @@ class KaiEngineHandle:
             tool_call_id = str(event.get("toolCallId", ""))
             if state.tool_names.get(tool_call_id, "") == _QUESTION_TOOL:
                 self._raise_question(state, tool_call_id)
+                return
+            if state.tool_names.get(tool_call_id, "") == _REMEMBER_TOOL:
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
             args = state.tool_args.get(tool_call_id, {})
