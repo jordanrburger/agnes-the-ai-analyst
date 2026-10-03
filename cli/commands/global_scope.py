@@ -668,8 +668,37 @@ def rails_content(*, include: str | None = None, exclude: str | None = None) -> 
         + "\n\n## Instances on this machine\n"
         + "| profile | host | MCP server | CLI |\n|---|---|---|---|\n"
         + "\n".join(rows)
-        + "\nSay which instance an answer came from; the `[scope]` line names the profile.\n"
+        + "\nInside a workspace bound to a profile, a plain `agnes` (CLI or `agnes` MCP server) reaches that "
+        + "workspace's instance. Say which instance an answer came from; the `[scope]` line names the profile.\n"
     )
+
+
+def _converge_plugins_stage(report: list[dict]) -> None:
+    from cli.lib.push_lock import acquire_path_or_skip
+    from cli.profile import install_state_dir
+
+    with acquire_path_or_skip(install_state_dir() / "global-plugins.lock") as lock:
+        if lock is None:
+            report.append(
+                {
+                    "stage": "plugins",
+                    "status": "skipped",
+                    "detail": "another profile is converging user-scope plugins; the next run picks this up",
+                }
+            )
+            return
+        owner = _user_scope_plugin_owner()
+        if owner is not None and owner != _profile():
+            report.append(
+                {
+                    "stage": "plugins",
+                    "status": "skipped",
+                    "detail": f"user-scope plugins already come from profile '{owner}' — only one profile can own "
+                    f"them; agnes --profile {owner} global disable first",
+                }
+            )
+            return
+        _converge_user_plugins(report)
 
 
 def _converge_user_plugins(report: list[dict]) -> None:
@@ -736,18 +765,7 @@ def _converge_user_plugins(report: list[dict]) -> None:
 
 
 def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
-    owner = _user_scope_plugin_owner()
-    if owner is not None and owner != _profile():
-        report.append(
-            {
-                "stage": "plugins",
-                "status": "skipped",
-                "detail": f"user-scope plugins already come from profile '{owner}' — only one profile can own them; "
-                f"agnes --profile {owner} global disable first",
-            }
-        )
-    else:
-        _converge_user_plugins(report)
+    _converge_plugins_stage(report)
 
     # 2 — MCP entry (via the claude CLI only — spec §6.4)
     state, registered_cmd = _mcp_entry_info()

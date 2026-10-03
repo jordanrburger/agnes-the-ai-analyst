@@ -107,7 +107,7 @@ _OUR_COMMAND_MARKERS = (
     "da sync",
 )
 
-PROFILE_PREFIX_RE = re.compile(r"\bagnes --profile(?:=|\s+)([a-z0-9][a-z0-9-]{0,31})\b")
+PROFILE_PREFIX_RE = re.compile(r"\bagnes --profile(?:=|\s+)([a-z0-9][a-z0-9-]{0,31})(?=[\s\"']|$)")
 
 
 def command_is_ours(command: str) -> bool:

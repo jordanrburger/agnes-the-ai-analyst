@@ -10,6 +10,7 @@ from cli.profile import (
     active_profile,
     display,
     list_profiles,
+    profile_config,
     profile_config_dir,
     resolve,
     validate_name,
@@ -156,6 +157,27 @@ def _deletable(directory: Path, root: Path) -> bool:
     return resolved != root_resolved and resolved.is_relative_to(root_resolved)
 
 
+def _revoke_profile_token(name: str) -> bool:
+    import os
+
+    from cli.commands.auth import _revoke_server_token
+    from cli.config import _same_server, _token_server
+
+    data = _read_json(profile_config_dir(name) / "token.json")
+    token = data.get("access_token")
+    server = profile_config(name).get("server")
+    token_server = _token_server(data)
+    if not isinstance(token, str) or not token or not server:
+        return False
+    if token_server and not _same_server(str(token_server), str(server)):
+        return False
+    saved = {key: os.environ.pop(key) for key in ("AGNES_SERVER", "AGNES_TOKEN") if key in os.environ}
+    try:
+        return _revoke_server_token(token)
+    finally:
+        os.environ.update(saved)
+
+
 def _unregister_marketplace(name: str) -> bool:
     import subprocess
 
@@ -193,7 +215,7 @@ def remove_command(
     import os
     import shutil
 
-    from cli.profile import activated, agnes_home, config_base, profile_agnes_dir, profile_config
+    from cli.profile import activated, agnes_home, config_base, profile_agnes_dir
 
     if name == "default":
         typer.echo("error: 'default' cannot be removed — use agnes auth logout", err=True)
@@ -224,10 +246,7 @@ def remove_command(
 
     global_layer: list[dict] = []
     with activated(name):
-        from cli.commands.auth import _revoke_server_token
-        from cli.config import get_token
-
-        revoked = _revoke_server_token(get_token())
+        revoked = _revoke_profile_token(name)
         if config.get("global_scope"):
             from cli.commands.global_scope import _remove_claude_code
 

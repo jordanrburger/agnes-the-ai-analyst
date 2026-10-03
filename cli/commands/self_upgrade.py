@@ -594,6 +594,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         )
     except OSError:
         return False
+    _mark_deferred_update_pending()
     # Record the from -> to pair now, at hand-off, rather than waiting for
     # the detached helper to report success later: the helper runs after
     # this process exits and — unlike every other outcome recorder in this
@@ -786,6 +787,31 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
 _INSTALL_LOCK_TIMEOUT_S = 300
 
 
+_DEFERRED_SENTINEL = "deferred-update.active"
+_DEFERRED_SENTINEL_TTL_S = 600.0
+
+
+def _deferred_update_pending() -> bool:
+    import time
+
+    from cli.profile import install_state_dir
+
+    try:
+        age = time.time() - (install_state_dir() / _DEFERRED_SENTINEL).stat().st_mtime
+    except OSError:
+        return False
+    return age < _DEFERRED_SENTINEL_TTL_S
+
+
+def _mark_deferred_update_pending() -> None:
+    from cli.profile import install_state_dir
+
+    try:
+        (install_state_dir() / _DEFERRED_SENTINEL).write_text("staged", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _live_installed_version() -> str | None:
     method, ctx = _classify_install_method()
     if method not in ("uv-tool", "pipx", "venv", "user"):
@@ -819,6 +845,9 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int
         record_outcome(success=False, reason="another agnes install holds install.lock")
         return _INSTALL_FAIL
     try:
+        if _deferred_update_pending():
+            record_outcome(success=False, reason="a deferred agnes update is still finishing")
+            return _INSTALL_FAIL
         live = _live_installed_version()
         if live and info.latest and not _version_lt(live, info.latest):
             record_outcome(success=True)
