@@ -24,7 +24,9 @@ def _is_person(row: dict | None) -> bool:
     return bool(row) and row.get("active") is not False and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
 
 
-def user_can_read_thread(user_id: str, artifact: dict, *, author_user_id: str | None) -> bool:
+def user_can_read_thread(
+    user_id: str, artifact: dict, *, author_user_id: str | None, own_access_only: bool = False
+) -> bool:
     from app.artifacts.access import effective_level, may_see_all_comments
     from app.auth.access import is_user_admin
     from src.repositories import users_repo
@@ -32,7 +34,8 @@ def user_can_read_thread(user_id: str, artifact: dict, *, author_user_id: str | 
     row = users_repo().get_by_id(user_id)
     if not _is_person(row):
         return False
-    level = effective_level({**row, "is_admin": is_user_admin(user_id)}, artifact)
+    is_admin = False if own_access_only else is_user_admin(user_id)
+    level = effective_level({**row, "is_admin": is_admin}, artifact)
     if level is None:
         return False
     return may_see_all_comments(level, artifact) or (author_user_id is not None and author_user_id == user_id)
@@ -81,7 +84,9 @@ def mentionable_people(
             if candidate["user_id"] in seen:
                 continue
             seen.add(candidate["user_id"])
-            if user_can_read_thread(candidate["user_id"], artifact, author_user_id=thread_author_id):
+            if user_can_read_thread(
+                candidate["user_id"], artifact, author_user_id=thread_author_id, own_access_only=True
+            ):
                 found.append(candidate)
                 if len(found) >= limit:
                     return found

@@ -143,10 +143,13 @@ class Decisions:
         if "outcome" in given:
             fields["outcome"] = _outcome(given["outcome"])
             if fields["outcome"] != "accepted" and current.get("superseded_by_id"):
-                raise InvalidState(
-                    "a superseded decision must stay accepted",
-                    hint=f"delete or edit {current['superseded_by_id']} first",
+                successor = self.repo.get(artifact_id, current["superseded_by_id"])
+                replacement = f"\"{successor['title']}\"" if successor else "the decision that replaces it"
+                refusal = InvalidState(
+                    "a superseded decision must stay accepted", hint=f"delete or edit {replacement} first"
                 )
+                refusal.extra = {"superseded_by_id": current["superseded_by_id"]}
+                raise refusal
         if "decided_by_user_id" in given or "decided_by_name" in given:
             by_user, by_name = self._decided_by(
                 given.get("decided_by_user_id", current.get("decided_by_user_id")),

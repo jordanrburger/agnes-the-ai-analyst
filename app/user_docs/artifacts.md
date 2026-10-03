@@ -167,7 +167,7 @@ Type `@` in a comment or reply on the review page and pick a name to
 link to your comment. You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
-thread. To bring in someone else, share the artifact with them first.
+thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
@@ -218,7 +218,7 @@ decision itself is still readable and that source shows as unavailable.
 **Suggest from a version** asks {{ brand }} to draft decisions from what
 changed in a version, its note and the comments resolved in it. The drafts are
 only suggestions: nothing is saved until an Editor chooses **Use this draft**,
-adjusts it and saves. The button is greyed out when the instance has no
+adjusts it and saves. Decisions already recorded on the artifact are not proposed again. The button is greyed out when the instance has no
 server-side model configured.
 
 ## Live data
@@ -253,8 +253,9 @@ itself; a hand-drawn SVG needs the key on each bar's group.
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the decisions recorded on it, the owner and your own tags, puts the best match first and shows a
-short excerpt with your words highlighted. You only ever find artifacts you
+keywords, the decisions recorded on it, the owner and your own tags, puts the best match first (a new search starts on *Best match*; the sort menu
+still lets you pick another order) and shows a short excerpt, centred on your
+words and highlighted. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
 Artifacts can point at each other. The **Knowledge map** card on an artifact's
@@ -274,8 +275,7 @@ entirely.
 
 The Map view draws the same connections, plus the artifact's decisions. It shows this artifact in the middle with the artifacts it is connected to
 around it: thin solid lines are related links, solid arrows are references, dotted
-lines are decisions and dashed arrows mean one decision supersedes another. A draft
-is drawn lighter than a final one. The side panel always shows the selected node
+lines are decisions and dashed arrows mean one decision supersedes another. This artifact is the accent-coloured square, a final artifact a solid dark circle and a draft a hollow dashed circle. The side panel always shows the selected node
 (this artifact at first), its connections grouped by type and a legend. Each
 artifact in the panel is a link to that artifact's page, and a decision opens in
 the Decisions card; hover or focus a row to highlight its node, and use the
@@ -283,8 +283,8 @@ coloured dot to select it instead. Click an artifact on the map to select it, wh
 focus and fades the rest, click the empty background to go back to this artifact,
 and double-click to open one. Zoom with the zoom buttons or Ctrl/Cmd and scroll, so
 the page keeps scrolling normally. *Force* and *Rings* switch between a free layout
-and rings around the centre; large maps start as rings. Decisions recorded on the artifact
-appear as diamonds coloured by outcome (faded once superseded), linked to the
+and rings around the centre; large maps start as rings until you choose, and your choice is remembered in this browser. Decisions recorded on the artifact
+appear as diamonds coloured by outcome (green accepted, red rejected, amber deferred, grey once superseded), linked to the
 artifact; selecting one offers *Show in Decisions*; a selected artifact other than this one offers *Open artifact*. With no connections the
 card says so.
 

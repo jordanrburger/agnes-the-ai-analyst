@@ -1095,7 +1095,8 @@ relevance` without a `q` falls back to `updated`). Each row carries
 `search_snippet`: a short excerpt of the body around the match, HTML-escaped,
 the matched words wrapped in `<mark>` — `null` when the hit was in the title or
 summary. The artifact's recorded decisions (title, statement, rationale,
-superseded ones too) are indexed with the body, so a topic found only in a
+superseded ones too) are indexed ahead of the body text (so a decision match is
+centred in its own words, not buried under the document), so a topic found only in a
 decision is searchable and its snippet may quote the decision; recording,
 editing or deleting a decision re-indexes the artifact. The same access filter
 as the list applies, so a body is never searchable by someone who cannot read the artifact.
@@ -1777,7 +1778,11 @@ open that thread themselves — the artifact visible to them and, unless
 `comments_visible` is on, an Editor or the thread's author. A new thread is
 judged as if written by its author. The same function filters the `@`
 autocomplete, validates the write (`422 mention_not_allowed` naming the person,
-nothing written) and re-checks at delivery. The sender is never notified of
+nothing written) and re-checks at delivery. The autocomplete alone applies
+`own_access_only`: an instance Admin is suggested only with access of their own
+(owner, person share, group share; Editor level on a private thread), because
+Admin is god-mode and would otherwise head every list. Typing an Admin in by
+hand is still accepted. The sender is never notified of
 their own mention, and there is no "share first" flow. The autocomplete is
 `GET /api/artifacts/{id}/comments/mentionable?q=&thread=` (reader host:
 `GET /p/{share_id}/comments/mentionable`), web UI only.

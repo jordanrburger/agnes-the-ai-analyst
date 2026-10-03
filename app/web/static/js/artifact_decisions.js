@@ -50,9 +50,40 @@
     node.classList.add("is-rendered");
   }
 
-  root.querySelectorAll("[data-md]").forEach(function (node) {
-    renderMarkdown(node, node.textContent);
-  });
+  function renderMarkdownIn(scope) {
+    scope.querySelectorAll("[data-md]").forEach(function (node) {
+      renderMarkdown(node, node.textContent);
+    });
+  }
+
+  renderMarkdownIn(root);
+
+  async function refreshDecisions() {
+    var res = await fetch(window.location.pathname + window.location.search, {
+      credentials: "same-origin",
+      headers: { Accept: "text/html" },
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    var doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    var freshBody = doc.getElementById("pd-decisions-body");
+    var body = document.getElementById("pd-decisions-body");
+    if (!freshBody || !body) throw new Error("decisions card missing");
+    body.replaceChildren.apply(body, Array.prototype.slice.call(document.importNode(freshBody, true).childNodes));
+    renderMarkdownIn(body);
+    var freshStatus = doc.querySelector("#pd-decisions [data-section-status]");
+    var status = document.querySelector("#pd-decisions [data-section-status]");
+    if (freshStatus && status) status.textContent = freshStatus.textContent;
+    document.dispatchEvent(new CustomEvent("artifact-links-changed"));
+  }
+
+  async function refreshAfterChange(message) {
+    toast("success", message);
+    try {
+      await refreshDecisions();
+    } catch (_) {
+      window.location.reload();
+    }
+  }
 
   root.addEventListener("click", function (event) {
     var link = event.target.closest("[data-jump-decision]");
@@ -227,8 +258,9 @@
         showErr(await errorOf(res, "Could not save the decision"));
         return;
       }
-      toast("success", "Decision saved");
-      window.location.reload();
+      closeForm();
+      await refreshAfterChange("Decision saved");
+      document.getElementById("pd-decision-new").focus({ preventScroll: true });
     } catch (e) {
       showErr("Request failed: " + (e && e.message ? e.message : e));
     } finally {
@@ -271,8 +303,7 @@
         showErr(await errorOf(del, "Could not delete the decision"));
         return;
       }
-      toast("success", "Decision deleted");
-      window.location.reload();
+      await refreshAfterChange("Decision deleted");
     }
   });
 
