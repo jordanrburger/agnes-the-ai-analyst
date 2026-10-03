@@ -222,12 +222,13 @@ def rotate_okta_key(user: dict = Depends(require_admin)) -> OktaSourceStatus:
 def test_okta_source(request: Request, body: OktaTestBody, user: dict = Depends(require_admin)) -> OktaTestResult:
     """Look one login up in Okta and list its groups. Writes nothing."""
     _repo()
-    result = okta.probe((body.login or user["email"]).strip())
+    login = (body.login or user["email"]).strip()
+    result = okta.probe(login)
     log_safe(
         user_id=user["id"],
         action="group_source.test",
         resource=RESOURCE,
-        params={"ok": result.ok, "error_code": result.error_code, "groups": len(result.groups)},
+        params={"login": login, "ok": result.ok, "error_code": result.error_code, "groups": len(result.groups)},
     )
     return _probe_result(result, enabled=okta_config.load().enabled)
 

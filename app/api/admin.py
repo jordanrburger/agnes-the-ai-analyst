@@ -1445,6 +1445,12 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         )
     if "enabled" in okta and not isinstance(okta["enabled"], bool):
         raise HTTPException(status_code=422, detail="group_sources.okta.enabled must be true or false")
+    stored = okta_config.load()
+    changes_target = ("domain" in okta and str(okta["domain"] or "").strip() != stored.domain) or (
+        "client_id" in okta and str(okta["client_id"] or "").strip() != stored.client_id
+    )
+    if changes_target and (stored.enabled or okta.get("enabled") is True):
+        okta["enabled"] = False
     domain = okta.get("domain")
     if domain:
         problem = okta_config.domain_error(str(domain))

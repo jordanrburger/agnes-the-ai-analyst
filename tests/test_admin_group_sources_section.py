@@ -45,3 +45,35 @@ def test_valid_settings_are_saved_and_read_back(seeded_app):
     assert resp.status_code == 200, resp.text
     cfg = okta_config.load()
     assert (cfg.domain, cfg.client_id, cfg.group_prefix, cfg.enabled) == ("acme.okta.com", "0oa1", "agnes-", False)
+
+
+def _enable_in_overlay(**values):
+    from app.api.admin_group_sources import _write
+
+    _write({"domain": "acme.okta.com", "client_id": "0oa1", "enabled": True, **values})
+
+
+def test_new_domain_through_the_generic_editor_turns_the_source_off(seeded_app):
+    from app.auth.group_sources import okta_config
+
+    _enable_in_overlay()
+    assert okta_config.load().enabled is True
+    assert _post(seeded_app, {"domain": "other.okta.com"}).status_code == 200
+    assert okta_config.load().enabled is False
+
+
+def test_new_client_id_through_the_generic_editor_turns_the_source_off(seeded_app):
+    from app.auth.group_sources import okta_config
+
+    _enable_in_overlay()
+    assert _post(seeded_app, {"client_id": "0oa2", "enabled": True}).status_code == 200
+    assert okta_config.load().enabled is False
+
+
+def test_unchanged_target_keeps_the_source_enabled(seeded_app):
+    from app.auth.group_sources import okta_config
+
+    _enable_in_overlay()
+    resp = _post(seeded_app, {"domain": "acme.okta.com", "client_id": "0oa1", "group_prefix": "x-", "enabled": True})
+    assert resp.status_code == 200, resp.text
+    assert okta_config.load().enabled is True

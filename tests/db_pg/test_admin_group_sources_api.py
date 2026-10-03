@@ -96,7 +96,7 @@ def test_no_endpoint_ever_returns_the_signing_key(env):
 
     client, admin_token, _, _ = env
     _configure(client, admin_token)
-    client.post(f"{BASE}/key", headers=_h(admin_token))
+    _connect_fake(client, admin_token)
     marker = system_secrets_repo().get(okta_config.VAULT_KEY).splitlines()[1]
     for method, path in [("GET", BASE), ("GET", f"{BASE}/bindings"), ("POST", f"{BASE}/test")]:
         resp = client.request(method, path, headers=_h(admin_token), json={} if method == "POST" else None)
@@ -123,6 +123,9 @@ def test_test_reports_groups_for_the_admins_own_login(env):
     assert (body["ok"], body["okta_user_id"]) == (True, "00u1")
     assert [(g["name"], g["mirrored"]) for g in body["groups"]] == [("agnes-finance", True), ("hr-all", False)]
     assert "group_source.test" in _actions(pg_engine)
+    with pg_engine.connect() as conn:
+        params = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'group_source.test'")).scalar()
+    assert ADMIN_EMAIL in str(params)
 
 
 @pytest.mark.parametrize(
