@@ -995,6 +995,7 @@ def live_data_script_tag(
     reader's clock agreeing with the server's.
     """
     ttl_text = str(int(ttl_s)) if ttl_s else ""
+    version_text = str(int(version)) if version is not None else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
@@ -1002,7 +1003,7 @@ def live_data_script_tag(
         + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + (' data-form-responses="1"' if form_responses else "")
-        + (f' data-version="{int(version)}"' if form_responses and version is not None else "")
+        + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + "></script>"
     )
 
@@ -1371,8 +1372,9 @@ def render_respond_page(
     else:
         lead = html.escape(_RESPOND_NOTES.get(state, _RESPOND_NOTES["closed"]))
         actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
+    max_bytes_text = str(int(max_bytes))
     body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
-  data-max-bytes="{int(max_bytes)}">
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
 <div class="rule">answer to {html.escape(title)}</div>
 <h1>Send your answer</h1>
 <p id="rs-lead">{lead}</p>
