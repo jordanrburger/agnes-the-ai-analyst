@@ -552,7 +552,7 @@ def signals_list(
         typer.echo(
             f"[{signal.get('signal_kind')}] {_plain_excerpt(signal.get('subject'))}"
             f" - {_plain_excerpt(signal.get('statement'))}"
-            f" ({signal.get('source')}/{signal.get('thread_id')})"
+            f" ({_plain_excerpt(signal.get('source'))}/{_plain_excerpt(signal.get('thread_id'))})"
         )
     counts = ", ".join(f"{k}: {v}" for k, v in (data.get("counts") or {}).items())
     typer.echo(f"Totals: {counts or 'none'}")

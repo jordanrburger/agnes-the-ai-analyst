@@ -18,6 +18,7 @@ from src.session_analysis.record import (
     ConversationRecord,
     Message,
 )
+from src.session_analysis.signals import SIGNAL_KINDS
 
 #: A sentence must have at least this many words to count as "substantive"
 #: for the trust-boundary leak check below. Short/generic fragments (e.g. a
@@ -210,9 +211,6 @@ def test_render_transcript_keeps_markers_when_clipped():
     assert "[t39] user: " in rendered
 
 
-from src.session_analysis.signals import SIGNAL_KINDS
-
-
 def test_schema_requires_knowledge_signals_with_the_kind_vocabulary():
     prop = FACET_SCHEMA["properties"]["knowledge_signals"]
     assert "knowledge_signals" in FACET_SCHEMA["required"]
@@ -222,8 +220,6 @@ def test_schema_requires_knowledge_signals_with_the_kind_vocabulary():
 
 
 def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
-    import json
-
     text = json.dumps(FACET_SCHEMA)
     for keyword in ('"minimum"', '"maximum"', '"maxItems"', '"minItems"'):
         assert keyword not in text

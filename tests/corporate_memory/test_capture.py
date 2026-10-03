@@ -129,12 +129,12 @@ def test_each_excerptable_lesson_gets_one_call_and_missing_knowledge_gets_none(m
     assert call["rows"][0]["user_id"] == "u-7"
 
 
-def test_a_failed_signal_call_skips_that_lesson_only(memory_on):
+def test_a_failed_signal_call_keeps_the_previously_stored_set(memory_on):
     extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
     facets = _facets(extractor)
     repo = FakeRepo()
-    assert capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo) == 1
-    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["knowledge_missing"]
+    assert capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo) is None
+    assert repo.calls == []
 
 
 def test_a_conversation_without_lessons_still_replaces_the_stored_set(memory_on):
@@ -145,14 +145,14 @@ def test_a_conversation_without_lessons_still_replaces_the_stored_set(memory_on)
     assert repo.calls[0]["rows"] == []
 
 
-def test_a_spent_deadline_stops_further_calls(memory_on):
+def test_a_spent_deadline_keeps_the_previously_stored_set(memory_on):
     extractor = Sequenced(FACETS_REPLY)
     facets = _facets(extractor)
     repo = FakeRepo()
     stored = capture_mod.capture_memory_signals(facets, extractor, model="m", deadline=0.0, repo_factory=lambda: repo)
     assert extractor.calls == 1
-    assert stored == 1
-    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["knowledge_missing"]
+    assert stored is None
+    assert repo.calls == []
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):

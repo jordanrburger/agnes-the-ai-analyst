@@ -77,7 +77,6 @@ def _run(pg_engine_with_schema, tmp_path, monkeypatch, *, memory_on: bool):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.corporate_memory.capture as capture_mod
-
     from src import db_pg
 
     db_pg.dispose()
@@ -110,7 +109,7 @@ def test_a_taught_definition_lands_as_a_memory_signal(pg_engine_with_schema, tmp
     assert signal["source"] == "analyst" and signal["thread_id"] == "sess-bench"
     assert signal["signal_kind"] == "user_taught"
     assert signal["statement"].startswith("Bench means the is_bench flag")
-    assert signal["user_id"]
+    assert signal["user_id"] is None
     facets = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
     assert facets[0]["knowledge_signals"] == [
         {"kind": "user_taught", "subject": "definition of bench", "turn_ids": [2]}

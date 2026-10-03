@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from services.session_pipeline.contract import ProcessorResult
 from services.session_processors.facets import FacetsProcessor, record_from_turns
 from src.session_analysis.deterministic import compute_deterministic
 from src.session_analysis.extract import FacetExtractionError
@@ -277,6 +278,44 @@ def test_processor_declares_name_cadence_and_version():
     # Unset unless the builder passes one — the endpoint then falls back to
     # the SESSION_PROCESSOR_MAX_PER_RUN env ceiling alone.
     assert proc.max_sessions_per_run is None
+
+
+def test_processor_version_tracks_prompt_version():
+    """The runner only re-offers every analyst file when `version` moves —
+    it must track `PROMPT_VERSION` exactly, not a separately-bumped constant
+    that can drift from it."""
+    from src.session_analysis.record import PROMPT_VERSION
+
+    assert FacetsProcessor.version == PROMPT_VERSION
+
+
+def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, monkeypatch):
+    import services.session_processors.facets as mod
+
+    repo = FakeRepo()
+    monkeypatch.setattr(repo, "upsert", lambda row: False)
+    extractor = FakeExtractor()
+    calls = []
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: calls.append(1))
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    assert result.items_count == 1
+    assert calls == []
+
+
+def test_a_capture_failure_still_returns_the_session_as_processed(tmp_path, monkeypatch):
+    import services.session_processors.facets as mod
+
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+
+    def _boom(*a, **kw):
+        raise RuntimeError("capture blew up")
+
+    monkeypatch.setattr(mod, "capture_memory_signals", _boom)
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
+    assert result == ProcessorResult(items_count=1)
 
 
 def test_builder_carries_the_configured_per_run_cap(monkeypatch):

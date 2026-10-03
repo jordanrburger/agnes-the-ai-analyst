@@ -135,5 +135,5 @@ def run_signal_pass(
         evidence_turn_ids=ref.turn_ids,
         audience_hint=audience if audience in AUDIENCE_HINTS else FALLBACK_AUDIENCE,
         entities=_entities(payload.get("entities")),
-        pii_findings=tuple(find_contact_details(statement)),
+        pii_findings=tuple(dict.fromkeys(find_contact_details(statement) + find_contact_details(quote))),
     )

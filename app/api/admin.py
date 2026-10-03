@@ -3037,7 +3037,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The rebuilt corporate memory. When on, session analysis records what users "
                 "teach, correct or find missing as memory signals, listed at "
                 "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
-                "analysis on. Postgres-only. Takes effect on the next extraction, no restart."
+                "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
+                "To capture signals from existing history, turn this on BEFORE the one-time "
+                "re-extraction this release starts; a conversation re-extracted while this is "
+                "off produces signals only the next time it changes."
             ),
         },
     },
@@ -15574,8 +15577,6 @@ async def run_retention_prune(
     observability ledger, design 2026-09-08); its pruner reports nothing
     pruned on a DuckDB-backed instance rather than raising.
     """
-    from starlette.concurrency import run_in_threadpool
-
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
         get_chat_feedback_retention_days,
@@ -15585,6 +15586,8 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
+    from starlette.concurrency import run_in_threadpool
+
     from src.audit_retention import run_retention_sweep
 
     windows = {

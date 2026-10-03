@@ -266,6 +266,47 @@ def test_tick_processes_a_page_and_advances_the_watermark(monkeypatch):
     assert marks.value == (datetime.fromisoformat("2026-09-01T11:02:00+00:00"), "c2")
 
 
+def test_memory_capture_runs_once_per_stored_row(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    _facets, _marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
+    calls = []
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: calls.append(kw.get("deadline")))
+    out = run_session_facets({})
+    assert out["processed"] == 2
+    assert len(calls) == 2
+
+
+def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, _marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+    monkeypatch.setattr(facets, "upsert", lambda row: False)
+    calls = []
+    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: calls.append(1))
+    out = run_session_facets({})
+    assert out["processed"] == 1
+    assert calls == []
+
+
+def test_a_capture_failure_still_counts_the_conversation_processed(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
+
+    def _boom(*a, **kw):
+        raise RuntimeError("capture blew up")
+
+    monkeypatch.setattr(mod, "capture_memory_signals", _boom)
+    out = run_session_facets({})
+    assert out["processed"] == 1
+    assert "c0" in facets.rows
+    assert marks.value == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
+
+
 def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
 
     import app.worker.kinds_session_facets as mod

@@ -23,7 +23,7 @@ PAYLOAD = {
             "subject": "definition of bench",
             "statement": "Bench means the is_bench flag.\x1b[2J",
             "source": "chat",
-            "thread_id": "c1",
+            "thread_id": "c1\x1b[2J",
             "created_at": "2026-10-01T10:00:00+00:00",
         }
     ],

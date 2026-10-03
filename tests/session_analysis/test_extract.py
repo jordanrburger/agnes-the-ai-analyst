@@ -4,7 +4,8 @@ import pytest
 
 from connectors.llm.exceptions import LLMError
 from src.session_analysis.extract import FacetExtractionError, extract_facets
-from src.session_analysis.record import ConversationRecord, Message
+from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message
+from src.session_analysis.signals import KnowledgeSignalRef
 
 _GOOD = {
     "task_summary": "The user wanted a count of recent orders.",
@@ -206,10 +207,6 @@ def test_to_row_keys_are_stable():
         "total_cost",
     }
     assert set(row) == expected
-
-
-from src.session_analysis.record import PROMPT_VERSION
-from src.session_analysis.signals import KnowledgeSignalRef
 
 
 def test_knowledge_signals_are_parsed_into_facets_and_the_row():

@@ -1473,6 +1473,11 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.admin_audit_read": AuditEvent(
         "memory.admin_audit_read", "read", "An admin read the corporate-memory governance audit trail."
     ),
+    "memory.signals_browse": AuditEvent(
+        "memory.signals_browse",
+        "read",
+        "An admin read memory signals: cross-user verbatim conversation quotes.",
+    ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
         "read",

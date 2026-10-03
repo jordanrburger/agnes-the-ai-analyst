@@ -34,7 +34,7 @@ before anything else happens:
   `src.conversation_export.iter_conversations` — the same assembly the
   conversation-export push sink uses — resuming from a durable watermark in
   `export_watermarks` under the sink name **`session_facets:v{PROMPT_VERSION}`**
-  (today `session_facets:v1`), not a bare `session_facets`. The version
+  (today `session_facets:v2`), not a bare `session_facets`. The version
   suffix is deliberate: a `PROMPT_VERSION` bump must re-walk the corpus from
   the beginning, and it gets a fresh watermark row rather than rewinding the
   old one — so a rollback resumes where that generation left off instead of
@@ -171,21 +171,20 @@ generations of it double-counted.
 
 Two things invalidate the whole cache, not just one conversation:
 
-- **A processor `version` bump.** `FacetsProcessor.version` is read by the
-  analyst-corpus session-pipeline framework; incrementing it reprocesses
-  every session regardless of its cached `conversation_end`. The
-  chat-corpus worker job has no processor `version`; its equivalent lever is
-  the `PROMPT_VERSION` bump below.
 - **A `PROMPT_VERSION` bump** (`src/session_analysis/record.py`). This
   constant is stored on every row (`prompt_version`) and read back on every
   tick: `already_extracted` (`record.py`) treats a stored row as current only
   when its `prompt_version` is at this generation or newer, and the chat
   driver's watermark is versioned (`session_facets:v{PROMPT_VERSION}`), so a
   bump re-walks and re-extracts the whole corpus automatically (see
-  [Known limitations](#known-limitations)). Bump
-  it **only** for a deliberate prompt change: every existing row becomes
-  stale project-wide the moment you do, and reprocessing the backlog costs
-  real LLM money.
+  [Known limitations](#known-limitations)). `FacetsProcessor.version`
+  (`services/session_processors/facets.py`) — the lever the analyst-corpus
+  session-pipeline framework reads to re-offer every file regardless of its
+  cached `conversation_end` — tracks `PROMPT_VERSION` directly, so the two
+  corpora reprocess together from one bump; there is no separate processor
+  version to remember to move in step. Bump `PROMPT_VERSION` **only** for a
+  deliberate prompt change: every existing row becomes stale project-wide
+  the moment you do, and reprocessing the backlog costs real LLM money.
 
 ## Reconciliation: how `task_succeeded` is decided
 
@@ -320,8 +319,31 @@ attributable in the `llm_calls` ledger.
 Nothing else leaves the instance: the stored facets are structured and
 PII-free by construction (the prompt asks for categories and summaries, not
 quotes), and the aggregate is served from the local `session_facets` table.
-If sending transcripts to your LLM provider is not acceptable for a given
-deployment, leave this feature off — there is no pseudonymized mode for it.
+The one exception is memory: with `memory.enabled` on, a `knowledge_signals`
+lesson's evidence is a verbatim quote, stored in `memory_signals` rather than
+`session_facets` (see [Memory signals](#memory-signals) below) and surfaced
+only to admins. If sending transcripts to your LLM provider is not
+acceptable for a given deployment, leave this feature off — there is no
+pseudonymized mode for it.
+
+## Memory signals
+
+Every facet extraction also asks the model for `knowledge_signals`: the
+moments in the conversation where knowledge about the user's organisation was
+taught, corrected, discovered, or found missing. Transcript lines carry a
+`[tN]` turn marker (`src/session_analysis/prompt.py::render_transcript`) so a
+signal can cite which turn it came from. With `memory.enabled` on
+(`instance.yaml`, off by default, Postgres-only), each `knowledge_signals`
+entry of an excerptable kind gets one further LLM call
+(`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
+produces a verbatim `evidence_quote` — checked against the excerpt text, never
+accepted on the model's word alone — plus a short `statement` and an
+`audience_hint`. The results are stored in `memory_signals`, admin-only via
+`GET /api/memory/signals` or `agnes admin memory signals list`. A run that
+skips or fails any excerptable lesson (a spent deadline, a provider error)
+makes no changes to the stored set for that conversation rather than
+replacing it with a partial one — see `src/corporate_memory/capture.py`.
+Nothing here is delivered to agents yet; this is the capture stage only.
 
 ## Triggering a run manually
 
@@ -497,11 +519,12 @@ the only way to pick up accumulated feedback.
   The cache key is `(conversation_end, prompt_version)`, so raising
   `PROMPT_VERSION` in `src/session_analysis/record.py` makes every stored row
   stale and the next scheduled tick re-extracts it — one paid LLM call per
-  conversation, all over again. That is the intended way to roll out a prompt
-  change (and the only way to pick up accumulated feedback, see above), but
-  bump it deliberately and with the corpus size in mind, not as a routine
-  edit. Bump the processor's `version` alongside it so the analyst corpus's
-  own framework-level state is invalidated too.
+  conversation, all over again, across both corpora (`FacetsProcessor.version`
+  tracks `PROMPT_VERSION`, so the analyst corpus's own framework-level state
+  is invalidated by the same bump). That is the intended way to roll out a
+  prompt change (and the only way to pick up accumulated feedback, see
+  above), but bump it deliberately and with the corpus size in mind, not as a
+  routine edit.
 
 ## Clustering (leaf topics)
 

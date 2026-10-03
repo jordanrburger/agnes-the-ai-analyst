@@ -32,7 +32,7 @@ from src.corporate_memory.capture import capture_memory_signals
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
-from src.session_analysis.record import ConversationRecord, Message, already_extracted
+from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,20 @@ def _call_budget() -> float:
             "the session is retried next tick"
         )
     return min(_LLM_CALL_TIMEOUT_S, remaining)
+
+
+def _capture_deadline() -> float:
+    """The absolute deadline ``capture_memory_signals`` should stop by.
+
+    Unlike ``_call_budget()`` this never raises: the facet call already spent
+    the budget check, and a spent tick budget here is not a capture failure —
+    it is ``capture_memory_signals``'s own ``MIN_SIGNAL_CALL_SECONDS`` check
+    that decides whether any lesson gets started, not this helper.
+    """
+    tick_deadline = TICK_DEADLINE.get()
+    if tick_deadline is not None:
+        return tick_deadline
+    return time.monotonic() + _LLM_CALL_TIMEOUT_S
 
 
 def _content_text(content: Any) -> str:
@@ -227,8 +241,7 @@ class FacetsProcessor:
     #: the scheduler's ``SCHEDULER_SESSION_FACETS_INTERVAL`` row, whose
     #: default (3600s) mirrors this value.
     cadence_minutes = 60
-    #: Bump ONLY with a deliberate prompt change — it reprocesses everything.
-    version = 1
+    version = PROMPT_VERSION
 
     def __init__(
         self,
@@ -300,7 +313,8 @@ class FacetsProcessor:
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
             return ProcessorResult(items_count=0)
 
-        record = record_from_turns(turns, thread_id=thread_id, user_id=str(kwargs.get("user_id") or username))
+        raw_user_id = kwargs.get("user_id")
+        record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -328,9 +342,7 @@ class FacetsProcessor:
             )
         else:
             try:
-                capture_memory_signals(
-                    facets, self._extractor, model=self._model, deadline=time.monotonic() + _call_budget()
-                )
+                capture_memory_signals(facets, self._extractor, model=self._model, deadline=_capture_deadline())
             except Exception:
                 logger.exception("memory-signals: capture failed for analyst/%s", record.thread_id)
         return ProcessorResult(items_count=1)

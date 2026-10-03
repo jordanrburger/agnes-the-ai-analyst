@@ -441,6 +441,12 @@ conversation. Needs `session_analysis` on as well. Postgres-only. Live —
 read on every call via the `corporate_memory_v2` switch, so a save needs no
 restart.
 
+To capture signals from existing history, turn this on **before** the
+one-time re-extraction `session_analysis`'s `PROMPT_VERSION` bump starts for
+this release — it covers both corpora, chat and analyst. A conversation
+re-extracted while `memory.enabled` is off produces signals only the next
+time it changes.
+
 ---
 
 ## Annotated `instance.yaml` examples

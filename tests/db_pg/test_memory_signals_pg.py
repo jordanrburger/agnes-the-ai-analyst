@@ -79,6 +79,20 @@ def test_an_empty_set_for_a_newer_state_clears_the_conversation(pg_engine, monke
     assert repo.list_signals(limit=10) == []
 
 
+def test_a_null_conversation_end_after_a_stored_timestamp_is_rejected(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "timestamped")], end=T0)
+    assert _replace(repo, [_row(0, "nulled")], end=None) is False
+    assert [r["subject"] for r in repo.list_signals(limit=10)] == ["timestamped"]
+
+
+def test_a_null_conversation_end_over_a_stored_null_is_accepted(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    _replace(repo, [_row(0, "first null")], end=None)
+    assert _replace(repo, [_row(0, "second null")], end=None) is True
+    assert [r["subject"] for r in repo.list_signals(limit=10)] == ["second null"]
+
+
 def test_other_conversations_are_untouched(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "keep me")], thread="other")
