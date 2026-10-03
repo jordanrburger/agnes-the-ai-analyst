@@ -839,7 +839,13 @@ def _emit_refusal(*, as_json: bool, workspace: Path, verdict: str, detail: str, 
     ``lines`` is the human form; its ``NEXT:`` line doubles as the JSON
     report's ``next`` field so both surfaces carry the same instruction.
     """
-    next_hint = next((line for line in lines if line.startswith("NEXT:")), lines[-1])
+    start = next((i for i, line in enumerate(lines) if line.startswith("NEXT:")), len(lines) - 1)
+    example = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("  "):
+            break
+        example.append(line.strip())
+    next_hint = " ".join([lines[start], *example])
     if as_json:
         typer.echo(
             json.dumps(

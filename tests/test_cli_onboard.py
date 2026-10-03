@@ -354,6 +354,15 @@ def test_json_gate_refusal_is_still_json(tmp_path, stubbed):
     assert payload["next"].startswith("NEXT:")
 
 
+def test_json_refusal_of_a_missing_dir_carries_the_command_to_run(tmp_path, monkeypatch, stubbed):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "never-created"
+    result = runner.invoke(onboard_app, ["--workspace", str(target), "--json"])
+    assert result.exit_code == onb.EXIT_MISSING_DIR
+    payload = json.loads(result.stdout)
+    assert payload["next"].startswith("NEXT:") and f"mkdir -p {target}" in payload["next"]
+
+
 def test_json_init_failure_report(tmp_path, monkeypatch, stubbed):
     monkeypatch.setattr(onb, "_step_init", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("401")))
     result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])

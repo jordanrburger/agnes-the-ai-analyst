@@ -834,7 +834,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
         "declines home and system directories, and asks before adopting a folder",
         "that already holds unrelated files — `--accept-dir` is the explicit",
         "opt-in for that case, and the decision belongs to the person. An empty",
-        "or missing folder is created as-is.",
+        "folder is used as-is; a folder that does not exist is refused.",
         "",
     ]
     if has_ca:
