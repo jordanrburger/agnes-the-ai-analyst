@@ -27819,11 +27819,12 @@ export interface components {
             id: string;
             /** Kind */
             kind?: string | null;
-            origin?: string | null;
             /** Mentions */
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
             /** Mine */
             mine?: boolean | null;
+            /** Origin */
+            origin?: string | null;
             /** Replies */
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             /** Selector */
@@ -28071,7 +28072,6 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
-            form_responses?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -28102,6 +28102,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28255,7 +28257,6 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
-            form_responses?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -28286,6 +28287,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28429,7 +28432,6 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
-            form_responses?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By Agent Id */
@@ -28460,6 +28462,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -37152,7 +37156,6 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
-            form_responses?: boolean | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -37161,6 +37164,8 @@ export interface components {
             expiry_reminder_agent_id?: string | null;
             /** Expiry Reminder Days */
             expiry_reminder_days?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
             /** Presentation */
