@@ -23452,7 +23452,10 @@ export interface paths {
         };
         /**
          * List Merchants
-         * @description Every Merchant an agent has paid or tried to pay, with its status.
+         * @description Every Merchant an agent has paid or tried to pay, with its status and spend.
+         *
+         *     `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
+         *     `outstanding_usd` is reserved or signed and not yet settled.
          */
         get: operations["list_merchants_api_v1_wallet_merchants_get"];
         put?: never;
@@ -23481,6 +23484,29 @@ export interface paths {
          * @description Block, promote (with its own daily and monthly USD ceilings) or reset a Merchant.
          */
         patch: operations["set_merchant_status_api_v1_wallet_merchants__merchant_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/wallet/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Wallet Notices
+         * @description Every Agent Wallet notice, delivered or not, newest first.
+         *
+         *     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
+         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind.
+         */
+        get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/wallet/overview": {
@@ -34538,10 +34564,16 @@ export interface components {
             network: string;
             /** Origin */
             origin: string;
+            /** Outstanding Usd */
+            outstanding_usd: string;
             /** Pay To */
             pay_to: string;
             /** Published Max Usd */
             published_max_usd: string | null;
+            /** Spent Month Usd */
+            spent_month_usd: string;
+            /** Spent Today Usd */
+            spent_today_usd: string;
             /** Status */
             status: string;
             /** Status Reason */
@@ -39256,6 +39288,29 @@ export interface components {
             address: string;
             /** Network */
             network: string;
+        };
+        /** WalletNoticeView */
+        WalletNoticeView: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+            /** Title */
+            title: string;
+        };
+        /** WalletNotices */
+        WalletNotices: {
+            /** Notices */
+            notices: components["schemas"]["WalletNoticeView"][];
         };
         /** WalletOverview */
         WalletOverview: {
@@ -84443,6 +84498,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MerchantView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_wallet_notices_api_v1_wallet_notices_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                kind?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletNotices"];
                 };
             };
             /** @description Not authenticated */

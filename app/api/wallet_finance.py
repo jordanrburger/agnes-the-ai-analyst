@@ -15,6 +15,7 @@ from src.audit_helpers import log_safe
 from src.repositories import wallet_repo
 from src.wallet.chain import ChainUnavailable, chain_client
 from src.wallet.mandates import MandateRefused, parse_usd
+from src.wallet.notices import render_notice
 from src.wallet.refusals import WalletRefused
 from src.wallet.units import atomic_to_usd
 
@@ -94,9 +95,25 @@ class MerchantView(BaseModel):
     daily_usd: str | None
     monthly_usd: str | None
     published_max_usd: str | None
+    spent_today_usd: str
+    spent_month_usd: str
+    outstanding_usd: str
     first_seen_agent_id: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class WalletNoticeView(BaseModel):
+    id: str
+    kind: str
+    title: str
+    message: str
+    created_at: datetime
+    delivered_at: datetime | None
+
+
+class WalletNotices(BaseModel):
+    notices: list[WalletNoticeView]
 
 
 class MerchantStatusBody(BaseModel):
@@ -131,7 +148,11 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _merchant_view(row: dict[str, Any]) -> dict[str, Any]:
+_NO_SPEND = {"settled_today": 0, "settled_month": 0, "outstanding": 0}
+
+
+def _merchant_view(row: dict[str, Any], totals: dict[str, dict[str, int]]) -> dict[str, Any]:
+    spend = totals.get(row["id"], _NO_SPEND)
     return {
         "id": row["id"],
         "origin": row["origin"],
@@ -143,6 +164,9 @@ def _merchant_view(row: dict[str, Any]) -> dict[str, Any]:
         "daily_usd": _usd_or_none(row["daily_atomic"]),
         "monthly_usd": _usd_or_none(row["monthly_atomic"]),
         "published_max_usd": _usd_or_none(row["published_max_atomic"]),
+        "spent_today_usd": atomic_to_usd(spend["settled_today"]),
+        "spent_month_usd": atomic_to_usd(spend["settled_month"]),
+        "outstanding_usd": atomic_to_usd(spend["outstanding"]),
         "first_seen_agent_id": row["first_seen_agent_id"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -269,8 +293,42 @@ def list_wallet_purchases(
 
 @router.get("/merchants", response_model=list[MerchantView])
 def list_merchants(_actor: dict = Depends(_wallet_manager)):
-    """Every Merchant an agent has paid or tried to pay, with its status."""
-    return [_merchant_view(r) for r in wallet_repo().list_merchants()]
+    """Every Merchant an agent has paid or tried to pay, with its status and spend.
+
+    `spent_today_usd` and `spent_month_usd` are settled Wallet Purchases in the current UTC day and month;
+    `outstanding_usd` is reserved or signed and not yet settled.
+    """
+    repo = wallet_repo()
+    totals = repo.merchant_totals(datetime.now(UTC))
+    return [_merchant_view(r, totals) for r in repo.list_merchants()]
+
+
+@router.get("/notices", response_model=WalletNotices)
+def list_wallet_notices(
+    limit: int = Query(50, ge=1, le=500),
+    kind: str | None = None,
+    _actor: dict = Depends(_wallet_manager),
+):
+    """Every Agent Wallet notice, delivered or not, newest first.
+
+    This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
+    email goes out only where the instance has mail configured. `kind` narrows it to one notice kind.
+    """
+    rows = wallet_repo().list_notices(limit=limit, kind=kind)
+    notices = []
+    for row in rows:
+        title, message = render_notice(row["kind"], row["payload"])
+        notices.append(
+            {
+                "id": row["id"],
+                "kind": row["kind"],
+                "title": title,
+                "message": message,
+                "created_at": row["created_at"],
+                "delivered_at": row["delivered_at"],
+            }
+        )
+    return {"notices": notices}
 
 
 @router.patch("/merchants/{merchant_id}", response_model=MerchantView)
@@ -300,7 +358,7 @@ def set_merchant_status(
     row = repo.update_merchant(merchant_id, body.status, reason, daily, monthly)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "merchant_not_found"})
-    view = _merchant_view(row)
+    view = _merchant_view(row, repo.merchant_totals(datetime.now(UTC)))
     log_safe(
         user_id=actor["id"],
         action="wallet.merchant.update",

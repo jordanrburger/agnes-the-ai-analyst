@@ -246,6 +246,32 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
         typer.echo(_merchant_line(row))
 
 
+@admin_wallet_app.command("notices")
+def notices(
+    kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
+    limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """List Agent Wallet notices, delivered or not, newest first."""
+    params: dict = {"kind": kind} if kind else {}
+    params["limit"] = limit
+    resp = api_get(f"{_FINANCE}/notices", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("notices") or []
+    if not rows:
+        typer.echo("No notices.")
+        return
+    for row in rows:
+        delivered = f"delivered {row['delivered_at']}" if row["delivered_at"] else "not delivered"
+        typer.echo(f"{row['created_at']}  {row['kind']}  {row['title']}  ({delivered})")
+        typer.echo(f"  {row['message']}")
+
+
 def _patch_merchant(merchant_id: str, payload: dict) -> None:
     resp = api_patch(f"{_FINANCE}/merchants/{merchant_id}", json=payload)
     if resp.status_code != 200:

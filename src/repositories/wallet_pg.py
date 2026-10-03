@@ -657,6 +657,31 @@ class WalletPgRepository:
             ).one()
         return {k: int(v) for k, v in row._mapping.items()}
 
+    def merchant_totals(self, now: datetime) -> dict[str, dict[str, int]]:
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT merchant_id,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ds AND reserved_at < :de), 0) AS settled_today,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'"
+                    " AND reserved_at >= :ms AND reserved_at < :me), 0) AS settled_month,"
+                    " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
+                    " FROM wallet_purchases WHERE merchant_id IS NOT NULL GROUP BY merchant_id"
+                ),
+                {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end},
+            ).all()
+        return {
+            r.merchant_id: {
+                "settled_today": int(r.settled_today),
+                "settled_month": int(r.settled_month),
+                "outstanding": int(r.outstanding),
+            }
+            for r in rows
+        }
+
     def list_purchases(
         self,
         *,
@@ -1237,6 +1262,15 @@ class WalletPgRepository:
             rows = conn.execute(
                 sa.text(f"SELECT * FROM wallet_notices WHERE {_NOTICE_CLAIMABLE} ORDER BY created_at, id LIMIT :n"),
                 {"n": limit, **_NOTICE_CLAIM_PARAMS},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def list_notices(self, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
+        where = "WHERE kind = :kind " if kind else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT * FROM wallet_notices {where}ORDER BY created_at DESC, id DESC LIMIT :n"),
+                {"n": limit, "kind": kind},
             ).all()
         return [dict(r._mapping) for r in rows]
 
