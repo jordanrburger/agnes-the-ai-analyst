@@ -178,6 +178,29 @@ def _revoke_profile_token(name: str) -> bool:
         os.environ.update(saved)
 
 
+def _remove_own_claude_entries(report: list[dict], name: str) -> list[str]:
+    from cli.commands import global_scope as gs
+    from cli.lib.user_scope import remove_user_session_hook
+
+    left_behind: list[str] = []
+    base = gs._claude_cmd()
+    if base is not None:
+        for entry, state in (
+            (gs.mcp_server_name(), gs._mcp_entry_state()),
+            (gs.http_mcp_server_name(), gs._http_mcp_info()[0]),
+        ):
+            if state != "ours":
+                continue
+            result = gs._http_mcp_run(base, "remove", entry, "-s", "user")
+            if result.returncode == 0:
+                report.append({"stage": "mcp", "status": "removed", "detail": f"user-scope entry {entry}"})
+            else:
+                left_behind.append(f"mcp: {entry} could not be removed")
+    if remove_user_session_hook(name) == "removed":
+        report.append({"stage": "hook", "status": "removed", "detail": "user-level SessionStart"})
+    return left_behind
+
+
 def _profiles_sharing(client_id: str, name: str) -> list[str]:
     from cli import clients as client_registry
     from cli.profile import activated
@@ -290,15 +313,15 @@ def remove_command(
 
     global_layer: list[dict] = []
     with activated(name):
-        if config.get("global_scope"):
-            left_behind = _remove_global_layer(global_layer, name)
-            if left_behind:
-                typer.echo(
-                    f"error: profile '{name}' kept — its global entries could not all be removed: "
-                    f"{display('; '.join(left_behind))}. Fix that, then re-run agnes profile remove {name}.",
-                    err=True,
-                )
-                raise typer.Exit(1)
+        left_behind = _remove_global_layer(global_layer, name) if config.get("global_scope") else []
+        left_behind.extend(_remove_own_claude_entries(global_layer, name))
+        if left_behind:
+            typer.echo(
+                f"error: profile '{name}' kept — its global entries could not all be removed: "
+                f"{display('; '.join(left_behind))}. Fix that, then re-run agnes profile remove {name}.",
+                err=True,
+            )
+            raise typer.Exit(1)
         revoked = _revoke_profile_token(name)
         unregistered = _unregister_marketplace(name)
 

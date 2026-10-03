@@ -33,6 +33,7 @@ def iso(tmp_path, monkeypatch):
     for name in ("AGNES_PROFILE", "AGNES_SESSION_ID", "AGNES_SERVER", "AGNES_TOKEN", "AGNES_LOCAL_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("cli.profile.agnes_home", lambda: home / ".agnes")
+    monkeypatch.setattr("cli.commands.global_scope._claude_cmd", lambda: None)
     profile.set_explicit_profile(None)
     plain = tmp_path / "plain"
     plain.mkdir()

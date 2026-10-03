@@ -128,7 +128,12 @@ def _helper_target_mismatch() -> str | None:
 
     target = os.environ.get("CLAUDE_CODE_MCP_SERVER_URL")
     if not target:
-        return None
+        if active_profile() == "default":
+            return None
+        return (
+            f"not sending the sign-in of CLI profile '{active_profile()}': the MCP client did not say which "
+            "server it is for (CLAUDE_CODE_MCP_SERVER_URL)"
+        )
     from cli.commands.global_scope import MCP_HTTP_PATH
 
     server = resolve_server_url()

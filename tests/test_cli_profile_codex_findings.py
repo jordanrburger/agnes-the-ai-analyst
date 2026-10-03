@@ -29,6 +29,7 @@ def iso(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("CLAUDE_CODE_MCP_SERVER_URL", raising=False)
     monkeypatch.setattr("cli.profile.agnes_home", lambda: home / ".agnes")
+    monkeypatch.setattr("cli.commands.global_scope._claude_cmd", lambda: None)
     profile.set_explicit_profile(None)
     monkeypatch.chdir(tmp_path)
     import cli.config
@@ -337,3 +338,82 @@ def test_remove_keeps_codex_entries_another_profile_uses(iso, monkeypatch):
     assert rows == [
         {"stage": "codex/global", "status": "skipped", "detail": "shared with profile default; left in place"}
     ]
+
+
+def test_named_profile_headers_helper_fails_closed_without_url(iso):
+    from cli.commands.mcp import mcp_app
+
+    (iso["acme"] / "token.json").write_text(json.dumps({"access_token": "tok-acme", "email": "a@x", "server": ACME}))
+    with profile.activated("acme"):
+        result = CliRunner().invoke(mcp_app, ["headers"])
+    assert result.exit_code == 1
+    assert "tok-acme" not in result.stdout
+    assert json.loads(result.stdout) == {}
+
+
+def test_recreated_profile_token_never_reaches_the_old_entry_url(iso, monkeypatch):
+    from cli.commands.mcp import mcp_app
+
+    new_server = "https://agnes.new.example.com"
+    (iso["acme"] / "config.yaml").write_text(f"server: {new_server}\n", encoding="utf-8")
+    (iso["acme"] / "token.json").write_text(
+        json.dumps({"access_token": "tok-new", "email": "a@x", "server": new_server})
+    )
+    monkeypatch.setenv("CLAUDE_CODE_MCP_SERVER_URL", f"{ACME}/api/mcp/http")
+    with profile.activated("acme"):
+        result = CliRunner().invoke(mcp_app, ["headers"])
+    assert result.exit_code == 1
+    assert "tok-new" not in result.stdout
+
+
+def test_remove_takes_down_own_entries_even_without_the_flag(iso, monkeypatch):
+    import cli.commands.global_scope as gs
+    from cli.main import app
+
+    calls: list[list[str]] = []
+
+    def fake_run(base, *args):
+        calls.append(list(args))
+        import subprocess
+
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(gs, "_claude_cmd", lambda: ["claude"])
+    monkeypatch.setattr(gs, "_mcp_entry_state", lambda: "ours")
+    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("ours", f"{ACME}/api/mcp/http"))
+    monkeypatch.setattr(gs, "_http_mcp_run", fake_run)
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
+    monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert ["remove", "agnes-acme", "-s", "user"] in calls
+    assert ["remove", "agnes_server-acme", "-s", "user"] in calls
+    assert not iso["acme"].exists()
+
+
+def test_remove_refuses_when_own_entry_cannot_be_removed(iso, monkeypatch):
+    import subprocess
+
+    import cli.commands.global_scope as gs
+    from cli.main import app
+
+    monkeypatch.setattr(gs, "_claude_cmd", lambda: ["claude"])
+    monkeypatch.setattr(gs, "_mcp_entry_state", lambda: "ours")
+    monkeypatch.setattr(gs, "_http_mcp_info", lambda: ("absent", None))
+    monkeypatch.setattr(gs, "_http_mcp_run", lambda base, *a: subprocess.CompletedProcess(a, 1, stdout="", stderr="x"))
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 1
+    assert iso["acme"].is_dir()
+
+
+def test_remove_without_claude_and_without_flag_still_removes(iso, monkeypatch):
+    import cli.commands.global_scope as gs
+    from cli.main import app
+
+    monkeypatch.setattr(gs, "_claude_cmd", lambda: None)
+    monkeypatch.setattr("cli.commands.profile._revoke_profile_token", lambda name: True)
+    monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
+    result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert not iso["acme"].exists()
