@@ -93,6 +93,17 @@ def _isolate_marketplace_host_env(monkeypatch):
     monkeypatch.delenv("AGNES_MARKETPLACE_URL", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cli_profile_state(tmp_path, monkeypatch):
+    from cli import profile
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg_isolated"))
+    monkeypatch.delenv("AGNES_PROFILE", raising=False)
+    profile.set_explicit_profile(None)
+    yield
+    profile.set_explicit_profile(None)
+
+
 @pytest.fixture
 def recorder(monkeypatch) -> _SubprocessRecorder:
     rec = _SubprocessRecorder()
