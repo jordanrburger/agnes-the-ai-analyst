@@ -597,7 +597,82 @@ def _row_to_dict(client_id: str, row) -> dict:
     return {"stage": stage, "status": row.state, "detail": row.detail}
 
 
-def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
+def _user_scope_plugin_owner() -> str | None:
+    from cli.profile import PROFILE_NAME_RE
+
+    base = _claude_cmd()
+    if base is None:
+        return None
+    try:
+        result = subprocess.run(
+            [*base, "plugin", "list", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        payload = json.loads(result.stdout or "") if result.returncode == 0 else None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, list):
+        return None
+    owners: list[str] = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        scope = entry.get("scope")
+        if scope is not None and scope != "user":
+            continue
+        if scope is None and entry.get("projectPath") not in (None, ""):
+            continue
+        marketplace = str(entry.get("id", "")).rpartition("@")[2]
+        if marketplace == "agnes":
+            owners.append("default")
+        elif marketplace.startswith("agnes-") and PROFILE_NAME_RE.fullmatch(marketplace[len("agnes-") :]):
+            owners.append(marketplace[len("agnes-") :])
+    active = _profile()
+    foreign = [o for o in owners if o != active]
+    if foreign:
+        return foreign[0]
+    return active if owners else None
+
+
+def _enabled_global_profiles(*, include: str | None = None, exclude: str | None = None) -> list[str]:
+    from cli.profile import list_profiles, profile_config
+
+    enabled = [p for p in list_profiles() if p != exclude and profile_config(p).get("global_scope")]
+    if include is not None and include != exclude and include not in enabled:
+        enabled.append(include)
+    return sorted(enabled, key=lambda p: (p != "default", p))
+
+
+def rails_content(*, include: str | None = None, exclude: str | None = None) -> str:
+    from urllib.parse import urlsplit
+
+    from cli.profile import profile_server
+
+    base = load_global_rails()
+    enabled = _enabled_global_profiles(include=include, exclude=exclude)
+    if not any(p != "default" for p in enabled):
+        return base
+    rows = []
+    for name in enabled:
+        host = urlsplit(profile_server(name) or "").netloc or "-"
+        if name == "default":
+            rows.append(f"| default | {host} | `agnes` | `agnes …` |")
+        else:
+            rows.append(f"| {name} | {host} | `agnes-{name}` | `agnes --profile {name} …` |")
+    return (
+        base.rstrip("\n")
+        + "\n\n## Instances on this machine\n"
+        + "| profile | host | MCP server | CLI |\n|---|---|---|---|\n"
+        + "\n".join(rows)
+        + "\nSay which instance an answer came from; the `[scope]` line names the profile.\n"
+    )
+
+
+def _converge_user_plugins(report: list[dict]) -> None:
     from cli.commands.refresh_marketplace import (
         _EXIT_MARKETPLACE_DRIFT,
         clone_dir,
@@ -658,6 +733,21 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
             )
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
             report.append({"stage": "plugins", "status": "error", "detail": str(exc)})
+
+
+def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
+    owner = _user_scope_plugin_owner()
+    if owner is not None and owner != _profile():
+        report.append(
+            {
+                "stage": "plugins",
+                "status": "skipped",
+                "detail": f"user-scope plugins already come from profile '{owner}' — only one profile can own them; "
+                f"agnes --profile {owner} global disable first",
+            }
+        )
+    else:
+        _converge_user_plugins(report)
 
     # 2 — MCP entry (via the claude CLI only — spec §6.4)
     state, registered_cmd = _mcp_entry_info()
@@ -771,7 +861,7 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
     _converge_http_mcp(force=force, report=report)
 
     # 3 — rails block
-    outcome = upsert_rails_block(user_claude_md_path(), load_global_rails())
+    outcome = upsert_rails_block(user_claude_md_path(), rails_content(include=_profile()))
     report.append({"stage": "rails", "status": outcome, "detail": str(user_claude_md_path())})
 
     # 4 — user-level SessionStart hook (default ON, spec §13.2)
@@ -1020,7 +1110,10 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
 
     _remove_http_mcp(report, left_behind)
 
-    rails = remove_rails_block(user_claude_md_path())
+    if _enabled_global_profiles(exclude=_profile()):
+        rails = upsert_rails_block(user_claude_md_path(), rails_content(exclude=_profile()))
+    else:
+        rails = remove_rails_block(user_claude_md_path())
     if rails == "skipped_malformed":
         left_behind.append("rails: block left in ~/.claude/CLAUDE.md")
     report.append({"stage": "rails", "status": rails, "detail": str(user_claude_md_path())})
@@ -1105,9 +1198,21 @@ def _status_claude_code(cfg: dict) -> list[dict]:
 
     artifacts: list[dict] = []
 
+    owner = _user_scope_plugin_owner()
+    artifacts.append(
+        {
+            "artifact": "plugins-owner",
+            "state": "ok",
+            "detail": f"user-scope plugins come from profile '{owner}'" if owner else "no user-scope Agnes plugins",
+        }
+    )
     manifest = _read_marketplace_plugin_versions() if (clone_dir() / ".git").is_dir() else None
     installed = _list_installed_agnes_plugins("user") if _claude_cmd() else None
-    if manifest is None or installed is None:
+    if owner is not None and owner != _profile():
+        artifacts.append(
+            {"artifact": "plugins", "state": "disabled", "detail": f"user-scope plugins come from profile '{owner}'"}
+        )
+    elif manifest is None or installed is None:
         artifacts.append(
             {"artifact": "plugins", "state": "unknown", "detail": "marketplace clone or `claude` CLI unavailable"}
         )
@@ -1150,7 +1255,7 @@ def _status_claude_code(cfg: dict) -> list[dict]:
     artifacts.append(
         {
             "artifact": "rails",
-            "state": rails_block_state(user_claude_md_path(), load_global_rails()),
+            "state": rails_block_state(user_claude_md_path(), rails_content()),
             "detail": str(user_claude_md_path()),
         }
     )

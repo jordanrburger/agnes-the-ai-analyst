@@ -1271,3 +1271,93 @@ def test_named_mcp_entry_classification(acme_env, stdout, expected):
     assert gs_module._mcp_entry_info()[0] == expected
     assert gs_module.mcp_server_name() == "agnes-acme"
     assert gs_module.http_mcp_server_name() == "agnes_server-acme"
+
+
+def _user_plugins(rec, ids):
+    rec.scripts.insert(
+        0,
+        (
+            ("claude", "plugin", "list", "--json"),
+            subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout=json.dumps([{"id": i, "version": "1.0.0", "scope": "user"} for i in ids]),
+                stderr="",
+            ),
+        ),
+    )
+
+
+def test_second_profile_does_not_take_over_user_scope_plugins(acme_env):
+    _user_plugins(acme_env["rec"], ["foo@agnes"])
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {r["stage"]: r for r in json.loads(result.stdout)["report"]}
+    assert rows["plugins"]["status"] == "skipped"
+    assert "already come from profile 'default'" in rows["plugins"]["detail"]
+    rec = acme_env["rec"]
+    assert not [c for c in rec.calls if c[:3] in (["claude", "plugin", "install"], ["claude", "plugin", "uninstall"])]
+    assert [c for c in rec.calls if c[:3] == ["claude", "mcp", "add"]]
+    assert acme_env["settings"].exists()
+
+
+def test_first_profile_owns_user_scope_plugins(acme_env):
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    assert ["claude", "plugin", "install", "alpha@agnes-acme", "--scope", "user"] in acme_env["rec"].calls
+
+
+def test_rails_content_is_the_template_without_named_profiles(env):
+    from cli.lib.user_scope import load_global_rails
+
+    assert gs_module.rails_content() == load_global_rails()
+
+
+def test_rails_content_lists_enabled_instances(acme_env):
+    from cli.lib.user_scope import load_global_rails
+
+    (acme_env["cfg_dir"] / "config.yaml").write_text(
+        "server: https://agnes.example.com\nglobal_scope: true\n", encoding="utf-8"
+    )
+    (acme_env["cfg_dir"] / "profiles" / "acme" / "config.yaml").write_text(
+        "server: https://agnes.acme.example.com\nglobal_scope: true\n", encoding="utf-8"
+    )
+    content = gs_module.rails_content()
+    assert content.startswith(load_global_rails().rstrip("\n"))
+    assert "## Instances on this machine" in content
+    assert "| default | agnes.example.com | `agnes` | `agnes …` |" in content
+    assert "| acme | agnes.acme.example.com | `agnes-acme` | `agnes --profile acme …` |" in content
+    without_acme = gs_module.rails_content(exclude="acme")
+    assert without_acme == load_global_rails()
+
+
+def test_disable_one_profile_regenerates_rails(acme_env):
+    from cli.lib.user_scope import RAILS_BEGIN
+
+    (acme_env["cfg_dir"] / "config.yaml").write_text(
+        "server: https://agnes.example.com\nglobal_scope: true\n", encoding="utf-8"
+    )
+    assert CliRunner().invoke(gs_module.global_app, ["enable"]).exit_code == 0
+    text = acme_env["claude_md"].read_text(encoding="utf-8")
+    assert "| acme |" in text
+    result = CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert result.exit_code == 0, result.output
+    text = acme_env["claude_md"].read_text(encoding="utf-8")
+    assert RAILS_BEGIN in text
+    assert "| acme |" not in text
+
+
+def test_remove_uninstalls_only_own_suffix(acme_env):
+    _user_plugins(acme_env["rec"], ["foo@agnes", "bar@agnes-acme"])
+    report: list[dict] = []
+    gs_module._remove_claude_code(report)
+    uninstalls = [c for c in acme_env["rec"].calls if c[:3] == ["claude", "plugin", "uninstall"]]
+    assert uninstalls == [["claude", "plugin", "uninstall", "bar@agnes-acme", "--scope", "user"]]
+
+
+def test_status_reports_plugin_owner(acme_env):
+    _user_plugins(acme_env["rec"], ["foo@agnes"])
+    result = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+    rows = {r["artifact"]: r for r in json.loads(result.stdout)["artifacts"]}
+    assert rows["plugins-owner"]["detail"] == "user-scope plugins come from profile 'default'"
+    assert rows["plugins"]["state"] == "disabled"

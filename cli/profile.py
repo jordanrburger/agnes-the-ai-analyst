@@ -396,15 +396,19 @@ def is_default() -> bool:
     return active_profile() == DEFAULT_PROFILE
 
 
-def profile_server(name: str) -> str | None:
+def profile_config(name: str) -> dict:
     import yaml
 
     path = profile_config_dir(name) / "config.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError):
-        return None
-    server = data.get("server") if isinstance(data, dict) else None
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def profile_server(name: str) -> str | None:
+    server = profile_config(name).get("server")
     return str(server).rstrip("/") if server else None
 
 
