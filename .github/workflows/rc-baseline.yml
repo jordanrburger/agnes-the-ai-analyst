@@ -146,6 +146,10 @@ jobs:
             echo "status=leaked" >> "${GITHUB_OUTPUT}"
           fi
 
+      - name: Withhold a report the scan did not clear
+        if: always() && steps.scan.outputs.status != 'clean'
+        run: rm -f "${RESULTS}/junit.xml"
+
       - name: Summarize the run
         if: steps.scan.outputs.status == 'clean'
         env:

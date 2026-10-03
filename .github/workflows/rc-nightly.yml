@@ -160,6 +160,10 @@ jobs:
             echo "status=leaked" >> "${GITHUB_OUTPUT}"
           fi
 
+      - name: Withhold a report the scan did not clear
+        if: always() && steps.scan.outputs.status != 'clean'
+        run: rm -f "${RESULTS}/junit.xml"
+
       - name: Record what the job did
         if: always()
         env:
@@ -256,6 +260,17 @@ jobs:
         with:
           name: rc-nightly-tests
           path: tests-artifact
+
+      - name: Scan the tests' report before telemetry sees it
+        id: report_scan
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f tests-artifact/junit.xml ] && python3 scripts/rc/scan_secrets.py tests-artifact/junit.xml; then
+            echo "status=clean" >> "${GITHUB_OUTPUT}"
+          else
+            echo "status=withheld" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Find tonight's baseline run
         id: baseline
@@ -368,7 +383,7 @@ jobs:
           suite: rc-nightly
           service: agnes-rc-regression
           env: rc-qa
-          artifacts-safe: ${{ hashFiles('tests-artifact/junit.xml') != '' }}
+          artifacts-safe: ${{ steps.report_scan.outputs.status == 'clean' }}
           status: ${{ steps.colour.outputs.telemetry_status || 'error' }}
           keboola-runs-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL }}
           keboola-results-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL }}

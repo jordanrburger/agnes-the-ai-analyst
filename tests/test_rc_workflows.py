@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -140,3 +141,47 @@ def test_the_pyyaml_pin_matches_the_lock(name):
     lock = (ROOT / "uv.lock").read_text()
     locked = re.search(r'name = "pyyaml"\nversion = "([^"]+)"', lock).group(1)
     assert _workflow(name)["env"]["RC_PYYAML_VERSION"] == locked
+
+
+def _steps(name: str, job: str) -> list[dict]:
+    return _workflow(name)["jobs"][job]["steps"]
+
+
+def _index(steps: list[dict], predicate) -> int:
+    return next(position for position, step in enumerate(steps) if predicate(step))
+
+
+@pytest.mark.parametrize(("name", "job"), [("rc-nightly.yml", "tests"), ("rc-baseline.yml", "tests")])
+def test_a_report_the_scan_did_not_clear_is_withheld_before_upload(name, job):
+    steps = _steps(name, job)
+    scan = _index(steps, lambda step: step.get("id") == "scan")
+    upload = _index(
+        steps,
+        lambda step: (
+            str(step.get("uses", "")).startswith("actions/upload-artifact@") and "junit.xml" in step["with"]["path"]
+        ),
+    )
+    withhold = [
+        step
+        for step in steps[scan + 1 : upload]
+        if step.get("if") == "always() && steps.scan.outputs.status != 'clean'"
+        and 'rm -f "${RESULTS}/junit.xml"' in step.get("run", "")
+    ]
+    assert withhold, f"{name}:{job} uploads junit.xml without proof the scan cleared it"
+
+
+def test_telemetry_gets_per_test_rows_only_after_its_own_scan_passed():
+    steps = _steps("rc-nightly.yml", "semaphore")
+    scan = _index(steps, lambda step: step.get("id") == "report_scan")
+    telemetry = _index(steps, lambda step: str(step.get("uses", "")).startswith("keboola/test-telemetry-action@"))
+    assert scan < telemetry
+    scan_step = steps[scan]
+    assert scan_step["if"] == "always()"
+    lines = scan_step["run"].splitlines()
+    clean_line = next(i for i, line in enumerate(lines) if "status=clean" in line)
+    assert "scripts/rc/scan_secrets.py tests-artifact/junit.xml; then" in lines[clean_line - 1]
+    assert sum("status=clean" in line for line in lines) == 1
+    inputs = steps[telemetry]["with"]
+    assert inputs["report-path"] == "tests-artifact/junit.xml"
+    assert inputs["artifacts-safe"] == "${{ steps.report_scan.outputs.status == 'clean' }}"
+    assert "hashFiles" not in json.dumps(steps[telemetry])
