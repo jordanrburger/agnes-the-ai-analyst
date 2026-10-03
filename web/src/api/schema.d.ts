@@ -14288,6 +14288,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/files/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Thumbnail Session File
+         * @description A downscaled still WebP (at most 480 px a side) of one session image.
+         *
+         *     Serves PNG, JPEG, WebP and GIF sources only. A source that is animated is
+         *     415 (``animated``), one that cannot be decoded is 422, one over the byte
+         *     or pixel ceiling is 413, and a saturated thumbnail queue is 503. The
+         *     original is never returned in place of a thumbnail.
+         */
+        get: operations["thumbnail_session_file_api_chat_sessions__chat_id__files_thumb_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/messages": {
         parameters: {
             query?: never;
@@ -66346,6 +66371,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SaveArtefactResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    thumbnail_session_file_api_chat_sessions__chat_id__files_thumb_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative image path, as returned by the listing. */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Not authenticated */

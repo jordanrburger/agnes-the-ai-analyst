@@ -803,6 +803,29 @@ def _record(event: dict) -> bytes:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
 
 
+def _stub_photos() -> dict[str, bytes]:
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    def encode(im: Image.Image, fmt: str, **kw: object) -> bytes:
+        buf = BytesIO()
+        im.save(buf, fmt, **kw)
+        return buf.getvalue()
+
+    photos: dict[str, bytes] = {}
+    palette = [(214, 96, 77), (67, 147, 195), (120, 180, 90), (230, 180, 60), (150, 110, 190)]
+    for i, color in enumerate(palette, start=1):
+        size = (3000, 2000) if i % 2 else (1200, 1800)
+        im = Image.new("RGB", size, color)
+        draw = ImageDraw.Draw(im)
+        draw.ellipse((size[0] // 4, size[1] // 4, size[0] * 3 // 4, size[1] * 3 // 4), fill=(255, 255, 255))
+        photos[f"outputs/{i:02d}.jpg"] = encode(im, "JPEG", quality=90)
+    frames = [Image.new("RGB", (200, 200), c) for c in palette[:2]]
+    photos["outputs/06.gif"] = encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=300, loop=0)
+    return photos
+
+
 @app.post("/api/chat")
 async def chat(request: Request, authorization: str | None = Header(default=None)):
     _verify_session_jwt(authorization)
@@ -814,6 +837,8 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     approvals_supported = bool(body.get("supportsApprovalRequestedEvent"))
     chat_id = str(body["id"])
     _touch_sandbox(chat_id)
+    if "photos" in message.lower():
+        _session_files[chat_id].update(_stub_photos())
     if "deliverable" in message.lower():
         _session_files[chat_id].update(
             {

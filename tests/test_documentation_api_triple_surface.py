@@ -2942,6 +2942,11 @@ _EXEMPT: dict[str, str] = {
         "modal to draw; there is no JSON or MCP analogue of a byte stream, and "
         "CLI sessions already have the files locally"
     ),
+    "/api/chat/sessions/{chat_id}/files/thumb": (
+        "web chat affordance — a downscaled WebP of one session image for the "
+        "chat gallery; there is no JSON or MCP analogue of a byte stream, and "
+        "CLI sessions already have the files locally"
+    ),
     "/api/chat/sessions/{chat_id}/files/deck": (
         "web chat affordance — renders a session-workspace .pptx to per-slide "
         "PNGs (or reports the render's progress) for the deck preview pane; "
