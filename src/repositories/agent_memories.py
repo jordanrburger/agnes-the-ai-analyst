@@ -89,15 +89,16 @@ class AgentMemoriesRepository:
             ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def approve(self, id: str) -> None:
-        """Flip a ``pending`` memory to ``active`` and stamp ``activated_at``.
-        No-op if the row isn't currently ``pending`` (already-active or
-        archived rows are left alone)."""
+    def approve(self, id: str, content: Optional[str] = None) -> None:
+        """Flip a ``pending`` memory to ``active`` and stamp ``activated_at``,
+        storing ``content`` as the note's text when given. No-op if the row
+        isn't currently ``pending`` (already-active or archived rows are left
+        alone)."""
         self.conn.execute(
             """UPDATE agent_memories
-            SET status = 'active', activated_at = ?
+            SET status = 'active', activated_at = ?, content = COALESCE(?, content)
             WHERE id = ? AND status = 'pending'""",
-            [datetime.now(timezone.utc), id],
+            [datetime.now(timezone.utc), content, id],
         )
 
     def archive(self, id: str) -> None:

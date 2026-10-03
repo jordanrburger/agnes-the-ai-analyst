@@ -959,6 +959,7 @@ def memory_list(
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str | None = typer.Option(None, "--content", help="Store this text instead of the proposed one"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Approve a pending memory, promoting it to active.
@@ -967,7 +968,10 @@ def memory_approve(
     the server's `agent_memories_repo().approve` semantics.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "approve"})
+    payload: dict[str, str] = {"action": "approve"}
+    if content is not None:
+        payload["content"] = content
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

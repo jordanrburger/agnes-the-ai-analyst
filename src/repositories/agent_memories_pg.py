@@ -127,7 +127,7 @@ class AgentMemoriesPgRepository:
                 )
         return [dict(r) for r in rows]
 
-    def approve(self, id: str) -> None:
+    def approve(self, id: str, content: Optional[str] = None) -> None:
         """Activate a pending note; a note that replaces another archives it
         in the same transaction, when that one is an active note of the same
         agent. Approving an already-active note changes nothing."""
@@ -138,12 +138,12 @@ class AgentMemoriesPgRepository:
                     sa.text(
                         """
                         UPDATE agent_memories
-                        SET status = 'active', activated_at = :now
+                        SET status = 'active', activated_at = :now, content = COALESCE(:content, content)
                         WHERE id = :id AND status = 'pending'
                         RETURNING agent_id, replaces_id
                         """
                     ),
-                    {"now": now, "id": id},
+                    {"now": now, "id": id, "content": content},
                 )
                 .mappings()
                 .first()

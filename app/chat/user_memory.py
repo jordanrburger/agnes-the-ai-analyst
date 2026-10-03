@@ -75,11 +75,9 @@ def _agent(agent_id: str) -> dict[str, Any] | None:
 
 
 def _write(**kwargs: Any) -> dict[str, Any]:
-    from app.api.agent_memory import write_memory
-    from app.chat.config import load_chat_config
-    from app.secrets import _state_dir
+    from app.api.agent_memory import current_memory_config, write_memory
 
-    return write_memory(cfg=load_chat_config(_state_dir() / "instance.yaml"), **kwargs)
+    return write_memory(cfg=current_memory_config(), **kwargs)
 
 
 def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_user_id: Any) -> bool:

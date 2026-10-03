@@ -311,6 +311,99 @@ def test_patch_archive_active_memory(owner_client, env):
     assert resp.json()["status"] == "archived"
 
 
+def _patch(owner_client, env, memory_id, body):
+    return owner_client.patch(f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}", json=body)
+
+
+def test_patch_approve_with_content_stores_the_edited_text(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], content="old text", status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "  New text  "})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "active"
+    assert resp.json()["content"] == "  New text  "
+
+
+def test_patch_content_with_another_action_is_refused(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "archive", "content": "x"})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "content_not_allowed"
+
+
+def test_patch_approve_with_content_on_an_active_note_is_a_conflict(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], content="kept", status="active")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "x"})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "memory_not_pending"
+    from src.repositories import agent_memories_repo
+
+    assert agent_memories_repo().get(memory_id)["content"] == "kept"
+
+
+def test_patch_approve_with_blank_content_is_refused(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "   "})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "empty_content"
+
+
+def test_patch_approve_with_over_long_content_is_refused(owner_client, env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "x" * 5000})
+
+    assert resp.status_code == 413
+    assert resp.json()["detail"]["code"] == "memory_too_large"
+
+
+def test_an_edited_approval_is_audited_without_the_text(owner_client, env):
+    import json
+
+    from src.repositories import audit_repo
+
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "secret edit"})
+    assert resp.status_code == 200, resp.text
+
+    rows, _ = audit_repo().query(action="agent.memory.approve", limit=50)
+    row = next(r for r in rows if r["resource"] == f"agent:{memory_id}")
+    params = json.loads(row["params"]) if isinstance(row["params"], str) else row["params"]
+    assert params["edited"] is True
+    assert params["content_length"] == len("secret edit")
+    assert "content" not in params
+    assert "secret edit" not in str(params)
+
+
+def test_validate_note_content_accepts_text_within_the_limit():
+    from app.api.agent_memory import validate_note_content
+    from app.chat.config import ChatConfig
+
+    assert validate_note_content("fine", ChatConfig(agent_memory_max_chars=10)) is None
+
+
+def test_validate_note_content_refuses_blank_text():
+    from app.api.agent_memory import validate_note_content
+    from app.chat.config import ChatConfig
+
+    assert validate_note_content("  \n", ChatConfig()) == "empty_content"
+
+
+def test_validate_note_content_refuses_text_over_the_limit():
+    from app.api.agent_memory import validate_note_content
+    from app.chat.config import ChatConfig
+
+    assert validate_note_content("x" * 11, ChatConfig(agent_memory_max_chars=10)) == "memory_too_large"
+
+
 def test_patch_invalid_action_returns_400(owner_client, env):
     memory_id = _create_memory(env["agent_id"], status="pending")
 

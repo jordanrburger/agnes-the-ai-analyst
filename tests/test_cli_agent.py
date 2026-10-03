@@ -875,6 +875,19 @@ class TestMemory:
         assert "mem_1" in result.output
         assert "approved" in result.output.lower()
 
+    def test_memory_approve_with_content_sends_it(self):
+        approved = dict(self._PENDING_ROW)
+        approved["status"] = "active"
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, approved)) as m,
+        ):
+            result = runner.invoke(
+                app, ["agent", "memory", "approve", "research", "mem_1", "--content", "Edited text"]
+            )
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"] == {"action": "approve", "content": "Edited text"}
+
     def test_memory_approve_error_renders_detail_code(self):
         with (
             patch("cli.commands.agent.api_get", return_value=self._agents_resp()),

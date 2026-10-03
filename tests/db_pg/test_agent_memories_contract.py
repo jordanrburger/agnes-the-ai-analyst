@@ -103,6 +103,19 @@ def test_count_recent_excludes_older_rows(repo):
     assert repo.count_recent("a1", since) == 0
 
 
+def test_approve_with_content_replaces_the_text(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.approve("m1", content="New text")
+    row = repo.get("m1")
+    assert row["status"] == "active" and row["content"] == "New text"
+
+
+def test_approve_without_content_leaves_the_text(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="old", source_session_id="c1")
+    repo.approve("m1")
+    assert repo.get("m1")["content"] == "old"
+
+
 def test_approve_is_noop_if_not_pending(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
     row_before = repo.get("m1")
