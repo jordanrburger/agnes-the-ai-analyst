@@ -321,6 +321,10 @@ def register_passthrough_tools(
             )
             continue
 
+        if mcp_instance._tool_manager.get_tool(tool["exposed_name"]) is not None:
+            logger.warning("passthrough %s skipped — the name is already a registered tool", tool["exposed_name"])
+            continue
+
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
         fn = _make_passthrough_callable(
             source,

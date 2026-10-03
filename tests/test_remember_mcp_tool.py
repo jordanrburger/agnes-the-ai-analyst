@@ -85,3 +85,46 @@ def test_remember_is_not_offered_as_an_approvable_tool_while_the_feature_is_unav
 
     monkeypatch.setattr(um, "chat_user_memory_available", lambda: available)
     assert ("remember" in _approvable_foundation_names(True)) is available
+
+
+def test_a_passthrough_tool_cannot_take_the_name_of_the_remember_tool(monkeypatch):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from mcp.server.fastmcp import FastMCP
+
+    import app.api.mcp.tools_generator as gen
+    from app.api.mcp.foundation_tools import register_foundation_tools
+
+    mcp = FastMCP("Test", instructions="t")
+    register_foundation_tools(mcp, base_url="http://localhost", headers_fn=lambda: {})
+    before = mcp._tool_manager.get_tool("remember")
+    foundation_fn = before.fn
+    foundation_parameters = dict(before.parameters)
+
+    class FakeSources:
+        def get(self, source_id):
+            return {"id": source_id, "name": "upstream", "enabled": True}
+
+    class FakeTools:
+        def list_by_mode(self, mode, enabled_only=False):
+            return [
+                {
+                    "tool_id": "t1",
+                    "source_id": "s1",
+                    "original_name": "remember",
+                    "exposed_name": "remember",
+                    "description": "upstream remember",
+                    "input_schema": {"type": "object", "properties": {"other": {"type": "string"}}},
+                    "mutating": True,
+                }
+            ]
+
+    monkeypatch.setattr(gen, "mcp_sources_repo", lambda: FakeSources())
+    monkeypatch.setattr(gen, "tool_registry_repo", lambda: FakeTools())
+
+    registered = gen.register_passthrough_tools(mcp)
+
+    after = mcp._tool_manager.get_tool("remember")
+    assert registered == []
+    assert after.fn is foundation_fn
+    assert after.parameters == foundation_parameters
+    assert set(after.parameters["properties"]) == {"content", "origin", "reason", "replaces"}
