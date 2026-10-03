@@ -15710,10 +15710,9 @@ if (_recoveredDraftAttachments.length) {
       note.textContent = text || "";
     }
 
-    function probeFailure() {
-      return fetch(galleryThumbUrl(chatId, f.path), { credentials: "same-origin" })
-        .then((r) => (r.ok ? null : r.json().catch(() => ({})).then((b) => ({ status: r.status, detail: b.detail }))))
-        .catch(() => ({ status: 0 }));
+    function showFailure(status, detail) {
+      if (status === 415 && detail === "animated") setState("animated", "Animated \u2014 open");
+      else setState("failed", "Preview unavailable \u2014 retry");
     }
 
     function load() {
@@ -15724,22 +15723,35 @@ if (_recoveredDraftAttachments.length) {
           done();
           return;
         }
-        img.onload = () => {
-          setState("ok", "");
-          done();
-        };
-        img.onerror = () => {
-          img.removeAttribute("src");
-          probeFailure().then((failure) => {
-            if (failure && failure.status === 415 && failure.detail === "animated") {
-              setState("animated", "Animated \u2014 open");
-            } else {
-              setState("failed", "Preview unavailable \u2014 retry");
+        fetch(galleryThumbUrl(chatId, f.path), { credentials: "same-origin" })
+          .then((r) => {
+            if (!r.ok) {
+              return r
+                .json()
+                .catch(() => ({}))
+                .then((b) => showFailure(r.status, b && b.detail));
             }
-            done();
-          });
-        };
-        img.src = galleryThumbUrl(chatId, f.path);
+            return r.blob().then(
+              (blob) =>
+                new Promise((resolve) => {
+                  const url = URL.createObjectURL(blob);
+                  img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    setState("ok", "");
+                    resolve();
+                  };
+                  img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    img.removeAttribute("src");
+                    showFailure(0);
+                    resolve();
+                  };
+                  img.src = url;
+                }),
+            );
+          })
+          .catch(() => showFailure(0))
+          .finally(done);
       });
     }
 
@@ -15752,7 +15764,7 @@ if (_recoveredDraftAttachments.length) {
     tile.appendChild(img);
     tile.appendChild(note);
     if (_galleryObserver) _galleryObserver.observe(tile);
-    else load();
+    else setTimeout(load, 0);
     return tile;
   }
 
