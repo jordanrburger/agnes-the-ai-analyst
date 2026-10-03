@@ -1210,17 +1210,6 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
 
 
 def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Allow ``observability.otlp.endpoint`` and nothing else.
-
-    ``observability.content_export`` is a recorded decision (mode, basis,
-    approver) and ``conversation_export`` a push sink; neither is edited from
-    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
-    (https, a host, no credentials, query or fragment), the only form the
-    exporter sends to; an empty value clears it (the deprecated
-    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
-    are a vault secret (``/api/admin/observability/otlp-headers``), never a
-    field here.
-    """
     patch = sections.get("observability")
     if patch is None:
         return
@@ -2736,8 +2725,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
                         "appended. https to a public address only (the vault headers are sent there). "
                         "Read per span and per batch, so a save takes effect without a "
-                        "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
-                        "those variables if the deployment sets them, else no trace export."
+                        "restart. Empty = no trace export."
                     ),
                 },
             },

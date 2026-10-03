@@ -9,11 +9,7 @@ restart: the tracer provider is installed wherever the SDK is, a sampler
 drops every span while no endpoint is configured (a span then costs a
 non-recording stub), and the exporter re-resolves the collector on every
 batch and rebuilds itself when it changed (:mod:`src.observability.otel_export`).
-The standard ``OTEL_EXPORTER_OTLP_ENDPOINT`` / ``_HEADERS`` variables are a
-deprecated fallback, used as a pair only while ``observability.otlp.endpoint``
-is unset, so a credential from the environment is never sent to an endpoint
-set in the instance. Nothing else changes: the log pipeline keeps carrying
-what it carried.
+Nothing else changes: the log pipeline keeps carrying what it carried.
 
 What is exported, and why it lives here:
 
@@ -28,8 +24,7 @@ What is exported, and why it lives here:
   with no join value off-instance, where the stable id is the key.
   Prompt and completion content is exported ONLY under the instance's
   recorded content-export policy (``observability.content_export`` —
-  :mod:`src.observability.content_policy`; ``AGNES_OTEL_CAPTURE_CONTENT``
-  is a deprecated alias that no longer enables anything on its own): in
+  :mod:`src.observability.content_policy`): in
   this product content routinely carries customer data, so the default is
   the same as for logs — sizes and counts, never the text. Under
   ``pseudonymized`` the text passes the instance anonymizer first. When it
@@ -86,12 +81,7 @@ logger = logging.getLogger(__name__)
 
 ENDPOINT_CONFIG_PATH = ("observability", "otlp", "endpoint")
 HEADERS_SECRET_NAME = "otlp/headers"
-ENDPOINT_VAR = "OTEL_EXPORTER_OTLP_ENDPOINT"
-TRACES_ENDPOINT_VAR = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
-HEADERS_VAR = "OTEL_EXPORTER_OTLP_HEADERS"
-#: The OTLP SDK's own default export timeout (``OTEL_EXPORTER_OTLP_TIMEOUT``).
 EXPORT_TIMEOUT_SECONDS = 10.0
-CAPTURE_CONTENT_VAR = "AGNES_OTEL_CAPTURE_CONTENT"
 TRACER_NAME = "agnes"
 SERVICE_NAME = "agnes"
 #: Span events carrying the exchange's text when content capture is on —
@@ -190,19 +180,16 @@ def _vault_headers() -> str | None:
     return value
 
 
-def endpoint_refusal(url: str) -> str | None:
-    """Why ``url`` cannot be the instance's collector, or ``None``. It must be
-    an https URL with a host and no credentials, query or fragment: the vault
-    headers are sent to it, and ``/v1/<signal>`` is appended to its path.
-    Never raises: a URL the parser rejects is refused like any other."""
+def endpoint_refusal(url: str, *, pinned: bool = False) -> str | None:
     try:
         parts = urlsplit(url)
         host = parts.hostname
         _ = parts.port
     except ValueError:
         return "is not a valid URL"
-    if parts.scheme != "https" or not host:
-        return "must be an https URL with a host"
+    schemes = ("https", "http") if pinned else ("https",)
+    if parts.scheme not in schemes or not host:
+        return "must be an http(s) URL with a host" if pinned else "must be an https URL with a host"
     if parts.username is not None or parts.password is not None:
         return "must not carry credentials; the auth headers are a vault secret"
     if "?" in url or "#" in url:
@@ -210,26 +197,37 @@ def endpoint_refusal(url: str) -> str | None:
     return None
 
 
-def _instance_endpoint() -> tuple[bool, str | None]:
-    """``(set, endpoint)``. ``set`` when the instance names an endpoint or its
-    config cannot be read, which rules out the environment fallback either
-    way; ``endpoint`` only when that endpoint passes :func:`endpoint_refusal`."""
+def _endpoint_setting() -> str | None:
     raw = _config_endpoint()
-    if raw is None:
-        return True, None
-    raw = raw.strip().rstrip("/")
-    if not raw:
-        return False, None
-    if endpoint_refusal(raw) is not None:
-        _warn_once("endpoint_invalid", "otel: %s is refused; trace export is off", ".".join(ENDPOINT_CONFIG_PATH))
-        return True, None
-    return True, raw
+    return None if raw is None else raw.strip().rstrip("/")
+
+
+def endpoint_pinned(endpoint: str) -> bool:
+    from src.orchestrator_security import get_config_endpoint_locks, normalize_endpoint
+
+    pin = get_config_endpoint_locks().get(ENDPOINT_CONFIG_PATH)
+    if not pin:
+        return False
+    return normalize_endpoint(pin) == normalize_endpoint(endpoint)
+
+
+def instance_endpoint_refusal(endpoint: str) -> str | None:
+    refusal = endpoint_refusal(endpoint)
+    if refusal is None or not endpoint_pinned(endpoint):
+        return refusal
+    return endpoint_refusal(endpoint, pinned=True)
 
 
 def configured_endpoint() -> str | None:
     """The instance's collector BASE URL (``/v1/<signal>`` is appended per
     signal), or ``None`` when it is unset, unreadable or refused."""
-    return _instance_endpoint()[1]
+    endpoint = _endpoint_setting()
+    if not endpoint:
+        return None
+    if instance_endpoint_refusal(endpoint) is not None:
+        _warn_once("endpoint_invalid", "otel: %s is refused; trace export is off", ".".join(ENDPOINT_CONFIG_PATH))
+        return None
+    return endpoint
 
 
 def configured_headers() -> dict[str, str] | None:
@@ -265,68 +263,26 @@ def configured_headers() -> dict[str, str] | None:
 
 @dataclass(frozen=True)
 class ExportTarget:
-    """Where spans go. ``source`` is ``instance`` (``observability.otlp.endpoint``
-    + the ``otlp/headers`` vault row, sent through the SSRF-safe client) or
-    ``environment`` (the deprecated ``OTEL_EXPORTER_OTLP_*`` fallback; the
-    exporter's SDK reads it itself, ``endpoint``/``headers`` fill in for the
-    relay)."""
-
-    source: str
-    endpoint: str = ""
+    endpoint: str
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    pinned: bool = False
 
-
-def _environment_configured() -> bool:
-    return bool(os.environ.get(ENDPOINT_VAR, "").strip() or os.environ.get(TRACES_ENDPOINT_VAR, "").strip())
-
-
-def _warn_environment_fallback() -> None:
-    _warn_once(
-        "environment_fallback",
-        "otel: trace export is configured by the deprecated %s variables; set %s and the %s vault row instead",
-        "OTEL_EXPORTER_OTLP_*",
-        ".".join(ENDPOINT_CONFIG_PATH),
-        HEADERS_SECRET_NAME,
-    )
+    def guard_options(self) -> dict[str, Any]:
+        if not self.pinned:
+            return {"https_only": True, "private_networks": "refuse"}
+        if urlsplit(self.endpoint).scheme == "http":
+            return {"https_only": False, "private_networks": "require"}
+        return {"https_only": True, "private_networks": "allow"}
 
 
 def endpoint_configured() -> bool:
-    """Whether this process's exporter has somewhere to send: the instance's
-    endpoint when it names one, else the environment's base or per-signal
-    traces endpoint."""
-    is_set, endpoint = _instance_endpoint()
-    if is_set:
-        return endpoint is not None
-    return _environment_configured()
-
-
-def _instance_target(endpoint: str | None) -> ExportTarget | None:
-    if endpoint is None:
-        return None
-    headers = configured_headers()
-    if headers is None:
-        return None
-    return ExportTarget("instance", endpoint, tuple(sorted(headers.items())))
-
-
-def export_target() -> ExportTarget | None:
-    """This process's export target, read per batch. The instance endpoint
-    wins over the environment, and its headers come from the vault only. An
-    instance endpoint that is refused or unreadable stops the export; it
-    never hands it back to the environment."""
-    is_set, endpoint = _instance_endpoint()
-    if is_set:
-        return _instance_target(endpoint)
-    if _environment_configured():
-        _warn_environment_fallback()
-        return ExportTarget("environment")
-    return None
+    return configured_endpoint() is not None
 
 
 def parse_otlp_headers(raw: str) -> dict[str, str]:
-    """``k1=v1,k2=v2`` with W3C-baggage (percent-)encoded values — the
-    ``OTEL_EXPORTER_OTLP_HEADERS`` form — as a header dict. Blank keys are
-    dropped so a stray trailing comma cannot blank a real header."""
+    """``k1=v1,k2=v2`` with W3C-baggage (percent-)encoded values as a header
+    dict. Blank keys are dropped so a stray trailing comma cannot blank a
+    real header."""
     out: dict[str, str] = {}
     for pair in (raw or "").split(","):
         key, sep, value = pair.partition("=")
@@ -338,36 +294,22 @@ def parse_otlp_headers(raw: str) -> dict[str, str]:
 
 
 def collector() -> ExportTarget | None:
-    """The collector a broker route can forward a sandbox's batches to: its
-    BASE endpoint (``/v1/<signal>`` appended per call) and headers, or
-    ``None``. The same precedence as :func:`export_target`: the instance's
-    endpoint with the vault headers, else the environment's base endpoint
-    with the environment's headers. A per-signal
-    ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone is no base for a relay's
-    ``/v1/metrics`` or ``/v1/logs``, so it is not a collector in this sense.
-    Read per call, and the ``kai_otlp`` ticket is minted from it, so a
-    ticket can never exist for a route that would answer 503."""
-    is_set, endpoint = _instance_endpoint()
-    if is_set:
-        return _instance_target(endpoint)
-    env_endpoint = os.environ.get(ENDPOINT_VAR, "").strip().rstrip("/")
-    if not env_endpoint:
+    endpoint = configured_endpoint()
+    if endpoint is None:
         return None
-    _warn_environment_fallback()
-    headers = parse_otlp_headers(os.environ.get(HEADERS_VAR, ""))
-    return ExportTarget("environment", env_endpoint, tuple(headers.items()))
+    headers = configured_headers()
+    if headers is None:
+        return None
+    return ExportTarget(endpoint, tuple(sorted(headers.items())), endpoint_pinned(endpoint))
 
 
 def _otlp_trace_exporter(target: ExportTarget) -> Any:
-    if target.source == "environment":
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-
-        logger.info("otel: OTLP trace export follows the OTEL_EXPORTER_OTLP_* variables")
-        return OTLPSpanExporter()
     from src.observability.otel_export import GuardedOtlpSpanExporter
 
     logger.info("otel: OTLP trace export sends to %s", urlsplit(target.endpoint).hostname)
-    return GuardedOtlpSpanExporter(f"{target.endpoint}/v1/traces", dict(target.headers), EXPORT_TIMEOUT_SECONDS)
+    return GuardedOtlpSpanExporter(
+        f"{target.endpoint}/v1/traces", dict(target.headers), EXPORT_TIMEOUT_SECONDS, **target.guard_options()
+    )
 
 
 def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
@@ -401,9 +343,7 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
                 provider = TracerProvider(
                     resource=_build_resource(role), sampler=ConfiguredEndpointSampler(endpoint_configured)
                 )
-                provider.add_span_processor(
-                    BatchSpanProcessor(ConfiguredSpanExporter(export_target, _otlp_trace_exporter))
-                )
+                provider.add_span_processor(BatchSpanProcessor(ConfiguredSpanExporter(collector, _otlp_trace_exporter)))
         except ImportError:
             logger.debug("otel: the OpenTelemetry SDK is not installed; trace export stays off", exc_info=True)
             return False
@@ -418,9 +358,8 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
             except Exception:
                 logger.debug("otel: global tracer provider already set", exc_info=True)
             logger.info(
-                "otel: tracer provider installed; spans are exported while %s (or the deprecated %s) is set",
+                "otel: tracer provider installed; spans are exported while %s is set",
                 ".".join(ENDPOINT_CONFIG_PATH),
-                ENDPOINT_VAR,
                 extra={"deployment_env": _deployment_env()},
             )
         return True
@@ -486,8 +425,7 @@ def shutdown_otel(timeout_ms: int = 5000) -> None:
 def capture_content_enabled(workload: str | None = None) -> bool:
     """Content leaves the instance only under a recorded policy
     (``observability.content_export`` — src/observability/content_policy.py:
-    mode + placement + basis + approver). ``AGNES_OTEL_CAPTURE_CONTENT`` is a
-    deprecated alias that no longer enables anything on its own.
+    mode + placement + basis + approver).
 
     ``workload`` narrows the check to the policy's per-workload allowlist
     (spec 3.6): a completion or generation span passes its own workload so
@@ -1231,10 +1169,8 @@ def emit_feedback_span(
 
 
 __all__ = [
-    "CAPTURE_CONTENT_VAR",
     "COMPLETION_EVENT",
     "ENDPOINT_CONFIG_PATH",
-    "ENDPOINT_VAR",
     "HEADERS_SECRET_NAME",
     "ExportTarget",
     "MAX_CONTENT_CHARS",
@@ -1254,8 +1190,9 @@ __all__ = [
     "end_tool_span",
     "end_turn_span",
     "endpoint_configured",
-    "export_target",
+    "endpoint_pinned",
     "input_messages_from_request",
+    "instance_endpoint_refusal",
     "is_enabled",
     "parse_otlp_headers",
     "remote_parent_context",

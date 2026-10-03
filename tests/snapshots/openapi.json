@@ -22761,6 +22761,10 @@
             ],
             "title": "Endpoint Host"
           },
+          "endpoint_pinned": {
+            "title": "Endpoint Pinned",
+            "type": "boolean"
+          },
           "endpoint_refused": {
             "title": "Endpoint Refused",
             "type": "boolean"
@@ -22789,6 +22793,7 @@
           "source",
           "endpoint_host",
           "endpoint_refused",
+          "endpoint_pinned",
           "headers_set",
           "headers_valid",
           "content_export"
@@ -52224,7 +52229,7 @@
     },
     "/api/admin/observability/otlp-status": {
       "get": {
-        "description": "Where trace export goes (by host) and the effective content-export\npolicy, read-only: the policy is a recorded consent decision and changes\nonly in ``instance.yaml``.",
+        "description": "Where trace export goes (by host) and the effective content-export\npolicy, read-only: the policy is a recorded consent decision and changes\nonly in ``instance.yaml``. ``source`` is ``instance`` while\n``observability.otlp.endpoint`` names a collector export may send to,\nelse ``None``. ``endpoint_pinned`` says the deployment pins that endpoint\nwith ``AGNES_CONFIG_ENDPOINT_LOCKS``, which lets it be a private network\naddress.",
         "operationId": "get_otlp_status_api_admin_observability_otlp_status_get",
         "parameters": [
           {
@@ -52280,7 +52285,7 @@
     },
     "/api/admin/observability/otlp-test": {
       "post": {
-        "description": "Send ONE synthetic span (``agnes.otlp.connection_test``) to the\ninstance's collector with the vault headers, through the same SSRF-safe\nclient as the exporter, and report how it was taken. ``200`` whatever the\ncollector said \u2014 the result is the answer, never an API error. Only the\ninstance's own configuration is tested; the deprecated environment\nfallback is named, not sent to. 20 per hour per client (``429``).",
+        "description": "Send ONE synthetic span (``agnes.otlp.connection_test``) to the\ninstance's collector with the vault headers, through the same SSRF-safe\nclient as the exporter, and report how it was taken. ``200`` whatever the\ncollector said \u2014 the result is the answer, never an API error. 20 per\nhour per client (``429``).",
         "operationId": "send_otlp_test_api_admin_observability_otlp_test_post",
         "parameters": [
           {
@@ -74222,7 +74227,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``observability.otlp.endpoint``, or the deprecated\n``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket\nis refused with the usual scope-mismatch audit. The collector is the\ninstance's own (``observability.otlp.endpoint`` with the ``otlp/headers``\nvault row), reached only through the SSRF-safe client with no redirects:\nhttps to a public address, unless the deployment pins the endpoint with\n``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network\naddress (plain http only to one). Without one \u2014 the endpoint unset, unreadable or\nrefused, or the vault row unreadable or not a safe header set \u2014 the\nbatch is accepted and dropped: ``200`` with the signal's empty OTLP\nsuccess response, nothing sent upstream, and the route logs nothing for\nit. Export off is a runtime setting, and the engine's turn must never\nfail on it.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {
@@ -83332,7 +83337,7 @@
     },
     "/api/kai/tickets": {
       "post": {
-        "description": "Mint this turn's scope-split broker tickets for the engine's relay.\n\nCalled once per turn by the engine's server (never by the sandbox), which\npushes the result into the sandbox over stdin. The engine requires ``llm``\nand treats every other key as optional host data, so an instance that\nbrokers no MCP upstream simply omits it \u2014 here that means\n``KAI_BROKER_MCP_ENABLED`` unset.\n\nMinting retires the session's previous egress tickets, so one live set\nexists per chat and a stale turn's ticket cannot be replayed \u2014 mirroring\nthe engine's own contract (\"minting retires the chat's previous set\").",
+        "description": "Mint this turn's scope-split broker tickets for the engine's relay.\n\nCalled once per turn by the engine's server (never by the sandbox), which\npushes the result into the sandbox over stdin. The engine requires ``llm``\nand treats every other key as optional host data, so an instance that\nbrokers no MCP upstream simply omits it \u2014 here that means\n``KAI_BROKER_MCP_ENABLED`` unset.\n\n``otlp`` is always issued. The engine fails every turn when its ``otlp``\nrelay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,\nwhile the collector is a runtime setting an admin may clear at any time;\nwithout one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the\nbatch, so \"export off\" never takes chat down.\n\nMinting retires the session's previous egress tickets, so one live set\nexists per chat and a stale turn's ticket cannot be replayed \u2014 mirroring\nthe engine's own contract (\"minting retires the chat's previous set\").",
         "operationId": "issue_kai_tickets_api_kai_tickets_post",
         "responses": {
           "200": {
