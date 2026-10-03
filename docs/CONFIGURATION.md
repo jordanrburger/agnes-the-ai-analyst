@@ -54,7 +54,7 @@ are locked:
 
 | Field | Locked by | Notes |
 |---|---|---|
-| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url`, `observability.otlp.endpoint` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
 | `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
 | `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
 | `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
@@ -65,7 +65,7 @@ whatever the environment holds.
 
 **Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
 server-held credential (Keboola Storage token, OAuth client secret, Databricks
-token, support intake secret) is sent to, so an admin cannot redirect a
+token, support intake secret, OTLP collector headers) is sent to, so an admin cannot redirect a
 credential they never see in clear. It is off by default. Format: a
 comma-separated list of `<dotted.key.path>=<value>`, for example
 `data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
@@ -77,9 +77,13 @@ comma-separated list of `<dotted.key.path>=<value>`, for example
   `source_connections` row written before the pin, and the connection
   registry refuses to store an off-pin row;
 - is refused as a change by `/admin/server-config` and by the `/configure`
-  wizard.
+  wizard;
+- for `observability.otlp.endpoint` only, may be a private network address
+  (RFC 1918 or IPv6 unique-local), and plain `http` to one — the trace
+  collector inside the VPC (`docs/observability.md` → "OpenTelemetry
+  export").
 
-Only the five paths above can be pinned; any other entry is dropped with a
+Only the six paths above can be pinned; any other entry is dropped with a
 warning naming it. An entry given twice with **different** values is
 withdrawn, and the field becomes editable again with a warning — the values
 are compared as written, so `https://connection.example.com` and

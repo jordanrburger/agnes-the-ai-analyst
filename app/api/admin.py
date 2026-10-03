@@ -983,9 +983,14 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
 #: are plain sub-keys here, like `usage_telemetry.enabled`.
 _ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled", "selection_images"})
 
+#: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
+#: reader's answer to an artifact's form. Read per call (`service()` rebuilds
+#: from `artifacts_limits()`), so a save applies to the next answer.
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "limits"}
 )
 
 
@@ -1015,7 +1020,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled and artifacts.chat.selection_images are editable at runtime. The rest of artifacts is set in "
+                "artifacts.chat.enabled, artifacts.chat.selection_images and artifacts.limits.form_response_max_bytes are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
         )
@@ -1150,6 +1155,26 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(
                 status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
             )
+    if "limits" in patch:
+        limits = patch["limits"]
+        if not isinstance(limits, dict):
+            raise HTTPException(status_code=422, detail="artifacts.limits must be an object")
+        extra = sorted(k for k in limits if k not in _ARTIFACTS_EDITABLE_LIMITS_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+            )
+        from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
+
+        cap = limits.get("form_response_max_bytes")
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or not 1024 <= cap <= MAX_DOCUMENT_COMMENT_BYTES
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
+            )
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1210,17 +1235,6 @@ def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user
 
 
 def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Allow ``observability.otlp.endpoint`` and nothing else.
-
-    ``observability.content_export`` is a recorded decision (mode, basis,
-    approver) and ``conversation_export`` a push sink; neither is edited from
-    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
-    (https, a host, no credentials, query or fragment), the only form the
-    exporter sends to; an empty value clears it (the deprecated
-    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
-    are a vault secret (``/api/admin/observability/otlp-headers``), never a
-    field here.
-    """
     patch = sections.get("observability")
     if patch is None:
         return
@@ -2036,7 +2050,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
         "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
-        "per selection); the artifacts switch "
+        "per selection) and artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -2737,8 +2751,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
                         "appended. https to a public address only (the vault headers are sent there). "
                         "Read per span and per batch, so a save takes effect without a "
-                        "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
-                        "those variables if the deployment sets them, else no trace export."
+                        "restart. Empty = no trace export."
                     ),
                 },
             },
@@ -2912,6 +2925,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
                         "the limit are left out and the selection says so. Read per call, so a "
                         "save applies immediately."
+                    ),
+                },
+            },
+        },
+        "limits": {
+            "kind": "object",
+            "hint": "Size caps for artifacts.",
+            "fields": {
+                "form_response_max_bytes": {
+                    "kind": "int",
+                    "default": 32768,
+                    "hint": (
+                        "Largest answer, in bytes, a reader may send through an artifact's form "
+                        "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
             },

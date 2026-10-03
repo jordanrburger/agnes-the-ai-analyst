@@ -140,6 +140,26 @@ scroll together while **Scroll both versions together** is ticked; untick it
 to scroll each one on its own. This works the same in the compare dialog on
 the artifact's page and on the visual diff page of the artifact's link.
 
+### Collecting answers from a form in the document
+
+A document can contain its own form, for example a feedback form or a short
+questionnaire. The author turns on **Readers may send answers from the
+document** in the artifact's sharing settings; it is off until then.
+
+A reader fills in the form and presses its send button. A small
+{{ brand }} window opens showing who they are signed in as and exactly what
+will be sent. Nothing is saved until they press **Send** there, and closing
+the window sends nothing. A saved answer appears as a comment marked as a
+form answer, so the author reads it with the other comments. Someone who is
+not signed in yet is asked to sign in, and then presses the form's send
+button again.
+
+If the same person answers twice, their latest answer is the current one and
+the earlier ones stay as history. The form does not show a previous answer
+back. To keep answers private, turn off **Comments are visible to everyone who
+can open it**: each person then sees only their own answer, and Editors see
+all. Ask your assistant to build the form and to summarise the answers.
+
 ### Mentioning people and linking to a comment
 
 Type `@` in a comment or reply on the review page and pick a name to
