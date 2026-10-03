@@ -220,8 +220,12 @@ class FakeService:
 
 class _FakeStore:
     bucket = "test-bucket"
+    can_presign = True
 
     def get_bytes(self, key: str) -> bytes | None:
+        return None
+
+    def last_modified(self, key: str) -> None:
         return None
 
 

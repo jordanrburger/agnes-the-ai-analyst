@@ -514,6 +514,43 @@ PY
     fi
 fi
 
+%{ if artifacts_host != "" ~}
+if [ -f "$INSTANCE_YAML" ]; then
+    if ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml unavailable — cannot set artifacts.object_store.backend in $INSTANCE_YAML this boot; will retry next boot" >&2
+    else
+        IY_OWNER=$(stat -c '%u:%g' "$INSTANCE_YAML")
+        IY_MODE=$(stat -c '%a' "$INSTANCE_YAML")
+        if python3 - "$INSTANCE_YAML" "${artifacts_store_backend}" <<'PY'
+import sys, os, yaml
+path, value = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        existing = yaml.safe_load(f.read()) or {}
+except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+    print(f"cannot read {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+artifacts = dict(existing.get("artifacts") or {})
+object_store = dict(artifacts.get("object_store") or {})
+if object_store.get("backend") != value:
+    object_store["backend"] = value
+    artifacts["object_store"] = object_store
+    existing["artifacts"] = artifacts
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=True)
+    os.replace(tmp, path)
+PY
+        then
+            chown "$IY_OWNER" "$INSTANCE_YAML"
+            chmod "$IY_MODE" "$INSTANCE_YAML"
+        else
+            echo "WARN: setting artifacts.object_store.backend in $INSTANCE_YAML failed — will retry next boot" >&2
+        fi
+    fi
+fi
+
+%{ endif ~}
 # --- 3. App directory + extract host artifacts from the pinned image ---
 APP_DIR="/opt/agnes"
 mkdir -p "$APP_DIR"
@@ -1401,7 +1438,18 @@ fi
 # Without this, a reboot of a cloud/duckdb instance re-engaged the side-car and
 # ran the one-shot `migrate` against it, which fails and blocks app startup via
 # depends_on.
-PERSISTED_BACKEND=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | tr -d '"' | head -1)
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+PERSISTED_BACKEND=$(agnes_database_backend "$INSTANCE_YAML")
 if [ "$PERSISTED_BACKEND" = "side_car" ]; then
     COMPOSE_FILE_VALUE="docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml:docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
 else
@@ -2069,10 +2117,12 @@ AGNES_ARTIFACTS_ENABLED=true
 AGNES_ARTIFACTS_HOST=${artifacts_host}
 AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${artifacts_bucket}
 AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=${artifacts_prefix}
+%{ if artifacts_store_backend == "s3" ~}
 AGNES_ARTIFACTS_OBJECT_STORE_ENDPOINT_URL=https://storage.googleapis.com
 AGNES_ARTIFACTS_OBJECT_STORE_REGION=auto
 AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+%{ endif ~}
 %{ endif ~}
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 DATABASE_URL=postgresql+psycopg://agnes:$POSTGRES_PASSWORD@postgres:5432/agnes

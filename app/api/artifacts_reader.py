@@ -99,7 +99,8 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import usage_telemetry
-from src.artifacts.errors import ArtifactError, NotFound
+from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
+from src.artifacts.store_probe import classify_error, is_store_failure
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -284,15 +285,31 @@ class _ReaderRoute(APIRoute):
                 apply_chrome_headers(response)
                 return response
             except ArtifactError as exc:
-                if request.method == "GET" and _challenge_format(request, document=document) == "html":
-                    # A person who followed a link gets a page, not the JSON
-                    # body (``{"error":"not_found",...}``) a script expects.
-                    return reader_error_response(request, exc.status, exc.message)
-                response = JSONResponse(exc.as_dict(), status_code=exc.status)
-                apply_chrome_headers(response)
-                return response
+                return _artifact_error_response(request, exc, document=document)
+            except Exception as exc:
+                if not is_store_failure(exc):
+                    raise
+                log.warning(
+                    "artifacts store failure on %s: %s (%s)",
+                    request.url.path,
+                    classify_error(exc),
+                    type(exc).__name__,
+                )
+                return _artifact_error_response(
+                    request,
+                    StoreUnavailable("the artifact store is unavailable; try again shortly"),
+                    document=document,
+                )
 
         return handler
+
+
+def _artifact_error_response(request: Request, exc: ArtifactError, *, document: bool) -> Response:
+    if request.method == "GET" and _challenge_format(request, document=document) == "html":
+        return reader_error_response(request, exc.status, exc.message)
+    response = JSONResponse(exc.as_dict(), status_code=exc.status)
+    apply_chrome_headers(response)
+    return response
 
 
 def reader_error_response(request: Request, status_code: int, message: str = "") -> Response:
@@ -574,9 +591,9 @@ _stream_gate: dict[str, Any] = {"limit": 0, "semaphore": None}
 def _stream_semaphore() -> asyncio.Semaphore:
     """One semaphore per process, rebuilt when the configured limit changes.
 
-    The limit is editable in ``/admin/server-config``, so it is read per call
-    rather than frozen at import; rebuilding on change is safe because an
-    in-flight stream holds a reference to the semaphore it acquired.
+    The limit is read per call rather than frozen at import; rebuilding on
+    change is safe because an in-flight stream holds a reference to the
+    semaphore it acquired.
     """
     from app.instance_config import artifacts_limits
 
@@ -2052,25 +2069,33 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
 def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ) -> Response:
     """The stored bytes, exactly: no menu, no injection, nothing appended.
 
-    ``?download=1`` redirects to a short-lived presigned URL rather than
-    proxying the bytes — the object store is better at serving an attachment
-    than this process is, and the redirect keeps a 30 MiB download off the
-    stream semaphore entirely.
+    ``?download=1`` serves the file as an attachment. By default it redirects
+    to a short-lived presigned URL, which keeps a large download off the
+    stream semaphore; ``artifacts.download_mode: stream`` serves the same
+    bytes through this process for stores a reader's browser cannot reach.
     """
     svc = _service()
     number = ctx.artifact.get("head_version")
     if number is None:
         raise NotFound("this artifact has no live version")
     if download:
-        # The redirect IS the delivery here; the object store serves it. The
-        # read is recorded only once the presign succeeded, so a failed one
-        # is neither counted nor announced to the readership webhook.
+        from app.instance_config import effective_download_mode
+
+        if effective_download_mode(getattr(svc, "store", None)) == "stream":
+            response = _document_response(_open_document(ctx, number, source="raw"), request=request)
+            response.headers["content-disposition"] = _attachment_disposition(ctx.artifact, number)
+            return response
         location = svc.presign_download(ctx.artifact_id, number)
         _record_read(ctx, number, source="raw")
         response = RedirectResponse(location, status_code=302)
         apply_chrome_headers(response)
         return response
     return _document_response(_open_document(ctx, number, source="raw"), request=request)
+
+
+def _attachment_disposition(pub: dict, number: int) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", str(pub.get("title") or "")).strip("-.")[:80] or "artifact"
+    return f'attachment; filename="{stem}-v{number}.html"'
 
 
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])

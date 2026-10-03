@@ -36,7 +36,7 @@ Design constraints:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
 
@@ -677,10 +677,24 @@ class ArtifactOwnerUsage(ArtifactUsageTotals):
     owner_user_id: str
 
 
+class ArtifactStoreStatus(_Out):
+    ok: bool
+    backend: str | None = None
+    endpoint: str | None = None
+    bucket: str | None = None
+    credential_source: str
+    error: Literal["auth", "not_found", "timeout", "unreachable", "misconfigured", "unknown"] | None = None
+    error_class: str | None = None
+    latency_ms: int
+    checked_at: datetime | None = None
+    write_checked: bool = False
+
+
 class ArtifactUsageResponse(_Out):
     owners: list[ArtifactOwnerUsage]
     instance: ArtifactUsageTotals
     bucket: str | None = None
+    store: ArtifactStoreStatus | None = None
 
 
 class SummariesModelInfo(_Out):

@@ -2558,9 +2558,9 @@ studio:
 # Self-contained HTML/Markdown documents published at a stable link on a
 # DEDICATED host (`artifacts.host`), with versions, comments (Reader /
 # Commenter / Editor roles), passwords and design systems. Blobs live in
-# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# an S3-compatible bucket (or on local disk for a single host);
 # metadata in Postgres (PG-only feature). Both `host` and
-# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# `object_store.bucket` (on the `s3` backend) are REQUIRED when `enabled: true` — the server
 # refuses to start otherwise. Full reference: docs/artifacts.md.
 #
 # artifacts:
@@ -2570,6 +2570,7 @@ studio:
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
+#   download_mode: redirect           # redirect | stream
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
@@ -2630,12 +2631,16 @@ studio:
 #     # restart). Each artifact is then opted in by its Editors.
 #     enabled: false
 #   object_store:
+#     backend: s3                    # s3 | local | gcs
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
-#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
-#     region: auto
-#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+#     endpoint_url: https://s3.example.internal
+#     region: us-east-1
+#     # backend: local
+#     # root: /data/artifacts-store
+#     # backend: gcs
+#     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
 #     max_html_bytes: 31457280
 #     max_versions_per_day: 200

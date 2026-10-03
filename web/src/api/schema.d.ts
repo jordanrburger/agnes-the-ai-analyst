@@ -2531,6 +2531,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/store-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Store Credentials
+         * @description Whether the vault holds the artifact object store's access key and secret
+         *     key, and which credential source the store uses now: `vault` (both rows
+         *     set), `legacy_env` (the legacy `access_key_env`/`secret_key_env`
+         *     indirection), `default_chain` (no key pair; the S3 client's own
+         *     credential chain) or `invalid` (only one vault row set, or the vault is
+         *     unreadable; the store refuses to start a client). Never returns a value.
+         */
+        get: operations["get_store_credentials_api_admin_artifacts_store_credentials_get"];
+        /**
+         * Set Store Credentials
+         * @description Store (or rotate) the artifact object store's key pair in the vault, both
+         *     rows in one transaction. Write-only: both values are required, never
+         *     echoed back and never audited. The vault pair wins over the legacy
+         *     environment source and the next store call uses it, with no restart. A
+         *     failed write leaves the previous pair untouched and answers 500
+         *     `store_credentials_write_failed`.
+         */
+        put: operations["set_store_credentials_api_admin_artifacts_store_credentials_put"];
+        post?: never;
+        /**
+         * Clear Store Credentials
+         * @description Drop both vault rows in one transaction. The store falls back to the
+         *     legacy environment source, or to the S3 client's own credential chain.
+         */
+        delete: operations["clear_store_credentials_api_admin_artifacts_store_credentials_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/store-probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Artifacts Store Probe
+         * @description Test the artifact object store now, write access included: list the
+         *     bucket, then put one small object under `_probe/`, read it back and
+         *     delete it. A read-only key passes the cached health check but fails
+         *     here (`error: auth`). Answers `200` whatever the store said; the
+         *     provider's own error text is never returned.
+         */
+        post: operations["artifacts_store_probe_api_admin_artifacts_store_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/summaries": {
         parameters: {
             query?: never;
@@ -28710,6 +28773,32 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ArtifactStoreStatus */
+        ArtifactStoreStatus: {
+            /** Backend */
+            backend?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Credential Source */
+            credential_source: string;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Error */
+            error?: ("auth" | "not_found" | "timeout" | "unreachable" | "misconfigured" | "unknown") | null;
+            /** Error Class */
+            error_class?: string | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Write Checked
+             * @default false
+             */
+            write_checked: boolean;
+        };
         /** ArtifactSummarySuggestion */
         ArtifactSummarySuggestion: {
             /** Keywords */
@@ -28745,6 +28834,7 @@ export interface components {
             instance: components["schemas"]["ArtifactUsageTotals"];
             /** Owners */
             owners: components["schemas"]["ArtifactOwnerUsage"][];
+            store?: components["schemas"]["ArtifactStoreStatus"] | null;
         };
         /** ArtifactUsageTotals */
         ArtifactUsageTotals: {
@@ -37553,6 +37643,25 @@ export interface components {
             /** Corpus Ids */
             corpus_ids?: string[] | null;
         };
+        /** StoreCredentialsBody */
+        StoreCredentialsBody: {
+            /** Access Key */
+            access_key: string;
+            /** Secret Key */
+            secret_key: string;
+        };
+        /**
+         * StoreCredentialsStatus
+         * @description Presence of the artifact store's key pair and which source is in use. Never a value.
+         */
+        StoreCredentialsStatus: {
+            /** Access Key Set */
+            access_key_set: boolean;
+            /** Secret Key Set */
+            secret_key_set: boolean;
+            /** Source */
+            source: string;
+        };
         /** StoreEntityListResponse */
         StoreEntityListResponse: {
             /** Items */
@@ -43081,6 +43190,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_store_credentials_api_admin_artifacts_store_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCredentialsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_store_credentials_api_admin_artifacts_store_credentials_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreCredentialsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCredentialsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_store_credentials_api_admin_artifacts_store_credentials_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_store_probe_api_admin_artifacts_store_probe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStoreStatus"];
                 };
             };
             /** @description Not authenticated */
