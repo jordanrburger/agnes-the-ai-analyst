@@ -283,7 +283,9 @@ def _http_mcp_run(base: list[str], *args: str) -> subprocess.CompletedProcess:
 
 def _recorded_http_mcp_is_ours() -> bool:
     try:
-        data = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8"))
+        from cli.lib.session_paths import claude_json_path
+
+        data = json.loads(claude_json_path().read_text(encoding="utf-8"))
         helper = data["mcpServers"][http_mcp_server_name()]["headersHelper"]
     except (OSError, ValueError, KeyError, TypeError):
         return False

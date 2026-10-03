@@ -180,7 +180,9 @@ def _revoke_profile_token(name: str) -> bool:
 
 def _user_scope_mcp_names() -> set[str]:
     try:
-        data = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8"))
+        from cli.lib.session_paths import claude_json_path
+
+        data = json.loads(claude_json_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return set()
     servers = data.get("mcpServers") if isinstance(data, dict) else None
