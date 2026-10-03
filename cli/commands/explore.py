@@ -5,6 +5,7 @@ from pathlib import Path
 
 import typer
 
+from cli.lib.query_scope import no_local_data_note, table_miss_note
 from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch
 from src.sql_ident import quote_ident
@@ -207,10 +208,10 @@ def _explore_auto(table: str, as_json: bool):
     except WorkspaceProfileMismatch as exc:
         refuse_profile_mismatch(exc, f"explore --remote {table}")
     except _LocalDbMissing:
-        typer.echo("[scope] no local data yet — running server-side", err=True)
+        typer.echo(no_local_data_note(), err=True)
         _explore_remote(table, as_json)
     except _LocalTableMiss as miss:
-        typer.echo(f"[scope] '{miss.table}' not found locally — running server-side", err=True)
+        typer.echo(table_miss_note(miss.table), err=True)
         _explore_remote(table, as_json)
 
 

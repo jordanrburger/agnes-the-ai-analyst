@@ -262,7 +262,7 @@ def row_scope_note(row_scope: dict | None) -> str | None:
     note = row_scope.get("note")
     if not note:
         return None
-    return f"[scope] {note}"
+    return scope_line(note)
 
 
 def row_scope_note_from_header(header_value: str | None) -> str | None:
@@ -295,3 +295,9 @@ def refuse_profile_mismatch(exc, command: str) -> None:
     if exc.hint:
         typer.echo(exc.hint, err=True)
     raise typer.Exit(2)
+
+
+def scope_line(text: str) -> str:
+    from cli.profile import scope_prefix
+
+    return f"[scope] {scope_prefix()}{text}"

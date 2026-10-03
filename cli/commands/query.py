@@ -11,11 +11,11 @@ from typing import Optional
 import typer
 
 from cli.lib.query_scope import (
-    NO_LOCAL_DATA_NOTE,
     LocalDbMissing,
     LocalTableMiss,
     classify_local_failure,
     decide_scope,
+    no_local_data_note,
     table_miss_note,
 )
 from cli.profile import WorkspaceProfileMismatch
@@ -262,7 +262,7 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
     except WorkspaceProfileMismatch as exc:
         refuse_profile_mismatch(exc, 'query --remote "<SQL>"')
     except _LocalDbMissing:
-        typer.echo(NO_LOCAL_DATA_NOTE, err=True)
+        typer.echo(no_local_data_note(), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except _LocalTableMiss as miss:
         typer.echo(table_miss_note(miss.table), err=True)

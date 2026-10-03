@@ -275,6 +275,6 @@ def test_scope_lines_are_todays_strings(iso):
     from cli.lib import query_scope
     from cli.query_hints import row_scope_note
 
-    assert query_scope.NO_LOCAL_DATA_NOTE == "[scope] no local data yet — running server-side"
+    assert query_scope.no_local_data_note() == "[scope] no local data yet — running server-side"
     assert query_scope.table_miss_note("t") == "[scope] 't' not found locally — running server-side"
     assert row_scope_note({"note": "n"}) == "[scope] n"

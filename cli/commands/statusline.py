@@ -720,16 +720,23 @@ def statusline(
         _emit_session_start_context(workspace)
         return
 
+    tag = _profile_tag()
     session_id = payload.get("session_id")
     if not isinstance(session_id, str) or not session_id:
+        if tag:
+            typer.echo(tag)
         return
 
     from cli.lib.workspace_resolve import resolve_data_workspace
+    from cli.profile import WorkspaceProfileMismatch
 
-    workspace = resolve_data_workspace() or Path.cwd().resolve()
+    try:
+        workspace = resolve_data_workspace() or Path.cwd().resolve()
+    except WorkspaceProfileMismatch:
+        workspace = Path.cwd().resolve()
     try:
         if is_private(workspace, session_id):
-            typer.echo("🔒 agnes-private")
+            typer.echo(_tagged(tag, "🔒 agnes-private"))
             return
     except OSError:
         return  # filesystem hiccup — empty output is better than a crash
@@ -744,7 +751,7 @@ def statusline(
         return
     line = _update_summary_line_safe(report_workspace, session_id)
     if line:
-        typer.echo(line)
+        typer.echo(_tagged(tag, line))
         return
 
     # No fresh `agnes update` convergence to report — this is the surface a
@@ -753,10 +760,25 @@ def statusline(
     # session, unlike a manual `agnes update` rerun. Shares the same
     # persisted "shown" flag as `agnes update`'s own summary
     # (`cli/upgrade_status.py`), so whichever renders first shows it once.
-    _changelog_hint_safe()
+    if not _changelog_hint_safe(tag) and tag:
+        typer.echo(tag)
 
 
-def _changelog_hint_safe() -> None:
+def _profile_tag() -> str:
+    from cli.profile import DEFAULT_PROFILE, WorkspaceProfileMismatch, active_profile
+
+    try:
+        name = active_profile()
+    except (ValueError, OSError, WorkspaceProfileMismatch):
+        return ""
+    return "" if name == DEFAULT_PROFILE else f"[{name}]"
+
+
+def _tagged(tag: str, text: str) -> str:
+    return f"{tag} {text}" if tag else text
+
+
+def _changelog_hint_safe(tag: str = "") -> bool:
     """Best-effort "what's new" pointer after a self-upgrade — never raises."""
     try:
         from cli.upgrade_status import (
@@ -767,13 +789,12 @@ def _changelog_hint_safe() -> None:
 
         hint = pending_changelog_hint()
     except Exception:
-        return  # never poison the status bar
-    if hint:
-        # Width-capped form -- this is a single status-bar line, unlike
-        # `agnes update`'s convergence summary (`format_changelog_hint`,
-        # unbounded).
-        typer.echo(format_changelog_hint_compact(*hint))
-        try:
-            mark_changelog_hint_shown(*hint)
-        except Exception:
-            pass  # an unwritable config dir must not fail the status bar
+        return False
+    if not hint:
+        return False
+    typer.echo(_tagged(tag, format_changelog_hint_compact(*hint)))
+    try:
+        mark_changelog_hint_shown(*hint)
+    except Exception:  # noqa: BLE001, S110
+        pass
+    return True
