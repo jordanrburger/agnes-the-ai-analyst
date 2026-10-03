@@ -53,6 +53,7 @@ def _node(script: str) -> dict:
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
         "const _endToolGroup = () => {};\n"
         "const clearThinkingPlaceholder = () => {};\n"
+        "const _resetUserNoteIndex = () => {};\n"
         "let _openGeneration = 1;\n"
         "let _renderedHistory = { chatId: null, fingerprint: null };\n"
         "const inFlightToolCalls = new Map();\n"

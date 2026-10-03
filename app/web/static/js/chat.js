@@ -3450,6 +3450,7 @@ const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
 const _userNoteOf = new WeakMap();
 const _userNoteCounted = new Set();
+const _userNoteDeleted = new Set();
 const _USER_NOTE_ID = /^[A-Za-z0-9_-]+$/;
 let _turnUserNotes = [];
 let _userNoteCount =
@@ -3554,6 +3555,10 @@ function _syncUserNoteHint() {
   if (!document.getElementById("chat-memory-hint")) return;
 }
 
+function _resetUserNoteIndex() {
+  _userNoteIndexCache.clear();
+}
+
 function _userNoteIndex(agentId) {
   if (!_userNoteIndexCache.has(agentId)) {
     const pending = api(`/api/v1/agents/${encodeURIComponent(agentId)}/memories`).then(
@@ -3640,7 +3645,7 @@ function _settleUserNote(el, note, state) {
 
 function _applyUserNoteRow(el, note, rows) {
   const row = rows.get(note.id);
-  if (!row) {
+  if (!row || _userNoteDeleted.has(note.id)) {
     note.deleteSent = true;
     _settleUserNote(el, note, "dismissed");
   } else if (row.status === "pending") {
@@ -3877,11 +3882,13 @@ async function _userNoteSendDelete(el, note) {
   _userNotePending.delete(note);
   const held = _userNoteHoldsFocus(el);
   note.deleteSent = true;
+  _userNoteDeleted.add(note.id);
   _renderUserNote(el, note);
   try {
     await api(_userNoteUrl(note), { method: "DELETE" });
   } catch (err) {
     if (!(err && err.status === 404)) {
+      _userNoteDeleted.delete(note.id);
       note.deleteSent = false;
       note.state = "proposal";
       _failUserNote(el, note, "Couldn't dismiss this note. Try again.", _userNoteKeepsFocus(el, held));
@@ -3899,6 +3906,7 @@ function _userNoteBeaconDismissals() {
   for (const note of [..._userNotePending.keys()]) {
     clearTimeout(note.timer);
     note.deleteSent = true;
+    _userNoteDeleted.add(note.id);
     fetch(_userNoteUrl(note), { method: "DELETE", credentials: "same-origin", keepalive: true }).catch(() => {});
   }
   _userNotePending.clear();
@@ -6213,6 +6221,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  _resetUserNoteIndex();
   _endToolGroup();
   clearThinkingPlaceholder();
   // The reader just clicked a different conversation and nothing has told

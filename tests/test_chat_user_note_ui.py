@@ -849,6 +849,111 @@ out.saved = snap(lines()[0]); out.count = _userNoteCount;
     assert out["count"] == 3
 
 
+@pytest.mark.parametrize(
+    "overrides, expected",
+    [
+        ({"state": "input-available", "result": None}, 0),
+        ({"state": "output-error"}, 0),
+        ({"result": '{"ok": false}'}, 0),
+        ({}, 1),
+    ],
+)
+def test_collecting_a_part_needs_a_successful_result(overrides, expected):
+    out = _run(
+        _reload_scenario(
+            f"""
+const sink = [];
+_collectUserNoteFromPart(part("n1", {json.dumps(overrides)}), sink);
+out.n = sink.length;
+"""
+        )
+    )
+    assert out["n"] == expected
+
+
+def test_unknown_row_status_reconciles_to_gone():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "weird" }]);
+reload(tailBubble(), [part("n1")]);
+await flush();
+out.snap = snap(lines()[0]);
+"""
+        )
+    )
+    assert out["snap"]["state"] == "gone"
+
+
+def test_a_new_history_render_asks_the_index_again():
+    out = _run(
+        _reload_scenario(
+            """
+let status = "pending";
+respond = () => rowsOf([{ id: "n1", status }, { id: "n2", status }]);
+reload(tailBubble(), [part("n1")]);
+await flush();
+out.first = snap(lines()[0]).state;
+status = "active";
+_resetUserNoteIndex();
+reload(tailBubble(), [part("n2")]);
+await flush();
+out.second = snap(lines()[1]).outcome;
+out.gets = calls.filter((c) => c.method === "GET").length;
+"""
+        )
+    )
+    assert out["first"] == "proposal"
+    assert out["second"] == "Saved."
+    assert out["gets"] == 2
+
+
+def test_a_note_whose_delete_was_sent_is_not_redrawn_as_a_proposal():
+    out = _run(
+        _reload_scenario(
+            """
+respond = (path, init) => (init.method ? null : rowsOf([{ id: "n1", status: "pending" }]));
+reload(tailBubble(), [part("n1")]);
+await flush();
+press(lines()[0], "Dismiss");
+_flushUserNoteDismissals(); await flush();
+_resetUserNoteIndex();
+lines()[0].remove();
+reload(tailBubble(), [part("n1")]);
+await flush();
+out.snap = snap(lines()[0]);
+"""
+        )
+    )
+    assert out["snap"]["outcome"] == "Dismissed."
+    assert out["snap"]["buttons"] == []
+
+
+def test_a_failed_delete_releases_the_id():
+    out = _run(
+        _reload_scenario(
+            """
+respond = (path, init) => {
+  if (init.method === "DELETE") throw fail(500);
+  return rowsOf([{ id: "n1", status: "pending" }]);
+};
+reload(tailBubble(), [part("n1")]);
+await flush();
+press(lines()[0], "Dismiss");
+_flushUserNoteDismissals(); await flush();
+out.failed = snap(lines()[0]).state;
+_resetUserNoteIndex();
+lines()[0].remove();
+reload(tailBubble(), [part("n1")]);
+await flush();
+out.snap = snap(lines()[0]);
+"""
+        )
+    )
+    assert out["failed"] == "proposal"
+    assert out["snap"]["state"] == "proposal"
+
+
 class TestWiring:
     def test_render_message_skips_the_card_for_a_user_note(self):
         js = CHAT_JS.read_text(encoding="utf-8")
@@ -858,7 +963,29 @@ class TestWiring:
         assert "_collectUserNoteFromPart(part, reloadedNotes);" in body
         assert "if (_isUserNoteTool(tc.tool)) continue;" in body
         assert "_renderReloadedUserNotes(tailBubble, reloadedNotes);" in body
-        assert body.index("_collectUserNoteFromPart") < body.index("_buildToolCard({\n            tool: part.tool")
+
+    def test_the_card_skip_is_pinned_to_the_exact_statement_pair(self):
+        import re
+
+        js = CHAT_JS.read_text(encoding="utf-8")
+        start = js.index("function renderMessage(m) {")
+        body = js[start : js.index("// ---------- Result table enhancement", start)]
+        parts_skip = re.search(
+            r'if \(part\.type === "tool" && _isUserNoteTool\(part\.tool\)\) \{\s*'
+            r"_collectUserNoteFromPart\(part, reloadedNotes\);\s*continue;\s*\}",
+            body,
+        )
+        assert parts_skip, "the parts loop must collect the note and continue"
+        assert parts_skip.start() < body.index("_buildToolCard({\n            tool: part.tool")
+        legacy = re.search(r"if \(_isUserNoteTool\(tc\.tool\)\) continue;", body)
+        assert legacy, "the legacy loop must skip a user-note tool"
+        assert legacy.start() < body.index("_buildToolCard({ tool: tc.tool")
+
+    def test_history_render_resets_the_note_index(self):
+        js = CHAT_JS.read_text(encoding="utf-8")
+        start = js.index("async function loadAndRenderHistory(")
+        head = js[start : start + 1200]
+        assert head.index('$("chat-messages").innerHTML = "";') < head.index("_resetUserNoteIndex();")
 
     def test_frames_route_through_the_block(self):
         js = CHAT_JS.read_text(encoding="utf-8")
