@@ -441,6 +441,27 @@
   {'label': 'Raw', 'url': pub.raw_url},
 ] if pub.url else [] %}
 
+<div class="pd-stickybar" id="pd-stickybar" inert>
+  <div class="pd-stickybar__inner">
+    <span class="pd-stickybar__title">{{ pub.title }}</span>
+    <span class="pd-stickybar__actions">
+      {% if pub.url %}
+      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+      {% endif %}
+      {% if can_manage and pub.status == 'trashed' %}
+      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
+      {% endif %}
+      {% if can_owner and pub.status != 'trashed' %}
+      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
+      {% endif %}
+    </span>
+  </div>
+</div>
+
 {% call detail.hero(
      kind='file', glyph='doc', name=pub.title, compact=True,
      type_label='Artifact', menu=_menu|trim,
@@ -478,30 +499,6 @@
   <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
 {% endcall %}
-
-{# Compact copy of the header's name + actions, shown only while the header
-   itself is scrolled out of view (js/artifacts.js). `inert` keeps its
-   buttons out of the tab order while it is hidden. #}
-<div class="pd-stickybar" id="pd-stickybar" inert>
-  <div class="pd-stickybar__inner">
-    <span class="pd-stickybar__title">{{ pub.title }}</span>
-    <span class="pd-stickybar__actions">
-      {% if pub.url %}
-      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
-      {% endif %}
-      {% if ask_url %}
-      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
-      {% endif %}
-      {% if can_manage and pub.status == 'trashed' %}
-      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
-      {% endif %}
-      {% if can_owner and pub.status != 'trashed' %}
-      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
-      {% endif %}
-    </span>
-  </div>
-</div>
 
 <div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
