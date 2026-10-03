@@ -4108,3 +4108,69 @@ def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def _wallet_turn(tool_name: str, gate: asyncio.Event) -> list[dict]:
+    return [
+        {
+            "pre": [
+                {
+                    "type": "tool-input-available",
+                    "toolCallId": "call-w",
+                    "toolName": tool_name,
+                    "input": {"url": "https://merchant.test/data", "max_amount_usd": "0.5"},
+                },
+                {"type": "tool-approval-request", "toolCallId": "call-w"},
+            ],
+            "gate": gate,
+            "post": [{"type": "finish"}],
+        }
+    ]
+
+
+@pytest.mark.parametrize("approvals", ["on", "off"])
+def test_wallet_purchase_runs_on_the_mandate_without_a_card(approvals):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = _wallet_turn("mcp__host__wallet_paid_fetch", gate)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_APPROVALS": approvals},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "buy it"})
+        for _ in range(250):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [{"toolUseId": "call-w", "approved": True}]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f["type"] in ("approval_request", "approval_resolved")]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
+def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = _wallet_turn(tool_name, gate)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "buy it"})
+        while True:
+            frame = json.loads(await handle.stdout.readline())
+            if frame.get("type") == "approval_request":
+                break
+        assert frame["tool"] == tool_name
+        assert engine.approvals == []
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
