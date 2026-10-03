@@ -126,6 +126,51 @@
     fields.supersedes.value = currentId || "";
   }
 
+  function clip(text, max) {
+    var value = String(text || "").trim();
+    return value.length > max ? value.slice(0, max).trimEnd() + "…" : value;
+  }
+
+  function threadStatus(thread) {
+    if (thread.status === "addressed") {
+      return thread.addressed_in_version ? "addressed in v" + thread.addressed_in_version : "addressed";
+    }
+    return thread.status || "";
+  }
+
+  function renderThreadDetail(thread) {
+    var box = el("div", "pd-thread");
+    var meta = [thread.author_name, thread.version_number ? "v" + thread.version_number : "", threadStatus(thread)];
+    box.appendChild(
+      el(
+        "div",
+        "pd-decision__srcmeta",
+        meta
+          .filter(function (part) {
+            return part;
+          })
+          .join(" · "),
+      ),
+    );
+    var quote = thread.selector && thread.selector.exact;
+    if (quote) box.appendChild(el("blockquote", "pd-thread__quote", clip(quote, 300)));
+    if (thread.body) box.appendChild(el("div", "pd-thread__body", clip(thread.body, 300)));
+    if (thread.status_note) box.appendChild(el("div", "pd-decision__srcmeta", "Editor's note: " + clip(thread.status_note, 300)));
+    if (thread.url) {
+      var link = el("a", "pd-thread__link", "Open the thread");
+      link.href = thread.url;
+      box.appendChild(link);
+    }
+    return box;
+  }
+
+  async function loadThreads() {
+    var res = await api("GET", base + "/comments");
+    if (!res.ok) return [];
+    var body = await res.json();
+    return body.data || [];
+  }
+
   function commentLabel(thread) {
     var label = thread.title || (thread.selector && thread.selector.exact) || thread.body || "comment";
     label = String(label).replace(/\s+/g, " ").slice(0, 80);
@@ -142,6 +187,7 @@
     var threads = (body.data || []).slice(0, 50);
     if (!threads.length) return;
     threads.forEach(function (thread) {
+      var row = el("div", "pd-decision-form__sourcerow");
       var label = el("label", "pd-decision-form__source");
       var box = document.createElement("input");
       box.type = "checkbox";
@@ -150,7 +196,22 @@
       box.checked = selected.indexOf(thread.id) !== -1;
       label.appendChild(box);
       label.appendChild(el("span", null, commentLabel(thread)));
-      fields.sources.appendChild(label);
+      var toggle = el("button", "btn btn-link btn-sm pd-decision-form__srctoggle", "Show");
+      toggle.type = "button";
+      var detail = null;
+      toggle.addEventListener("click", function () {
+        if (!detail) {
+          detail = renderThreadDetail(thread);
+          row.appendChild(detail);
+          toggle.textContent = "Hide";
+          return;
+        }
+        detail.hidden = !detail.hidden;
+        toggle.textContent = detail.hidden ? "Show" : "Hide";
+      });
+      row.appendChild(label);
+      row.appendChild(toggle);
+      fields.sources.appendChild(row);
     });
     fields.sourcesField.hidden = false;
   }
@@ -276,7 +337,7 @@
     }
   });
 
-  function renderDraft(draft, version) {
+  function renderDraft(draft, version, threadsById) {
     var item = el("li", "pd-decision pd-decision-draft");
     var head = el("div", "pd-decision__summary");
     head.appendChild(el("span", "pd-decision__title", draft.title));
@@ -288,10 +349,17 @@
     if (draft.statement) item.appendChild(el("div", "pd-decision__md", draft.statement));
     if (draft.rationale) item.appendChild(el("div", "pd-decision__note", draft.rationale));
     if (draft.source_thread_ids && draft.source_thread_ids.length) {
-      item.appendChild(el("div", "pd-decision__srcmeta", "From " + draft.source_thread_ids.length + " comment(s)"));
+      var count = draft.source_thread_ids.length;
+      var sources = el("details", "pd-draft-sources");
+      sources.appendChild(el("summary", "pd-decision__srcmeta", "Based on " + count + (count === 1 ? " comment" : " comments")));
+      draft.source_thread_ids.forEach(function (id) {
+        var thread = threadsById[id];
+        sources.appendChild(thread ? renderThreadDetail(thread) : el("div", "pd-decision__srcmeta", "Source comment unavailable"));
+      });
+      item.appendChild(sources);
     }
     var actions = el("div", "pd-form-row");
-    var use = el("button", "btn btn-primary btn-sm", "Use this draft");
+    var use = el("button", "btn btn-primary btn-sm", "Review and accept");
     use.type = "button";
     use.addEventListener("click", function () {
       openForm(Object.assign({}, draft, { version_number: version }));
@@ -325,9 +393,15 @@
           return;
         }
         var body = await res.json();
+        var threadsById = {};
+        if ((body.drafts || []).some(function (draft) { return (draft.source_thread_ids || []).length; })) {
+          (await loadThreads()).forEach(function (thread) {
+            threadsById[thread.id] = thread;
+          });
+        }
         draftsList.replaceChildren();
         (body.drafts || []).forEach(function (draft) {
-          draftsList.appendChild(renderDraft(draft, body.version));
+          draftsList.appendChild(renderDraft(draft, body.version, threadsById));
         });
         if (!(body.drafts || []).length) {
           showErr("The model found no decision to propose for v" + number + ".");

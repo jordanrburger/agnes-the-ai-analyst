@@ -217,8 +217,10 @@ decision itself is still readable and that source shows as unavailable.
 
 **Suggest from a version** asks {{ brand }} to draft decisions from what
 changed in a version, its note and the comments resolved in it. The drafts are
-only suggestions: nothing is saved until an Editor chooses **Use this draft**,
-adjusts it and saves. The button is greyed out when the instance has no
+only suggestions: nothing is saved until an Editor chooses **Review and accept**,
+which opens the draft as an editable form, and saves it. A card's **Based on N
+comments** expands to the comments the draft came from, and the same comments
+can be read in the form's *Comments it came from* list. The button is greyed out when the instance has no
 server-side model configured.
 
 ## Live data
