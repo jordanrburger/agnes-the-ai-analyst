@@ -211,7 +211,10 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
-Clearing the address stops the export.
+Clearing the address stops the export. The collector must be reachable at
+a public https address, unless whoever runs the server pins its address
+for the instance: a pinned collector may sit on the organization's private
+network, and the field then shows the pinned value and cannot be edited.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a

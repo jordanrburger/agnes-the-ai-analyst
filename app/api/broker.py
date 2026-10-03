@@ -1433,8 +1433,10 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
     is refused with the usual scope-mismatch audit. The collector is the
     instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
-    vault row), reached only through the SSRF-safe client: https, public
-    addresses, no redirects. Without one — the endpoint unset, unreadable or
+    vault row), reached only through the SSRF-safe client with no redirects:
+    https to a public address, unless the deployment pins the endpoint with
+    ``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network
+    address (plain http only to one). Without one — the endpoint unset, unreadable or
     refused, or the vault row unreadable or not a safe header set — the
     batch is accepted and dropped: ``200`` with the signal's empty OTLP
     success response, nothing sent upstream, and the route logs nothing for
@@ -1508,7 +1510,9 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
         # compressed, what leaves here is plain protobuf.
         headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
     headers.update(operator_headers)
-    client_cm = ssrf_safe_client.build_async_client(timeout=_OTLP_TIMEOUT, https_only=True, follow_redirects=False)
+    client_cm = ssrf_safe_client.build_async_client(
+        timeout=_OTLP_TIMEOUT, follow_redirects=False, **collector.guard_options()
+    )
     try:
         async with client_cm as client:
             upstream = await client.post(f"{base}/v1/{signal}", content=body, headers=headers)

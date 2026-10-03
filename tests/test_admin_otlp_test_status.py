@@ -37,8 +37,8 @@ def sent(monkeypatch):
     calls: list[dict] = []
     answer = {"value": (200, None)}
 
-    def _send(url, headers, resource, timeout_seconds):
-        calls.append({"url": url, "headers": dict(headers), "resource": resource})
+    def _send(url, headers, resource, timeout_seconds, **guard):
+        calls.append({"url": url, "headers": dict(headers), "resource": resource, "guard": guard})
         return answer["value"]
 
     monkeypatch.setattr(otel_export, "send_test_span", _send)
@@ -111,7 +111,33 @@ def test_a_passing_test_sends_to_the_traces_path_with_the_vault_headers(seeded_a
     calls, _ = sent
     assert calls[0]["url"] == "https://collector.example/otlp/v1/traces"
     assert calls[0]["headers"] == {"Authorization": "Bearer tok"}
+    assert calls[0]["guard"] == {"https_only": True, "private_networks": "refuse"}
     assert "tok" not in r.text
+
+
+_PINNED = "http://collector.internal:4318"
+
+
+@pytest.fixture
+def pinned_private_collector(monkeypatch):
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: _PINNED)
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", f"observability.otlp.endpoint={_PINNED}")
+
+
+def test_a_pinned_private_collector_is_tested_with_the_widened_guard(seeded_app, sent, pinned_private_collector):
+    body = seeded_app["client"].post(TEST_PATH, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["ok"] is True and body["endpoint_host"] == "collector.internal"
+    calls, _ = sent
+    assert calls[0]["url"] == f"{_PINNED}/v1/traces"
+    assert calls[0]["guard"] == {"https_only": False, "private_networks": "require"}
+
+
+def test_status_names_a_pinned_private_collector(seeded_app, pinned_private_collector):
+    body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
+    assert body["source"] == "instance"
+    assert body["endpoint_host"] == "collector.internal"
+    assert body["endpoint_pinned"] is True
+    assert body["endpoint_refused"] is False
 
 
 def test_a_refusing_collector_is_a_200_with_ok_false(seeded_app, sent, monkeypatch):
@@ -191,6 +217,21 @@ def test_the_sender_posts_one_protobuf_span(transport):
     assert [s.name for s in spans] == [otel_export.TEST_SPAN_NAME]
 
 
+def test_the_sender_hands_the_guard_options_to_the_client(transport):
+    transport["handler"] = lambda request: httpx.Response(200)
+    assert otel_export.send_test_span(
+        "http://collector.internal:4318/v1/traces",
+        {},
+        _resource(),
+        5.0,
+        https_only=False,
+        private_networks="require",
+    ) == (200, None)
+    assert transport["kwargs"]["https_only"] is False
+    assert transport["kwargs"]["private_networks"] == "require"
+    assert transport["kwargs"]["follow_redirects"] is False
+
+
 def test_the_sender_never_quotes_an_exception_message(transport):
     def _handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("header value super-secret leaked")
@@ -247,6 +288,7 @@ def test_status_when_nothing_is_configured(seeded_app, monkeypatch):
     assert body["source"] is None
     assert body["endpoint_host"] is None
     assert body["endpoint_refused"] is False
+    assert body["endpoint_pinned"] is False
     assert body["headers_set"] is False
     assert body["content_export"]["mode"] == "off"
     assert body["content_export"]["basis_recorded"] is False

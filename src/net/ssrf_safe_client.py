@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from typing import Optional, Tuple
+from typing import Literal, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -40,8 +40,19 @@ import httpx
 DEFAULT_TIMEOUT_SEC = 30
 DEFAULT_MAX_REDIRECTS = 5
 
+PrivateNetworks = Literal["refuse", "allow", "require"]
+PRIVATE_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+)
+_PRIVATE_NETWORK_MODES = frozenset({"refuse", "allow", "require"})
 
-def resolve_safe(url: str, *, https_only: bool = False) -> Tuple[bool, str, str]:
+
+def resolve_safe(
+    url: str, *, https_only: bool = False, private_networks: PrivateNetworks = "refuse"
+) -> Tuple[bool, str, str]:
     """Reject URLs we shouldn't follow and return the IP the caller MUST connect to.
 
     Returns ``(ok, reason, pinned_ip)``. On rejection ``pinned_ip`` is empty.
@@ -59,6 +70,8 @@ def resolve_safe(url: str, *, https_only: bool = False) -> Tuple[bool, str, str]
     callers (e.g. the outbound MCP OAuth client) whose traffic must never
     downgrade to cleartext, even for a same-origin redirect hop.
     """
+    if private_networks not in _PRIVATE_NETWORK_MODES:
+        raise ValueError(f"unknown private_networks mode: {private_networks!r}")
     try:
         parts = urlparse(url)
     except ValueError as e:
@@ -82,7 +95,10 @@ def resolve_safe(url: str, *, https_only: bool = False) -> Tuple[bool, str, str]
             addr = ipaddress.ip_address(ip_str)
         except ValueError:
             return False, f"unparseable_address: {ip_str}", ""
-        if (
+        in_private_network = private_networks != "refuse" and any(addr in net for net in PRIVATE_NETWORKS)
+        if private_networks == "require" and not in_private_network:
+            return False, f"address_not_private: {ip_str}", ""
+        if not in_private_network and (
             addr.is_private
             or addr.is_loopback
             or addr.is_link_local
@@ -137,12 +153,13 @@ class SSRFGuardTransport(httpx.HTTPTransport):
     that preserves its pre-extraction test seams.
     """
 
-    def __init__(self, *args, https_only: bool = False, **kwargs) -> None:
+    def __init__(self, *args, https_only: bool = False, private_networks: PrivateNetworks = "refuse", **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
+        self._private_networks = private_networks
 
     def _resolve(self, url: str) -> Tuple[bool, str, str]:
-        return resolve_safe(url, https_only=self._https_only)
+        return resolve_safe(url, https_only=self._https_only, private_networks=self._private_networks)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         ok, reason, ip = self._resolve(str(request.url))
@@ -169,12 +186,13 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
     callers (e.g. the outbound MCP OAuth client) that run on ``httpx.AsyncClient``.
     """
 
-    def __init__(self, *args, https_only: bool = False, **kwargs) -> None:
+    def __init__(self, *args, https_only: bool = False, private_networks: PrivateNetworks = "refuse", **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
+        self._private_networks = private_networks
 
     def _resolve(self, url: str) -> Tuple[bool, str, str]:
-        return resolve_safe(url, https_only=self._https_only)
+        return resolve_safe(url, https_only=self._https_only, private_networks=self._private_networks)
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         # resolve_safe() does a BLOCKING socket.getaddrinfo(); off-load it to
@@ -203,6 +221,7 @@ def build_client(
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     follow_redirects: bool = True,
     https_only: bool = False,
+    private_networks: PrivateNetworks = "refuse",
     headers: Optional[dict] = None,
 ) -> httpx.Client:
     """Build a sync ``httpx.Client`` wired to :class:`SSRFGuardTransport`.
@@ -212,7 +231,7 @@ def build_client(
     never downgrade to cleartext (e.g. OAuth discovery/token endpoints).
     """
     return httpx.Client(
-        transport=SSRFGuardTransport(https_only=https_only),
+        transport=SSRFGuardTransport(https_only=https_only, private_networks=private_networks),
         timeout=timeout,
         follow_redirects=follow_redirects,
         max_redirects=max_redirects,
@@ -226,11 +245,12 @@ def build_async_client(
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     follow_redirects: bool = True,
     https_only: bool = False,
+    private_networks: PrivateNetworks = "refuse",
     headers: Optional[dict] = None,
 ) -> httpx.AsyncClient:
     """Async counterpart of :func:`build_client`."""
     return httpx.AsyncClient(
-        transport=SSRFGuardAsyncTransport(https_only=https_only),
+        transport=SSRFGuardAsyncTransport(https_only=https_only, private_networks=private_networks),
         timeout=timeout,
         follow_redirects=follow_redirects,
         max_redirects=max_redirects,

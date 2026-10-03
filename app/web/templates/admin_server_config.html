@@ -3431,6 +3431,7 @@ async function otlpStatusLoad() {
       "<strong>Collector:</strong> " + source
       + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
       + (s.endpoint_refused ? ' <span class="badge badge--danger">refused by the egress guard</span>' : "")
+      + (s.endpoint_pinned ? ' <span style="color: var(--ds-text-muted);">(pinned by the deployment)</span>' : "")
       + " · headers: " + headers;
     const p = s.content_export || {};
     const mode = p.mode === p.requested_mode

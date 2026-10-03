@@ -180,19 +180,16 @@ def _vault_headers() -> str | None:
     return value
 
 
-def endpoint_refusal(url: str) -> str | None:
-    """Why ``url`` cannot be the instance's collector, or ``None``. It must be
-    an https URL with a host and no credentials, query or fragment: the vault
-    headers are sent to it, and ``/v1/<signal>`` is appended to its path.
-    Never raises: a URL the parser rejects is refused like any other."""
+def endpoint_refusal(url: str, *, pinned: bool = False) -> str | None:
     try:
         parts = urlsplit(url)
         host = parts.hostname
         _ = parts.port
     except ValueError:
         return "is not a valid URL"
-    if parts.scheme != "https" or not host:
-        return "must be an https URL with a host"
+    schemes = ("https", "http") if pinned else ("https",)
+    if parts.scheme not in schemes or not host:
+        return "must be an http(s) URL with a host" if pinned else "must be an https URL with a host"
     if parts.username is not None or parts.password is not None:
         return "must not carry credentials; the auth headers are a vault secret"
     if "?" in url or "#" in url:
@@ -205,13 +202,29 @@ def _endpoint_setting() -> str | None:
     return None if raw is None else raw.strip().rstrip("/")
 
 
+def endpoint_pinned(endpoint: str) -> bool:
+    from src.orchestrator_security import get_config_endpoint_locks, normalize_endpoint
+
+    pin = get_config_endpoint_locks().get(ENDPOINT_CONFIG_PATH)
+    if not pin:
+        return False
+    return normalize_endpoint(pin) == normalize_endpoint(endpoint)
+
+
+def instance_endpoint_refusal(endpoint: str) -> str | None:
+    refusal = endpoint_refusal(endpoint)
+    if refusal is None or not endpoint_pinned(endpoint):
+        return refusal
+    return endpoint_refusal(endpoint, pinned=True)
+
+
 def configured_endpoint() -> str | None:
     """The instance's collector BASE URL (``/v1/<signal>`` is appended per
     signal), or ``None`` when it is unset, unreadable or refused."""
     endpoint = _endpoint_setting()
     if not endpoint:
         return None
-    if endpoint_refusal(endpoint) is not None:
+    if instance_endpoint_refusal(endpoint) is not None:
         _warn_once("endpoint_invalid", "otel: %s is refused; trace export is off", ".".join(ENDPOINT_CONFIG_PATH))
         return None
     return endpoint
@@ -252,6 +265,14 @@ def configured_headers() -> dict[str, str] | None:
 class ExportTarget:
     endpoint: str
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    pinned: bool = False
+
+    def guard_options(self) -> dict[str, Any]:
+        if not self.pinned:
+            return {"https_only": True, "private_networks": "refuse"}
+        if urlsplit(self.endpoint).scheme == "http":
+            return {"https_only": False, "private_networks": "require"}
+        return {"https_only": True, "private_networks": "allow"}
 
 
 def endpoint_configured() -> bool:
@@ -279,14 +300,16 @@ def collector() -> ExportTarget | None:
     headers = configured_headers()
     if headers is None:
         return None
-    return ExportTarget(endpoint, tuple(sorted(headers.items())))
+    return ExportTarget(endpoint, tuple(sorted(headers.items())), endpoint_pinned(endpoint))
 
 
 def _otlp_trace_exporter(target: ExportTarget) -> Any:
     from src.observability.otel_export import GuardedOtlpSpanExporter
 
     logger.info("otel: OTLP trace export sends to %s", urlsplit(target.endpoint).hostname)
-    return GuardedOtlpSpanExporter(f"{target.endpoint}/v1/traces", dict(target.headers), EXPORT_TIMEOUT_SECONDS)
+    return GuardedOtlpSpanExporter(
+        f"{target.endpoint}/v1/traces", dict(target.headers), EXPORT_TIMEOUT_SECONDS, **target.guard_options()
+    )
 
 
 def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
@@ -1167,7 +1190,9 @@ __all__ = [
     "end_tool_span",
     "end_turn_span",
     "endpoint_configured",
+    "endpoint_pinned",
     "input_messages_from_request",
+    "instance_endpoint_refusal",
     "is_enabled",
     "parse_otlp_headers",
     "remote_parent_context",
