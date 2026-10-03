@@ -14,7 +14,7 @@ def test_remember_is_a_foundation_tool_and_declared_a_write():
     assert CHAT_SESSION_TOOL_NAMES == frozenset({"remember"})
     tool = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}["remember"]
     assert tool.annotations.readOnlyHint is False
-    assert set(tool.inputSchema["properties"]) == {"content", "origin", "reason", "replaces"}
+    assert set(tool.inputSchema["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
     assert tool.inputSchema.get("required") == ["content"]
 
 
@@ -44,7 +44,7 @@ def test_the_tool_hands_the_callers_bearer_to_the_entry_point(monkeypatch):
 
     assert out["ok"] is True
     assert seen["authorization"] == "Bearer tok-123"
-    assert seen["kw"] == {"content": "Answer in Czech.", "origin": "stated", "reason": "", "replaces": ""}
+    assert seen["kw"] == {"content": "Answer in Czech.", "origin": "stated", "reason": "", "replaces": "", "scope": "personal"}
 
 
 @pytest.mark.parametrize(("may", "hidden"), [(True, False), (False, True)])

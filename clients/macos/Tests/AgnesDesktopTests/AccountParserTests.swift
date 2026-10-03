@@ -20,6 +20,17 @@ final class AccountParserTests: XCTestCase {
     XCTAssertFalse(me.isCachedTokenFallback)
   }
 
+  func testBrandShortComesFromTheWireAndFallsBackToTheFullName() throws {
+    let withShort = try AgnesCLIOutputParser.parseWhoami(
+      CLIFixture.text("handauthored_whoami").replacingOccurrences(
+        of: "\"brand\": {\"name\": \"Agnes\"}",
+        with: "\"brand\": {\"name\": \"Acme Data Analyst\", \"short\": \"Acme\"}"))
+    XCTAssertEqual(withShort.brand.name, "Acme Data Analyst")
+    XCTAssertEqual(withShort.brand.short, "Acme")
+    let withoutShort = try AgnesCLIOutputParser.parseWhoami(CLIFixture.text("handauthored_whoami"))
+    XCTAssertEqual(withoutShort.brand.short, "Agnes")
+  }
+
   /// `cli/commands/auth.py::whoami`'s offline fallback — the stored JWT
   /// decoded locally when the server is totally unreachable — prints
   /// `{"email","server","token","external_identity",

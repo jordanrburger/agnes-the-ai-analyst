@@ -664,6 +664,9 @@ class TestToolRegistration:
             "agent_run_report_outcome",
             "wallet_overview",
             "wallet_purchases",
+            "wallet_paid_fetch",
+            "wallet_status",
+            "wallet_discover",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +

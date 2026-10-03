@@ -41,6 +41,7 @@ from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.knowledge_directive_scan import scan_for_agent_directives
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
@@ -1423,6 +1424,7 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "origin": row.get("origin"),
         "reason": row.get("reason"),
         "replaces_id": row.get("replaces_id"),
+        "flags": [finding.to_dict() for finding in scan_for_agent_directives(row["content"])],
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted

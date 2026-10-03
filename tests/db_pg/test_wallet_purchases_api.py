@@ -499,3 +499,168 @@ def test_new_merchant_notice_names_the_origin_payee_and_first_agent(env, monkeyp
     assert MERCHANT_ORIGIN in new[0]["message"]
     assert MERCHANT_PAY_TO.lower() in new[0]["message"].lower()
     assert "Buyer" in new[0]["message"]
+
+
+def _kai_mcp_headers(session_id: str) -> dict:
+    from app.api.kai import _mint_mcp_access_token
+
+    return {"Authorization": f"Bearer {_mint_mcp_access_token(session_id)}"}
+
+
+@pytest.mark.parametrize("agent_id", ["ag_buyer", "ag_narrow"])
+def test_kai_mcp_credential_spends_the_session_agents_mandate(env, agent_id):
+    session_id = _session(agent_id)
+    _mandate(agent_id, session_id)
+    headers = _kai_mcp_headers(session_id)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
+    assert r.status_code == 200, r.text
+    row = _purchase_rows(env)[0]
+    assert row["agent_id"] == agent_id
+    assert row["session_id"] == session_id
+    assert row["funding_user_id"] == "owner1"
+    status = env["client"].get("/api/v1/wallet/status", headers=headers)
+    assert status.status_code == 200, status.text
+    assert status.json()["remaining_usd"] == "0.75"
+
+
+def test_mcp_connector_token_without_a_chat_session_is_403(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    token = create_access_token(user_id="owner1", email="owner@test.com", extra_claims={"scope": "mcp-oauth"})
+    r = env["client"].post("/api/v1/wallet/purchases", headers={"Authorization": f"Bearer {token}"}, json=_body())
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "wallet_requires_agent"
+    assert _purchase_rows(env) == []
+
+
+def test_mcp_token_naming_another_users_session_is_403(env):
+    from src.repositories import users_repo
+
+    users_repo().create(id="other1", email="other@test.com", name="Other")
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    token = create_access_token(
+        user_id="other1",
+        email="other@test.com",
+        extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id},
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "wallet_requires_agent"
+    assert env["client"].get("/api/v1/wallet/status", headers=headers).status_code == 403
+    assert _purchase_rows(env) == []
+
+
+def test_mcp_token_on_a_session_without_agent_is_403(env):
+    session_id = _session(agent_id=None)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_kai_mcp_headers(session_id), json=_body())
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "wallet_requires_agent"
+
+
+def test_mcp_token_on_a_co_session_is_refused(env):
+    import sqlalchemy as sa
+
+    from src.repositories import chat_session_repo
+
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    headers = _kai_mcp_headers(session_id)
+    with chat_session_repo()._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session_id})
+    r = env["client"].post("/api/v1/wallet/purchases", headers=headers, json=_body())
+    assert r.status_code == 401
+    assert _purchase_rows(env) == []
+
+
+def test_human_pat_is_403(env):
+    import hashlib
+
+    from src.repositories import access_token_repo
+
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id="owner1", email="owner@test.com", token_id=token_id, typ="pat", omit_exp=True)
+    access_token_repo().create(
+        id=token_id,
+        user_id="owner1",
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+    )
+    r = env["client"].post("/api/v1/wallet/purchases", headers={"Authorization": f"Bearer {token}"}, json=_body())
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "wallet_requires_agent"
+
+
+class _ToolHttpx:
+    def __init__(self, app):
+        self._app = app
+
+    def AsyncClient(self, *args, **kwargs):
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=self._app), base_url="http://t")
+
+    def __getattr__(self, name):
+        return getattr(httpx, name)
+
+
+@pytest.mark.parametrize("agent_id", ["ag_buyer", "ag_narrow"])
+def test_kai_foundation_wallet_tools_buy_under_the_kai_credential(env, monkeypatch, agent_id):
+    import asyncio
+
+    import app.api.mcp_http as mcp_mod
+
+    monkeypatch.setattr("app.api.mcp.foundation_tools.httpx", _ToolHttpx(env["client"].app))
+    session_id = _session(agent_id)
+    _mandate(agent_id, session_id)
+    token = _kai_mcp_headers(session_id)["Authorization"].removeprefix("Bearer ")
+
+    def call(name, **kwargs):
+        reset = mcp_mod._current_token.set(token)
+        try:
+            return asyncio.run(getattr(mcp_mod, name)(**kwargs))
+        finally:
+            mcp_mod._current_token.reset(reset)
+
+    body = _body()
+    quote = call(
+        "wallet_paid_fetch",
+        url=body["url"],
+        max_amount_usd="1",
+        purpose="buy a dataset",
+        expected_deliverable="json data",
+        quote_only=True,
+    )
+    assert quote["quoted"] is True and quote["paid"] is False and quote["amount_usd"] == "0.25"
+    bought = call(
+        "wallet_paid_fetch",
+        url=body["url"],
+        max_amount_usd="1",
+        purpose="buy a dataset",
+        expected_deliverable="json data",
+    )
+    assert bought["paid"] is True and bought["delivered"] is True
+    assert bought["body"] == '{"answer": 42}'
+    assert bought["idempotency_key"]
+    again = call(
+        "wallet_paid_fetch",
+        url=body["url"],
+        max_amount_usd="1",
+        purpose="buy a dataset",
+        expected_deliverable="json data",
+        idempotency_key=bought["idempotency_key"],
+    )
+    assert again["purchase_id"] == bought["purchase_id"]
+    assert len(_purchase_rows(env)) == 1
+    status = call("wallet_status")
+    assert status["remaining_usd"] == "0.75"
+    refused = call(
+        "wallet_paid_fetch",
+        url=f"{MERCHANT_ORIGIN}/data?n=x",
+        max_amount_usd="0.1",
+        purpose="buy a dataset",
+        expected_deliverable="json data",
+    )
+    assert refused["error"] == "over_max_amount" and refused["idempotency_key"]

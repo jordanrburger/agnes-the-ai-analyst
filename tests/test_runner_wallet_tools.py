@@ -343,3 +343,30 @@ def test_wallet_discover_wrapper_never_raises(monkeypatch):
     monkeypatch.setattr(runner, "_wallet_discover", boom)
     out = asyncio.run(runner._wallet_discover_tool_result({}))
     assert json.loads(out["content"][0]["text"])["error"] == "wallet_tool_failed"
+
+
+def test_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch):
+    replies = [
+        {
+            "paid": True,
+            "purchase_id": "p1",
+            "amount_usd": "0.25",
+            "status": 200,
+            "headers": {},
+            "body_base64": base64.b64encode(b"x").decode(),
+            "truncated": False,
+            "state": "signed",
+            "delivered": True,
+            "refusal": "wallet_frozen",
+        },
+        {"quoted": True, "amount_usd": "0.25"},
+    ]
+
+    def handler(request):
+        return httpx.Response(200, json=replies.pop(0))
+
+    _transport(monkeypatch, handler)
+    replay = asyncio.run(runner._paid_fetch(_args(idempotency_key="k-r")))
+    assert replay["refusal"] == "wallet_frozen" and "not re-sent: wallet_frozen" in replay["note"]
+    quote = asyncio.run(runner._paid_fetch(_args(idempotency_key="k-q", quote_only=True)))
+    assert quote["quoted"] is True and quote["idempotency_key"] == "k-q"

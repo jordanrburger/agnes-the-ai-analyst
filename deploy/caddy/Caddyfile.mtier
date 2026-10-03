@@ -72,3 +72,42 @@ HTML
 		}
 	}
 }
+
+http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
+	log {
+		output stdout
+		format json
+	}
+
+	header {
+		?Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@metrics path /metrics
+	respond @metrics 404
+
+	reverse_proxy api1:8000 api2:8000 {
+		health_uri /readyz
+		health_interval 5s
+		fail_duration 10s
+		lb_policy round_robin
+		flush_interval -1
+	}
+
+	handle_errors 502 503 504 {
+		header Content-Type "text/html; charset=utf-8"
+		respond 503 {
+			body <<HTML
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Temporarily unavailable</title></head>
+<body style="font-family: sans-serif; text-align: center; padding: 4rem;">
+<h1>Temporarily unavailable</h1>
+<p>Please retry in a minute.</p>
+</body>
+</html>
+HTML
+		}
+	}
+}

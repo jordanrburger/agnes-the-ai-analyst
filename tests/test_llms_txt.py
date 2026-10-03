@@ -97,6 +97,15 @@ class TestRenderLlmsTxt:
         assert "agnes onboard" in doc
 
 
+def test_the_document_does_not_promise_to_create_a_missing_folder(seeded_app):
+    client = seeded_app["client"]
+    for params in ({}, {"agent": "codex"}):
+        body = client.get("/llms.txt", params=params).text
+        assert "missing folder is created" not in body
+        assert "Creates the workspace folder" not in body
+        assert "a folder that does not exist is refused" in body
+
+
 class TestLlmsTxtCodexVariant:
     def test_codex_variant_installs_codex_and_never_names_claude(self, seeded_app):
         r = seeded_app["client"].get("/llms.txt", params={"agent": "codex"})

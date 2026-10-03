@@ -123,6 +123,7 @@ from app.chat import runner, sandbox_uploads
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
+from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
@@ -243,6 +244,10 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 #: two drift apart the next time one of them changes. A plan over it is
 #: refused, never shown truncated (`_refuse_plan`).
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
+
+_MANDATE_AUTHORIZED_TOOLS = frozenset(
+    f"mcp__{KAI_HOST_MCP_SERVER}__{name}" for name in ("wallet_paid_fetch", "wallet_status", "wallet_discover")
+)
 
 
 def _session_key(tool_name: str, args: Any) -> str:
@@ -1664,6 +1669,9 @@ class KaiEngineHandle:
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
+            if tool_name in _MANDATE_AUTHORIZED_TOOLS:
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
+                return
             args = state.tool_args.get(tool_call_id, {})
             key = _session_key(tool_name, args)
             state.approval_keys[tool_call_id] = key

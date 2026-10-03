@@ -477,6 +477,8 @@ mode `auto` nothing asks; the line reads "Remembered" with a Remove
 (`{"action": "archive"}`). The composer's notebook button sets `memory_off`
 when the first message creates the session.
 
+The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` is reserved for suggesting it to everyone and is refused with `organization_scope_unavailable` until that ships.
+
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that

@@ -2531,6 +2531,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/store-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Store Credentials
+         * @description Whether the vault holds the artifact object store's access key and secret
+         *     key, and which credential source the store uses now: `vault` (both rows
+         *     set), `legacy_env` (the legacy `access_key_env`/`secret_key_env`
+         *     indirection), `default_chain` (no key pair; the S3 client's own
+         *     credential chain) or `invalid` (only one vault row set, or the vault is
+         *     unreadable; the store refuses to start a client). Never returns a value.
+         */
+        get: operations["get_store_credentials_api_admin_artifacts_store_credentials_get"];
+        /**
+         * Set Store Credentials
+         * @description Store (or rotate) the artifact object store's key pair in the vault, both
+         *     rows in one transaction. Write-only: both values are required, never
+         *     echoed back and never audited. The vault pair wins over the legacy
+         *     environment source and the next store call uses it, with no restart. A
+         *     failed write leaves the previous pair untouched and answers 500
+         *     `store_credentials_write_failed`.
+         */
+        put: operations["set_store_credentials_api_admin_artifacts_store_credentials_put"];
+        post?: never;
+        /**
+         * Clear Store Credentials
+         * @description Drop both vault rows in one transaction. The store falls back to the
+         *     legacy environment source, or to the S3 client's own credential chain.
+         */
+        delete: operations["clear_store_credentials_api_admin_artifacts_store_credentials_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/store-probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Artifacts Store Probe
+         * @description Test the artifact object store now, write access included: list the
+         *     bucket, then put one small object under `_probe/`, read it back and
+         *     delete it. A read-only key passes the cached health check but fails
+         *     here (`error: auth`). Answers `200` whatever the store said; the
+         *     provider's own error text is never returned.
+         */
+        post: operations["artifacts_store_probe_api_admin_artifacts_store_probe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/summaries": {
         parameters: {
             query?: never;
@@ -5278,7 +5341,11 @@ export interface paths {
          * Get Otlp Status
          * @description Where trace export goes (by host) and the effective content-export
          *     policy, read-only: the policy is a recorded consent decision and changes
-         *     only in ``instance.yaml``.
+         *     only in ``instance.yaml``. ``source`` is ``instance`` while
+         *     ``observability.otlp.endpoint`` names a collector export may send to,
+         *     else ``None``. ``endpoint_pinned`` says the deployment pins that endpoint
+         *     with ``AGNES_CONFIG_ENDPOINT_LOCKS``, which lets it be a private network
+         *     address.
          */
         get: operations["get_otlp_status_api_admin_observability_otlp_status_get"];
         put?: never;
@@ -5303,9 +5370,8 @@ export interface paths {
          * @description Send ONE synthetic span (``agnes.otlp.connection_test``) to the
          *     instance's collector with the vault headers, through the same SSRF-safe
          *     client as the exporter, and report how it was taken. ``200`` whatever the
-         *     collector said — the result is the answer, never an API error. Only the
-         *     instance's own configuration is tested; the deprecated environment
-         *     fallback is named, not sent to. 20 per hour per client (``429``).
+         *     collector said — the result is the answer, never an API error. 20 per
+         *     hour per client (``429``).
          */
         post: operations["send_otlp_test_api_admin_observability_otlp_test_post"];
         delete?: never;
@@ -13642,14 +13708,18 @@ export interface paths {
          *     instance's collector, credential injected server-side.
          *
          *     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
-         *     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-         *     itself (``observability.otlp.endpoint``, or the deprecated
-         *     ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
-         *     refused with the usual scope-mismatch audit. Without a configured
-         *     collector the route answers ``503 otlp_export_not_configured`` so a
-         *     misordered rollout (engine env set before the export) fails loudly per
-         *     batch instead of silently swallowing telemetry — the turn itself is
-         *     unaffected, the SDK's exporter just logs the refusal.
+         *     for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
+         *     is refused with the usual scope-mismatch audit. The collector is the
+         *     instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
+         *     vault row), reached only through the SSRF-safe client with no redirects:
+         *     https to a public address, unless the deployment pins the endpoint with
+         *     ``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network
+         *     address (plain http only to one). Without one — the endpoint unset, unreadable or
+         *     refused, or the vault row unreadable or not a safe header set — the
+         *     batch is accepted and dropped: ``200`` with the signal's empty OTLP
+         *     success response, nothing sent upstream, and the route logs nothing for
+         *     it. Export off is a runtime setting, and the engine's turn must never
+         *     fail on it.
          *
          *     The body is the SDK's protobuf batch. It is forwarded under the
          *     instance's content-export policy (``observability.content_export`` —
@@ -17330,6 +17400,12 @@ export interface paths {
          *     and treats every other key as optional host data, so an instance that
          *     brokers no MCP upstream simply omits it — here that means
          *     ``KAI_BROKER_MCP_ENABLED`` unset.
+         *
+         *     ``otlp`` is always issued. The engine fails every turn when its ``otlp``
+         *     relay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,
+         *     while the collector is a runtime setting an admin may clear at any time;
+         *     without one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the
+         *     batch, so "export off" never takes chat down.
          *
          *     Minting retires the session's previous egress tickets, so one live set
          *     exists per chat and a stale turn's ticket cannot be replayed — mirroring
@@ -23441,9 +23517,10 @@ export interface paths {
          * @description Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
          *     402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
          *
-         *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, or with an agent PAT (`agnes wallet
-         *     buy`), which spends the standing mandate the agent's owner gave it. A refusal is a 402 whose `error`
-         *     names the reason. Request and response bodies travel base64-encoded.
+         *     Reached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool
+         *     on the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the
+         *     agent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies
+         *     travel base64-encoded.
          *
          *     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
          *     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
@@ -23494,7 +23571,7 @@ export interface paths {
          *
          *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
          *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
-         *     the in-run `wallet_discover` tool, and with an agent PAT (`agnes wallet discover`).
+         *     the in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).
          */
         get: operations["discover_services_api_v1_wallet_services_get"];
         put?: never;
@@ -23515,7 +23592,7 @@ export interface paths {
         /**
          * Wallet Status
          * @description The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-         *     Purchases. Read by the in-sandbox `wallet_status` tool or with an agent PAT (`agnes wallet status`).
+         *     Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).
          */
         get: operations["wallet_status_api_v1_wallet_status_get"];
         put?: never;
@@ -27823,6 +27900,8 @@ export interface components {
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
             /** Mine */
             mine?: boolean | null;
+            /** Origin */
+            origin?: string | null;
             /** Replies */
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             /** Selector */
@@ -28100,6 +28179,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28283,6 +28364,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28456,6 +28539,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -28682,6 +28767,32 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ArtifactStoreStatus */
+        ArtifactStoreStatus: {
+            /** Backend */
+            backend?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Credential Source */
+            credential_source: string;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Error */
+            error?: ("auth" | "not_found" | "timeout" | "unreachable" | "misconfigured" | "unknown") | null;
+            /** Error Class */
+            error_class?: string | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Write Checked
+             * @default false
+             */
+            write_checked: boolean;
+        };
         /** ArtifactSummarySuggestion */
         ArtifactSummarySuggestion: {
             /** Keywords */
@@ -28717,6 +28828,7 @@ export interface components {
             instance: components["schemas"]["ArtifactUsageTotals"];
             /** Owners */
             owners: components["schemas"]["ArtifactOwnerUsage"][];
+            store?: components["schemas"]["ArtifactStoreStatus"] | null;
         };
         /** ArtifactUsageTotals */
         ArtifactUsageTotals: {
@@ -34790,6 +34902,8 @@ export interface components {
             content_export: components["schemas"]["ContentExportSummary"];
             /** Endpoint Host */
             endpoint_host: string | null;
+            /** Endpoint Pinned */
+            endpoint_pinned: boolean;
             /** Endpoint Refused */
             endpoint_refused: boolean;
             /** Headers Set */
@@ -36036,6 +36150,8 @@ export interface components {
         RememberBody: {
             /** Content */
             content: string;
+            /** Scope */
+            scope?: string | null;
         };
         /** RenameSessionBody */
         RenameSessionBody: {
@@ -37163,6 +37279,8 @@ export interface components {
             expiry_reminder_agent_id?: string | null;
             /** Expiry Reminder Days */
             expiry_reminder_days?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
             /** Presentation */
@@ -37527,6 +37645,25 @@ export interface components {
         StatsRebuildRequest: {
             /** Corpus Ids */
             corpus_ids?: string[] | null;
+        };
+        /** StoreCredentialsBody */
+        StoreCredentialsBody: {
+            /** Access Key */
+            access_key: string;
+            /** Secret Key */
+            secret_key: string;
+        };
+        /**
+         * StoreCredentialsStatus
+         * @description Presence of the artifact store's key pair and which source is in use. Never a value.
+         */
+        StoreCredentialsStatus: {
+            /** Access Key Set */
+            access_key_set: boolean;
+            /** Secret Key Set */
+            secret_key_set: boolean;
+            /** Source */
+            source: string;
         };
         /** StoreEntityListResponse */
         StoreEntityListResponse: {
@@ -43056,6 +43193,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_store_credentials_api_admin_artifacts_store_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCredentialsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_store_credentials_api_admin_artifacts_store_credentials_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreCredentialsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreCredentialsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_store_credentials_api_admin_artifacts_store_credentials_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_store_probe_api_admin_artifacts_store_probe_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStoreStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -62115,6 +62434,7 @@ export interface operations {
                 version?: number | null;
                 status?: ("open" | "addressed" | "dismissed") | null;
                 kind?: ("passage" | "document") | null;
+                origin?: ("comment" | "form") | null;
             };
             header?: {
                 authorization?: string | null;

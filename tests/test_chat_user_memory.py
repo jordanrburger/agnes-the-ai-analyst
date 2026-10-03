@@ -89,6 +89,34 @@ def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
     assert (written["origin"], written["reason"], written["replaces"]) == ("observed", "asked three times", "m1")
 
 
+def test_remember_returns_the_flags_the_write_reports(chat, monkeypatch):
+    flags = [{"kind": "slash_command"}]
+    monkeypatch.setattr(um, "_write", lambda **kw: {"id": "m-new", "status": "pending", "replaces": None, "flags": flags})
+    out = um.remember_from_chat("Bearer t", content="Next step is to type /exit and rerun in /config")
+    assert out["ok"] is True and out["flags"] == flags
+
+
+def test_remember_passes_the_scope_through(chat):
+    um.remember_from_chat("Bearer t", content="Litres.", scope="personal")
+    assert chat.written[0]["scope"] == "personal"
+
+
+def test_remember_for_the_organization_is_refused_and_writes_nothing(chat, monkeypatch):
+    import app.api.agent_memory as am
+
+    audited = []
+    stored = []
+    monkeypatch.setattr(um, "_write", lambda **kw: am.write_memory(cfg=am.ChatConfig(), **kw))
+    monkeypatch.setattr(am, "_audit", lambda **kw: audited.append(kw))
+    monkeypatch.setattr(am, "agent_memories_repo", lambda: stored.append("repo"))
+
+    out = um.remember_from_chat("Bearer t", content="Litres.", scope="organization")
+
+    assert out == {"ok": False, "code": "organization_scope_unavailable"}
+    assert stored == []
+    assert [row["result"] for row in audited] == ["denied:organization_scope_unavailable"]
+
+
 @pytest.mark.parametrize(
     ("mutate", "code"),
     [
