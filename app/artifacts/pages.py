@@ -970,7 +970,15 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
-def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False, ttl_s: int | None = None) -> str:
+def live_data_script_tag(
+    share_id: str,
+    token: str,
+    *,
+    public_snapshot: bool = False,
+    ttl_s: int | None = None,
+    form_responses: bool = False,
+    version: int | None = None,
+) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
     The token rides on the ELEMENT, not in a cookie and not in the URL: it is
@@ -987,12 +995,15 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
     reader's clock agreeing with the server's.
     """
     ttl_text = str(int(ttl_s)) if ttl_s else ""
+    version_text = str(int(version)) if version is not None else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-token="{html.escape(token, quote=True)}"'
         + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
+        + (' data-form-responses="1"' if form_responses else "")
+        + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + "></script>"
     )
 
@@ -1323,6 +1334,62 @@ it</button>
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)
 
 
+_RESPOND_CSS = """
+.rs{max-width:44rem;margin:2rem auto;padding:0 1rem}
+.rs h1{font-size:1.4rem;margin:.2rem 0 .8rem}
+.rs-preview{border:1px solid var(--line,#d0d7de);border-radius:6px;padding:.8rem 1rem;margin:1rem 0;overflow-wrap:anywhere}
+.rs-actions{display:flex;gap:.6rem;margin-top:1rem}
+.rs-title{font-weight:600;margin:0 0 .5rem}
+"""
+
+_RESPOND_NOTES = {
+    "anonymous": "Sign in to this Agnes instance to send an answer, then use the document's save button again.",
+    "read_only": "You are viewing as another person, read-only: answers cannot be sent.",
+    "disabled": "This document does not accept answers.",
+    "closed": "Answers are closed for you on this artifact.",
+}
+
+
+def render_respond_page(
+    share_id: str,
+    title: str,
+    *,
+    state: str,
+    reader_name: str,
+    audience: str,
+    max_bytes: int,
+) -> str:
+    safe_id = html.escape(share_id, quote=True)
+    if state == "ready":
+        lead = (
+            f"This answer will be saved as a comment under your name, <strong>{html.escape(reader_name)}</strong>. "
+            f"Visible to: {html.escape(audience)}."
+        )
+        actions = (
+            '<button type="button" class="btn btn-primary" id="rs-send" hidden>Send</button>'
+            '<button type="button" class="btn" id="rs-cancel">Cancel</button>'
+        )
+    else:
+        lead = html.escape(_RESPOND_NOTES.get(state, _RESPOND_NOTES["closed"]))
+        actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
+    max_bytes_text = str(int(max_bytes))
+    body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
+<div class="rule">answer to {html.escape(title)}</div>
+<h1>Send your answer</h1>
+<p id="rs-lead">{lead}</p>
+<p id="rs-error" role="alert" hidden>This answer could not be read.</p>
+<div id="rs-preview" class="rs-preview" hidden></div>
+<p id="rs-status" role="status" hidden></p>
+<div class="rs-actions">{actions}</div>
+<p id="rs-done" hidden>Saved. <a href="/p/{safe_id}/review">Open the review page</a></p>
+</div>
+<script src="/_static/marked.min.js"></script>
+<script src="/_static/markdown-safe.js"></script>
+<script src="/_static/respond.js"></script>"""
+    return _page(f"Send your answer — {title}", _CONTROLS_CSS + _RESPOND_CSS, body)
+
+
 # ---------------------------------------------------------------------------
 # visual diff
 # ---------------------------------------------------------------------------
@@ -1534,6 +1601,7 @@ __all__ = [
     "present_script_tag",
     "read_notice_script_tag",
     "reader_menu_script_tag",
+    "render_respond_page",
     "review_page",
     "sign_in_page",
     "unlock_page",

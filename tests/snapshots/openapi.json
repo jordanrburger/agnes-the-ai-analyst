@@ -2210,6 +2210,17 @@
             ],
             "title": "Mine"
           },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
           "replies": {
             "anyOf": [
               {
@@ -3325,6 +3336,17 @@
             ],
             "title": "Expiry Revision"
           },
+          "form_responses": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Responses"
+          },
           "has_password": {
             "anyOf": [
               {
@@ -4102,6 +4124,17 @@
               }
             ],
             "title": "Expiry Revision"
+          },
+          "form_responses": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Responses"
           },
           "has_password": {
             "anyOf": [
@@ -4941,6 +4974,17 @@
               }
             ],
             "title": "Expiry Revision"
+          },
+          "form_responses": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Responses"
           },
           "has_password": {
             "anyOf": [
@@ -29136,6 +29180,17 @@
               }
             ],
             "title": "Expiry Reminder Days"
+          },
+          "form_responses": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Responses"
           },
           "instance_audience": {
             "anyOf": [
@@ -70941,6 +70996,26 @@
                 }
               ],
               "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "comment",
+                    "form"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
             }
           },
           {

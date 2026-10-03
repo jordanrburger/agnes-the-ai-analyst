@@ -148,6 +148,7 @@ DEFAULT_WEBHOOK_EVENTS = ("read", "version", "comment")
 MAX_DOCUMENT_COMMENT_BYTES = 200 * 1024
 MAX_COMMENT_TITLE_CHARS = 200
 COMMENT_KINDS = ("passage", "document")
+COMMENT_ORIGINS = ("comment", "form")
 #: The note stamped on a comment its own author withdrew (recorded as
 #: ``dismissed`` — the Editors' list keeps the history, nothing is deleted).
 WITHDRAWN_NOTE = "withdrawn by the author"
@@ -200,6 +201,7 @@ _SETTINGS_FIELDS = frozenset(
         "instance_audience",
         "comments_open",
         "comments_visible",
+        "form_responses",
         "readership_enabled",
         "expires_at",
         "presentation",
@@ -1154,7 +1156,7 @@ class ArtifactsService:
                 patch["reader_menu_hidden"] = normalize_reader_menu_hidden(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, ARTIFACT_AUDIENCES)
-            elif name in ("comments_open", "comments_visible"):
+            elif name in ("comments_open", "comments_visible", "form_responses"):
                 patch[name] = bool(value)
             elif name == "readership_enabled":
                 patch["readership_enabled"] = bool(value)
@@ -1811,6 +1813,7 @@ class ArtifactsService:
         version_number: int | None = None,
         title: str | None = None,
         mentions: list[str] | None = None,
+        origin: str = "comment",
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
 
@@ -1829,6 +1832,10 @@ class ArtifactsService:
         on; never an anonymous caller, never on a ``final`` or trashed
         artifact. Both kinds spend the same hourly comment counter.
         """
+        if origin not in COMMENT_ORIGINS:
+            raise ArtifactError(
+                "invalid_origin", 422, f"origin must be one of {', '.join(COMMENT_ORIGINS)}, got {origin!r}"
+            )
         artifact = self._require(artifact_id)
         self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
@@ -1862,6 +1869,7 @@ class ArtifactsService:
             title=clean_title,
             author_user_id=user_id,
             mention_user_ids=mention_ids,
+            origin=origin,
         )
         self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
@@ -1881,6 +1889,7 @@ class ArtifactsService:
         version_number: int | None = None,
         status: str | None = None,
         kind: str | None = None,
+        origin: str | None = None,
     ) -> dict:
         """``{"data", "scope", "counts", "may_comment", "may_moderate"}``.
 
@@ -1896,6 +1905,8 @@ class ArtifactsService:
             _one_of("status", status, COMMENT_STATUSES)
         if kind is not None:
             _one_of("kind", kind, COMMENT_KINDS)
+        if origin is not None:
+            _one_of("origin", origin, COMMENT_ORIGINS)
         level = self._level(actor, artifact)
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
@@ -1903,12 +1914,14 @@ class ArtifactsService:
             bool(user_id) and may_comment(level, artifact) and artifact.get("status") not in ("final", "trashed")
         )
         if may_see_all_comments(level, artifact):
-            rows = self.comments.list_threads(artifact_id, version_number=version_number, status=status, kind=kind)
+            rows = self.comments.list_threads(
+                artifact_id, version_number=version_number, status=status, kind=kind, origin=origin
+            )
             counts = self.comments.counts(artifact_id)
             scope = "all"
         elif own_id:
             rows = self.comments.list_threads(
-                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=own_id
+                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=own_id, origin=origin
             )
             counts = self.comments.counts(artifact_id, author_user_id=own_id)
             scope = "own"

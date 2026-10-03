@@ -237,6 +237,10 @@ _Avoid_: Store (the community marketplace), artifact storage, blob store
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
 _Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
 
+**Form response**:
+An answer a reader sends from a form built into an Artifact, after confirming it in a window Agnes controls. It is stored as a document comment marked as a form answer, so it follows the Artifact's comment rules; a person's latest answer that has not been withdrawn is their current one. Off until an Editor turns on the Artifact's form responses setting.
+_Avoid_: Submission (a Store Item is submitted for review), survey result, vote
+
 **Knowledge map**:
 What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
 _Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations

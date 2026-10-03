@@ -1076,6 +1076,7 @@ def test_the_artifact_assets_exist_and_are_the_static_allowlist():
         "review-helper.js",
         "ask-helper.js",
         "review.js",
+        "respond.js",
         "review.css",
         "menu.css",
         "present.js",

@@ -27900,6 +27900,8 @@ export interface components {
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
             /** Mine */
             mine?: boolean | null;
+            /** Origin */
+            origin?: string | null;
             /** Replies */
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             /** Selector */
@@ -28177,6 +28179,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28360,6 +28364,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Keywords */
@@ -28533,6 +28539,8 @@ export interface components {
             expiry_reminder_enforced?: boolean | null;
             /** Expiry Revision */
             expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Has Password */
             has_password?: boolean | null;
             /** Head Mode */
@@ -37262,6 +37270,8 @@ export interface components {
             expiry_reminder_agent_id?: string | null;
             /** Expiry Reminder Days */
             expiry_reminder_days?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
             /** Presentation */
@@ -62415,6 +62425,7 @@ export interface operations {
                 version?: number | null;
                 status?: ("open" | "addressed" | "dismissed") | null;
                 kind?: ("passage" | "document") | null;
+                origin?: ("comment" | "form") | null;
             };
             header?: {
                 authorization?: string | null;
