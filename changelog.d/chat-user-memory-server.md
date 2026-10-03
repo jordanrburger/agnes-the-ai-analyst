@@ -14,6 +14,13 @@
   conversation without the notes, and a default agent in
   `memory_write_mode: off` has none proposed or loaded. Off: nothing
   changes, and saved notes are kept.
+  The `remember` tool and `POST /api/v1/sessions/{id}/memories` take a
+  `scope` (`personal`, the default; `organization` is reserved and answers
+  `501 organization_scope_unavailable` for now). A note that reads as an
+  order to the assistant rather than a fact about the user (a slash
+  command, a change to its configuration) is flagged: `flags` on the
+  tool result and on each row of the memories API. The flag never blocks
+  the save.
 
 ### Internal
 - `POST /api/v1/sessions/{id}/memories` and the `remember` tool share one

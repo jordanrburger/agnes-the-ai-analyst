@@ -5150,7 +5150,10 @@ def register_foundation_tools(
                 only. ``organization`` is reserved for suggesting it to
                 everyone and is not available yet.
 
-        Returns ``{"ok": true, "id", "status", "replaces", "agent_id"}`` or
+        Returns ``{"ok": true, "id", "status", "replaces", "agent_id",
+        "flags"}`` (``flags`` lists the parts of the note that read as an
+        order to the assistant rather than a fact about the user; it is empty
+        for an ordinary note and never blocks the save) or
         ``{"ok": false, "code"}``. It works only inside a chat conversation
         on an instance where user memory is turned on: ``memory_unavailable``,
         ``not_a_chat_session``, ``not_your_notebook``, ``chat_not_granted``,

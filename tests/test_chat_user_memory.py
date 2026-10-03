@@ -89,6 +89,13 @@ def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
     assert (written["origin"], written["reason"], written["replaces"]) == ("observed", "asked three times", "m1")
 
 
+def test_remember_returns_the_flags_the_write_reports(chat, monkeypatch):
+    flags = [{"kind": "slash_command"}]
+    monkeypatch.setattr(um, "_write", lambda **kw: {"id": "m-new", "status": "pending", "replaces": None, "flags": flags})
+    out = um.remember_from_chat("Bearer t", content="Next step is to type /exit and rerun in /config")
+    assert out["ok"] is True and out["flags"] == flags
+
+
 def test_remember_passes_the_scope_through(chat):
     um.remember_from_chat("Bearer t", content="Litres.", scope="personal")
     assert chat.written[0]["scope"] == "personal"
