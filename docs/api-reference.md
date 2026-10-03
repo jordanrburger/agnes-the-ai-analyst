@@ -3121,15 +3121,28 @@ Answers `501 requires_postgres_backend` on DuckDB.
 
 ### `/api/v1/wallet/purchases` and `/api/v1/wallet/status` - Wallet Purchases (agents only)
 
-Two callers reach these routes, both agents. An agent run's in-sandbox
-`paid_fetch` and `wallet_status` tools call them through the chat relay under
-that run's own session identity, and spend the session's Spending Mandate (or
-the standing one the session's user gave the agent). An agent PAT (`agnes
+Two callers reach these routes, both agents. A live agent run calls them
+under that run's own session identity and spends the session's Spending
+Mandate (or the standing one the session's user gave the agent): on the
+native runner through its in-sandbox `paid_fetch` and `wallet_status` tools
+and the chat relay, on the `kai-agent` engine through the MCP foundation tools
+`wallet_paid_fetch` and `wallet_status` served at `/api/kai/mcp`. The
+engine's MCP credential is either the agent's session identity (a
+scope-limited agent) or, for an unrestricted agent run by its owner, the
+owner's MCP token carrying the server-minted `chat_session_id` claim; the
+spender is that session's agent and the funding user its owner, and a token
+whose session belongs to someone else, or has no agent, is refused. An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
 `GET /status` and `GET /services` and nothing else under `/api/v1/wallet`; it spends the standing
 Spending Mandate the agent's current owner gave it, with no session, and a PAT
 of a system-owned agent gets `403 wallet_system_agent`. Any other credential (a
-person's own PAT, a browser session) gets `403 wallet_requires_agent`.
+person's own PAT, a browser session, an MCP connector token with no chat
+session) gets `403 wallet_requires_agent`. On MCP the three wallet agent
+routes are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`, listed
+only while the `wallet` switch is on; `wallet_paid_fetch` mints the
+idempotency key when the caller sends none and returns it, decodes a UTF-8
+body to text capped at 200 KB, and runs without an approval card on both
+engines because the mandate is the approval.
 `POST /purchases` takes `{url, method, body_base64?, headers?, max_amount_usd,
 purpose, expected_deliverable, idempotency_key, quote_only?}`; the server fetches the HTTPS
 URL and, when the merchant answers 402 with x402 terms, pays it from the Agent
@@ -3166,7 +3179,8 @@ first and, at equal price, most recently updated first, at most `limit` (1-100,
 default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
 `null`). Read-only: nothing is reserved, signed or paid, no outbound request is
 made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
-a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
+a person, an agent run's `wallet_discover` tool (in-sandbox on the native
+runner, the MCP foundation tool on the `kai-agent` engine), or an agent PAT
 (`agnes wallet discover`). A listing is not an endorsement; quote before
 buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
 that has never been filled is `503 discovery_unavailable` (`detail: "catalog
@@ -3919,7 +3933,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/head
 - /api/artifacts/{artifact_id}/diff/{spec}
 - /api/artifacts/{artifact_id}/embed-codes — `POST {versions: [n, ...], purpose?: "embed" | "ask"}` (read level, 1-2 versions; `purpose` defaults to `embed`) → `{codes: {"<n>": code}, expires_in: 120}`. UI-only helper for the detail page's compare modal (`embed`) and the artifact docked beside a chat conversation (`ask`): each code is single-use, lives 120 s, is bound to the artifact, that version, the caller, the reader host and its purpose, is stored hashed and never logged, and is redeemed by `GET https://<reader host>/p/{share_id}/v/{n}/embed?c=<code>` instead of the reader-host session cookie (a browser does not send that cookie into a cross-site frame). An `ask` code names exactly one version (`422 ask_embed_one_version`) and is redeemed with `&ask=1`, which renders the frame like the reading page — a read-only live-data token bound to the code and the selection helper — while `ask=1` with a plain code, or an ask code without the flag, renders the plain preview; the ask gate (`409 artifact_chat_disabled`) is the instance switch `artifacts.chat.enabled` only — not the artifact's own `chat_enabled`, so any artifact the caller can read may be docked live beside a conversation. Only a live version is codeable (`404 version_not_found` otherwise); an agent principal gets `403 embed_codes_interactive_only` whatever the purpose. The reader host re-checks current access and that the artifact is not trashed; any failed redemption renders the same embed gate as a signed-out frame and sets no cookie.
-- /api/artifacts/{artifact_id}/comments — the one way someone who is not an Editor contributes (migration `0156`). `POST {body, selector?, version?, title?}` (read level): with `selector` (`{exact, prefix?, suffix?}`, `version` required) a **passage** comment, anchored and re-verified against that version's text (`422 anchor_not_found`), body ≤10 000 chars; without it a **document** comment, Markdown ≤200 KB (`413 too_large`), optional `title` ≤200 chars, about the head unless `version` names another. Open to `may_comment` — Commenters and Editors always, every reader while `comments_open` is on, never an anonymous caller (`403 insufficient_level`); `409 finalized` once final; spends the hourly comment counter (`429 quota_exceeded`). `GET [?status=open|addressed|dismissed&kind=passage|document&version=N]` returns `{data, scope: "all"|"own", counts, may_comment, may_moderate}` — `scope: "own"` (only the caller's threads) when `comments_visible` is off and the caller is not an Editor. Each thread: `id, kind, version_number, selector, title, body, author_user_id, author_name, status, addressed_in_version, status_note, status_by, status_at, created_at, replies, mine, url`. Every thread and every reply carries `url` — the review page opened on it (`/p/<share_id>/review#rv-thread-<id>`, `#rv-reply-<id>` for a reply), `null` when the instance has no reader host. The CREATED thread (the `POST` response only) also carries `artifact_title`, so a caller confirms the write by title and link, never by a bare id. Fires the `comment` webhook event.
+- /api/artifacts/{artifact_id}/comments — the one way someone who is not an Editor contributes (migration `0156`). `POST {body, selector?, version?, title?}` (read level): with `selector` (`{exact, prefix?, suffix?}`, `version` required) a **passage** comment, anchored and re-verified against that version's text (`422 anchor_not_found`), body ≤10 000 chars; without it a **document** comment, Markdown ≤200 KB (`413 too_large`), optional `title` ≤200 chars, about the head unless `version` names another. Open to `may_comment` — Commenters and Editors always, every reader while `comments_open` is on, never an anonymous caller (`403 insufficient_level`); `409 finalized` once final; spends the hourly comment counter (`429 quota_exceeded`). `GET [?status=open|addressed|dismissed&kind=passage|document&origin=comment|form&version=N]` returns `{data, scope: "all"|"own", counts, may_comment, may_moderate}` — `scope: "own"` (only the caller's threads) when `comments_visible` is off and the caller is not an Editor. Each thread: `id, kind, origin, version_number, selector, title, body, author_user_id, author_name, status, addressed_in_version, status_note, status_by, status_at, created_at, replies, mine, url`. Every thread and every reply carries `url` — the review page opened on it (`/p/<share_id>/review#rv-thread-<id>`, `#rv-reply-<id>` for a reply), `null` when the instance has no reader host. The CREATED thread (the `POST` response only) also carries `artifact_title`, so a caller confirms the write by title and link, never by a bare id. Fires the `comment` webhook event.
 - /api/artifacts/{artifact_id}/comments/{thread_id} — `GET` one (`404` when it is someone else's hidden thread). `PATCH {status, addressed_in_version?, note?}`: an Editor sets `addressed` (needs `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN comment (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. `DELETE` — its author or an Editor. Each fires the `comment` event.
 - /api/artifacts/{artifact_id}/comments/{thread_id}/replies — `POST {body, mentions?}` (whoever may comment and may see the thread); the created reply carries `artifact_title` and `url` (its own review-page link, `#rv-reply-<id>`) like a created thread does.
 - /api/artifacts/{artifact_id}/links — `GET` the artifacts linked to this one: `{related, references, referenced_by}`, each item `{id, title, status, kind, source_version, created_at}`. Only artifacts the caller may read appear; an unreadable or trashed one is omitted entirely.
@@ -3952,9 +3966,11 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/admin/artifacts/code-review/test — `POST {model}` (admin; empty = the model in the AI settings) → `{ok, provider, model, latency_ms, reason, detail}`: one tiny structured-output call through the exact client path the security check uses (30 s budget). `reason` is `not_configured` / `setup_failed` / `model_not_found` / `auth` / `quota` / `rate_limited` / `timeout` / `unsupported` / `bad_answer` / `error`, `detail` a plain-language sentence. Always `200`. Audited as `artifact.code_review.model_probe`. The same probe guards `POST /api/admin/server-config`: a changed, non-empty `artifacts.code_review.model` that fails it is refused with `422` and nothing is written (empty and unchanged values are not probed).
 - /api/admin/artifacts/{artifact_id}/transfer-ownership
 - /api/admin/artifacts/usage-telemetry/headers — the collector's auth headers for workspace usage telemetry, a write-only vault secret (`artifacts/usage_telemetry_headers`, `k1=v1,k2=v2` like `OTEL_EXPORTER_OTLP_HEADERS`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. The value is never returned or audited. CLI `agnes admin artifacts telemetry-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
+- /api/admin/artifacts/store-credentials — the artifact object store's S3 access key and secret key, a write-only vault secret (rows `artifacts/object_store_access_key` and `artifacts/object_store_secret_key`). `GET` → `{access_key_set, secret_key_set, source}` where `source` is the credential source the store uses now: `vault` (both rows set), `legacy_env` (the legacy `access_key_env`/`secret_key_env` indirection), `default_chain` (no key pair) or `invalid` (only one vault row set, or the vault is unreadable; the store refuses to start a client). `PUT {access_key, secret_key}` → `200` with the same status (`400` either value empty, `409 vault_key_not_configured`), `DELETE` → `204`. The vault pair wins over the environment, and the next store call uses it with no restart. Values are never returned or audited. CLI `agnes admin artifacts store-credentials set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/observability/otlp-headers — the OTLP trace collector's auth headers, a write-only vault secret (`otlp/headers`, `k1=v1,k2=v2`). The collector itself is `observability.otlp.endpoint` in `/admin/server-config`. `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` no `key=value` pair, or a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. Read per export batch, so a change needs no restart. The value is never returned or audited. CLI `agnes admin telemetry otlp-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
-- /api/admin/observability/otlp-test — `POST`: sends one synthetic span (`agnes.otlp.connection_test`, attribute `agnes.test=true`) to `observability.otlp.endpoint` + `/v1/traces` with the `otlp/headers` vault row, once, through the same egress guard as the exporter, and answers `200 {ok, status_code, error, duration_ms, endpoint_host}` whether or not the collector took it. `error` is a status code, an egress-guard reason or an exception class, never a message that could quote a header. Nothing is sent when no collector is configured in the instance (the deprecated environment fallback is named, not tested) or the headers row is unreadable. `20/hour` per client address (`429`). Audited without the headers. CLI `agnes admin telemetry otlp-test` (exit 1 when not `ok`); no MCP tool.
-- /api/admin/observability/otlp-status — `GET` → `{source, endpoint_host, endpoint_refused, headers_set, headers_valid, content_export}`: where the collector comes from (`instance`, `environment` or `null`), its host only, whether the egress guard refuses it, whether the headers row exists and parses, and the effective `observability.content_export` policy (`mode`, `requested_mode`, `placement`, `approved_by`, `approved_at`, `basis_recorded`, `workloads`, `warnings` — the basis text itself is never returned). Read-only: the policy changes only in `instance.yaml`. CLI `agnes admin telemetry otlp-status`; no MCP tool.
+- /api/admin/observability/otlp-test — `POST`: sends one synthetic span (`agnes.otlp.connection_test`, attribute `agnes.test=true`) to `observability.otlp.endpoint` + `/v1/traces` with the `otlp/headers` vault row, once, through the same egress guard as the exporter, and answers `200 {ok, status_code, error, duration_ms, endpoint_host}` whether or not the collector took it. `error` is a status code, an egress-guard reason or an exception class, never a message that could quote a header. Nothing is sent when no collector is configured in the instance or the headers row is unreadable. `20/hour` per client address (`429`). Audited without the headers. CLI `agnes admin telemetry otlp-test` (exit 1 when not `ok`); no MCP tool.
+- /api/admin/observability/otlp-status — `GET` → `{source, endpoint_host, endpoint_refused, endpoint_pinned, headers_set, headers_valid, content_export}`: `source` is `instance` while `observability.otlp.endpoint` names a collector export may send to, else `null`; its host only, whether the endpoint is set but refused or unreadable, whether the deployment pins it with `AGNES_CONFIG_ENDPOINT_LOCKS` (which admits a private network address), whether the headers row exists and parses, and the effective `observability.content_export` policy (`mode`, `requested_mode`, `placement`, `approved_by`, `approved_at`, `basis_recorded`, `workloads`, `warnings` — the basis text itself is never returned). Read-only: the policy changes only in `instance.yaml`. CLI `agnes admin telemetry otlp-status`; no MCP tool.
+- /api/admin/artifacts/store-probe — `POST` (no body): tests the artifact object store now, write access included — lists the bucket, then puts one small object under `_probe/`, reads it back and deletes it — and answers `ArtifactStoreStatus` `{ok, backend, endpoint, bucket, credential_source, error, error_class, latency_ms, checked_at, write_checked}` (`200` whatever the store said; `error` is one of `auth`, `not_found`, `timeout`, `unreachable`, `misconfigured`, `unknown`, never the provider's text). A read-only key passes the cached health check (which never writes) and fails here with `auth`. CLI `agnes admin artifacts store-probe` (exit `1` when the store fails); no MCP tool.
 - /api/admin/artifacts/usage-telemetry/test — `POST` (no body): sends one synthetic OTLP record (`event.name=agnes.artifacts.usage_telemetry.test`) to `artifacts.usage_telemetry.endpoint` through the webhook SSRF guard and answers `{status_code, ok, error, duration_ms}` (`200` whatever the collector said). Works while `enabled` is still off. A passing test clears the recorded error and resumes paused delivery. 20 per admin per hour (`429`). CLI `agnes admin artifacts telemetry-test`.
 - /api/admin/artifacts/usage-telemetry/status — `GET` → `{enabled, endpoint_host, headers_set, backlog, oldest_pending_at, last_success_at, last_error, paused}` (the endpoint's host only, never the full URL). CLI `agnes admin artifacts telemetry-status`.
 - /api/admin/artifacts/{artifact_id}/code-review — `POST {decision: approve|revoke, reason (1-1000 chars), version?}` (admin): "approve anyway" releases one version's viewer data despite its check (the only release when no model is configured or `artifacts.code_review.enabled` is off); `revoke` holds it again (`needs_admin`). Bound to the version's content; the reason is stored on the version, the audit row `artifact.code_review.override` carries its length only. Does not override the approved-author rule. CLI `agnes admin artifacts code-review --approve|--revoke --reason`, MCP `admin_artifacts_code_review`.
@@ -3994,8 +4010,9 @@ landed meanwhile; without it a non-head base is accepted as before. Every respon
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
-/api/artifacts/{id}` takes `comments_open` / `comments_visible` (booleans)
-alongside title, status, reader menu and readership. Sharing levels in
+/api/artifacts/{id}` takes `comments_open` / `comments_visible` / `form_responses`
+(booleans; `form_responses` lets the document ask readers to send answers,
+stored as comments with `origin=form`) alongside title, status, reader menu and readership. Sharing levels in
 `PUT /api/sharing/artifact/{id}` accept the role names `reader` /
 `commenter` / `editor` as aliases of `read` / `contribute` / `manage`.
 
@@ -4025,14 +4042,17 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
+`storage_unavailable` 503 (the object store cannot be reached or read right
+now; nothing changed),
 `queries_unavailable` 503 (a
 version published without `queries` inherits its base version's bundle,
 and that bundle could not be read from the object store — retry, or send
 one), `insufficient_level` 403, `mention_not_allowed` 422. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
-`503 storage_unavailable` rather than crashing — the startup guard already
-refuses `artifacts.enabled: true` without a bucket, so this only fires
-in a test harness that skips startup validation.
+`503 storage_unavailable` rather than crashing. The startup guard refuses
+`artifacts.enabled: true` with an unusable store configuration, but it
+validates a local store root without creating it, so a root the process
+cannot create reaches this 503 at request time.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
 `data_mode` is `shared` or `viewer` serves five extra routes on the reader
@@ -5478,7 +5498,9 @@ the engine exposes nothing.
   broker ticket — presenting a `main`/`mcp` ticket here is `401
   kai_credential_scope_mismatch`, so a sandbox that captured one turn's ticket
   cannot refresh itself). Called once per turn by the engine's server, never by
-  the sandbox. Returns `{"llm": "<ticket>"}`, plus `"mcp"` when
+  the sandbox. Returns `{"llm": "<ticket>", "otlp": "<ticket>"}` (`otlp`
+  carries broker scope `kai_otlp` and is issued whether or not a collector is
+  configured), plus `"mcp"` when
   `KAI_BROKER_MCP_ENABLED` is set, and `"git"` (broker scope `kai_git`) when
   the session's agent holds a `git` credential. Minting retires the session's previous
   *egress* tickets only — one live set per chat, while the session credential
@@ -5518,16 +5540,21 @@ the engine exposes nothing.
   rather than resolved to its stored owner. Point the engine's
   `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
 - /api/broker/otlp/v1/{signal} — `POST`, authenticated by a **`kai_otlp`-scoped
-  broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key,
-  and only while this instance's own OTLP export is configured
-  (`OTEL_EXPORTER_OTLP_ENDPOINT`; without it the key is absent and the route
-  answers `503 otlp_export_not_configured`). `signal` is exactly `traces`,
+  broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key
+  on every turn. `signal` is exactly `traces`,
   `metrics` or `logs` (anything else is `404 otlp_signal_not_supported`). The
-  body is the sandbox SDK's OTLP protobuf batch, forwarded byte-for-byte to
-  `<endpoint>/v1/<signal>` with the operator's `OTEL_EXPORTER_OTLP_HEADERS`
-  injected server-side; the collector's 2xx response comes back as-is, an
-  error only as its status code plus `Retry-After`. Batches above 8 MiB are
-  refused with `413`. This is how the embedded engine's own spans (turn →
+  body is the sandbox SDK's OTLP protobuf batch, forwarded under the
+  content-export policy to `observability.otlp.endpoint` + `/v1/<signal>`
+  through the SSRF-safe client (a public https address, or a private network
+  address when the deployment pins the endpoint), with the `otlp/headers` vault row injected
+  server-side; the collector's 2xx response comes back as-is, an
+  error only as its status code plus `Retry-After` (`502
+  otlp_collector_refused` / `otlp_collector_unreachable` when the egress
+  guard refuses it or it cannot be reached). Without a collector (the
+  endpoint unset, unreadable or refused, or the vault row unreadable or not
+  a safe header set) the batch is accepted and dropped: `200` with the
+  signal's empty OTLP success response, nothing sent upstream. Batches above
+  8 MiB are refused with `413`. This is how the embedded engine's own spans (turn →
   step → tool) reach the same collector as the broker's completion spans —
   see `docs/observability.md`.
 - /api/kai/workspace — `GET`, authenticated by the session credential (the
@@ -5844,7 +5871,7 @@ feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
 `data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
 through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 `chat` grant), so a client never lights up a surface the web hides and the
-route refuses), `brand.name`, `instance.id` / `instance.web_url` (the configured
+route refuses), `brand.name` / `brand.short` (the mid-sentence form, `get_instance_brand_short`), `instance.id` / `instance.web_url` (the configured
 `PUBLIC_URL` / `server.public_url` when set — the only value that is right for
 a proxy whose public name differs from what one request reports; when neither
 is set it falls back to this request's own proxy-aware origin

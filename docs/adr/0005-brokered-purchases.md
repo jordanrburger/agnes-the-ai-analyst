@@ -36,3 +36,7 @@ follow a redirect to another origin.
   cannot pay twice, but the merchant may perform a non-idempotent request
   twice; the agent gets the purchase id to retry by, and merchants that
   return the cached response for a repeated authorization are preferred.
+- Agents on the kai engine reach the same `POST /api/v1/wallet/purchases`
+  endpoint through the MCP foundation tool `wallet_paid_fetch` (plus
+  `wallet_status` and `wallet_discover`), also without an approval card. The
+  server-side checks are identical to the native runtime's.

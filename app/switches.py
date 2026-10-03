@@ -519,9 +519,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=False,
         lock_reason=(
             "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
-            "under the instance's wildcard) and an object-store bucket "
-            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
-            "startup. Configure both in instance.yaml and restart."
+            "under the instance's wildcard) and an object store: an S3-compatible or GCS "
+            "bucket (`artifacts.object_store.bucket`) or a local directory "
+            "(`artifacts.object_store.backend: local`); flipping the flag without them "
+            "fails startup. Configure both in instance.yaml and restart."
         ),
         description=(
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
