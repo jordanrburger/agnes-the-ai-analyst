@@ -62,7 +62,8 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "limits"}
+    assert set(fields["limits"]["fields"]) == {"form_response_max_bytes"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"
@@ -426,4 +427,30 @@ def test_a_whitespace_only_model_is_refused(seeded_app):
     r = _post(seeded_app, {"code_review": {"model": "   "}})
     assert r.status_code == 422, r.text
     assert "empty value" in r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(seeded_app):
+    from app.instance_config import artifacts_limits
+
+    assert artifacts_limits()["form_response_max_bytes"] == 32768
+    r = _post(seeded_app, {"limits": {"form_response_max_bytes": 4096}})
+    assert r.status_code == 200, r.text
+    assert artifacts_limits()["form_response_max_bytes"] == 4096
+    assert _overlay(seeded_app)["artifacts"]["limits"] == {"form_response_max_bytes": 4096}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"limits": {"max_html_bytes": 1}},
+        {"limits": {"form_response_max_bytes": 10}},
+        {"limits": {"form_response_max_bytes": "4096"}},
+        {"limits": {"form_response_max_bytes": True}},
+        {"limits": None},
+    ],
+)
+def test_other_limits_and_invalid_caps_are_refused(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
     assert "artifacts" not in _overlay(seeded_app)

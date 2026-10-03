@@ -28,7 +28,6 @@ have not made before.
 
 Create-only fields: `visibility` (all surfaces); REST and CLI also take
 `instance_audience` (`--audience`), `comments_open`, `comments_visible`,
-`form_responses` (`--form-responses`),
 `password` (`--password` prompts). With MCP, set those afterwards with
 `artifact_settings` / `artifact_password`.
 

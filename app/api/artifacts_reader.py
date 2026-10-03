@@ -852,6 +852,7 @@ def _thread_payload(
             {
                 "id": thread["id"],
                 "kind": thread.get("kind") or ("passage" if thread.get("selector") else "document"),
+                "origin": thread.get("origin") or "comment",
                 "version_number": thread["version_number"],
                 "selector": thread.get("selector") or {},
                 "title": thread.get("title"),
@@ -1833,10 +1834,6 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     document and no token — not a token that would be refused, no
     token at all, so nothing on the page even suggests a channel they do not
     have.
-
-    An artifact that accepts form responses also gets the tag without any
-    token wherever no data token applies: the helper then only knows how to
-    open the confirmation window, which holds no credential for the document.
     """
     pub = ctx.artifact
     forms = bool(pub.get("form_responses"))

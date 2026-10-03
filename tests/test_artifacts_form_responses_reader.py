@@ -257,3 +257,15 @@ def test_post_responses_on_password_protected_artifact_challenges_a_locked_reade
     response = _signed_in(reader).post(f"/p/{SHARE}/responses", json={"body": "Yes"}, headers=ORIGIN)
     assert response.status_code == 401
     assert _calls(reader_state) == []
+
+
+def test_comments_listing_carries_origin_for_form_and_comment_threads(reader, reader_state):
+    base = {"version_number": 1, "body": "x", "status": "open", "created_at": "2026-10-01"}
+    reader_state["service"].threads = [
+        {**base, "id": "t1", "kind": "document", "origin": "form"},
+        {**base, "id": "t2", "kind": "document"},
+    ]
+    response = _signed_in(reader).get(f"/p/{SHARE}/comments", headers=ORIGIN)
+    assert response.status_code == 200, response.text
+    origins = {t["id"]: t["origin"] for t in response.json()["threads"]}
+    assert origins == {"t1": "form", "t2": "comment"}

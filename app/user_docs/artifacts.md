@@ -148,7 +148,7 @@ document** in the artifact's sharing settings; it is off until then.
 
 A reader fills in the form and presses its send button. A small
 {{ brand }} window opens showing who they are signed in as and exactly what
-will be sent. Nothing is saved until they press **Save** there, and closing
+will be sent. Nothing is saved until they press **Send** there, and closing
 the window sends nothing. A saved answer appears as a comment marked as a
 form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
