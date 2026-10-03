@@ -97,3 +97,17 @@ def test_an_ampersand_is_escaped_first_so_an_escape_cannot_be_forged():
 def test_an_id_that_sanitizes_to_nothing_renders_without_brackets():
     out = render_user_memory_rules(_notes(("???", "text")))
     assert "\n- text\n" in out and "[]" not in out
+
+
+def test_the_recipe_makes_the_call_the_first_step_and_forbids_claiming_without_it():
+    recipe = render_user_memory_rules([]).split("## Proposing a note", 1)[1]
+    for phrase in (
+        "your first tool call in that turn is `remember`",
+        "`mcp__host__remember`",
+        "Nothing is proposed without that call.",
+        'After it returns `"ok": true`, say in one sentence that you proposed the note.',
+        'never promise to do something "from now on"',
+        "If the tool refuses, say so in one sentence and do not retry.",
+    ):
+        assert phrase in recipe, phrase
+    assert "You can propose" not in recipe

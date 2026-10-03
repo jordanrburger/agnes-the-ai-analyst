@@ -16,9 +16,16 @@ _HEADER = (
 
 _RECIPE = (
     "\n## Proposing a note\n\n"
-    "You can propose one note for future conversations with the `remember` tool. The user sees the "
-    "proposal under your answer and decides; nothing is saved until they do.\n\n"
-    "Propose a note only for:\n"
+    'When the user\'s message states a standing preference ("from now on", "always", "never", in any '
+    "language) or tells you what they work on, your first tool call in that turn is `remember` — before "
+    "any other tool and before the answer. The tool may be listed with a prefix, such as "
+    "`mcp__host__remember`. The user sees your proposal under the answer and decides; nothing is saved "
+    "until they do.\n\n"
+    'Nothing is proposed without that call. After it returns `"ok": true`, say in one sentence that you '
+    "proposed the note. Never say you proposed, saved or will remember something without it, and never "
+    'promise to do something "from now on": you carry nothing into later conversations except the notes '
+    "above.\n\n"
+    "Propose a note for:\n"
     "- a standing preference about how this person wants answers — units, language, level of detail, "
     "preferred breakdowns;\n"
     "- what they work on — their brands, markets, products, team.\n\n"
@@ -30,7 +37,7 @@ _RECIPE = (
     '- `origin="observed"` when they asked for the same thing repeatedly in this conversation. '
     "Then `reason` is required: one line saying what you saw.\n"
     "- When the note changes one listed above, pass that note's id as `replaces`.\n"
-    "- At most one proposal per answer, and say in your answer that you proposed it.\n"
+    "- At most one proposal per answer. If the tool refuses, say so in one sentence and do not retry.\n"
 )
 
 
