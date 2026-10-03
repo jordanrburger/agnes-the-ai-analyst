@@ -1,9 +1,8 @@
 import json
 
-from typer.testing import CliRunner
-
 from cli.commands import memory_admin
 from cli.commands.memory_admin import memory_admin_app
+from tests._cli import CliRunner
 
 
 class _Resp:
