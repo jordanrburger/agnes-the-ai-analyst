@@ -615,31 +615,29 @@ def test_plugin_lock_does_not_let_another_thread_through(iso):
 
     import cli.commands.global_scope as gs
 
-    seen: list[bool] = []
-    held = threading.Event()
-    release = threading.Event()
+    acquired = threading.Event()
+    attempted = threading.Event()
+    results: dict[str, bool] = {}
 
     def holder():
         with gs.user_plugins_lock() as ok:
-            seen.append(ok)
-            held.set()
-            release.wait(5)
-
-    first = threading.Thread(target=holder)
-    first.start()
-    assert held.wait(5)
-    second_result: list[bool] = []
+            results["holder"] = ok
+            acquired.set()
+            attempted.wait()
 
     def contender():
-        with gs.user_plugins_lock() as ok:
-            second_result.append(ok)
+        acquired.wait()
+        try:
+            with gs.user_plugins_lock() as ok:
+                results["contender"] = ok
+        finally:
+            attempted.set()
 
-    second = threading.Thread(target=contender)
-    second.start()
-    second.join(5)
-    release.set()
-    first.join(5)
-    assert seen == [True]
-    assert second_result == [False]
+    threads = [threading.Thread(target=holder), threading.Thread(target=contender)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == {"holder": True, "contender": False}
     with gs.user_plugins_lock() as ok:
         assert ok is True
