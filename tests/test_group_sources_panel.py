@@ -37,13 +37,21 @@ def test_panel_is_reachable_from_the_page_navigation():
 
 def test_script_calls_the_admin_api_and_nothing_else_for_this_panel():
     assert 'const GS_OKTA_API = "/api/admin/group-sources/okta"' in TEMPLATE
-    for path in ('"/config"', '"/key"', '"/test"', '"/enable"', '"/disable"', '"/bindings'):
-        assert f"GS_OKTA_API + {path}" in TEMPLATE
+    assert "fetch(GS_OKTA_API + path, options)" in TEMPLATE
+    for call in (
+        'gsOktaCall("PUT", "/config"',
+        'gsOktaCall("POST", "/key"',
+        'gsOktaCall("POST", "/test"',
+        'gsOktaCall("POST", "/enable"',
+        'gsOktaCall("POST", "/disable"',
+        'gsOktaCall("GET", "/bindings?only_conflicts=true"',
+    ):
+        assert call in TEMPLATE
 
 
 def test_conflicts_can_be_unlinked_after_confirmation():
     assert 'id="gs-okta-conflicts"' in _section()
-    assert 'GS_OKTA_API + "/bindings/" + encodeURIComponent(userId)' in TEMPLATE
+    assert 'gsOktaCall("DELETE", "/bindings/" + encodeURIComponent(userId))' in TEMPLATE
     body = TEMPLATE[TEMPLATE.index("async function gsOktaUnlink") :]
     assert "await confirmModal(" in body[: body.index("\n  }\n")]
 
@@ -54,12 +62,73 @@ def test_disable_asks_for_confirmation():
     assert "await confirmModal(" in body
 
 
+CONSTANT_ONLY_INTERPOLATIONS = {
+    "badge",
+    "health",
+    "conflicts",
+    "rows",
+    'g.mirrored ? "badge--success" : "badge--warn"',
+    'g.mirrored ? "mirrored" : "skipped"',
+}
+
+
+def _function_body(name: str) -> str:
+    start = TEMPLATE.index(f"function {name}(")
+    return TEMPLATE[start : TEMPLATE.index("\n  }\n", start)]
+
+
+def _interpolations(body: str) -> list[str]:
+    found = []
+    index = 0
+    while (start := body.find("${", index)) != -1:
+        depth = 1
+        position = start + 2
+        while depth:
+            char = body[position]
+            depth += char == "{"
+            depth -= char == "}"
+            position += 1
+        found.append(body[start + 2 : position - 1].strip())
+        index = position
+    return found
+
+
 def test_values_from_the_server_are_escaped_before_reaching_innerhtml():
-    start = TEMPLATE.index("function gsOktaRender")
-    block = TEMPLATE[start : TEMPLATE.index("async function gsOktaLoad")]
-    for line in block.splitlines():
-        if "innerHTML" in line and "${" in line:
-            assert "escHtml(" in line, line
+    for name in ("gsOktaRender", "gsOktaRenderTest", "gsOktaRenderConflicts"):
+        expressions = _interpolations(_function_body(name))
+        assert expressions, name
+        for expression in expressions:
+            assert expression.startswith("escHtml(") or expression in CONSTANT_ONLY_INTERPOLATIONS, (name, expression)
+
+
+def test_every_action_checks_the_response_before_parsing_and_reports_failure():
+    for name in (
+        "gsOktaSave",
+        "gsOktaNewKey",
+        "gsOktaTest",
+        "gsOktaEnable",
+        "gsOktaDisable",
+        "gsOktaUnlink",
+        "gsOktaLoad",
+        "gsOktaConflicts",
+    ):
+        body = _function_body(name)
+        assert "gsOktaFailed(" in body, name
+        assert ".json()" not in body, name
+    helper = _function_body("gsOktaCall")
+    assert helper.count("try {") == 2
+    assert "network: true" in helper
+
+
+def test_copy_request_reports_a_failed_clipboard_write():
+    body = _function_body("gsOktaCopyRequest")
+    assert "catch" in body
+    assert "could not be copied" in body
+
+
+def test_unsupported_backend_state_is_not_shown_as_loading():
+    body = _function_body("gsOktaLoad")
+    assert 'classList.remove("cfg-loading")' in body.split("Postgres app-state backend")[0]
 
 
 def test_panel_uses_design_tokens_only():

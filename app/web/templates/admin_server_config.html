@@ -3858,12 +3858,42 @@ ssoLoad();
   async function gsOktaCall(method, path, body) {
     const options = { method, credentials: "include", headers: { "Content-Type": "application/json" } };
     if (body !== undefined) options.body = JSON.stringify(body);
-    return fetch(GS_OKTA_API + path, options);
+    let resp;
+    try {
+      resp = await fetch(GS_OKTA_API + path, options);
+    } catch (e) {
+      return { ok: false, status: 0, body: null, network: true };
+    }
+    let parsed = null;
+    try {
+      parsed = await resp.json();
+    } catch (e) {
+      parsed = null;
+    }
+    return { ok: resp.ok, status: resp.status, body: parsed, network: false };
+  }
+
+  function gsOktaErrorText(result, fallback) {
+    if (result.network) return "Could not reach the server.";
+    const detail = result.body && result.body.detail;
+    if (typeof detail === "string" && detail) return detail;
+    if (detail && typeof detail === "object") {
+      const text = detail.message || detail.error;
+      if (typeof text === "string" && text) return text;
+    }
+    return fallback;
+  }
+
+  function gsOktaFailed(result, fallback, needsBody) {
+    if (result.ok && (!needsBody || (result.body && typeof result.body === "object"))) return false;
+    showBanner(gsOktaErrorText(result, fallback), "error");
+    return true;
   }
 
   async function gsOktaConflicts() {
-    const resp = await fetch(GS_OKTA_API + "/bindings?only_conflicts=true", { credentials: "include" });
-    return resp.ok ? (await resp.json()).bindings : [];
+    const result = await gsOktaCall("GET", "/bindings?only_conflicts=true");
+    if (gsOktaFailed(result, "Could not load the identity conflicts.", true)) return [];
+    return Array.isArray(result.body.bindings) ? result.body.bindings : [];
   }
 
   async function gsOktaRenderConflicts() {
@@ -3881,79 +3911,76 @@ ssoLoad();
   }
 
   async function gsOktaLoad() {
-    const resp = await gsOktaCall("GET", "");
-    if (resp.status === 501) {
-      document.getElementById("gs-okta-status").textContent = "Group sources need the Postgres app-state backend.";
+    const result = await gsOktaCall("GET", "");
+    if (result.status === 501) {
+      const line = document.getElementById("gs-okta-status");
+      line.classList.remove("cfg-loading");
+      line.textContent = "Group sources need the Postgres app-state backend.";
       document.querySelectorAll("#group-sources-section input, #group-sources-section button").forEach((el) => { el.disabled = true; });
       return;
     }
-    if (!resp.ok) { showBanner("Could not load the Okta group source.", "error"); return; }
-    const status = await resp.json();
-    gsOktaRender(status);
-    if (status.conflicts) await gsOktaRenderConflicts();
+    if (gsOktaFailed(result, "Could not load the Okta group source.", true)) return;
+    gsOktaRender(result.body);
+    if (result.body.conflicts) await gsOktaRenderConflicts();
   }
 
   async function gsOktaUnlink(userId) {
     if (!(await confirmModal("Remove this account's Okta binding? Its Okta memberships are removed until the next refresh."))) return;
-    const resp = await fetch(GS_OKTA_API + "/bindings/" + encodeURIComponent(userId), { method: "DELETE", credentials: "include" });
-    if (!resp.ok) { showBanner("Could not unlink the account.", "error"); return; }
+    const result = await gsOktaCall("DELETE", "/bindings/" + encodeURIComponent(userId));
+    if (gsOktaFailed(result, "Could not unlink the account.", false)) return;
     showBanner("Unlinked.", "success");
     await gsOktaLoad();
   }
 
   async function gsOktaSave() {
-    const resp = await fetch(GS_OKTA_API + "/config", {
-      method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        domain: document.getElementById("gs-okta-domain").value.trim(),
-        client_id: document.getElementById("gs-okta-client-id").value.trim(),
-        group_prefix: document.getElementById("gs-okta-prefix").value.trim(),
-      }),
+    const result = await gsOktaCall("PUT", "/config", {
+      domain: document.getElementById("gs-okta-domain").value.trim(),
+      client_id: document.getElementById("gs-okta-client-id").value.trim(),
+      group_prefix: document.getElementById("gs-okta-prefix").value.trim(),
     });
-    const body = await resp.json();
-    if (!resp.ok) { showBanner(String(body.detail || "Could not save."), "error"); return; }
-    gsOktaRender(body);
+    if (gsOktaFailed(result, "Could not save.", true)) return;
+    gsOktaRender(result.body);
     showBanner("Saved.", "success");
   }
 
   async function gsOktaNewKey() {
     if (gsOktaState && gsOktaState.key_present && !(await confirmModal("Generate a new key? The source is turned off until the new public key is in Okta."))) return;
-    const resp = await fetch(GS_OKTA_API + "/key", { method: "POST", credentials: "include" });
-    const body = await resp.json();
-    if (!resp.ok) { showBanner(String(body.detail || "Could not generate a key."), "error"); return; }
-    gsOktaRender(body);
+    const result = await gsOktaCall("POST", "/key");
+    if (gsOktaFailed(result, "Could not generate a key.", true)) return;
+    gsOktaRender(result.body);
     showBanner("Key generated. Copy the request for IT.", "success");
   }
 
   async function gsOktaCopyRequest() {
     if (!gsOktaState) return;
-    await navigator.clipboard.writeText(gsOktaState.it_request);
+    try {
+      await navigator.clipboard.writeText(gsOktaState.it_request);
+    } catch (e) {
+      showBanner("The request could not be copied.", "error");
+      return;
+    }
     showBanner("Request copied.", "success");
   }
 
   async function gsOktaTest() {
-    const resp = await fetch(GS_OKTA_API + "/test", {
-      method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}",
-    });
-    if (!resp.ok) { showBanner("The test could not run.", "error"); return; }
-    gsOktaRenderTest(await resp.json());
+    const result = await gsOktaCall("POST", "/test", {});
+    if (gsOktaFailed(result, "The test could not run.", true)) return;
+    gsOktaRenderTest(result.body);
   }
 
   async function gsOktaEnable() {
-    const resp = await fetch(GS_OKTA_API + "/enable", { method: "POST", credentials: "include" });
-    if (!resp.ok) { showBanner("Could not turn the source on.", "error"); return; }
-    const result = await resp.json();
-    gsOktaRenderTest(result);
-    if (result.ok) showBanner("The Okta group source is on.", "success");
+    const result = await gsOktaCall("POST", "/enable");
+    if (gsOktaFailed(result, "Could not turn the source on.", true)) return;
+    gsOktaRenderTest(result.body);
+    if (result.body.ok) showBanner("The Okta group source is on.", "success");
     await gsOktaLoad();
   }
 
   async function gsOktaDisable() {
     if (!(await confirmModal("Turn the source off and remove all memberships that came from Okta?"))) return;
-    const resp = await fetch(GS_OKTA_API + "/disable", { method: "POST", credentials: "include" });
-    if (!resp.ok) { showBanner("Could not turn the source off.", "error"); return; }
-    const body = await resp.json();
-    showBanner(`Removed ${body.removed_memberships} memberships. The source is off.`, "success");
+    const result = await gsOktaCall("POST", "/disable");
+    if (gsOktaFailed(result, "Could not turn the source off.", true)) return;
+    showBanner(`Removed ${result.body.removed_memberships} memberships. The source is off.`, "success");
     await gsOktaLoad();
   }
 
