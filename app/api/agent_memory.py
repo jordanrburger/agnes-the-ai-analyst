@@ -77,6 +77,7 @@ _DEFAULTS = ChatConfig()
 
 class RememberBody(BaseModel):
     content: str
+    scope: str | None = None
 
     @field_validator("content")
     @classmethod
@@ -132,6 +133,7 @@ def _audit(
 
 
 MEMORY_ORIGINS = frozenset({"stated", "observed"})
+MEMORY_SCOPES = ("personal", "organization")
 MAX_MEMORY_REASON_CHARS = 200
 
 
@@ -154,6 +156,7 @@ def write_memory(
     origin: str | None = None,
     reason: str | None = None,
     replaces: str | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     def refuse(
         status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
@@ -190,6 +193,12 @@ def write_memory(
         raise refuse(413, "memory_too_large")
     if origin is not None and origin not in MEMORY_ORIGINS:
         raise refuse(400, "invalid_origin")
+    if scope is not None and scope not in MEMORY_SCOPES:
+        raise refuse(400, "invalid_scope")
+    if scope == "organization":
+        raise refuse(
+            501, "organization_scope_unavailable", hint="saving a note for everyone is not available yet"
+        )
     note_reason = (reason or "").strip() or None
     if note_reason is not None and len(note_reason) > MAX_MEMORY_REASON_CHARS:
         raise refuse(400, "reason_too_long")
@@ -272,6 +281,7 @@ async def remember(
             session_id=session_id,
             content=body.content,
             cfg=_chat_config(request),
+            scope=body.scope,
         )
     except MemoryWriteRefused as exc:
         detail: dict[str, Any] = {"code": exc.code}

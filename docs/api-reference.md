@@ -6481,7 +6481,7 @@ The chat sandbox is a separate per-session environment (a container under the do
 
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
-In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required)}` → `201 {id, status}`.
+In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` is reserved and answers `501 {"code": "organization_scope_unavailable"}` before anything is written, and any other value is `400 {"code": "invalid_scope"}`.
 
 Behavior is governed by the CALLING agent's `memory_write_mode`:
 

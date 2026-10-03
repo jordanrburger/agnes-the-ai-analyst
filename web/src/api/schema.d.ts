@@ -36148,6 +36148,8 @@ export interface components {
         RememberBody: {
             /** Content */
             content: string;
+            /** Scope */
+            scope?: string | null;
         };
         /** RenameSessionBody */
         RenameSessionBody: {

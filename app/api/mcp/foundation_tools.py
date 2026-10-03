@@ -5118,7 +5118,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, idempotent=False)
-    async def remember(content: str, origin: str = "stated", reason: str = "", replaces: str = "") -> dict:
+    async def remember(
+        content: str, origin: str = "stated", reason: str = "", replaces: str = "", scope: str = "personal"
+    ) -> dict:
         """Propose a note to remember about this user in later conversations.
 
         Use it for a standing preference about how this person wants answers
@@ -5144,14 +5146,18 @@ def register_foundation_tools(
             replaces: The id of one of this user's existing notes (shown as
                 ``[id]`` in the notes you were given) that this note
                 supersedes. Approving the new note retires that one.
+            scope: ``personal`` (the default) saves the note for this user
+                only. ``organization`` is reserved for suggesting it to
+                everyone and is not available yet.
 
         Returns ``{"ok": true, "id", "status", "replaces", "agent_id"}`` or
         ``{"ok": false, "code"}``. It works only inside a chat conversation
         on an instance where user memory is turned on: ``memory_unavailable``,
         ``not_a_chat_session``, ``not_your_notebook``, ``chat_not_granted``,
         ``memory_off_for_session`` (the user started this conversation without
-        memory) and ``memory_writes_disabled`` (the user turned their notebook
-        off) mean the tool cannot be used in this conversation — do not retry.
+        memory), ``memory_writes_disabled`` (the user turned their notebook
+        off) and ``organization_scope_unavailable`` mean the tool cannot be
+        used in this conversation — do not retry.
         ``memory_rate_limited`` and ``memory_pending_full`` mean stop
         proposing for now. Any other code describes what is wrong with this
         one note.
@@ -5168,6 +5174,7 @@ def register_foundation_tools(
             origin=origin,
             reason=reason,
             replaces=replaces,
+            scope=scope,
         )
 
     @tool(read_only=True)

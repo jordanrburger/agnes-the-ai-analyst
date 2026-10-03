@@ -138,6 +138,7 @@ def remember_from_chat(
     origin: str = "stated",
     reason: str = "",
     replaces: str = "",
+    scope: str = "personal",
 ) -> dict[str, Any]:
     from app.api.agent_memory import MemoryWriteRefused
 
@@ -156,6 +157,7 @@ def remember_from_chat(
             origin=(origin or "").strip() or "stated",
             reason=(reason or "").strip() or None,
             replaces=(replaces or "").strip() or None,
+            scope=(scope or "").strip() or None,
         )
     except MemoryWriteRefused as exc:
         return {"ok": False, "code": exc.code}
