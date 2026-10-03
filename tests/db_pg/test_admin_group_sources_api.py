@@ -66,7 +66,12 @@ def test_unconfigured_status(env):
 def test_config_is_validated_and_saved(env):
     client, admin_token, _, pg_engine = env
     assert _configure(client, admin_token, domain="https://acme.okta.com").status_code == 422
-    assert _configure(client, admin_token, client_id="").status_code == 422
+    first = _configure(client, admin_token, client_id="  ")
+    assert first.status_code == 200, first.text
+    status = client.get(BASE, headers=_h(admin_token)).json()
+    assert (status["domain"], status["client_id"], status["enabled"]) == ("acme.okta.com", "", False)
+    enable = client.post(f"{BASE}/enable", headers=_h(admin_token)).json()
+    assert (enable["ok"], enable["error_code"]) == (False, "not_configured")
     resp = _configure(client, admin_token, group_prefix="agnes-")
     assert resp.status_code == 200, resp.text
     assert (resp.json()["domain"], resp.json()["group_prefix"]) == ("acme.okta.com", "agnes-")

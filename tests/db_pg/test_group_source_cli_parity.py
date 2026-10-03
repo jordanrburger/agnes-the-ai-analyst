@@ -56,6 +56,16 @@ def test_set_keeps_values_that_were_not_passed(cli):
     assert (body["domain"], body["client_id"], body["group_prefix"]) == ("acme.okta.com", "0oaCLIENT", "team-")
 
 
+def test_set_domain_before_the_client_id_exists(cli):
+    first = _run(cli, "set", "--domain", "acme.okta.com")
+    assert first.exit_code == 0, first.output
+    assert (_api(cli, "GET").json()["domain"], _api(cli, "GET").json()["client_id"]) == ("acme.okta.com", "")
+    second = _run(cli, "set", "--client-id", "0oaCLIENT")
+    assert second.exit_code == 0, second.output
+    body = _api(cli, "GET").json()
+    assert (body["domain"], body["client_id"], body["enabled"]) == ("acme.okta.com", "0oaCLIENT", False)
+
+
 def test_new_key_prints_the_request_for_it_and_never_the_signing_key(cli):
     from app.auth.group_sources import okta_config
     from src.repositories import system_secrets_repo

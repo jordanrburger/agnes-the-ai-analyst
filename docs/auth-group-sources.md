@@ -18,7 +18,8 @@ The source only reads. It never changes anything in Okta.
 
 The admin fills in three fields, sends the Okta admin a ready-made request,
 and sees which groups Agnes found before turning the source on. No secret is
-copied anywhere.
+copied anywhere. The domain is saved first and the client ID later, once the
+Okta admin sends it back; the source cannot be turned on until both are set.
 
 | Step | Panel (`/admin/server-config`, Group sources) | CLI |
 |---|---|---|
@@ -59,8 +60,9 @@ magic-link accounts never get Okta groups, because Agnes has no proof that the
 person controls that email address at the directory.
 
 The Okta login must equal the account's email, compared case-insensitively. An
-account whose Okta login is something else (a short username, an alias) is
-reported as `user_not_found` and gets no groups.
+account whose Okta login is something else (a short username, an alias) gets
+no groups: the background refresh records `user_gone`, and **Test**, `test`
+and **Turn on** show `user_not_found`.
 
 ## How a user is identified
 
@@ -105,7 +107,8 @@ memberships stay in place until a refresh succeeds.
 | Outcome | Meaning | Fix |
 |---|---|---|
 | `applied` | The groups were read and mirrored. | None. |
-| `user_gone` | The Okta user does not exist, or is suspended or deprovisioned. Okta memberships are removed. | Reactivate the user in Okta, or make the Okta login equal the account email. |
+| `user_gone` | No Okta user has the account's email as login, or the bound Okta user no longer exists or is suspended or deprovisioned. Okta memberships are removed. | Reactivate the user in Okta, or make the Okta login equal the account email. |
+| `not_eligible` | The account has no Google or external SSO sign-in (a password or magic-link account), so its Okta groups are not read. | None; sign in with Google or external SSO to get Okta groups. |
 | `conflict` | The stored Okta user is gone and another Okta user has this login. Groups are cleared. | Unlink the account, see above. |
 | `unavailable:not_configured` | Domain, client ID or key is missing. | Enter the Okta domain and client ID, and generate a key first. |
 | `unavailable:client_rejected` | Okta rejected the client. | Check the client ID and that the public key shown in Agnes is the one saved on the Okta app. |
@@ -117,8 +120,8 @@ memberships stay in place until a refresh succeeds.
 | `unavailable:server_error` | Okta answered with a server error. | Try again later. |
 | `unavailable:network` | The Okta domain could not be reached from the server. | Check egress to the Okta domain. |
 | `unavailable:bad_response` | Okta answered in an unexpected format. | Check the domain really is an Okta org. |
-| `unavailable:too_many_groups` | The user is in more groups than can be read. | Set a group prefix in Okta or in Agnes. |
-| `unavailable:user_not_found` | No Okta user has this login (seen in a test). | The Okta login must equal the account's email. |
+| `unavailable:too_many_groups` | The user is in more groups than can be read. | Remove the user from some groups in Okta. The Agnes group prefix does not help: it is applied after every group is read. |
+| `unavailable:user_not_found` | No Okta user has this login. Shown only by **Test**, `test` and **Turn on**; the background refresh records `user_gone`. | The Okta login must equal the account's email. |
 | `unavailable:ambiguous_login` | More than one Okta user has this login. | Remove the duplicate in Okta. |
 | `unavailable:binding_conflict` | Another account is already bound to this Okta user. | Unlink the other account. |
 
@@ -138,9 +141,11 @@ deleted meanwhile: memberships, groups and bindings stay as they were.
 
 ## Limits
 
-- One Okta user lookup and one group listing per active user per 15 minutes.
+- About one token request an hour, and per active user every 15 minutes one
+  Okta user lookup plus one group listing request per 200 groups.
 - At most 10,000 groups per user; beyond that the outcome is
   `unavailable:too_many_groups`.
 - `POST /auth/refresh-groups` is a Google operation. On the Postgres backend
   it answers `409 not_google_account` for an account without a Google origin.
-- Each test and each **Turn on** counts against a limit of 20 per hour.
+- **Test** and **Turn on** each allow 20 requests per hour per client IP;
+  the two limits are counted separately.

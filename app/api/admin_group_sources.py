@@ -26,7 +26,7 @@ _HINTS = {
     "server_error": "Okta answered with a server error. Try again later.",
     "network": "The Okta domain could not be reached from this server.",
     "bad_response": "Okta answered in an unexpected format.",
-    "too_many_groups": "The user is in more groups than can be read. Set a group prefix in Okta or here.",
+    "too_many_groups": "The user is in more groups than can be read. Remove the user from some groups in Okta.",
     "user_not_found": "No Okta user has this login. The Okta login must equal the account's email.",
     "ambiguous_login": "More than one Okta user has this login.",
 }
@@ -175,8 +175,6 @@ def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -
     if problem:
         raise HTTPException(status_code=422, detail=f"domain: {problem}")
     client_id = body.client_id.strip()
-    if not client_id:
-        raise HTTPException(status_code=422, detail="client_id is required")
     current = okta_config.load()
     values: dict[str, Any] = {"domain": domain, "client_id": client_id, "group_prefix": body.group_prefix.strip()}
     if (domain, client_id) != (current.domain, current.client_id):
