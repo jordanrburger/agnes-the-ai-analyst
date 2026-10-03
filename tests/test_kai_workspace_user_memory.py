@@ -111,13 +111,13 @@ def test_the_notes_are_read_as_of_the_conversations_start(world, monkeypatch):
 
 
 def test_only_notes_active_by_the_start_of_the_conversation_are_pinned(monkeypatch):
-    import src.repositories as repositories
+    from src import repositories
 
     as_of = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     rows = [
         {"id": "after", "content": "a", "activated_at": as_of + timedelta(seconds=1)},
         {"id": "at", "content": "b", "activated_at": as_of},
-        {"id": "naive-before", "content": "c", "activated_at": datetime(2026, 1, 1, 11, 0)},
+        {"id": "naive-before", "content": "c", "activated_at": datetime(2026, 1, 1, 11, 0)},  # noqa: DTZ001
         {"id": "unknown", "content": "d", "activated_at": None},
         {"id": "before", "content": "e", "activated_at": as_of - timedelta(days=1)},
     ]
@@ -128,7 +128,7 @@ def test_only_notes_active_by_the_start_of_the_conversation_are_pinned(monkeypat
     kept = [row["id"] for row in kai_mod._active_notes_in_budget("a1", as_of)]
     assert kept == ["at", "naive-before", "unknown", "before"]
     assert [row["id"] for row in kai_mod._active_notes_in_budget("a1", None)] == [row["id"] for row in rows]
-    naive_as_of = datetime(2026, 1, 1, 12, 0)
+    naive_as_of = datetime(2026, 1, 1, 12, 0)  # noqa: DTZ001
     assert [row["id"] for row in kai_mod._active_notes_in_budget("a1", naive_as_of)] == kept
 
 
