@@ -141,9 +141,24 @@ curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
 
-Start Claude Code in the workspace folder itself, not in one of its
-subfolders: Claude Code reads the workspace's settings, and with them its
-automatic updates, only from the folder it was started in.
+Things to know when you use several instances:
+
+- **Start Claude Code in the workspace folder itself**, not in one of its
+  subfolders: Claude Code reads the workspace's settings, and with them its
+  automatic updates, only from the folder it was started in.
+- **Moved a workspace folder?** Run `agnes --profile <name> init` in its new
+  place. A workspace is tied to the folder it was set up in, so after a move
+  the CLI refuses to use it until you set it up again. The same refusal
+  appears for a folder you copied or downloaded from someone else; run the
+  command there only if you trust that folder.
+- **Data tools inside another instance's workspace.** If you turned on
+  `agnes global enable`, the data tools named `agnes` follow the workspace you
+  are in, while `agnes_server` always reaches your `default` instance. Each
+  extra instance with `agnes global enable` has its own `agnes-<name>` and
+  `agnes_server-<name>` tools that always reach that instance.
+- **Codex** gets plugins for every instance, but its {{ brand }} setup in
+  every folder (`agnes global enable --client codex`) works for the `default`
+  instance only.
 
 ## Querying data well
 
