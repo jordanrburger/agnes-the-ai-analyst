@@ -282,3 +282,48 @@ def test_reverting_after_the_replaced_note_was_deleted_restores_nothing(migrated
 
     assert repo.get("new1")["status"] == "pending"
     assert repo.get("old1") is None
+
+
+def test_revert_does_not_bring_back_a_note_the_owner_archived_before_the_approval(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    repo = agent_memories_repo()
+    repo.create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="pending",
+        replaces_id="old1",
+    )
+    repo.archive("old1")
+    repo.approve("new1")
+
+    repo.revert("new1")
+
+    assert repo.get("new1")["status"] == "pending"
+    assert repo.get("old1")["status"] == "archived"
+    assert repo.list_active(agent["id"]) == []
+
+
+def test_reverting_a_note_created_active_with_a_replacement_restores_the_replaced_note(migrated):
+    from src.repositories import agent_memories_repo
+
+    agent = _agent_and_note()
+    repo = agent_memories_repo()
+    repo.create(
+        id="new1",
+        agent_id=agent["id"],
+        owner_user_id="u9",
+        content="Report volumes in litres.",
+        source_session_id=None,
+        status="active",
+        replaces_id="old1",
+    )
+
+    repo.revert("new1")
+
+    assert repo.get("new1")["status"] == "pending"
+    assert repo.get("old1")["status"] == "active"

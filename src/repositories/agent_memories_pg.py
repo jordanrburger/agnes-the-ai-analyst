@@ -172,8 +172,14 @@ class AgentMemoriesPgRepository:
                         """
                         UPDATE agent_memories
                         SET status = 'pending', activated_at = NULL
-                        WHERE id = :id AND status = 'active'
-                        RETURNING agent_id, replaces_id
+                        FROM (
+                            SELECT id AS note_id, activated_at AS was_activated_at
+                            FROM agent_memories
+                            WHERE id = :id AND status = 'active'
+                            FOR UPDATE
+                        ) AS prior
+                        WHERE agent_memories.id = prior.note_id
+                        RETURNING agent_memories.agent_id, agent_memories.replaces_id, prior.was_activated_at
                         """
                     ),
                     {"id": id},
@@ -181,7 +187,7 @@ class AgentMemoriesPgRepository:
                 .mappings()
                 .first()
             )
-            if reverted is None or not reverted["replaces_id"]:
+            if reverted is None or not reverted["replaces_id"] or reverted["was_activated_at"] is None:
                 return
             conn.execute(
                 sa.text(
@@ -189,9 +195,14 @@ class AgentMemoriesPgRepository:
                     UPDATE agent_memories
                     SET status = 'active', archived_at = NULL
                     WHERE id = :replaced AND agent_id = :agent_id AND status = 'archived'
+                      AND archived_at = :retired_at
                     """
                 ),
-                {"replaced": reverted["replaces_id"], "agent_id": reverted["agent_id"]},
+                {
+                    "replaced": reverted["replaces_id"],
+                    "agent_id": reverted["agent_id"],
+                    "retired_at": reverted["was_activated_at"],
+                },
             )
 
     def archive(self, id: str) -> None:
