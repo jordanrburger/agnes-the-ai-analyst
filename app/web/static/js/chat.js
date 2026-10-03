@@ -15537,7 +15537,7 @@ if (_recoveredDraftAttachments.length) {
     // on the answer that first made it), but its slides changed, so it is
     // shown again.
     const rewritten = deliverables.filter(
-      (f) => isDeck(f) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
+      (f) => (isDeck(f) || isGalleryImage(f)) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
     );
     _knownOutputs = knownFrom(files);
     _chatDecks = decksFrom(files);
@@ -15736,8 +15736,8 @@ if (_recoveredDraftAttachments.length) {
             } else {
               setState("failed", "Preview unavailable \u2014 retry");
             }
+            done();
           });
-          done();
         };
         img.src = galleryThumbUrl(chatId, f.path);
       });
