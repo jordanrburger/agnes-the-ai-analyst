@@ -24,7 +24,9 @@ that fix, do **not** run the rotator before Caddy is up: it would recreate `app`
 from a chain with both Postgres overlays missing and continue app-state in
 DuckDB. Check the script for a `RESOLVER=` assignment before following Phase 4
 as written; if it is absent, bring Caddy up against hand-seeded certificates
-first. Phase 9 (chat, data sources) was not exercised either.
+first. Phase 9 (chat, data sources) was not exercised either. The Artifacts section of Phase 9 was written against the code and the
+design records, not run end to end on a live stack, and its SeaweedFS overlay
+is adapted from the project's end-to-end test stack.
 
 **Target posture.** One host, app-state on the bundled Postgres side-car,
 analytics on DuckDB, TLS from your own CA, sign-in against your own Microsoft
@@ -39,7 +41,7 @@ its own external dependency and neither is needed to serve skills.
 
 ## Phase 0 — Decide five things first
 
-Each of these changes what you do later; none is comfortable to revisit.
+Each of these changes what you do later; none is comfortable to revisit. If you will turn on Artifacts later, also settle its **reader hostname** now (see the note under the table).
 
 | Decision | Options | Notes |
 |---|---|---|
@@ -48,6 +50,16 @@ Each of these changes what you do later; none is comfortable to revisit.
 | **Certificate source** | internal CA (recommended), public ACME, self-signed | Internal CA is the **default** regime — leave `CADDY_TLS` unset. ACME needs public DNS plus ports 80 and 443 reachable from the internet. |
 | **Identity** | `microsoft` (your own Entra tenant), `password`, `email` | For a self-hosted instance **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23). `password` needs no configuration at all and is the safe rescue door. |
 | **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. |
+
+**Artifacts reader hostname, if you will ever use Artifacts.** Artifacts are
+served on a second hostname of their own (for example
+`hub.agnes.example.internal`). Decide it now and put `AGNES_ARTIFACTS_HOST=<that
+name>` in `.env` in Phase 2, before the first certificate is requested in
+Phase 4: the rotator then puts both names in the first CSR. Decide it later and
+the certificate you already hold lacks the reader host, so you make a second
+round trip to your CA (see [Artifacts](#artifacts), *DNS and TLS for the reader
+host*). Setting the variable early is safe: see the same section for what
+Caddy does until a certificate covering the name is loaded.
 
 **Two things to settle outside this runbook, before you start:** licence terms
 for your organisation, and how you obtain the source and the image. Neither is
@@ -426,6 +438,9 @@ EOF
 # Profiles live in COMPOSE_PROFILES here because every command below is
 # bare. A --profile flag REPLACES the variable instead of adding to it,
 # so never mix the two — see the table in Phase 9.
+
+# If you chose an Artifacts reader host in Phase 0, add
+# AGNES_ARTIFACTS_HOST=<that name> to .env now, so the first CSR carries it.
 
 # Install the rotator and its fetcher from the host bundle. Re-run this same
 # line after every upgrade — nothing refreshes /usr/local/bin on its own.
@@ -897,6 +912,386 @@ for those a bare `image@sha256:…` goes straight in. Note too that upstream
 rollback tooling re-points tags in the upstream registry only, so a mirrored
 registry needs its own rollback path.
 
+### Artifacts
+
+Artifacts publish self-contained HTML or Markdown at a stable link on a second
+hostname ([`artifacts.md`](artifacts.md)). **They do not need Google Cloud.**
+The Terraform module's bucket and HMAC key are one way to provide a store on
+GCP; the application itself reaches a store through one interface with three
+backends (`artifacts.object_store.backend`: `s3`, `local`, `gcs`), and off
+Google Cloud you use `s3` or `local`. Artifacts are off by default.
+
+**Requirements.**
+
+- Postgres app-state. The side-car from [Phase 2](#phase-2--secrets-and-env)
+  is enough; Artifacts refuse to start on a DuckDB app-state backend.
+- A second hostname for the reader (for example `hub.agnes.example.internal`).
+  It must be its own name, never the main host.
+- A blob store, chosen below.
+- Only for the automatic security check on "each reader sees their own" live
+  data: a model API (see Appendix A). Without one, an admin approves each such
+  version by hand.
+
+#### Choose a store
+
+| Store | Use it when | You run | Downloads |
+|---|---|---|---|
+| `local` (disk) | One host. The simplest path and the recommended start. | Nothing extra: blobs are files under `artifacts.object_store.root` (default `${DATA_DIR}/artifacts-store`, so `/data/artifacts-store`). | Always streamed through Agnes |
+| `s3` with SeaweedFS | You want an S3 API, or expect to grow past one host. | A SeaweedFS container, from the overlay below. | Set `stream` |
+| `s3` with an existing store | You already operate an S3-compatible store (AWS S3, Ceph, SeaweedFS). | Nothing. You bring a bucket and a key pair. | `redirect` only if readers' browsers can reach and trust the store's own URL, else `stream` |
+
+`local` needs no credentials. Every `app` and worker container must mount the
+same durable volume, which the compose chain from Phase 2 already does for
+`/data`. A deployment spanning several hosts must use `s3`. MinIO is
+deliberately not documented: its licence is not acceptable for this project.
+`gcs` is the keyless Google Cloud backend and is not for on-prem use.
+
+`artifacts.download_mode: redirect | stream` (default `redirect`) decides how
+`/raw?download=1` is served. Agnes redirects to a presigned store URL only when
+the setting is `redirect` and the backend can presign (`local` cannot). A store
+internal to your network, such as the SeaweedFS below, is reachable by the
+server but usually not by readers' browsers, so set `stream` there. Page views
+always stream.
+
+#### SeaweedFS overlay (documented, not bundled)
+
+Agnes ships no object store in its compose stack. If you choose SeaweedFS,
+create this overlay yourself in `/opt/agnes/`. First generate the key pair,
+once, into a root-only file that only SeaweedFS and the one-shot bucket step
+read:
+
+```bash
+umask 077
+cat > /opt/agnes/seaweedfs-s3.json <<EOF
+{
+  "identities": [
+    {
+      "name": "agnes",
+      "credentials": [
+        {
+          "accessKey": "$(openssl rand -hex 12)",
+          "secretKey": "$(openssl rand -hex 24)"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
+EOF
+install -d /data/seaweedfs
+```
+
+Then `/opt/agnes/docker-compose.seaweedfs.yml`. **Pin the image.** `4.48` was
+the current release when this was written; look up the latest release tag and
+pin it (a digest is better still, as in [Upgrades](#upgrades)), and never use
+`latest`.
+
+```yaml
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - /data/seaweedfs:/data
+      - /opt/agnes/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    restart: unless-stopped
+
+  seaweedfs-init:
+    image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
+    user: "0:0"
+    depends_on:
+      - seaweedfs
+    volumes:
+      - /opt/agnes/seaweedfs-s3.json:/s3.json:ro
+    restart: "no"
+    command:
+      - python
+      - -c
+      - |
+        import json, time
+        import boto3
+        from botocore.exceptions import ClientError
+
+        cred = json.load(open("/s3.json"))["identities"][0]["credentials"][0]
+        client = boto3.client(
+            "s3",
+            endpoint_url="http://seaweedfs:8333",
+            region_name="us-east-1",
+            aws_access_key_id=cred["accessKey"],
+            aws_secret_access_key=cred["secretKey"],
+        )
+        for _ in range(60):
+            try:
+                client.create_bucket(Bucket="agnes-artifacts")
+                break
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+                    break
+                time.sleep(2)
+            except Exception:
+                time.sleep(2)
+        else:
+            raise SystemExit("seaweedfs never became reachable")
+```
+
+Two users are involved, and the file is `root:root` with mode `0600`.
+`seaweedfs-init` uses the Agnes image, which runs as UID 999, so without
+`user: "0:0"` it cannot open the key file and no bucket is created. The
+`chrislusf/seaweedfs` image declares no `USER` in its Dockerfile (checked at
+tag `4.48`), so the `seaweedfs` service runs as root and reads the file as is.
+If you add a `user:` to the `seaweedfs` service, `chown` the key file to that
+UID (or give it a group the user shares) and keep the mode at `0640` or
+tighter.
+
+Append `:docker-compose.seaweedfs.yml` to the **end** of the `COMPOSE_FILE` line
+in `.env` and run `docker compose up -d`. The reconcile step in
+`agnes-compose-file.sh` keeps an overlay it does not manage, so the TLS rotator
+and upgrades preserve it. The store is reachable only on the compose network;
+do not publish port 8333. For an encrypted internal hop, front it with your own
+proxy and use an `https://` endpoint instead.
+
+#### Configure it
+
+Settings go in `config/instance.yaml` (created in Phase 1). On the role-split
+chain (`docker-compose.mtier.yml`) the role services mount
+`config/instance.mtier.yaml` in its place, so put the section there instead.
+Artifacts is not one of the sections that is inert there. Only some keys are editable later in
+`/admin/server-config`: `code_review.model`, `status_bars.*`,
+`expiry_reminders.*`, `usage_telemetry.*`, `chat.*`, `download_mode` and
+`object_store.endpoint_url` / `region`. `enabled`, `host`, `backend`, `bucket`,
+`prefix` and `root` are not. A value you edit in the file by hand (rather than
+through `/admin/server-config`) is not picked up live, because the config cache
+is invalidated only by the writable overlay: run
+`docker compose up -d --force-recreate app` after such an edit.
+
+```yaml
+artifacts:
+  enabled: true
+  host: hub.agnes.example.internal
+  download_mode: stream
+  object_store:
+    backend: local
+```
+
+For SeaweedFS use this `object_store` block instead:
+
+```yaml
+  object_store:
+    backend: s3
+    bucket: agnes-artifacts
+    prefix: agnes/artifacts
+    endpoint_url: http://seaweedfs:8333
+    region: us-east-1
+```
+
+For an existing S3-compatible store, set its `endpoint_url` and `region`
+(omit `endpoint_url` for AWS S3) and your own bucket. For `local` you may add
+`root: /data/artifacts-store` to place it elsewhere.
+
+`.env` carries one Artifacts line, because the Caddy container reads the reader
+host from the environment and does not read `instance.yaml`:
+
+```
+AGNES_ARTIFACTS_HOST=hub.agnes.example.internal
+```
+
+It overrides `artifacts.host` for the app too, so the two cannot disagree. You
+may set `AGNES_ARTIFACTS_ENABLED=true` in `.env` instead of `enabled: true` in
+the yaml; either works. Backend, bucket, prefix and root are not editable in
+`/admin/server-config`: moving them on a store that already holds artifacts
+strands every stored reference, so that is a migration (copy the objects, then
+change the file), never a setting. `backend` and `root` are `instance.yaml`
+only: `AGNES_ARTIFACTS_OBJECT_STORE_BACKEND` and `_ROOT` are not read (a warning
+is logged when one is set), so setting `..._BACKEND=local` in `.env` does not
+select the local store.
+
+Without Google, also set `artifacts.design_systems.font_hosts: []`. Its default
+allows `fonts.googleapis.com` for a design system's font stylesheets; the
+bundled, self-hosted fonts (`/_static/fonts/fonts.css`) need no entry.
+
+A store reached over `https://` whose certificate your corporate CA signed needs
+that CA bundle given to the AWS SDK, which ignores the `SSL_CERT_FILE` the
+compose file sets: set the standard `AWS_CA_BUNDLE=<path inside the container>`
+(an existing AWS SDK variable, not an Agnes setting) on the `app` and worker
+services through a compose overlay, with the bundle mounted read-only. It is
+not needed for `http://seaweedfs:8333` on the compose network.
+
+#### Credentials (S3 only)
+
+The key pair lives in the vault, never in `instance.yaml` or `.env`. Take it
+from the JSON file above, or from your existing store:
+
+```bash
+agnes admin artifacts store-credentials set
+agnes admin artifacts store-credentials status
+```
+
+`set` prompts for the two values with hidden input, or reads two lines from
+stdin. `status` names the active source (`vault`, `legacy_env`,
+`default_chain` or `invalid`; the `local` backend reports `none`, `gcs` reports
+`adc`, and a store that is not configured `not_configured`) and never prints a
+value; `clear` removes the
+pair. The REST equivalent is `PUT/GET/DELETE /api/admin/artifacts/store-credentials`.
+Rotation needs no restart. The older `AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV`
+and `_SECRET_KEY_ENV` indirection still works while the vault holds nothing, but
+it is frozen: do not use it on a new instance. `local` needs none of this.
+
+#### DNS and TLS for the reader host
+
+Point the reader host at the same machine as the main host. Then:
+
+- **Public ACME.** Nothing more. Caddy obtains a certificate for the reader host
+  on first start, which needs its public DNS name and port 80.
+- **Your own CA (the Phase 4 path).** The reader host has no certificate of its
+  own. `agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` (and `DOMAIN_ALIAS`,
+  when set) as subject alternative names of the CSR it generates, and Caddy
+  serves the reader host from the same loaded certificate. Set
+  `AGNES_ARTIFACTS_HOST` in `/opt/agnes/.env` **before the first rotator run**
+  (Phase 2, from the hostname you chose in Phase 0), so the first CSR already
+  carries the reader host and one CA round trip is enough. A certificate you
+  supply yourself must already include the reader host as a SAN. If the
+  certificate was issued before the host was set, the second round trip is
+  needed: with `AGNES_ARTIFACTS_HOST` set, the next rotator run writes a new
+  `cert.csr` to `/data/state/certs/cert.csr` from the existing `privkey.pem`
+  (it logs an `ACTION:` line); submit that CSR to your CA, publish the signed
+  fullchain at `TLS_FULLCHAIN_URL`, and the following rotator run installs it.
+  Before installing a fetched fullchain, the rotator checks it against the main
+  host, the reader host and `DOMAIN_ALIAS` (when set), and logs an `ERROR` when
+  it lacks one. When it installs the fetched certificate anyway, the error
+  names every host that certificate lacks; when it keeps the installed one, it
+  names the hosts the fetched one would lose. It keeps the installed
+  certificate only when the fetched one drops a name the installed one covers
+  and the installed one is CA-issued (not the self-signed bring-up
+  certificate), matches the private key on disk and stays valid for at least
+  two more days; in every other case it installs the fetched one anyway, so a
+  gap never blocks renewal. A wildcard certificate also works where your CA
+  issues one: a wildcard SAN covers a host one label below it, and names match
+  case-insensitively. With the reader host named `hub.<DOMAIN>`, ask for
+  `DOMAIN` plus `*.<DOMAIN>`: a wildcard for the parent of `DOMAIN` covers
+  `DOMAIN` but not the reader host.
+- **Caddy may try public ACME until a covering certificate is loaded.** The
+  reader-host block has no `tls` directive, so while no loaded certificate
+  covers the name, Caddy's automatic HTTPS may attempt a public ACME issuance
+  for it. Behind a corporate network that is a failed outbound attempt to a
+  public CA (Appendix A), not a security problem, but it is noise and retries.
+  Avoid it by setting `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's
+  first run, so the first CSR and the self-signed bring-up certificate already
+  carry it; when you add the host to a running instance, recreate `caddy` only
+  after a certificate covering it is installed. That Caddy then serves the
+  name from the loaded certificate, with no automatic certificate for it, was
+  verified with `caddy:2-alpine` and a test CA, for a certificate listing both
+  names and for a wildcard one
+  ([ADR 0009](adr/0009-artifacts-reader-host-tls.md)). A name that cannot get
+  a public certificate (one under `.internal`, for example) gets one from
+  Caddy's own CA instead of a public ACME attempt; either way the reader sees
+  a certificate error until the covering certificate is loaded.
+- **Your own terminator in front of the multi-tier proxy.** The multi-tier
+  Caddyfile has a reader-host block on its plain-HTTP listener; the proxy in
+  front of it must terminate TLS for the reader host too.
+
+#### Verify
+
+```bash
+docker compose up -d --force-recreate app caddy
+docker compose logs app | grep -i artifacts_misconfigured
+agnes admin artifacts store-credentials status
+printf '# First artifact\n\nIt works.\n' > /tmp/first.md
+agnes artifact create --markdown /tmp/first.md
+agnes admin artifacts usage --json
+agnes admin artifacts store-probe
+```
+
+The first line recreates `app`, which reads the static `instance.yaml` edit
+only when it starts, and `caddy`, which reads `AGNES_ARTIFACTS_HOST` from
+`.env` only when it starts; the SeaweedFS overlay's services were started when
+you added it. That line is for the bundled Caddy. With your own TLS
+terminator, recreate only `app`: naming `caddy` enables its `tls` profile and
+starts it on ports 80 and 443. On the role-split chain
+(`docker-compose.mtier.yml`), naming `app` starts its `standalone`-profiled
+service beside the role services, so run
+`docker compose up -d --force-recreate api1 api2 gateway worker caddy-mtier`
+instead and read the boot logs of those services rather than `app`'s; they
+pick up the edit only if it is in `config/instance.mtier.yaml` (see
+*Configure it*).
+`artifacts_misconfigured` in the boot log names the missing piece. The
+`artifacts_store` check of `/api/health/detailed` is `ok` when a
+trial listing of the store succeeds and a **warning** otherwise (bad
+credentials never block boot); the same result is the `store` field of
+`agnes admin artifacts usage --json` (the plain table output omits it). The
+health detail is for admins only.
+That check only lists, so a read-only key passes it and publishing then fails;
+`agnes admin artifacts store-probe` (REST `POST /api/admin/artifacts/store-probe`,
+admin only) performs a write check instead. Run it after setting credentials.
+If you call the health endpoint with `curl` rather than the CLI, the CLI's token
+is in `~/.config/agnes/token.json` (not the bootstrap file under `~/.agnes/`).
+Open the link `artifact create` prints in a browser that resolves the reader
+host and trusts its certificate, and try one download (`/raw?download=1`).
+
+#### Backups and restore
+
+The blobs are as irreplaceable as the database: Postgres holds the metadata,
+the store holds the content, and one without the other restores nothing.
+
+- **Sequence.** Keep blob deletion out of the window, then dump, then copy:
+  1. Pick a time away from the scheduler's daily `artifacts-gc` tick (05:45,
+     which drains the blob-delete outbox), or stop its trigger for the
+     window: `docker compose stop scheduler`. On this layout `scheduler` only
+     calls the API at 05:45 for this job; the job itself runs in `app`'s worker
+     lane, and `extraction-worker` (behind its own profile, extraction only)
+     plays no part. That is enough as long as the morning's run has finished
+     and nobody runs `agnes admin artifacts gc` during the window.
+  2. Dump Postgres:
+     `docker compose exec -T postgres pg_dump -U agnes -Fc agnes > /backup/agnes-$(date +%F).dump`.
+  3. Straight after it, copy the store: the `artifacts.object_store.root`
+     directory for `local`, or `/data/seaweedfs` for the overlay. Copy
+     SeaweedFS from a filesystem snapshot or cold (`docker compose stop
+     seaweedfs`), because a running volume copied file by file is not
+     consistent.
+  4. `docker compose start scheduler`, and `docker compose start seaweedfs`
+     if you stopped it.
+- **Why this order.** Blobs written between the dump and the copy are orphans
+  that garbage collection removes later: harmless. A purge followed by a
+  blob-delete drain between the dump and the copy is the opposite case: the
+  dump still holds the row, the copy no longer holds its blob, and the restored
+  artifact has no content. Keeping `scheduler` stopped, or the window clear of
+  the tick, closes that.
+- **Restore.** Stop every service that connects to the database first
+  (`app`, `scheduler`, and any worker or role services), since `--clean` can
+  block on or partly fail against open connections. With only `postgres`
+  running (`docker compose up -d postgres`), restore the dump:
+  `docker compose exec -T postgres pg_restore -U agnes -d agnes --clean --if-exists < /backup/agnes-<date>.dump`.
+  Copy the store back to the same root (or the SeaweedFS data directory), then
+  bring the stack up. On a scratch host, open one artifact from the restored
+  data in a browser (not only `/api/health`) and confirm `artifacts_store` is
+  `ok`.
+- **Escrow.** Besides `.env`, `config/instance.yaml` and the vault key, keep
+  `/opt/agnes/docker-compose.seaweedfs.yml` and `/opt/agnes/seaweedfs-s3.json`
+  (the key pair) off the host. The S3 pair is also in the vault, but the file
+  is what the SeaweedFS container itself reads.
+
+Unlike the GCP bucket there is no object versioning to fall back on.
+
+#### Upgrades
+
+Nothing beyond [Upgrades](#upgrades): the image and its migrations move the
+metadata and the store keeps its layout. Re-extract the host bundle as usual;
+the overlay and the S3 JSON are yours and are not overwritten. Bump the
+SeaweedFS tag deliberately, with a backup of its data directory first. `boto3`
+ships in the `server` extra, so there is no package to add. Re-copy the
+rotator after the host-bundle extract (`install -m 0755
+/opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/`, see the
+note under [Upgrades](#upgrades)): the reader-host SAN logic and the fullchain
+check described above exist only in the new script, and the systemd timer runs
+the copy in `/usr/local/bin`. An instance whose certificate predates the reader
+host regenerates its CSR from the existing key on the next rotator run: submit
+`/data/state/certs/cert.csr` to your CA and publish the signed fullchain at
+`TLS_FULLCHAIN_URL` before Artifacts are enabled.
+
 ### Data sources — read this before you promise a date
 
 Connecting any external warehouse introduces a dependency that the skills-only
@@ -1089,7 +1484,10 @@ cannot work for them. Templates are in
 | Container registry | image pull, every upgrade | Mirror it. Something must serve the bytes. |
 | Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
-| Model provider API | chat only | Not on the chat surface. The `ai:` block is redirectable. |
+| Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
+| Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
+| Google Fonts API (`fonts.googleapis.com`) | browser, only when a design system's font stylesheet uses the default allowlist | Set `artifacts.design_systems.font_hosts: []`; the bundled self-hosted fonts need no host. |
+| Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
 | Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |
 | Curator asset URLs | marketplace sync, only if authors use remote URLs — fetched initially, then conditionally revalidated on later syncs, not once and never again | Ship assets in-repo under `.agnes/`. |
 | Google Fonts | browser, on the default `paper` theme | Set `instance.theme` to another value — but note `install.html` and `admin_corporate_memory.html` inject the link unconditionally, outside that guard. |
@@ -1126,6 +1524,12 @@ Things the managed path provides that you now own:
   consistent backup — back it up that way only from a cold copy or a filesystem
   snapshot. Also include `/data/state/certs/`. Then run the restore test in
   check 12 and assert on real rows, not on `/api/health`.
+- **Artifact blobs.** With Artifacts enabled, back up the object store together
+  with the dump: the `artifacts.object_store.root` directory (`local`) or
+  SeaweedFS's data directory, taken in the order given under *Backups and
+  restore* (job runners stopped or clear of the 05:45 tick, then dump, then
+  copy), plus the SeaweedFS overlay and its key file. Restore-check by opening
+  one artifact. See [Artifacts](#artifacts).
 - **Uptime monitoring and alerting.** Point any external prober at
   `/api/health`; use `/api/health/detailed` with a Bearer token for
   service-level detail.
@@ -1134,6 +1538,9 @@ Things the managed path provides that you now own:
 - **The watchdog and DB-backup systemd units.** These ship with the Terraform
   module, not with the compose path, and their scripts are cloud-agnostic —
   worth lifting rather than rewriting.
+- **An object store.** None is bundled. Artifacts use local disk or a store
+  you run (the [SeaweedFS overlay](#artifacts) is documented, not shipped), and
+  there is no object versioning as on the GCP bucket.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry

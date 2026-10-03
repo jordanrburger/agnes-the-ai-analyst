@@ -11,7 +11,7 @@ Behaviour contract:
   - Every other ``artifacts`` key is refused with a 422 and nothing is
     written: above all ``enabled`` (the ``artifacts`` switch, deliberately
     locked — turning the feature on needs a reader host, a bucket and a
-    restart), and the deployment-owned ``host`` / ``object_store``.
+    restart), and the deployment-owned ``host``.
   - An empty model clears it; the check then falls back to the ``ai:`` model.
   - ``status_bars.expiry_warning_days`` must be a non-negative integer;
     ``status_bars.draft`` must be ``"badge"`` or ``"full"``.
@@ -62,7 +62,17 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat", "limits"}
+    assert set(fields) == {
+        "code_review",
+        "status_bars",
+        "expiry_reminders",
+        "usage_telemetry",
+        "chat",
+        "download_mode",
+        "object_store",
+        "limits",
+    }
+    assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
     assert set(fields["limits"]["fields"]) == {"form_response_max_bytes"}
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
@@ -293,7 +303,6 @@ def test_an_empty_model_falls_back_to_the_ai_model(seeded_app):
     [
         {"enabled": True},
         {"host": "hub.example.com"},
-        {"object_store": {"bucket": "other-bucket"}},
         {"external_access": "deny"},
         {"code_review": {"enabled": False}},
         {"code_review": {"timeout_seconds": 5}},
@@ -304,6 +313,65 @@ def test_every_other_artifacts_key_is_refused_and_nothing_is_written(seeded_app,
     assert r.status_code == 422, r.text
     assert "artifacts.code_review.model" in r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+@pytest.mark.parametrize(
+    "object_store",
+    [{"bucket": "other-bucket"}, {"prefix": "other/prefix"}],
+)
+def test_object_store_keys_other_than_endpoint_and_region_are_refused(seeded_app, object_store):
+    r = _post(seeded_app, {"object_store": object_store})
+    assert r.status_code == 422, r.text
+    assert "only endpoint_url and region" in r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_object_store_endpoint_and_region_save(seeded_app):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": "https://s3.example.com", "region": "eu-1"}})
+    assert r.status_code == 200, r.text
+    assert _overlay(seeded_app)["artifacts"]["object_store"] == {
+        "endpoint_url": "https://s3.example.com",
+        "region": "eu-1",
+    }
+
+
+@pytest.mark.parametrize(
+    "endpoint_url",
+    [
+        "http://169.254.169.254",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://169.254.10.1:8443",
+        "http://[fe80::1]:8333",
+        "http://[fd00:ec2::254]",
+        "http://[::ffff:169.254.169.254]",
+        "http://2852039166",
+        "http://169.254.43518",
+        "http://metadata.google.internal",
+        "http://METADATA.GOOGLE.INTERNAL.",
+        "http://metadata",
+        "http://user:pass@s3.example.com",
+    ],
+)
+def test_object_store_endpoint_refuses_metadata_and_link_local_targets(seeded_app, endpoint_url):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": endpoint_url}})
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+@pytest.mark.parametrize(
+    "endpoint_url",
+    [
+        "http://seaweedfs:8333",
+        "http://minio.internal:9000",
+        "http://10.0.0.5:9000",
+        "http://[fd00::5]:8333",
+        "https://storage.googleapis.com",
+        "",
+    ],
+)
+def test_object_store_endpoint_allows_internal_hosts(seeded_app, endpoint_url):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": endpoint_url}})
+    assert r.status_code == 200, r.text
 
 
 @pytest.mark.parametrize("bad", [42, ["claude-opus-5-5"], {"id": "x"}])
@@ -368,6 +436,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "object_store": {"region": "auto"},
     }
 
 
@@ -400,6 +469,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "object_store": {"region": "auto"},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
     assert r.status_code == 200, r.text
@@ -428,6 +498,31 @@ def test_a_whitespace_only_model_is_refused(seeded_app):
     assert r.status_code == 422, r.text
     assert "empty value" in r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_saved_stream_download_mode_survives_a_save_of_another_field(seeded_app):
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = _post(seeded_app, {"download_mode": "stream", "object_store": {"endpoint_url": "http://seaweedfs:8333"}})
+    assert r.status_code == 200, r.text
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    assert shown["download_mode"] == "stream"
+    assert shown["object_store"]["endpoint_url"] == "http://seaweedfs:8333"
+    shown.setdefault("status_bars", {})["draft"] = "full"
+    r = _post(seeded_app, shown)
+    assert r.status_code == 200, r.text
+    on_disk = _overlay(seeded_app)["artifacts"]
+    assert on_disk["download_mode"] == "stream"
+    assert on_disk["object_store"]["endpoint_url"] == "http://seaweedfs:8333"
+    assert on_disk["status_bars"]["draft"] == "full"
+    exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
+    assert exported["artifacts"]["download_mode"] == "stream"
+
+
+def test_every_editable_artifacts_key_reaches_the_form():
+    from app.api.admin import _ARTIFACTS_EDITABLE_TOP_KEYS, _PARTIAL_SECTION_LEAVES
+
+    assert _ARTIFACTS_EDITABLE_TOP_KEYS <= {path[0] for path in _PARTIAL_SECTION_LEAVES["artifacts"]}
 
 
 def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(seeded_app):
