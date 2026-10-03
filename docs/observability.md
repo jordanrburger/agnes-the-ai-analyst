@@ -1061,10 +1061,21 @@ names the collector, and both halves live in the instance:
   only through the SSRF-safe client (`src/net/ssrf_safe_client.py`): public
   addresses only, the connection pinned to the address it validated, no
   redirects — the vault headers are sent there, and an admin chooses it. A
-  collector on a private address (a sidecar, a VPC collector) is refused. A
   deployment can pin it with
-  `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>`, like the
-  other endpoints a server-held credential is sent to.
+  `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>` (the
+  `customer-instance` module's `config_endpoint_locks`), like the other
+  endpoints a server-held credential is sent to; the pinned value is what
+  every process reads, and the field is read-only in `/admin/server-config`.
+- **A collector on a private network** (in the VPC, a sidecar) needs that
+  pin: the operator, not an admin, then chose where the headers go. A pinned
+  endpoint may resolve to an RFC 1918 or IPv6 unique-local address
+  (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), and may be
+  plain `http` — then to such an address only, never to a public one.
+  Loopback, link-local (the cloud metadata address), multicast, reserved and
+  IPv4-mapped forms of them stay refused, and the connection is still pinned
+  to the validated address with no redirects. An https collector with a
+  certificate from a private CA is not supported: the client verifies
+  against the image's system CA bundle.
 - **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
   percent-encoded, e.g. `Authorization=Bearer%20<token>`), set with
   the *Trace export* card in `/admin/server-config`, `agnes admin telemetry

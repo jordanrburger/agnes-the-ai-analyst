@@ -227,6 +227,20 @@ def test_the_instance_collector_is_reached_only_through_the_egress_guard(otlp_br
     assert _post(otlp_broker, tok, "traces").status_code == 200
     assert len(_FakeCollectorClient.guarded) == 1
     assert _FakeCollectorClient.guarded[0]["https_only"] is True
+    assert _FakeCollectorClient.guarded[0]["private_networks"] == "refuse"
+    assert _FakeCollectorClient.guarded[0]["follow_redirects"] is False
+
+
+def test_a_pinned_private_collector_is_reached_with_the_widened_guard(otlp_broker, monkeypatch):
+    from src.observability import otel
+
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "http://collector.internal:4318")
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "observability.otlp.endpoint=http://collector.internal:4318")
+    tok = ticket_repo().mint("chat_otlp_pinned", "kai_otlp", ttl_seconds=60)
+    assert _post(otlp_broker, tok, "metrics", body=b"\x0a\x05hello").status_code == 200
+    assert _FakeCollectorClient.captured["url"] == "http://collector.internal:4318/v1/metrics"
+    assert _FakeCollectorClient.guarded[0]["https_only"] is False
+    assert _FakeCollectorClient.guarded[0]["private_networks"] == "require"
     assert _FakeCollectorClient.guarded[0]["follow_redirects"] is False
 
 

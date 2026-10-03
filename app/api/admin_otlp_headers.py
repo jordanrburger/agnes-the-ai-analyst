@@ -70,6 +70,7 @@ class OtlpExportStatus(BaseModel):
     #: ``observability.otlp.endpoint`` is set but refused or unreadable, so
     #: export is off.
     endpoint_refused: bool
+    endpoint_pinned: bool
     headers_set: bool
     #: The vault row decrypts and is a safe header set (``True`` when absent).
     headers_valid: bool
@@ -125,21 +126,20 @@ def _host(url: str | None) -> str | None:
         return None
 
 
-def _test_refusal() -> tuple[str | None, str | None, dict[str, str] | None]:
-    """``(error, endpoint, headers)`` — an error when there is nothing the
-    test may send to, else the instance collector and its vault headers."""
+def _test_target() -> tuple[str | None, otel.ExportTarget | None]:
     raw = otel._endpoint_setting()
     if raw is None:
-        return "observability.otlp.endpoint cannot be read", None, None
+        return "observability.otlp.endpoint cannot be read", None
     if not raw:
-        return "no collector configured: set observability.otlp.endpoint", None, None
-    refusal = otel.endpoint_refusal(raw)
+        return "no collector configured: set observability.otlp.endpoint", None
+    refusal = otel.instance_endpoint_refusal(raw)
     if refusal is not None:
-        return f"observability.otlp.endpoint {refusal}", None, None
+        return f"observability.otlp.endpoint {refusal}", None
     headers = otel.configured_headers()
     if headers is None:
-        return f"the {HEADERS_SECRET_NAME} vault row cannot be read or is not a valid header set", raw, None
-    return None, raw, headers
+        unreadable = f"the {HEADERS_SECRET_NAME} vault row cannot be read or is not a valid header set"
+        return unreadable, otel.ExportTarget(raw)
+    return None, otel.ExportTarget(raw, tuple(sorted(headers.items())), otel.endpoint_pinned(raw))
 
 
 @router.post("/otlp-test", response_model=OtlpTestResult)
@@ -153,18 +153,22 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     from src.observability import otel_export
 
     started = time.monotonic()
-    error, endpoint, headers = _test_refusal()
+    error, target = _test_target()
     status_code: int | None = None
-    if error is None and endpoint is not None and headers is not None:
+    if error is None and target is not None:
         status_code, error = otel_export.send_test_span(
-            f"{endpoint}/v1/traces", headers, otel._build_resource(None), otel.EXPORT_TIMEOUT_SECONDS
+            f"{target.endpoint}/v1/traces",
+            dict(target.headers),
+            otel._build_resource(None),
+            otel.EXPORT_TIMEOUT_SECONDS,
+            **target.guard_options(),
         )
     result = {
         "ok": error is None,
         "status_code": status_code,
         "error": error,
         "duration_ms": int((time.monotonic() - started) * 1000),
-        "endpoint_host": _host(endpoint),
+        "endpoint_host": _host(target.endpoint if target is not None else None),
     }
     log_safe(
         user_id=user["id"],
@@ -181,15 +185,18 @@ def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
     policy, read-only: the policy is a recorded consent decision and changes
     only in ``instance.yaml``. ``source`` is ``instance`` while
     ``observability.otlp.endpoint`` names a collector export may send to,
-    else ``None``."""
+    else ``None``. ``endpoint_pinned`` says the deployment pins that endpoint
+    with ``AGNES_CONFIG_ENDPOINT_LOCKS``, which lets it be a private network
+    address."""
     setting = otel._endpoint_setting()
-    endpoint = setting if setting and otel.endpoint_refusal(setting) is None else None
+    endpoint = setting if setting and otel.instance_endpoint_refusal(setting) is None else None
     policy = load_content_export_policy()
     log_safe(user_id=user.get("id"), action="observability.otlp_status.read", resource="observability:otlp")
     return {
         "source": "instance" if endpoint else None,
         "endpoint_host": _host(endpoint),
         "endpoint_refused": setting != "" and endpoint is None,
+        "endpoint_pinned": otel.endpoint_pinned(setting) if setting else False,
         "headers_set": system_secrets_repo().has(HEADERS_SECRET_NAME),
         "headers_valid": otel.configured_headers() is not None,
         "content_export": {

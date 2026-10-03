@@ -829,10 +829,12 @@ variable "config_endpoint_locks" {
     everything that convenience flag does not cover: `data_source.databricks.
     host`, or a deployment whose auth stack differs from its data stack.
 
-    Only these five paths are lockable — `auth.keboola.stack_url`,
+    Only these six paths are lockable — `auth.keboola.stack_url`,
     `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
-    `data_source.databricks.host`, `support.intake_url`. Anything else is
-    dropped by the app with a warning naming the path.
+    `data_source.databricks.host`, `support.intake_url`,
+    `observability.otlp.endpoint`. Anything else is dropped by the app with a
+    warning naming the path. A pinned `observability.otlp.endpoint` may be a
+    private network address, and plain http to one.
 
     A lock that cannot be applied FAILS OPEN: an entry that is malformed,
     names a path outside that list, or gives one path two different values
@@ -851,8 +853,8 @@ variable "config_endpoint_locks" {
   # the value is held to that alphabet here, at the one place a human types
   # it, rather than escaped somewhere downstream.
   validation {
-    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+-]*$", var.config_endpoint_locks))
-    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+\\[\\]-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - [ ] (the brackets of an IPv6 address) — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
   }
 }
 

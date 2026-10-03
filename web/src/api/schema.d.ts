@@ -5280,7 +5280,9 @@ export interface paths {
          *     policy, read-only: the policy is a recorded consent decision and changes
          *     only in ``instance.yaml``. ``source`` is ``instance`` while
          *     ``observability.otlp.endpoint`` names a collector export may send to,
-         *     else ``None``.
+         *     else ``None``. ``endpoint_pinned`` says the deployment pins that endpoint
+         *     with ``AGNES_CONFIG_ENDPOINT_LOCKS``, which lets it be a private network
+         *     address.
          */
         get: operations["get_otlp_status_api_admin_observability_otlp_status_get"];
         put?: never;
@@ -13641,8 +13643,10 @@ export interface paths {
          *     for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
          *     is refused with the usual scope-mismatch audit. The collector is the
          *     instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
-         *     vault row), reached only through the SSRF-safe client: https, public
-         *     addresses, no redirects. Without one — the endpoint unset, unreadable or
+         *     vault row), reached only through the SSRF-safe client with no redirects:
+         *     https to a public address, unless the deployment pins the endpoint with
+         *     ``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network
+         *     address (plain http only to one). Without one — the endpoint unset, unreadable or
          *     refused, or the vault row unreadable or not a safe header set — the
          *     batch is accepted and dropped: ``200`` with the signal's empty OTLP
          *     success response, nothing sent upstream, and the route logs nothing for
@@ -34712,6 +34716,8 @@ export interface components {
             content_export: components["schemas"]["ContentExportSummary"];
             /** Endpoint Host */
             endpoint_host: string | null;
+            /** Endpoint Pinned */
+            endpoint_pinned: boolean;
             /** Endpoint Refused */
             endpoint_refused: boolean;
             /** Headers Set */

@@ -271,6 +271,82 @@ def test_an_endpoint_the_instance_cannot_send_to_is_off(runtime_otel, endpoint):
     assert factory.built == []
 
 
+_LOCKS_VAR = "AGNES_CONFIG_ENDPOINT_LOCKS"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "guard"),
+    [
+        ("http://collector.internal:4318", {"https_only": False, "private_networks": "require"}),
+        ("https://collector.internal", {"https_only": True, "private_networks": "allow"}),
+        ("http://[fd00::5]:4318", {"https_only": False, "private_networks": "require"}),
+    ],
+)
+def test_an_endpoint_the_deployment_pins_may_be_on_a_private_network(runtime_otel, monkeypatch, endpoint, guard):
+    settings, _ = runtime_otel
+    monkeypatch.setenv(_LOCKS_VAR, f"observability.otlp.endpoint={endpoint}/")
+    settings["endpoint"] = endpoint
+    target = otel.collector()
+    assert target == otel.ExportTarget(endpoint, (), pinned=True)
+    assert target.guard_options() == guard
+    assert otel.is_enabled()
+
+
+def test_an_unpinned_endpoint_keeps_the_public_https_guard(runtime_otel):
+    runtime_otel[0]["endpoint"] = "https://collector.example"
+    target = otel.collector()
+    assert target.pinned is False
+    assert target.guard_options() == {"https_only": True, "private_networks": "refuse"}
+
+
+@pytest.mark.parametrize(
+    "lock",
+    [
+        "",
+        "observability.otlp.endpoint=http://other.internal:4318",
+        "support.intake_url=http://collector.internal:4318",
+    ],
+)
+def test_cleartext_is_refused_unless_the_deployment_pins_that_endpoint(runtime_otel, monkeypatch, lock):
+    monkeypatch.setenv(_LOCKS_VAR, lock)
+    runtime_otel[0]["endpoint"] = "http://collector.internal:4318"
+    assert otel.configured_endpoint() is None
+    assert otel.collector() is None
+    assert not otel.is_enabled()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "ftp://collector.internal",
+        "http://user:pw@collector.internal",
+        "http://collector.internal/base?key=v",
+        "http://collector.internal/base#frag",
+        "http://",
+    ],
+)
+def test_a_pin_widens_only_the_scheme(endpoint):
+    assert otel.endpoint_refusal(endpoint, pinned=True) is not None
+    assert otel.endpoint_refusal("http://collector.internal:4318", pinned=True) is None
+    assert otel.endpoint_refusal("http://collector.internal:4318") is not None
+
+
+def test_a_pinned_target_hands_its_guard_options_to_the_client(monkeypatch):
+    import httpx
+
+    built = _mock_guarded_client(monkeypatch, lambda request: httpx.Response(200))
+    exporter = otel._otlp_trace_exporter(otel.ExportTarget("http://collector.internal:4318", (), pinned=True))
+    exporter.shutdown()
+    assert built == [
+        {
+            "timeout": otel.EXPORT_TIMEOUT_SECONDS,
+            "https_only": False,
+            "private_networks": "require",
+            "follow_redirects": False,
+        }
+    ]
+
+
 def test_unsafe_vault_headers_are_never_sent(runtime_otel):
     settings, _ = runtime_otel
     settings["endpoint"] = "https://collector.example"
@@ -345,7 +421,14 @@ def test_the_instance_exporter_posts_protobuf_with_the_vault_headers_through_the
         assert exporter.export(_one_span()) == SpanExportResult.SUCCESS
     finally:
         exporter.shutdown()
-    assert built == [{"timeout": otel.EXPORT_TIMEOUT_SECONDS, "https_only": True, "follow_redirects": False}]
+    assert built == [
+        {
+            "timeout": otel.EXPORT_TIMEOUT_SECONDS,
+            "https_only": True,
+            "private_networks": "refuse",
+            "follow_redirects": False,
+        }
+    ]
     assert str(seen[0].url) == "https://collector.example/base/v1/traces"
     assert seen[0].headers["Authorization"] == "Bearer v"
     assert seen[0].headers["Content-Type"] == "application/x-protobuf"

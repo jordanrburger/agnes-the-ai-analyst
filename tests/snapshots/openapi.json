@@ -22685,6 +22685,10 @@
             ],
             "title": "Endpoint Host"
           },
+          "endpoint_pinned": {
+            "title": "Endpoint Pinned",
+            "type": "boolean"
+          },
           "endpoint_refused": {
             "title": "Endpoint Refused",
             "type": "boolean"
@@ -22713,6 +22717,7 @@
           "source",
           "endpoint_host",
           "endpoint_refused",
+          "endpoint_pinned",
           "headers_set",
           "headers_valid",
           "content_export"
@@ -52112,7 +52117,7 @@
     },
     "/api/admin/observability/otlp-status": {
       "get": {
-        "description": "Where trace export goes (by host) and the effective content-export\npolicy, read-only: the policy is a recorded consent decision and changes\nonly in ``instance.yaml``. ``source`` is ``instance`` while\n``observability.otlp.endpoint`` names a collector export may send to,\nelse ``None``.",
+        "description": "Where trace export goes (by host) and the effective content-export\npolicy, read-only: the policy is a recorded consent decision and changes\nonly in ``instance.yaml``. ``source`` is ``instance`` while\n``observability.otlp.endpoint`` names a collector export may send to,\nelse ``None``. ``endpoint_pinned`` says the deployment pins that endpoint\nwith ``AGNES_CONFIG_ENDPOINT_LOCKS``, which lets it be a private network\naddress.",
         "operationId": "get_otlp_status_api_admin_observability_otlp_status_get",
         "parameters": [
           {
@@ -74110,7 +74115,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket\nis refused with the usual scope-mismatch audit. The collector is the\ninstance's own (``observability.otlp.endpoint`` with the ``otlp/headers``\nvault row), reached only through the SSRF-safe client: https, public\naddresses, no redirects. Without one \u2014 the endpoint unset, unreadable or\nrefused, or the vault row unreadable or not a safe header set \u2014 the\nbatch is accepted and dropped: ``200`` with the signal's empty OTLP\nsuccess response, nothing sent upstream, and the route logs nothing for\nit. Export off is a runtime setting, and the engine's turn must never\nfail on it.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket\nis refused with the usual scope-mismatch audit. The collector is the\ninstance's own (``observability.otlp.endpoint`` with the ``otlp/headers``\nvault row), reached only through the SSRF-safe client with no redirects:\nhttps to a public address, unless the deployment pins the endpoint with\n``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network\naddress (plain http only to one). Without one \u2014 the endpoint unset, unreadable or\nrefused, or the vault row unreadable or not a safe header set \u2014 the\nbatch is accepted and dropped: ``200`` with the signal's empty OTLP\nsuccess response, nothing sent upstream, and the route logs nothing for\nit. Export off is a runtime setting, and the engine's turn must never\nfail on it.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {
