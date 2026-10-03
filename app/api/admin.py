@@ -3032,7 +3032,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "object_store": {
             "kind": "object",
             "hint": (
-                "How the artifact store is reached. The bucket and prefix are set in "
+                "How an S3-compatible artifact store is reached; the gcs and local backends "
+                "ignore the endpoint and region. The bucket and prefix are set in "
                 "instance.yaml, because moving them strands every stored blob. The access key "
                 "and secret key are a separate vault secret (PUT/DELETE "
                 "/api/admin/artifacts/store-credentials), never a field here. An "
