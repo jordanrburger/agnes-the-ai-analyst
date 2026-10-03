@@ -383,9 +383,11 @@ def _run_cli(args: list[str], *, timeout: int = 300, cwd: Path | None = None) ->
     `cli/main.py::_spawn_background_update`, including the recursion guard so
     the child never re-triggers the background auto-update.
     """
+    from cli.profile import active_profile
+
     env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1"}
     proc = subprocess.run(
-        [sys.executable, "-m", "cli.main", *args],
+        [sys.executable, "-m", "cli.main", "--profile", active_profile(), *args],
         capture_output=True,
         text=True,
         env=env,

@@ -1338,3 +1338,26 @@ def test_saved_credential_email_for_env_token_skips_the_stale_saved_server(tmp_p
     monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://old.example.com"})
 
     assert onb._saved_credential_email_for("https://new.example.com") == "you"
+
+
+def test_run_cli_passes_the_active_profile(monkeypatch, tmp_path):
+    import subprocess as _subprocess
+
+    from cli import profile
+    from cli.commands import onboard
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_PROFILE", raising=False)
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return _subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(onboard.subprocess, "run", fake_run)
+    with profile.activated("acme"):
+        onboard._run_cli(["diagnose", "--json"])
+    i = calls[0].index("cli.main")
+    assert calls[0][i + 1 :] == ["--profile", "acme", "diagnose", "--json"]
