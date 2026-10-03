@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from cli.lib.marketplace import clone_dir, marketplace_name
 from src.clients import CODEX
 
 from . import _codex_workspace, _toml
@@ -19,7 +20,6 @@ from ._codex_hooks_plugin import (
 )
 from .base import ArtifactState, Installed, Report
 
-MARKETPLACE_NAME = "agnes"
 MCP_TABLE = "mcp_servers.agnes"
 MCP_SERVER_TABLE = "mcp_servers.agnes_server"
 MCP_SERVER_PATH = "/api/mcp/http"
@@ -265,7 +265,7 @@ def _converge_hooks_plugin() -> ArtifactState:
 
 
 def _plugins_plan(manifest: dict[str, str], installed: dict[str, dict]) -> tuple[list[str], list[str], list[str]]:
-    suffix = f"@{MARKETPLACE_NAME}"
+    suffix = f"@{marketplace_name()}"
     to_add: list[str] = []
     disabled: list[str] = []
     for name, version in sorted(manifest.items()):
@@ -284,9 +284,7 @@ def _plugins_plan(manifest: dict[str, str], installed: dict[str, dict]) -> tuple
 
 
 def _expected_versions(served: dict[str, str]) -> dict[str, str]:
-    from cli.lib.marketplace import CLONE_DIR
-
-    manifest_path = CLONE_DIR / ".claude-plugin" / "marketplace.json"
+    manifest_path = clone_dir() / ".claude-plugin" / "marketplace.json"
     try:
         entries = json.loads(manifest_path.read_text(encoding="utf-8")).get("plugins", [])
     except (OSError, ValueError, AttributeError):
@@ -297,8 +295,8 @@ def _expected_versions(served: dict[str, str]) -> dict[str, str]:
         source = sources.get(name)
         if not isinstance(source, str):
             continue
-        plugin_json = (CLONE_DIR / source / ".claude-plugin" / "plugin.json").resolve()
-        if not str(plugin_json).startswith(str(CLONE_DIR.resolve())):
+        plugin_json = (clone_dir() / source / ".claude-plugin" / "plugin.json").resolve()
+        if not str(plugin_json).startswith(str(clone_dir().resolve())):
             continue
         try:
             version = json.loads(plugin_json.read_text(encoding="utf-8")).get("version")
@@ -575,11 +573,11 @@ class Codex:
                     "codex",
                     "plugins",
                     "unknown",
-                    f"no readable marketplace clone at {marketplace.CLONE_DIR}",
+                    f"no readable marketplace clone at {marketplace.clone_dir()}",
                     _REFRESH_HINT,
                 )
             ]
-        err = _register_marketplace(MARKETPLACE_NAME, marketplace.CLONE_DIR)
+        err = _register_marketplace(marketplace_name(), marketplace.clone_dir())
         if err:
             return [ArtifactState("codex", "plugins", "unknown", f"marketplace not registered: {err}", _REFRESH_HINT)]
         return _reconcile_plugins(manifest).rows
@@ -665,7 +663,7 @@ class Codex:
         return Report(rows=rows, errors=errors)
 
     def _removable_plugin_ids(self, installed: dict[str, dict]) -> list[str]:
-        return sorted(p for p in installed if p.endswith(f"@{MARKETPLACE_NAME}") or p == HOOKS_PLUGIN_ID)
+        return sorted(p for p in installed if p.endswith(f"@{marketplace_name()}") or p == HOOKS_PLUGIN_ID)
 
     def _remove_plugins(self, errors: list[str]) -> list[ArtifactState]:
         if _codex_cmd() is None:

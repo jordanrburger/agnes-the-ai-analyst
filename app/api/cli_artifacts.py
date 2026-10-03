@@ -122,6 +122,18 @@ async def cli_install_script(request: Request):
 set -euo pipefail
 
 SERVER={server_q}
+PROFILE="${{AGNES_PROFILE:-}}"
+BASE_DIR="${{AGNES_CONFIG_DIR:-$HOME/.config/agnes}}"
+if [ -z "$PROFILE" ] || [ "$PROFILE" = "default" ]; then
+    CFG_DIR="$BASE_DIR"
+    PROFILE_FLAG=""
+elif printf '%s' "$PROFILE" | grep -Eq '^[a-z0-9][a-z0-9-]{{0,31}}$' && [ "$(printf '%s' "$PROFILE" | wc -l)" -eq 0 ]; then
+    CFG_DIR="$BASE_DIR/profiles/$PROFILE"
+    PROFILE_FLAG="--profile $PROFILE "
+else
+    echo "error: AGNES_PROFILE is not a valid CLI profile name (lowercase letters, digits and hyphens, 1-32 characters, starting with a letter or digit); nothing was installed" >&2
+    exit 1
+fi
 echo "Installing Agnes CLI from $SERVER (version: {version_q})"
 
 # 1. Download the wheel
@@ -153,7 +165,6 @@ fi
 #    re-run of this installer on an already-initialized machine preserves
 #    workspace_root and any other keys — a naive `cat > config.yaml` would wipe
 #    them. Done in shell so it never depends on `agnes` being on PATH yet.
-CFG_DIR="${{AGNES_CONFIG_DIR:-$HOME/.config/agnes}}"
 mkdir -p "$CFG_DIR"
 CFG="$CFG_DIR/config.yaml"
 if [ -f "$CFG" ]; then
@@ -179,6 +190,6 @@ echo "Installed."
 echo "Next steps:"
 echo "  1. Sign in to $SERVER and create a personal access token at $SERVER/me/profile"
 echo "  2. Export it:   export AGNES_TOKEN=<your-token>"
-echo "  3. Verify:      agnes auth whoami"
+echo "  3. Verify:      agnes ${{PROFILE_FLAG}}auth whoami"
 """
     return script
